@@ -65,27 +65,20 @@ Sessions in this repository require the deployed Hive global guidance, whose sup
 
 ## Checks by path
 
-This table is the scope `content/skills/hive-core/build/checks.md` reads: after a fix, and in a plan task's `Verification:` line, run the command of each changed path's row instead of the full suite. The full suite (`CONTRIBUTING.md` «Run the full local test suite»: `go vet ./...`, `go test ./...` and the Python unittest run) gives the candidate its passing evidence right before each push, as `checks.md` «Local CI» sets, and also runs after a fix that renames or removes a skill or resource, as `_support/docs/architecture/instruction-resources.md` sets.
+This table is the scope `content/skills/hive-core/build/checks.md` reads: after a fix, and in a plan task's `Verification:` line, run the command of each changed path's row instead of the full suite. The full suite, `go run ./tooling/checks full` (`CONTRIBUTING.md` «Run the full local test suite»), gives the candidate its passing evidence right before each push, as `checks.md` «Local CI» sets, and also runs after a fix that renames or removes a skill or resource, as `_support/docs/architecture/instruction-resources.md` sets.
 
 | Changed paths | Check |
 | --- | --- |
-| `content/**` except `content/skills/**/scripts/**` and `content/skills/**/assets/**`, `_support/**`, `AGENTS.md`, `README.md`, `llms.txt`, `CHANGELOG.md`, `CONTRIBUTING.md` | the text check below (about 80 s) |
-| `site/**` | `pnpm check`, `pnpm lint` and `pnpm build` in `site/` |
-| `tooling/viewer/frontend/**` | its pnpm commands in `CONTRIBUTING.md` |
-| `content/skills/**/assets/**` | the text check below and `python3 -m unittest discover -s tests/skills -p '*_test.py'` |
-| `content/skills/**/scripts/**`, `tests/skills/**` | `python3 -m unittest discover -s tests/skills -p '*_test.py'` |
-| `tests/content/**` | `go test -count=1 ./tests/content/...` |
-| `tests/pilot/**` | `go test -count=1 ./tests/pilot/` |
+| `content/**` except `content/skills/**/scripts/**` and `content/skills/**/assets/**`, `_support/**`, `AGENTS.md`, `README.md`, `llms.txt`, `CHANGELOG.md`, `CONTRIBUTING.md` | the text check, `go run ./tooling/checks text` (about 100 s) |
+| `site/**` | `go run ./tooling/checks site` |
+| `tooling/viewer/frontend/**` | `go run ./tooling/checks viewer`, after its `pnpm install` in `CONTRIBUTING.md` |
+| `content/skills/**/assets/**` | the text check and `go run ./tooling/checks skills` |
+| `content/skills/**/scripts/**`, `tests/skills/**` | `go run ./tooling/checks skills` |
+| `tests/content/**` | `go run ./tooling/checks content` |
+| `tests/pilot/**` | `go run ./tooling/checks pilot` |
 | Any other path | `go vet` and `go test -count=1` of the edited packages |
 
-The text check:
-
-```sh
-go test -count=1 ./tests/content/... ./integrations/...
-go test -count=1 -run 'TestRealStagePacketsKeepAMarginUnderTheCap|TestRealContentInstallsHiveCoreAndResolvesEveryGlobalLink|TestRepositoryInstructionAnchorsResolve|TestRepositoryCatalogueInstructionReferences|TestAntigravityRulePartsFromRealGuidanceFitAndReproduceIt' ./tooling/management/
-go test -count=1 -run TestFrozenInputsIncludeRuntimeAndLocalDependencies ./tooling/package/
-go test -count=1 -run TestVoiceListShowsRepositoryVoices ./tooling/cli/
-```
+Each group runs its commands through `run_check.py`, so a passing run on an unchanged tree is reused; name several groups in one call, add `--fresh` to run them again, and `--dry-run` to print their commands. The groups and their commands live only in `tooling/checks/main.go`; its test fails when this table names a group the tool lacks, or misses one.
 
 ## Refreshing a local installation
 
