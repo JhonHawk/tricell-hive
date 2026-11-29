@@ -35,8 +35,12 @@ func TestTheChecksByPathTableAndTheGroupsAgree(t *testing.T) {
 		section = section[:next+3]
 	}
 	named := map[string]bool{}
-	for _, m := range regexp.MustCompile("`go run ./tooling/checks ([a-z-]+)`").FindAllStringSubmatch(section, -1) {
-		named[m[1]] = true
+	for _, m := range regexp.MustCompile("`go run ./tooling/checks ([^`]+)`").FindAllStringSubmatch(section, -1) {
+		for _, word := range strings.Fields(m[1]) {
+			if !strings.HasPrefix(word, "-") {
+				named[word] = true
+			}
+		}
 	}
 	for name := range named {
 		if _, ok := groups[name]; !ok {
@@ -106,5 +110,43 @@ func TestTheFirstFailureStopsTheGroupAndGivesItsStatus(t *testing.T) {
 	}
 	if got := strings.Count(string(calls), "\n"); got != 2 {
 		t.Fatalf("helper ran %d commands, want 2:\n%s", got, calls)
+	}
+}
+
+func TestDryRunQuotesArgumentsSoTheyCanBePasted(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--dry-run", "skills", "text"}, repoRoot(t), &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	for _, want := range []string{"-p '*_test.py'", "-run 'TestRealStagePacketsKeepAMarginUnderTheCap|"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("dry run lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestAMissingHelperIsReportedBeforeAnythingRuns(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := run([]string{"content"}, t.TempDir(), &out, &errOut)
+	if code != 127 || !strings.Contains(errOut.String(), "run_check.py") {
+		t.Fatalf("exit %d, stderr %q", code, errOut.String())
+	}
+}
+
+func TestARunningDuplicateIsNamedApartFromAFailure(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "content", "skills", "hive-core", "scripts", "checks", "run_check.py")
+	if err := os.MkdirAll(filepath.Dir(helper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helper, []byte("import sys\nsys.exit(75)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"content"}, root, &out, &errOut); code != 75 {
+		t.Fatalf("exit %d, want 75", code)
+	}
+	if !strings.Contains(out.String(), "exit 75, already running elsewhere") {
+		t.Fatalf("stdout %q", out.String())
 	}
 }

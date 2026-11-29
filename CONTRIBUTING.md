@@ -23,7 +23,7 @@ go test ./...
 python3 -m unittest discover -s tests/skills -p '*_test.py'
 ```
 
-`go run ./tooling/checks full` runs the same three commands through `run_check.py`, which saves each log and reuses a passing run on an unchanged tree. The other groups (`text`, `skills`, `content`, `pilot`, `site`, `viewer`) run the checks the root `AGENTS.md` «Checks by path» table assigns to each kind of change; `--dry-run` prints a group's commands.
+`go run ./tooling/checks full` runs the full suite through `run_check.py`, which saves each log and reuses a passing run on an unchanged tree. The other groups run the checks the root `AGENTS.md` «Checks by path» table assigns to each kind of change; `go run ./tooling/checks --help` lists them and `--dry-run <group>` prints a group's commands.
 
 While you fix a change, run the narrower check that
 [AGENTS.md «Checks by path»](AGENTS.md#checks-by-path) assigns to each path you

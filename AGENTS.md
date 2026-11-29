@@ -78,7 +78,7 @@ This table is the scope `content/skills/hive-core/build/checks.md` reads: after 
 | `tests/pilot/**` | `go run ./tooling/checks pilot` |
 | Any other path | `go vet` and `go test -count=1` of the edited packages |
 
-Each group runs its commands through `run_check.py`, so a passing run on an unchanged tree is reused; name several groups in one call, add `--fresh` to run them again, and `--dry-run` to print their commands. The groups and their commands live only in `tooling/checks/main.go`; its test fails when this table names a group the tool lacks, or misses one.
+Each group runs its commands through `run_check.py`, so a passing run on an unchanged tree and Go version is reused; name several groups in one call, add `--fresh` after changing ignored files, dependencies or a tool version, and `--dry-run` to print their commands. `go run` reports any failure as exit 1: read each command's status from its `== <group>: exit N` line, where 75 means the same check is running elsewhere. The groups and their commands are defined in `tooling/checks/main.go`; its test fails when this table names a group the tool lacks, or misses one.
 
 ## Refreshing a local installation
 

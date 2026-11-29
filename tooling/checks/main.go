@@ -11,9 +11,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,6 +27,18 @@ type step struct {
 }
 
 const helper = "content/skills/hive-core/scripts/checks/run_check.py"
+
+// running is run_check.py's status for a copy of the check that is still running.
+const running = 75
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./=:,+@%-]+$`)
+
+func quote(arg string) string {
+	if plainWord.MatchString(arg) {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
 
 var groups = map[string][]step{
 	"text": {
@@ -59,6 +75,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "checks: run it inside the repository")
 		os.Exit(2)
 	}
+	// The helper forwards an interrupt to its check and records the result;
+	// this wrapper waits for it instead of dying first.
+	signal.Ignore(os.Interrupt)
 	os.Exit(run(os.Args[1:], strings.TrimSpace(string(root)), os.Stdout, os.Stderr))
 }
 
@@ -102,9 +121,17 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return 2
 	}
+	if _, err := os.Stat(filepath.Join(root, helper)); err != nil && !dryRun {
+		fmt.Fprintf(stderr, "checks: cannot find %s under %s\n", helper, root)
+		return 127
+	}
 	for _, name := range names {
 		for _, s := range groups[name] {
-			shown := strings.Join(s.argv, " ")
+			words := make([]string, len(s.argv))
+			for i, a := range s.argv {
+				words[i] = quote(a)
+			}
+			shown := strings.Join(words, " ")
 			if s.dir != "" {
 				shown = "(in " + s.dir + ") " + shown
 			}
@@ -120,6 +147,7 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 			cmd := exec.Command("python3", append(append(argv, "--"), s.argv...)...)
 			cmd.Dir = filepath.Join(root, s.dir)
 			cmd.Stdout, cmd.Stderr = stdout, stderr
+			cmd.Env = append(os.Environ(), "HIVE_CHECKS_GO_VERSION="+runtime.Version())
 			began := time.Now()
 			err := cmd.Run()
 			code := 0
@@ -127,11 +155,18 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 			switch {
 			case errors.As(err, &exit):
 				code = exit.ExitCode()
+				if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+					code = 128 + int(status.Signal())
+				}
 			case err != nil:
 				fmt.Fprintf(stderr, "checks: cannot run python3: %v\n", err)
 				return 127
 			}
-			fmt.Fprintf(stdout, "== %s: exit %d, %.0f s\n", name, code, time.Since(began).Seconds())
+			note := ""
+			if code == running {
+				note = ", already running elsewhere: wait for it and read its log"
+			}
+			fmt.Fprintf(stdout, "== %s: exit %d%s, %.0f s\n", name, code, note, time.Since(began).Seconds())
 			if code != 0 {
 				return code
 			}
