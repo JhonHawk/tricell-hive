@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import signal
@@ -35,6 +36,7 @@ class RunCheckTest(unittest.TestCase):
             [sys.executable, "-I", str(SCRIPT), "--log", str(self.log), *args],
             capture_output=True,
             timeout=timeout,
+            cwd=self.dir,
         )
 
     def test_success_prints_the_log_path_first_and_keeps_the_output(self):
@@ -194,6 +196,229 @@ class RunCheckTest(unittest.TestCase):
         path = Path(result.stdout.decode().splitlines()[0].removeprefix("log: "))
         self.assertEqual(path.parent.resolve(), self.dir.resolve())
         self.assertTrue(path.name.startswith("hive-check-"))
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+class RunCheckReuseTest(unittest.TestCase):
+    """A passing check is reused on the same tree; a running one is not started twice."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name).resolve()
+        self.repo = base / "repo"
+        self.repo.mkdir()
+        self.counter = base / "counter"
+        self.logs = base / "logs"
+        self.logs.mkdir()
+        git(self.repo, "init", "-q")
+        git(self.repo, "config", "user.email", "test@example.com")
+        git(self.repo, "config", "user.name", "Test")
+        (self.repo / "tracked.txt").write_text("one\n")
+        (self.repo / ".gitignore").write_text("ignored.txt\n")
+        git(self.repo, "add", "tracked.txt", ".gitignore")
+        git(self.repo, "commit", "-q", "-m", "init")
+        self.env = {**os.environ, "TMPDIR": str(base)}
+        self.check = ["sh", "-c", f"echo x >> {self.counter}; echo ran; exit ${{CODE:-0}}"]
+
+    def tearDown(self):
+        state = self.repo / ".git" / "hive" / "checks"
+        if state.exists():
+            state.chmod(0o700)
+        self.tmp.cleanup()
+
+    def call(self, *args, cwd=None, env=None, command=None):
+        return subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), *args, "--", *(command or self.check)],
+            capture_output=True,
+            timeout=60,
+            cwd=cwd or self.repo,
+            env=env or self.env,
+        )
+
+    def runs(self):
+        return len(self.counter.read_text().splitlines()) if self.counter.exists() else 0
+
+    def state_dir(self):
+        return self.repo / ".git" / "hive" / "checks"
+
+    def test_unchanged_tree_reuses_the_passing_run_and_shows_its_log(self):
+        first = self.call()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        first_log = first.stdout.decode().splitlines()[0]
+        second = self.call("--grep", "ran")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        lines = second.stdout.decode().splitlines()
+        self.assertEqual(lines[0], first_log)
+        self.assertTrue(lines[1].startswith("reused: "), lines)
+        self.assertEqual(lines[2:], ["ran"])
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_log_given_to_a_reused_call_is_reported_unused(self):
+        self.call()
+        unused = self.logs / "second.log"
+        second = self.call("--log", str(unused))
+        self.assertEqual(second.returncode, 0)
+        self.assertIn(b"unused", second.stderr)
+        self.assertFalse(unused.exists())
+        self.assertEqual(self.runs(), 1)
+
+    def test_any_change_runs_the_check_again(self):
+        sub = self.repo / "sub"
+        sub.mkdir()
+        changes = {
+            "tracked edit": lambda: (self.repo / "tracked.txt").write_text("two\n"),
+            "staged change": lambda: ((self.repo / "tracked.txt").write_text("three\n"), git(self.repo, "add", "tracked.txt")),
+            "untracked file seen from a subfolder": lambda: (self.repo / "new.txt").write_text("new\n"),
+        }
+        self.call(cwd=sub)
+        expected = 1
+        for name, change in changes.items():
+            with self.subTest(name):
+                change()
+                self.call(cwd=sub)
+                expected += 1
+                self.assertEqual(self.runs(), expected)
+        with self.subTest("environment value"):
+            self.call(cwd=sub, env={**self.env, "SOME_SETTING": "b"})
+            expected += 1
+            self.assertEqual(self.runs(), expected)
+        with self.subTest("another cwd"):
+            self.call(cwd=self.repo)
+            expected += 1
+            self.assertEqual(self.runs(), expected)
+        with self.subTest("another command"):
+            self.call(cwd=self.repo, command=[*self.check, "extra"])
+            expected += 1
+            self.assertEqual(self.runs(), expected)
+        with self.subTest("an ignored file does not count"):
+            (self.repo / "ignored.txt").write_text("x\n")
+            self.call(cwd=self.repo)
+            self.assertEqual(self.runs(), expected)
+
+    def test_a_failed_run_is_never_reused(self):
+        env = {**self.env, "CODE": "3"}
+        self.assertEqual(self.call(env=env).returncode, 3)
+        self.assertEqual(self.call(env=env).returncode, 3)
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_failure_invalidates_an_earlier_pass(self):
+        self.call()
+        (self.repo / "tracked.txt").write_text("two\n")
+        self.call(env={**self.env, "CODE": "1"})
+        self.call(env={**self.env, "CODE": "1"})
+        self.assertEqual(self.runs(), 3)
+
+    def test_fresh_runs_even_when_a_pass_matches(self):
+        self.call()
+        result = self.call("--fresh")
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn(b"reused:", result.stdout)
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_check_that_changes_the_tree_is_not_reused(self):
+        command = ["sh", "-c", f"echo x >> {self.counter}; echo more >> tracked.txt"]
+        self.call(command=command)
+        self.call(command=command)
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_running_duplicate_is_refused_with_its_pid_and_log(self):
+        started = self.counter
+        slow = ["sh", "-c", f"echo x >> {started}; sleep 3"]
+        first = subprocess.Popen(
+            [sys.executable, "-I", str(SCRIPT), "--", *slow],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.repo, env=self.env,
+        )
+        deadline = time.monotonic() + 10
+        while self.runs() == 0:
+            self.assertLess(time.monotonic(), deadline, "first check never started")
+            time.sleep(0.05)
+        second = self.call(command=slow)
+        out, _ = first.communicate(timeout=30)
+        first_log = out.decode().splitlines()[0].removeprefix("log: ")
+        self.assertEqual(second.returncode, 75)
+        self.assertIn(f"pid {first.pid}".encode(), second.stderr)
+        self.assertIn(first_log.encode(), second.stderr)
+        self.assertEqual(self.runs(), 1)
+        third = self.call(command=slow)
+        self.assertEqual(third.returncode, 0)
+        self.assertIn(b"reused:", third.stdout)
+
+    def write_lock(self, pid, start):
+        self.call("--fresh")
+        locks = list(self.state_dir().glob("*.json"))
+        self.assertEqual(len(locks), 1)
+        lock = locks[0].with_suffix(".lock")
+        lock.write_text(json.dumps({"pid": pid, "start": start, "log": "elsewhere", "started": "then"}))
+        return lock
+
+    def test_a_lock_left_by_a_dead_process_is_taken_over(self):
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        self.write_lock(dead.pid, "whenever")
+        result = self.call("--fresh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_lock_whose_pid_now_belongs_to_another_process_is_taken_over(self):
+        self.write_lock(os.getpid(), "not this process start")
+        result = self.call("--fresh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_live_pid_whose_start_cannot_be_read_counts_as_running(self):
+        bare = Path(self.tmp.name) / "bin"
+        bare.mkdir()
+        (bare / "sh").symlink_to("/bin/sh")
+        (bare / "git").symlink_to(subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip())
+        self.write_lock(os.getpid(), "not this process start")
+        result = self.call("--fresh", env={**self.env, "PATH": str(bare)})
+        if Path("/proc/self/stat").exists():
+            self.skipTest("/proc gives the start time on this system")
+        self.assertEqual(result.returncode, 75, result.stderr)
+
+    def test_state_holds_no_environment_value_or_argument_text(self):
+        env = {**self.env, "SENTINEL_SECRET": "zx9-sentinel"}
+        self.call(env=env, command=[*self.check, "--marker-zx9"])
+        state = self.state_dir()
+        self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+        for path in state.iterdir():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600, path)
+            self.assertNotIn(b"zx9", path.read_bytes(), path)
+
+    def test_outside_git_there_is_no_reuse_and_the_lock_dir_is_private(self):
+        plain = Path(self.tmp.name) / "plain"
+        plain.mkdir()
+        self.call(cwd=plain)
+        self.call(cwd=plain)
+        self.assertEqual(self.runs(), 2)
+        lock_dir = Path(self.tmp.name) / f"hive-checks-{os.getuid()}"
+        self.assertTrue(lock_dir.is_dir())
+        self.assertFalse(lock_dir.is_symlink())
+        self.assertEqual(lock_dir.stat().st_mode & 0o777, 0o700)
+
+    def test_an_unwritable_state_runs_the_check_and_warns_once(self):
+        self.call()
+        self.state_dir().chmod(0o500)
+        result = self.call("--fresh", env={**self.env, "CODE": "4"})
+        self.assertEqual(result.returncode, 4)
+        self.assertEqual(result.stderr.count(b"reuse and the lock are off"), 1, result.stderr)
+        self.assertEqual(self.runs(), 2)
+
+    def test_an_unborn_head_is_fingerprinted_with_staged_and_unstaged_changes(self):
+        fresh = Path(self.tmp.name) / "unborn"
+        fresh.mkdir()
+        git(fresh, "init", "-q")
+        (fresh / "a.txt").write_text("a\n")
+        git(fresh, "add", "a.txt")
+        self.call(cwd=fresh)
+        self.call(cwd=fresh)
+        self.assertEqual(self.runs(), 1)
+        (fresh / "a.txt").write_text("b\n")
+        self.call(cwd=fresh)
+        self.assertEqual(self.runs(), 2)
 
 
 if __name__ == "__main__":
