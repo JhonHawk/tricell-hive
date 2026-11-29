@@ -31,6 +31,8 @@ const helper = "content/skills/hive-core/scripts/checks/run_check.py"
 // running is run_check.py's status for a copy of the check that is still running.
 const running = 75
 
+var interrupted = make(chan os.Signal, 1)
+
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./=:,+@%-]+$`)
 
 func quote(arg string) string {
@@ -75,9 +77,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "checks: run it inside the repository")
 		os.Exit(2)
 	}
-	// The helper forwards an interrupt to its check and records the result;
-	// this wrapper waits for it instead of dying first.
-	signal.Ignore(os.Interrupt)
+	// A caught signal is reset to its default in each child, so the helper
+	// still handles the interrupt and records its result, while this wrapper
+	// stops before the next command instead of dying first.
+	signal.Notify(interrupted, os.Interrupt)
 	os.Exit(run(os.Args[1:], strings.TrimSpace(string(root)), os.Stdout, os.Stderr))
 }
 
@@ -127,6 +130,12 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 	}
 	for _, name := range names {
 		for _, s := range groups[name] {
+			select {
+			case <-interrupted:
+				fmt.Fprintln(stderr, "checks: interrupted")
+				return 130
+			default:
+			}
 			words := make([]string, len(s.argv))
 			for i, a := range s.argv {
 				words[i] = quote(a)

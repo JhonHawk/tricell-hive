@@ -150,3 +150,22 @@ func TestARunningDuplicateIsNamedApartFromAFailure(t *testing.T) {
 		t.Fatalf("stdout %q", out.String())
 	}
 }
+
+func TestAnInterruptStopsTheGroupBeforeTheNextCommand(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "content", "skills", "hive-core", "scripts", "checks", "run_check.py")
+	if err := os.MkdirAll(filepath.Dir(helper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helper, []byte("import sys\nopen(sys.argv[0] + '.calls', 'a').write('x\\n')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	interrupted <- os.Interrupt
+	var out, errOut bytes.Buffer
+	if code := run([]string{"text"}, root, &out, &errOut); code != 130 {
+		t.Fatalf("exit %d, want 130", code)
+	}
+	if _, err := os.Stat(helper + ".calls"); err == nil {
+		t.Fatal("a command ran after the interrupt")
+	}
+}
