@@ -65,7 +65,7 @@ Sessions in this repository require the deployed Hive global guidance, whose sup
 
 ## Checks by path
 
-This table is the scope `content/skills/hive-core/build/checks.md` reads: after a fix, and in a plan task's `Verification:` line, run the command of each changed path's row instead of the full suite. The full suite (`CONTRIBUTING.md` «Run the full local test suite»: `go vet ./...`, `go test ./...` and the Python unittest run) still gives the candidate its passing evidence once, and runs again only for a changed path of the last row, or when a skill or resource is renamed or removed, as `_support/docs/architecture/instruction-resources.md` sets.
+This table is the scope `content/skills/hive-core/build/checks.md` reads: after a fix, and in a plan task's `Verification:` line, run the command of each changed path's row instead of the full suite. The full suite (`CONTRIBUTING.md` «Run the full local test suite»: `go vet ./...`, `go test ./...` and the Python unittest run) gives the candidate its passing evidence right before each push, as `checks.md` «Local CI» sets, and also runs after a fix that renames or removes a skill or resource, as `_support/docs/architecture/instruction-resources.md` sets.
 
 | Changed paths | Check |
 | --- | --- |
@@ -76,7 +76,7 @@ This table is the scope `content/skills/hive-core/build/checks.md` reads: after 
 | `content/skills/**/scripts/**`, `tests/skills/**` | `python3 -m unittest discover -s tests/skills -p '*_test.py'` |
 | `tests/content/**` | `go test -count=1 ./tests/content/...` |
 | `tests/pilot/**` | `go test -count=1 ./tests/pilot/` |
-| Any other path | the full suite |
+| Any other path | `go vet` and `go test -count=1` of the edited packages |
 
 The text check:
 

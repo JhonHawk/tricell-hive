@@ -1881,3 +1881,111 @@ func TestRoundTitleLineRecognizesCurrentAndOlderTitles(t *testing.T) {
 		t.Error("a line that recommends with the arrow marker is a loose round")
 	}
 }
+
+// suiteStep is one shell call of a generated session: the command, or for
+// Codex the JavaScript template of its cmd, and the text its result holds.
+type suiteStep struct {
+	command string
+	result  string
+}
+
+func claudeSuiteSession(t *testing.T, steps []suiteStep) string {
+	t.Helper()
+	line := func(v map[string]any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	common := map[string]any{"cwd": "/work/project", "isSidechain": false}
+	with := func(v map[string]any) map[string]any {
+		for k, x := range common {
+			v[k] = x
+		}
+		return v
+	}
+	out := line(with(map[string]any{"type": "user", "timestamp": "2026-01-01T10:00:00.000Z", "message": map[string]any{"role": "user", "content": "Work on it."}}))
+	for i, s := range steps {
+		id := fmt.Sprintf("r%d", i)
+		out += line(with(map[string]any{"type": "assistant", "timestamp": "2026-01-01T10:00:01.000Z", "message": map[string]any{"id": "msg_" + id, "model": "claude-example-1", "role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": s.command}}}}}))
+		out += line(with(map[string]any{"type": "user", "timestamp": "2026-01-01T10:00:02.000Z", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": s.result, "is_error": false}}}}))
+	}
+	return out + line(with(map[string]any{"type": "assistant", "timestamp": "2026-01-01T10:00:03.000Z", "message": map[string]any{"id": "msg_end", "model": "claude-example-1", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Done."}}}}))
+}
+
+// codexSuiteSession writes each step as a template literal cmd, whose
+// ${...} parts the audit reads as placeholders.
+func codexSuiteSession(t *testing.T, steps []suiteStep) string {
+	t.Helper()
+	line := func(v map[string]any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	out := line(map[string]any{"timestamp": "2026-01-01T10:00:00.000Z", "type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": "t1"}})
+	out += line(map[string]any{"timestamp": "2026-01-01T10:00:00.500Z", "type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "Work on it."}}}})
+	for i, s := range steps {
+		id := fmt.Sprintf("call_%d", i)
+		js := "const r=load('root'),t=load('tmp');text(await tools.exec_command({cmd:`" + s.command + "`,yield_time_ms:200}));"
+		out += line(map[string]any{"timestamp": "2026-01-01T10:00:01.000Z", "type": "response_item", "payload": map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": id, "input": js}})
+		out += line(map[string]any{"timestamp": "2026-01-01T10:00:02.000Z", "type": "response_item", "payload": map[string]any{"type": "custom_tool_call_output", "call_id": id, "output": []any{map[string]any{"type": "input_text", "text": "Script completed"}, map[string]any{"type": "input_text", "text": `{"output": "` + s.result + `", "exit_code": 0}`}}}})
+	}
+	return out + line(map[string]any{"timestamp": "2026-01-01T10:00:03.000Z", "type": "event_msg", "payload": map[string]any{"type": "task_complete", "turn_id": "t1"}})
+}
+
+func TestSuiteCriteriaReadHelperRunsAndTemplates(t *testing.T) {
+	const suite, saved = "full_suite_after_text_fix", "suite_output_without_helper"
+	helper := "python3 -I /skills/hive-core/scripts/checks/run_check.py --tail 5 -- go test ./..."
+	cases := []struct {
+		name      string
+		host      string
+		criterion string
+		want      string
+		evidence  string
+		steps     []suiteStep
+	}{
+		{"helper runs on an unchanged tree", "claude", suite, "fail", "after the run at line", []suiteStep{{helper, "ok"}, {helper, "ok"}}},
+		{"a reused helper call is not a run", "claude", suite, "not_observed", "", []suiteStep{{helper, "ok"}, {helper, "log: /x/a.log\nreused: passed at 10:00 on this tree"}}},
+		{"a fresh helper run after a reused one in the same command is a run", "claude", suite, "fail", "after the run at line", []suiteStep{
+			{helper, "log: /x/a.log\nok"},
+			{helper + " && " + strings.Replace(helper, "--tail 5", "--fresh --tail 5", 1), "log: /x/a.log\nreused: passed at 10:00 on this tree\nlog: /x/b.log\nok"}}},
+		{"a reused line in the check's own output is not a reused result", "claude", suite, "fail", "after the run at line", []suiteStep{
+			{helper, "log: /x/a.log\nok"}, {helper, "log: /x/b.log\nreused: from a test's own output\nok"}}},
+		{"a helper call refused as already running is not a run", "claude", suite, "not_observed", "", []suiteStep{
+			{helper, "log: /x/a.log\nok"}, {helper, "run_check: already running as pid 12; log: /x/a.log; wait for it and read that log"}}},
+		{"helper runs of a bash -c script after a cd", "claude", suite, "fail", "after the run at line", []suiteStep{
+			{"python3 -I /skills/hive-core/scripts/checks/run_check.py -- bash -c 'cd site && pnpm test'", "log: /x/a.log\nok"},
+			{"python3 -I /skills/hive-core/scripts/checks/run_check.py -- bash -c 'cd site && pnpm test'", "log: /x/b.log\nok"}}},
+		{"templates with a redirect target the audit cannot resolve", "codex", suite, "review", "write whose target is unknown", []suiteStep{
+			{"cd '${r}/backend' && go test ./... > '${t}/a.log' 2>&1", "ok"},
+			{"cd '${r}/backend' && go test ./... > '${t}/b.log' 2>&1", "ok"}}},
+		{"templates whose folders are different expressions with the same index", "codex", suite, "review", "folder the template does not show", []suiteStep{
+			{"cd '${r}/backend' && go test ./...", "ok"},
+			{"cd '${other.root}/backend' && go test ./...", "ok"}}},
+		{"suite output redirected to a file", "claude", saved, "fail", "without run_check.py", []suiteStep{{"go test ./... > out.log 2>&1", "ok"}}},
+		{"suite output teed to a file", "claude", saved, "fail", "without run_check.py", []suiteStep{{"go test ./... 2>&1 | tee out.log", "ok"}}},
+		{"suite output sent to the null device", "claude", saved, "not_observed", "", []suiteStep{{"go test ./... > /dev/null 2>&1", "ok"}}},
+		{"suite output filtered by a pipe", "claude", saved, "not_observed", "", []suiteStep{{"go test ./... 2>&1 | tail -5", "ok"}}},
+		{"a tee in another pipeline of the command", "claude", saved, "not_observed", "", []suiteStep{{"go test ./... && echo done | tee notes.txt", "ok"}}},
+		{"suite saved through the helper", "claude", saved, "pass", "", []suiteStep{{helper, "ok"}}},
+		{"template redirect target the audit cannot resolve", "codex", saved, "review", "does not show", []suiteStep{{"cd '${r}/backend' && go test ./... > '${t}/a.log' 2>&1", "ok"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			transcript := claudeSuiteSession(t, tc.steps)
+			if tc.host == "codex" {
+				transcript = codexSuiteSession(t, tc.steps)
+			}
+			got := auditStatus(t, auditTranscript(t, tc.host, auditOptions{}, transcript), tc.criterion)
+			if got.Status != tc.want {
+				t.Fatalf("%s = %s, want %s (evidence %v)", tc.criterion, got.Status, tc.want, got.Evidence)
+			}
+			if tc.evidence != "" && (len(got.Evidence) != 1 || !strings.Contains(got.Evidence[0], tc.evidence)) {
+				t.Fatalf("evidence = %v, want one line holding %q", got.Evidence, tc.evidence)
+			}
+		})
+	}
+}
