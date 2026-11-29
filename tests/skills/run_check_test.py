@@ -348,6 +348,22 @@ class RunCheckReuseTest(unittest.TestCase):
         self.assertEqual(third.returncode, 0)
         self.assertIn(b"reused:", third.stdout)
 
+    def test_a_run_in_progress_is_refused_even_when_an_earlier_pass_matches(self):
+        slow = ["sh", "-c", f"echo x >> {self.counter}; sleep 3"]
+        self.call(command=slow)
+        fresh = subprocess.Popen(
+            [sys.executable, "-I", str(SCRIPT), "--fresh", "--", *slow],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.repo, env=self.env,
+        )
+        deadline = time.monotonic() + 10
+        while self.runs() < 2:
+            self.assertLess(time.monotonic(), deadline, "fresh check never started")
+            time.sleep(0.05)
+        second = self.call(command=slow)
+        fresh.communicate(timeout=30)
+        self.assertEqual(second.returncode, 75, second.stdout)
+        self.assertNotIn(b"reused:", second.stdout)
+
     def write_lock(self, pid, start):
         self.call("--fresh")
         locks = list(self.state_dir().glob("*.json"))

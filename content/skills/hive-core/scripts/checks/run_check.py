@@ -340,20 +340,21 @@ def show_result(args, path):
 
 def run(args, command):
     store = Store(command)
+    holder = store.lock(args.log or "")
+    if holder:
+        print(f"run_check: already running as pid {holder.get('pid')}; log: {holder.get('log') or '?'}; "
+              "wait for it and read that log", file=sys.stderr)
+        return RUNNING
     before = store.fingerprint()
     earlier = None if args.fresh else store.reusable(before)
     if earlier:
+        store.unlock()
         print(f"log: {earlier['log']}")
         print(f"reused: passed at {earlier.get('finished', '?')} on this tree; pass --fresh to run it again", flush=True)
         if args.log:
             print(f"run_check: --log {args.log} unused: the earlier result was reused", file=sys.stderr)
         show_result(args, earlier["log"])
         return 0
-    holder = store.lock(args.log or "")
-    if holder:
-        print(f"run_check: already running as pid {holder.get('pid')}; log: {holder.get('log') or '?'}; "
-              "wait for it and read that log", file=sys.stderr)
-        return RUNNING
     try:
         code, log_path = execute(args, command, store)
     finally:
