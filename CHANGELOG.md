@@ -12,6 +12,8 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Compatibility plans for retiring public or persisted contracts now specify the evidence required for removal and identify consumers it leaves unverified.
+
 - The full suite and the local CI jobs run once, right before each push (at
   the end of verify under `hold`), instead of at the end of every round of
   fixes and of the build. After each fix, only the tests of the edited
