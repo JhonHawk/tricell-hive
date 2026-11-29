@@ -131,6 +131,7 @@ class RunCheckTest(unittest.TestCase):
             [sys.executable, "-I", str(SCRIPT), "--log", str(self.log), "--", "sh", "-c", f"echo $$ > {pidfile}; sleep 60"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            cwd=self.dir,
         )
         deadline = time.monotonic() + 10
         while not (pidfile.exists() and pidfile.read_text().strip()):
@@ -157,6 +158,7 @@ class RunCheckTest(unittest.TestCase):
             [sys.executable, "-I", str(SCRIPT), "--log", str(self.log), "--", "sh", "-c", f"echo $$ > {pidfile}; exec sleep 60"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            cwd=self.dir,
         )
         deadline = time.monotonic() + 10
         while not (pidfile.exists() and pidfile.read_text().strip()):
