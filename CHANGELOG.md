@@ -12,6 +12,8 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Test audits can trace a slow CI check to the work that delays it and measure the effect of speeding up a suite.
+
 - Compatibility plans for retiring public or persisted contracts now specify the evidence required for removal and identify consumers it leaves unverified.
 
 - The full suite and the local CI jobs run once, right before each push (at
