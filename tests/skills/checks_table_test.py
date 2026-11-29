@@ -91,6 +91,58 @@ class ChecksTableTest(unittest.TestCase):
         write(self.root, ".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - run: echo \x1b[31mred\n")
         self.assertNotIn("\x1b", run(self.root)[1])
 
+    def test_workflow_file_name_is_printed_without_control_characters(self):
+        write(self.root, ".github/workflows/a\x1b[31mb.yml", WORKFLOW)
+        self.assertNotIn("\x1b", run(self.root)[1])
+
+    def test_symlinked_workflow_is_not_followed_outside_the_repository(self):
+        with tempfile.TemporaryDirectory() as outside:
+            write(outside, "secret.yml", "jobs:\n  leak:\n    steps:\n      - run: echo outside-sentinel\n")
+            folder = pathlib.Path(self.root, ".github/workflows")
+            folder.mkdir(parents=True)
+            (folder / "link.yml").symlink_to(pathlib.Path(outside, "secret.yml"))
+            code, out = run(self.root)
+        self.assertNotIn("outside-sentinel", out)
+        self.assertEqual((code, out), (0, "no CI workflows\n"))
+
+    def test_valid_yaml_forms_give_the_right_rows(self):
+        write(self.root, ".github/workflows/ci.yml", """on:
+  push:
+    paths:
+      - 'src/**' # the sources
+      - lib/** # the library
+jobs:
+  a:
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |2-
+            indented
+      - run: | # keep
+          make test
+      - run: make lint # trailing
+""")
+        code, out = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("`src/**`, `lib/**`", out)
+        self.assertIn("run: indented", out)
+        self.assertIn("run: make test", out)
+        self.assertIn("run: make lint\n", out)
+        self.assertNotIn("shell: bash", out)
+        self.assertNotIn("run: \n", out)
+        self.assertNotIn("keep", out)
+
+    def test_other_ci_systems_without_a_table_exit_1_without_rows(self):
+        for rel in (".gitlab-ci.yml", ".circleci/config.yml", "azure-pipelines.yml"):
+            with self.subTest(rel), tempfile.TemporaryDirectory() as root:
+                write(root, rel, "script: [make test]\n")
+                code, out = run(root)
+                self.assertEqual(code, 1)
+                self.assertIn(rel, out)
+                self.assertIn("not proposed", out)
+                self.assertNotIn("make test", out)
+
 
 if __name__ == "__main__":
     unittest.main()

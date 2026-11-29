@@ -24,7 +24,8 @@ import sys
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 KEY_RE = re.compile(r"^(\s*)([A-Za-z0-9_-]+):\s*(.*?)\s*$")
 ITEM_RE = re.compile(r"^(\s*)-\s+(.*?)\s*$")
-BLOCK_RE = re.compile(r"^[|>][+-]?\d*$")
+BLOCK_RE = re.compile(r"^[|>](?:\d[+-]?|[+-]\d?)?$")
+OTHER_CI = (".gitlab-ci.yml", ".circleci/config.yml", "azure-pipelines.yml")
 
 
 class Unreadable(Exception):
@@ -62,14 +63,25 @@ def has_table(text):
     return False
 
 
-def unquote(value):
+def strip_comment(value):
+    """Drop a trailing YAML comment: a `#` after whitespace, outside a leading quoted scalar."""
     value = value.strip()
+    if value[:1] in ("'", '"'):
+        end = value.find(value[0], 1)
+        if end != -1:
+            return value[: end + 1]
+    return re.split(r"\s#", value, maxsplit=1)[0].strip()
+
+
+def unquote(value):
+    value = strip_comment(value)
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         return value[1:-1]
     return value
 
 
 def inline_list(value):
+    value = strip_comment(value)
     if value.startswith("[") and value.endswith("]"):
         return [unquote(part) for part in value[1:-1].split(",") if part.strip()]
     return [unquote(value)] if value else []
@@ -105,10 +117,10 @@ def parse_workflow(text):
             item = ITEM_RE.match(line)
             if item and job is not None:
                 inner = KEY_RE.match(item.group(2))
-                if inner and inner.group(2) == "run":
-                    block = _run(job, inner.group(3), indent)
+                if inner and inner.group(2) == "run" and strip_comment(inner.group(3)):
+                    block = _run(job, strip_comment(inner.group(3)), indent)
             continue
-        name, value = key.group(2), key.group(3)
+        name, value = key.group(2), strip_comment(key.group(3))
         if indent == 0:
             in_jobs = name == "jobs"
             jobs_indent = None
@@ -128,7 +140,7 @@ def parse_workflow(text):
         if indent == jobs_indent:
             job = {"id": name, "runs": []}
             jobs.append(job)
-        elif job is not None and name == "run":
+        elif job is not None and name == "run" and value:
             block = _run(job, value, indent)
     return filters, jobs
 
@@ -141,11 +153,27 @@ def _run(job, value, indent):
     return None
 
 
+def inside(root, path):
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def workflows(root):
+    """Regular, non-link workflow files whose real path stays inside the repository."""
     folder = root / ".github" / "workflows"
-    if not folder.is_dir():
+    if not folder.is_dir() or not inside(root, folder):
         return []
-    return sorted(p for p in folder.iterdir() if p.suffix in (".yml", ".yaml") and p.is_file())
+    return sorted(
+        p for p in folder.iterdir()
+        if p.suffix in (".yml", ".yaml") and not p.is_symlink() and p.is_file() and inside(root, p)
+    )
+
+
+def other_ci(root):
+    return [rel for rel in OTHER_CI if (root / rel).is_file() and not (root / rel).is_symlink() and inside(root, root / rel)]
 
 
 def check(path):
@@ -153,7 +181,8 @@ def check(path):
     if not root.is_dir():
         raise Unreadable(f"{path}: not a directory")
     files = workflows(root)
-    if not files:
+    others = other_ci(root)
+    if not files and not others:
         print("no CI workflows")
         return 0
     entry = root / "AGENTS.md"
@@ -161,11 +190,14 @@ def check(path):
         print("ok: AGENTS.md holds a checks-by-path table")
         return 0
     print("finding: the repository has CI workflows and its AGENTS.md has no table with the header cells `Changed paths` and `Check`")
-    print("candidate rows from the workflows:")
+    for rel in others:
+        print(f"finding: found the CI file {rel}; its rows are not proposed, only GitHub Actions workflows are read")
+    if files:
+        print("candidate rows from the workflows:")
     for file in files:
         filters, jobs = parse_workflow(read_text(file))
         shown = ", ".join(f"`{printable(p)}`" for p in filters) or "no paths filter"
-        print(f"- {file.name} · paths: {shown}")
+        print(f"- {printable(file.name)} · paths: {shown}")
         for job in jobs:
             print(f"  - job {printable(job['id'])}")
             for run in job["runs"]:
