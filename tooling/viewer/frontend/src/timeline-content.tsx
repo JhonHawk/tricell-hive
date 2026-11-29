@@ -856,7 +856,7 @@ export function TimelineContent({
                 label={t.imageFailed}
                 retryLabel={t.retry}
                 onRetry={onRetry}
-                className="mx-auto min-h-0 max-w-full object-contain"
+                className="mx-auto min-h-[min(8rem,25dvh)] max-w-full object-contain"
               />
               <p className="text-sm">{selected.ref.caption}</p>
               <p className="text-xs text-muted-foreground">
