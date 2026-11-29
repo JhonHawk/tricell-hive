@@ -248,6 +248,7 @@ class Store:
         """The index, the work tree and the environment a run saw; None when they cannot be pinned."""
         if self.top is None:
             return None
+        head = git_output(["rev-parse", "--verify", "-q", "HEAD"], self.top) or b"unborn"
         index = git_output(["ls-files", "-s", "-z"], self.top)
         tags = git_output(["ls-files", "-v", "-z"], self.top)
         diff = git_output(["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
@@ -266,7 +267,7 @@ class Store:
                 return None
             files.append(name + b"\0" + digest)
         env = sha(*sorted(f"{k}={v}" for k, v in os.environ.items() if k not in SHELL_VARIABLES))
-        return sha(index, diff, *files, env)
+        return sha(head.strip(), index, diff, *files, env)
 
     def reusable(self, record, fingerprint):
         if not record or fingerprint is None or record.get("state") != fingerprint:
@@ -342,14 +343,16 @@ class Store:
 
 
 def private_dir(path):
-    """Create path and its parent as directories only this user can use, with no link on the way."""
+    """Create path, and its parent when missing, with no link on the way; only this user may own path."""
     try:
         for part in (os.path.dirname(path), path):
             if not os.path.lexists(part):
                 os.mkdir(part, 0o700)
             info = os.lstat(part)
-            if os.path.realpath(part) != part or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            if os.path.realpath(part) != part or not stat.S_ISDIR(info.st_mode):
                 return False
+        if info.st_uid != os.getuid():
+            return False
     except OSError:
         return False
     return os.access(path, os.W_OK | os.X_OK)

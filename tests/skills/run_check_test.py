@@ -420,15 +420,32 @@ class RunCheckReuseTest(unittest.TestCase):
         self.assertIn(b"reuse and the lock are off", result.stderr)
         self.assertEqual(list(elsewhere.iterdir()), [])
 
-    def test_the_index_is_part_of_the_fingerprint_and_a_commit_of_the_same_tree_is_not(self):
+    def test_the_index_and_the_commit_are_part_of_the_fingerprint(self):
         (self.repo / "tracked.txt").write_text("two\n")
         self.call()
         git(self.repo, "add", "tracked.txt")
         self.call()
         self.assertEqual(self.runs(), 2)
         git(self.repo, "commit", "-q", "-m", "same tree")
-        self.assertIn(b"reused:", self.call().stdout)
-        self.assertEqual(self.runs(), 2)
+        self.call()
+        self.assertEqual(self.runs(), 3)
+        git(self.repo, "commit", "-q", "--amend", "-m", "another message")
+        self.call()
+        self.assertEqual(self.runs(), 4)
+
+    def test_a_shared_temp_folder_owned_by_another_user_still_holds_the_lock(self):
+        shared = os.path.realpath("/tmp")
+        if os.stat(shared).st_uid == os.getuid():
+            self.skipTest("the system temp folder belongs to this user")
+        lock_dir = Path(shared) / f"hive-checks-{os.getuid()}"
+        existed = lock_dir.exists()
+        plain = Path(self.tmp.name) / "plain"
+        plain.mkdir()
+        result = self.call(cwd=plain, env={**self.env, "TMPDIR": shared})
+        if not existed and lock_dir.exists() and not any(lock_dir.iterdir()):
+            lock_dir.rmdir()
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn(b"reuse and the lock are off", result.stderr)
 
     def test_an_assume_unchanged_edit_runs_the_check_again(self):
         self.call()
