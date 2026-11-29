@@ -45,6 +45,10 @@ raise the minor or the patch version.
 
 ### Added
 
+- `go run ./tooling/checks <group>` runs this repository's check groups (text,
+  skills, content, pilot, site, viewer and full) through `run_check.py`, so a
+  passing group on an unchanged tree is reused; the «Checks by path» table of
+  `AGENTS.md` names the groups instead of copying their commands.
 - Harness audit checks that a repository with CI workflows keeps a table of
   checks by path in its `AGENTS.md` (HA-IF-20), and proposes its rows from the
   workflows' jobs with `checks_table.py`, so a fix reruns only the checks of
