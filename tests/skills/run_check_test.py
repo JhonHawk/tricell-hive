@@ -364,6 +364,128 @@ class RunCheckReuseTest(unittest.TestCase):
         self.assertEqual(second.returncode, 75, second.stdout)
         self.assertNotIn(b"reused:", second.stdout)
 
+    def record(self):
+        records = list(self.state_dir().glob("*.json"))
+        self.assertEqual(len(records), 1)
+        return records[0]
+
+    def test_a_malformed_record_is_not_reused_and_does_not_crash(self):
+        self.call()
+        path = self.record()
+        good = json.loads(path.read_text())
+        for name, change in {"exit false": {"exit": False}, "exit 0.0": {"exit": 0.0},
+                             "log null": {"log": None}, "log list": {"log": [1]},
+                             "log another file": {"log": str(self.repo / "tracked.txt")}}.items():
+            with self.subTest(name):
+                path.write_text(json.dumps({**good, **change}))
+                before = self.runs()
+                result = self.call()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(b"reused:", result.stdout)
+                self.assertEqual(self.runs(), before + 1)
+                good = json.loads(path.read_text())
+
+    def test_a_malformed_lock_does_not_crash_or_block(self):
+        lock = self.write_lock(os.getpid(), "x")
+        for name, pid in {"huge pid": 10 ** 30, "bool pid": True, "text pid": "12"}.items():
+            with self.subTest(name):
+                lock.write_text(json.dumps({"pid": pid, "start": "x", "log": "l"}))
+                old = time.time() - 3600
+                os.utime(lock, (old, old))
+                result = self.call("--fresh")
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_empty_lock_counts_as_running_until_it_is_old(self):
+        lock = self.write_lock(os.getpid(), "x")
+        lock.write_text("")
+        self.assertEqual(self.call("--fresh").returncode, 75)
+        old = time.time() - 3600
+        os.utime(lock, (old, old))
+        self.assertEqual(self.call("--fresh").returncode, 0)
+
+    def test_a_lock_path_that_is_a_directory_turns_the_lock_off_with_a_warning(self):
+        lock = self.write_lock(os.getpid(), "x")
+        lock.unlink()
+        lock.mkdir()
+        result = self.call("--fresh")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"reuse and the lock are off", result.stderr)
+
+    def test_a_symlinked_state_parent_is_refused(self):
+        elsewhere = Path(self.tmp.name) / "elsewhere"
+        elsewhere.mkdir()
+        (self.repo / ".git" / "hive").symlink_to(elsewhere)
+        result = self.call()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"reuse and the lock are off", result.stderr)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_the_index_is_part_of_the_fingerprint_and_a_commit_of_the_same_tree_is_not(self):
+        (self.repo / "tracked.txt").write_text("two\n")
+        self.call()
+        git(self.repo, "add", "tracked.txt")
+        self.call()
+        self.assertEqual(self.runs(), 2)
+        git(self.repo, "commit", "-q", "-m", "same tree")
+        self.assertIn(b"reused:", self.call().stdout)
+        self.assertEqual(self.runs(), 2)
+
+    def test_an_assume_unchanged_edit_runs_the_check_again(self):
+        self.call()
+        git(self.repo, "update-index", "--assume-unchanged", "tracked.txt")
+        (self.repo / "tracked.txt").write_text("hidden\n")
+        self.call()
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_textconv_driver_does_not_hide_a_change(self):
+        (self.repo / ".gitattributes").write_text("*.bin diff=hide\n")
+        (self.repo / "data.bin").write_text("a\n")
+        git(self.repo, "add", ".gitattributes", "data.bin")
+        git(self.repo, "commit", "-q", "-m", "bin")
+        git(self.repo, "config", "diff.hide.textconv", "sh -c 'echo same'")
+        self.call()
+        (self.repo / "data.bin").write_text("b\n")
+        self.call()
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_nested_repository_turns_reuse_off(self):
+        nested = self.repo / "nest"
+        nested.mkdir()
+        git(nested, "init", "-q")
+        self.call()
+        self.call()
+        self.assertEqual(self.runs(), 2)
+
+    def test_an_untracked_fifo_link_does_not_hang_and_a_link_hashes_its_target_text(self):
+        fifo = Path(self.tmp.name) / "fifo"
+        os.mkfifo(fifo)
+        (self.repo / "link").symlink_to(fifo)
+        result = self.call()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"reused:", self.call().stdout)
+        self.assertEqual(self.runs(), 1)
+
+    def test_shell_bookkeeping_variables_do_not_change_the_fingerprint(self):
+        self.call(env={**self.env, "OLDPWD": "/a", "SHLVL": "1", "_": "/x"})
+        result = self.call(env={**self.env, "OLDPWD": "/b", "SHLVL": "3", "_": "/y"})
+        self.assertIn(b"reused:", result.stdout)
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_log_inside_the_tree_does_not_stop_reuse(self):
+        self.call("--log", str(self.repo / "suite.log"))
+        result = self.call("--grep", "ran")
+        self.assertIn(b"reused:", result.stdout)
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_replaced_log_is_not_shown_as_the_earlier_result(self):
+        first = self.call()
+        log = Path(first.stdout.decode().splitlines()[0].removeprefix("log: "))
+        log.unlink()
+        log.write_text("forged\n")
+        result = self.call()
+        self.assertNotIn(b"forged", result.stdout)
+        self.assertEqual(self.runs(), 2)
+
     def write_lock(self, pid, start):
         self.call("--fresh")
         locks = list(self.state_dir().glob("*.json"))

@@ -151,6 +151,12 @@ def show(data):
     sys.stdout.flush()
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+SHELL_VARIABLES = {"OLDPWD", "PWD", "SHLVL", "_"}
+STALE_LOCK_SECONDS = 60
+STATE_OFF = "run_check: cannot write its state; reuse and the lock are off for this run"
+
+
 def git_output(args, cwd):
     try:
         done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
@@ -167,6 +173,39 @@ def sha(*parts):
     return digest.hexdigest()
 
 
+def file_digest(path):
+    """A digest of what git would see at path: a link's target text, a file's bytes; None for a directory."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return b"missing"
+    if stat.S_ISLNK(info.st_mode):
+        return b"link\0" + os.readlink(path)
+    if stat.S_ISDIR(info.st_mode):
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return b"special"
+    digest = hashlib.sha256()
+    try:
+        fd = os.open(path, os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as f:
+            for chunk in iter(lambda: f.read(CHUNK), b""):
+                digest.update(chunk)
+    except OSError:
+        return b"unreadable"
+    return digest.digest()
+
+
+def file_id(path):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        return None
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+
 class Store:
     """Where the records and locks of one check live, or why there is none."""
 
@@ -174,59 +213,75 @@ class Store:
         self.cwd = os.path.realpath(os.getcwd())
         self.top = None
         self.dir = None
+        self.locked = None
         found = git_output(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], self.cwd)
         lines = found.decode("utf-8", "surrogateescape").splitlines() if found else []
         if len(lines) == 2:
             self.top = lines[0]
-            target = os.path.join(lines[1], "hive", "checks")
+            target = os.path.join(os.path.realpath(lines[1]), "hive", "checks")
         else:
-            target = os.path.join(tempfile.gettempdir(), f"hive-checks-{os.getuid()}")
+            target = os.path.join(os.path.realpath(tempfile.gettempdir()), f"hive-checks-{os.getuid()}")
         self.key = sha(*command, "", self.cwd, self.top or "")
         if private_dir(target):
             self.dir = target
         else:
-            print("run_check: cannot write its state; reuse and the lock are off for this run", file=sys.stderr)
+            self.off()
+
+    def off(self):
+        self.dir = None
+        print(STATE_OFF, file=sys.stderr)
 
     def path(self, suffix):
         return os.path.join(self.dir, self.key + suffix)
 
-    def fingerprint(self):
-        """The tree and environment a run saw, or None outside git."""
+    def earlier(self):
+        return read_json(self.path(".json")) if self.dir else None
+
+    def inside(self, log):
+        """The path of log relative to the work tree, when it lies inside it."""
+        if not isinstance(log, str) or not log or self.top is None:
+            return None
+        rel = os.path.relpath(os.path.realpath(log), self.top)
+        return None if rel.startswith(os.pardir) else os.fsencode(rel)
+
+    def fingerprint(self, skip):
+        """The index, the work tree and the environment a run saw; None when they cannot be pinned."""
         if self.top is None:
             return None
-        head = git_output(["rev-parse", "--verify", "-q", "HEAD"], self.top)
-        if head:
-            diff = git_output(["diff", "HEAD", "--binary", "--no-ext-diff", "--no-color"], self.top)
-        else:
-            staged = git_output(["diff", "--cached", "--binary", "--no-ext-diff", "--no-color"], self.top)
-            unstaged = git_output(["diff", "--binary", "--no-ext-diff", "--no-color"], self.top)
-            diff = None if staged is None or unstaged is None else staged + b"\0" + unstaged
-            head = b"unborn"
+        index = git_output(["ls-files", "-s", "-z"], self.top)
+        tags = git_output(["ls-files", "-v", "-z"], self.top)
+        diff = git_output(["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
+                           "--ignore-submodules=none"], self.top)
         others = git_output(["ls-files", "--others", "--exclude-standard", "-z"], self.top)
-        if diff is None or others is None:
+        if None in (index, tags, diff, others) or any(e.startswith(b"160000 ") for e in index.split(b"\0")):
             return None
+        hidden = [e[2:] for e in tags.split(b"\0") if e[:1].islower() or e[:1] == b"S"]
+        root = os.fsencode(self.top)
         files = []
-        for name in sorted(n for n in others.split(b"\0") if n):
-            try:
-                with open(os.path.join(self.top.encode("utf-8", "surrogateescape"), name), "rb") as f:
-                    files.append(name + b"\0" + hashlib.sha256(f.read()).digest())
-            except OSError:
-                files.append(name + b"\0unreadable")
-        env = sha(*sorted(f"{k}={v}" for k, v in os.environ.items()))
-        return sha(head.strip(), diff, *files, env)
+        for name in sorted(set(hidden) | {n for n in others.split(b"\0") if n}):
+            if name in skip:
+                continue
+            digest = file_digest(os.path.join(root, name))
+            if digest is None:
+                return None
+            files.append(name + b"\0" + digest)
+        env = sha(*sorted(f"{k}={v}" for k, v in os.environ.items() if k not in SHELL_VARIABLES))
+        return sha(index, diff, *files, env)
 
-    def reusable(self, fingerprint):
-        if self.dir is None or fingerprint is None:
+    def reusable(self, record, fingerprint):
+        if not record or fingerprint is None or record.get("state") != fingerprint:
             return None
-        record = read_json(self.path(".json"))
-        if record and record.get("state") == fingerprint and record.get("exit") == 0 and os.path.isfile(record.get("log", "")):
-            return record
-        return None
+        if type(record.get("exit")) is not int or record["exit"] != 0:
+            return None
+        log = record.get("log")
+        if not isinstance(log, str) or file_id(log) is None or file_id(log) != record.get("log_id"):
+            return None
+        return record
 
     def record(self, fingerprint, code, log):
         if self.dir is None or self.top is None:
             return
-        data = {"state": fingerprint or "changed", "exit": code, "log": log, "finished": now()}
+        data = {"state": fingerprint or "changed", "exit": code, "log": log, "log_id": file_id(log), "finished": now()}
         write_json(self.path(".json"), data)
 
     def lock(self, log):
@@ -234,53 +289,75 @@ class Store:
         if self.dir is None:
             return None
         path = self.path(".lock")
-        data = {"pid": os.getpid(), "start": process_start(os.getpid()), "log": log, "started": now()}
-        for _ in range(2):
+        data = json.dumps({"pid": os.getpid(), "start": process_start(os.getpid()), "log": log, "started": now()})
+        for _ in range(3):
             try:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            except FileExistsError:
-                holder = read_json(path) or {}
-                if holder_alive(holder):
-                    return holder
+                fd, tmp = tempfile.mkstemp(dir=self.dir, suffix=".tmp")
                 try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+                    with os.fdopen(fd, "w") as f:
+                        f.write(data)
+                    os.link(tmp, path)
+                finally:
+                    os.unlink(tmp)
+            except FileExistsError:
+                if not os.path.isfile(path) or os.path.islink(path):
+                    break
+                holder = self.holder(path)
+                if holder is not None:
+                    return holder
                 continue
             except OSError:
-                self.dir = None
-                print("run_check: cannot write its state; reuse and the lock are off for this run", file=sys.stderr)
+                self.off()
                 return None
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f)
             self.locked = path
             return None
+        self.off()
+        return None
+
+    def holder(self, path):
+        """The live run that holds the lock at path, or None after removing a stale one."""
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        holder = read_json(path)
+        if holder is None and time.time() - info.st_mtime < STALE_LOCK_SECONDS:
+            return {"pid": "?", "log": None}
+        if holder is not None and holder_alive(holder):
+            return holder
+        try:
+            if os.lstat(path).st_ino == info.st_ino:
+                os.unlink(path)
+        except OSError:
+            pass
         return None
 
     def unlock(self):
-        path = getattr(self, "locked", None)
-        if path:
+        if self.locked and (read_json(self.locked) or {}).get("pid") == os.getpid():
             try:
-                os.unlink(path)
+                os.unlink(self.locked)
             except OSError:
                 pass
+        self.locked = None
 
 
 def private_dir(path):
-    """Create path as a directory only this user can use; False when it cannot be written."""
+    """Create path and its parent as directories only this user can use, with no link on the way."""
     try:
-        os.makedirs(path, mode=0o700, exist_ok=True)
-        info = os.lstat(path)
+        for part in (os.path.dirname(path), path):
+            if not os.path.lexists(part):
+                os.mkdir(part, 0o700)
+            info = os.lstat(part)
+            if os.path.realpath(part) != part or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                return False
     except OSError:
-        return False
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         return False
     return os.access(path, os.W_OK | os.X_OK)
 
 
 def read_json(path):
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | NOFOLLOW)
         with os.fdopen(fd) as f:
             data = json.load(f)
     except (OSError, ValueError):
@@ -319,16 +396,17 @@ def process_start(pid):
 
 def holder_alive(holder):
     pid = holder.get("pid")
-    if not isinstance(pid, int) or pid <= 0:
+    if type(pid) is not int or pid <= 0:
         return False
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
     except PermissionError:
         pass
+    except (OSError, OverflowError, ValueError):
+        return False
+    recorded = holder.get("start")
     start = process_start(pid)
-    return start is None or start == holder.get("start")
+    return recorded is None or start is None or start == recorded
 
 
 def show_result(args, path):
@@ -345,24 +423,25 @@ def run(args, command):
         print(f"run_check: already running as pid {holder.get('pid')}; log: {holder.get('log') or '?'}; "
               "wait for it and read that log", file=sys.stderr)
         return RUNNING
-    before = store.fingerprint()
-    earlier = None if args.fresh else store.reusable(before)
-    if earlier:
-        store.unlock()
-        print(f"log: {earlier['log']}")
-        print(f"reused: passed at {earlier.get('finished', '?')} on this tree; pass --fresh to run it again", flush=True)
-        if args.log:
-            print(f"run_check: --log {args.log} unused: the earlier result was reused", file=sys.stderr)
-        show_result(args, earlier["log"])
-        return 0
     try:
+        earlier = store.earlier()
+        skip = {p for p in (store.inside(args.log), store.inside((earlier or {}).get("log"))) if p}
+        before = store.fingerprint(skip)
+        reused = None if args.fresh else store.reusable(earlier, before)
+        if reused:
+            print(f"log: {reused['log']}")
+            print(f"reused: passed at {reused.get('finished', '?')} on this tree; pass --fresh to run it again", flush=True)
+            if args.log:
+                print(f"run_check: --log {args.log} unused: the earlier result was reused", file=sys.stderr)
+            show_result(args, reused["log"])
+            return 0
         code, log_path = execute(args, command, store)
+        if log_path is not None:
+            after = store.fingerprint(skip | {p for p in (store.inside(log_path),) if p})
+            store.record(before if before is not None and before == after else None, code, log_path)
+        return code
     finally:
         store.unlock()
-    if log_path is not None:
-        after = store.fingerprint()
-        store.record(before if before == after else None, code, log_path)
-    return code
 
 
 def execute(args, command, store):
@@ -371,12 +450,11 @@ def execute(args, command, store):
     except OSError as err:
         print(f"run_check: cannot create the log {args.log}: {err.strerror}", file=sys.stderr)
         return 2, None
-    if getattr(store, "locked", None):
+    if store.locked:
         lock = read_json(store.locked) or {}
         lock["log"] = log_path
         write_json(store.locked, lock)
-    code = run_logged(args, command, log_fd, log_path)
-    return code, log_path
+    return run_logged(args, command, log_fd, log_path), log_path
 
 
 def run_logged(args, command, log_fd, log_path):
