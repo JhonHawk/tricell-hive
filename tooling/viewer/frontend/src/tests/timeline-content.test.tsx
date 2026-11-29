@@ -240,12 +240,12 @@ test("capture carousel remains scoped to its view and ignores unsafe capability 
     root.render(<TimelineContent data={data} onRetry={() => {}} />),
   );
   await click("Captures: Chat · 390 px · light");
-  assert.ok(
-    document
-      .querySelector('[role="dialog"] img')
-      ?.getAttribute("src")
-      ?.endsWith("/one.png"),
-  );
+  const firstImage = document.querySelector('[role="dialog"] img');
+  assert.ok(firstImage);
+  assert.ok(firstImage.getAttribute("src")?.endsWith("/one.png"));
+  const media = firstImage.parentElement;
+  assert.ok(media);
+  media.scrollTop = 190;
   await act(async () => {
     document
       .querySelector('[role="dialog"] img')
@@ -254,12 +254,10 @@ test("capture carousel remains scoped to its view and ignores unsafe capability 
   });
   assert.equal(document.querySelector('[role="dialog"] img'), null);
   await click("Next capture");
-  assert.ok(
-    document
-      .querySelector('[role="dialog"] img')
-      ?.getAttribute("src")
-      ?.endsWith("/two.png"),
-  );
+  const secondImage = document.querySelector('[role="dialog"] img');
+  assert.ok(secondImage);
+  assert.ok(secondImage.getAttribute("src")?.endsWith("/two.png"));
+  assert.equal(secondImage.parentElement?.scrollTop, 0);
   await click("Close");
   await click("Captures: Chat · 390 px · light");
   assert.ok(
