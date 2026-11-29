@@ -128,7 +128,7 @@ None: the tasks take no effect on an external system.
 | Check | When and where | Evidence | Authorization |
 | --- | --- | --- | --- |
 | Tests of each task | When the task closes, locally | The task's command passes | Covered by the implementation |
-| Full suite | Final candidate, locally | <command> | Covered by the implementation |
+| Full suite | Right before each push, locally (at the end under `hold`) | <command> | Covered by the implementation |
 | UI check | Final candidate, locally | <viewports, themes, reviewer> | Covered by the implementation |
 | Code review | Final candidate, before the push or the validation stop | <mechanism> | The review answer |
 
