@@ -129,6 +129,8 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- The viewer opens portrait and landscape captures without cropping them and
+  resets the scroll position when you move to another capture.
 - `hive apply --plan` reports the host hook notes, such as Codex asking to
   approve a new or changed hook in `/hooks`, as `hive update` does.
 - A default of your component library is no longer reported as a finding or
