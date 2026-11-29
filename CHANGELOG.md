@@ -12,6 +12,18 @@ raise the minor or the patch version.
 
 ### Changed
 
+- The full suite and the local CI jobs run once, right before each push (at
+  the end of verify under `hold`), instead of at the end of every round of
+  fixes and of the build. After each fix, only the tests of the edited
+  packages and the checks a project assigns to the changed paths run. In real
+  sessions from 2026-11-23 to 2026-11-29, the full suites run before the push
+  found no failure outside the packages their round edited and took about half
+  of all suite time.
+- `run_check.py` remembers each passing check. The same command on an
+  unchanged tree and environment is not run again: it shows the earlier log,
+  filtered by the new call's `--tail` or `--grep`, unless `--fresh` is given.
+  A copy of a check that is still running is refused with exit 75, naming its
+  process and log. Its records hold only hashes.
 - Create-design draws its frames on the Figma page that already holds the
   screen's siblings or the app's other screens, continuing that page's section
   numbering and direction (below the existing sections when they stack in a
@@ -33,6 +45,13 @@ raise the minor or the patch version.
 
 ### Added
 
+- Harness audit checks that a repository with CI workflows keeps a table of
+  checks by path in its `AGENTS.md` (HA-IF-20), and proposes its rows from the
+  workflows' jobs with `checks_table.py`, so a fix reruns only the checks of
+  the paths it changed.
+- The session audit reads Codex commands with interpolated text and suites
+  run through `run_check.py`, and a new criterion, `suite_output_without_helper`,
+  flags a suite whose output is saved to a file without the helper.
 - At a stop that asks you to validate an app with sign-in, the agent signs in
   for you: the desktop pane opens signed in when the password is a documented
   public local value, and otherwise, as in a terminal, the question offers
