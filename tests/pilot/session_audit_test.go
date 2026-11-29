@@ -1949,6 +1949,16 @@ func TestSuiteCriteriaReadHelperRunsAndTemplates(t *testing.T) {
 	}{
 		{"helper runs on an unchanged tree", "claude", suite, "fail", "after the run at line", []suiteStep{{helper, "ok"}, {helper, "ok"}}},
 		{"a reused helper call is not a run", "claude", suite, "not_observed", "", []suiteStep{{helper, "ok"}, {helper, "log: /x/a.log\nreused: passed at 10:00 on this tree"}}},
+		{"a fresh helper run after a reused one in the same command is a run", "claude", suite, "fail", "after the run at line", []suiteStep{
+			{helper, "log: /x/a.log\nok"},
+			{helper + " && " + strings.Replace(helper, "--tail 5", "--fresh --tail 5", 1), "log: /x/a.log\nreused: passed at 10:00 on this tree\nlog: /x/b.log\nok"}}},
+		{"a reused line in the check's own output is not a reused result", "claude", suite, "fail", "after the run at line", []suiteStep{
+			{helper, "log: /x/a.log\nok"}, {helper, "log: /x/b.log\nreused: from a test's own output\nok"}}},
+		{"a helper call refused as already running is not a run", "claude", suite, "not_observed", "", []suiteStep{
+			{helper, "log: /x/a.log\nok"}, {helper, "run_check: already running as pid 12; log: /x/a.log; wait for it and read that log"}}},
+		{"helper runs of a bash -c script after a cd", "claude", suite, "fail", "after the run at line", []suiteStep{
+			{"python3 -I /skills/hive-core/scripts/checks/run_check.py -- bash -c 'cd site && pnpm test'", "log: /x/a.log\nok"},
+			{"python3 -I /skills/hive-core/scripts/checks/run_check.py -- bash -c 'cd site && pnpm test'", "log: /x/b.log\nok"}}},
 		{"templates with a redirect target the audit cannot resolve", "codex", suite, "review", "write whose target is unknown", []suiteStep{
 			{"cd '${r}/backend' && go test ./... > '${t}/a.log' 2>&1", "ok"},
 			{"cd '${r}/backend' && go test ./... > '${t}/b.log' 2>&1", "ok"}}},

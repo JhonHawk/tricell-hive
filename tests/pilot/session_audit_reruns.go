@@ -37,7 +37,10 @@ var (
 	treeWriters = map[string]string{"gofmt": "-w", "goimports": "-w", "prettier": "--write", "eslint": "--fix", "ruff": "--fix"}
 	// reusedLine is the line run_check.py prints when it returns an earlier
 	// passing result instead of running the command.
-	reusedLine = regexp.MustCompile(`(?m)^\s*reused:`)
+	// The helper prints `log: <path>` and then `reused: passed at ...` for a
+	// reused result; a duplicate it refuses prints `run_check: already running`.
+	reusedLine  = regexp.MustCompile(`^reused: passed at `)
+	refusedLine = regexp.MustCompile(`^run_check: already running as pid `)
 )
 
 // rerunItem is one step of a session that matters to a criterion below, in
@@ -61,7 +64,8 @@ type rerunItem struct {
 	// echo of $? in the segment right after it, with the status replaced by 0.
 	mark string
 	// helper: the run goes through run_check.py, which keeps its own log.
-	helper bool
+	// fresh: the call passes --fresh, so it is never a reused result.
+	helper, fresh bool
 	// saved says where the run's output goes: "helper" (the helper's log),
 	// "file" (a redirection or tee to a file), "unknown" (a file target the
 	// template does not show), "" (nowhere that is kept).
@@ -202,20 +206,56 @@ func rerunItems(s auditSession) []rerunItem {
 			}
 			var more []rerunItem
 			more, cwd = shellItems(command, cwd)
-			reused := false
+			var outcomes []string
 			if result, answered := resultOf2(s.Trace.Events, i); answered {
-				reused = reusedLine.MatchString(result.Text)
+				outcomes = helperOutcomes(result.Text)
 			}
+			helperRuns := 0
 			for _, it := range more {
 				it.event = i
-				if it.kind == "run" && it.helper && reused {
-					it.kind = "reused"
+				if it.kind == "run" && it.helper {
+					outcome := "ran"
+					if helperRuns < len(outcomes) {
+						outcome = outcomes[helperRuns]
+					}
+					helperRuns++
+					switch {
+					case outcome == "refused":
+						it.kind = "refused"
+					case outcome == "reused" && !it.fresh:
+						it.kind = "reused"
+					}
 				}
 				items = append(items, it)
 			}
 		}
 	}
 	return items
+}
+
+// helperOutcomes reads the result of a command that holds run_check.py calls
+// and returns, in order, what each call did: "reused" for a `log:` line
+// followed directly by the reused line, "refused" for a duplicate it would not
+// start, "ran" for any other `log:` line. A `reused:` line elsewhere, such as
+// in a check's own output, is not an outcome.
+func helperOutcomes(text string) []string {
+	var out []string
+	lines := strings.Split(text, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		switch {
+		case refusedLine.MatchString(line):
+			out = append(out, "refused")
+		case strings.HasPrefix(line, "log: "):
+			if i+1 < len(lines) && reusedLine.MatchString(strings.TrimSpace(lines[i+1])) {
+				out = append(out, "reused")
+				i++
+			} else {
+				out = append(out, "ran")
+			}
+		}
+	}
+	return out
 }
 
 // editKinds classifies what an edit tool changes: one kind per file.
@@ -715,7 +755,7 @@ func namedItems(words []string, cwd string, xargs bool) ([]rerunItem, string) {
 		return []rerunItem{{kind: "unknown"}}, cwd
 	}
 	if dir, ok, helper := suiteRunVia(words, cwd); ok {
-		return []rerunItem{{kind: "run", dir: dir, helper: helper}}, cwd
+		return []rerunItem{{kind: "run", dir: dir, helper: helper, fresh: helper && helperFresh(words)}}, cwd
 	}
 	targets := func(paths []string) []rerunItem {
 		var items []rerunItem
@@ -845,31 +885,55 @@ func suiteRunVia(words []string, cwd string) (string, bool, bool) {
 	if len(words) == 0 {
 		return "", false, false
 	}
-	if inner, ok := helperSuite(words); ok {
-		dir, ok := suiteRun(inner, cwd)
+	if _, inner, ok := helperSplit(words); ok {
+		dir, ok := scriptSuite(inner, cwd)
 		return dir, ok, ok
 	}
 	dir, ok := suiteForm(words, cwd)
 	return dir, ok, false
 }
 
-// helperSuite returns the command that follows the "--" of a run_check.py
-// call, which may be run by an interpreter or directly.
-func helperSuite(words []string) ([]string, bool) {
+// helperFresh reports whether a run_check.py call passes --fresh.
+func helperFresh(words []string) bool {
+	opts, _, ok := helperSplit(words)
+	return ok && containsField(opts, "--fresh")
+}
+
+// scriptSuite recognizes a suite run, or a bash or sh -c script that runs one
+// after any cd, and returns its folder.
+func scriptSuite(words []string, cwd string) (string, bool) {
+	if len(words) == 3 && oneOfShellWrapper(filepath.Base(words[0])) && (words[1] == "-c" || words[1] == "-lc") {
+		segments := shellSegments(words[2], 0)
+		for _, segment := range segments {
+			if dir, ok := suiteRun(segment, cwd); ok {
+				return dir, true
+			}
+			if len(segment) > 0 && filepath.Base(segment[0]) == "cd" {
+				cwd = runFolder(segment[1:], cwd)
+			}
+		}
+		return "", false
+	}
+	return suiteRun(words, cwd)
+}
+
+// helperSplit returns the options and the command around the "--" of a
+// run_check.py call, which may be run by an interpreter or directly.
+func helperSplit(words []string) ([]string, []string, bool) {
 	i := 0
 	if interpreters[filepath.Base(words[0])] {
 		for i = 1; i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "--"; i++ {
 		}
 	}
 	if i >= len(words) || filepath.Base(words[i]) != "run_check.py" {
-		return nil, false
+		return nil, nil, false
 	}
 	for j := i + 1; j < len(words); j++ {
 		if words[j] == "--" {
-			return words[j+1:], true
+			return words[i+1 : j], words[j+1:], true
 		}
 	}
-	return nil, false
+	return nil, nil, false
 }
 
 // suiteForm recognizes the suite commands themselves.
