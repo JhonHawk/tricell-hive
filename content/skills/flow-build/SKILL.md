@@ -30,7 +30,7 @@ Enter with a ready plan, in a plan file or kept in the conversation as [flow-pla
    - before a task takes an effect on an external system, read the [effects round](../hive-core/plan/external-effects.md);
    - when a decision or an assumed rule changes a business rule, read [business rules](../hive-core/business/business-rules.md).
 3. When a task of work with a plan file is risky by its `Risk:` line or, lacking one, by global «Proportionality», have one `hive-verify-task` child check it against its criteria, briefed as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets.
-4. When the change adds or rearranges a screen, run the tasks in the order of the dependencies the plan declares rather than its listing order, and read [first view](references/first-view.md) at the build's start: it sets what keeps going while the user reviews the screen's first rendered view.
+4. When the change adds or rearranges a screen, run the tasks in the order of the dependencies the plan declares rather than its listing order, and read [first view](references/first-view.md) at the build's start: it sets when to show the render, ask for a decision or continue.
 5. When every task is done, record each task's checks in the checkpoint; [local CI](../hive-core/build/checks.md#local-ci) waits for the push. Then:
    - continue into `flow-verify` as [same-turn continuations](../hive-core/messages/report-endings.md#same-turn-continuations) sets, with no next-step block: read its skill whole, then hand it the candidate and that evidence;
    - when the user asked to stop after build, end instead with the next-step block toward `flow-verify`; when they asked to skip verify, integrate as the delivery says and run `flow-close`;
