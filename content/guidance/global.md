@@ -6,6 +6,7 @@ These rules apply in every session, whatever skill runs, as requirements. Use th
 
 - Write reusable agent rules, skills, and procedural reference documentation in English.
 - Write human-facing text in the session language unless the user asks otherwise. Preserve code, paths, identifiers, and verbatim evidence.
+- Apply [unslop](skill:unslop/SKILL.md) to the prose of each chat reply and progress update, preserving the message format its flow requires.
 - Write source files in English (identifiers, file names, comments, test names and descriptions, developer messages, URL paths, i18n keys, API and database names, and the names a spec or plan introduces); commit messages and branch names follow the repository's convention, English by default. Before naming a new identifier, file, route, key, table or field, in code, a spec or a plan, and when reviewing the names a plan or a candidate introduces, read [naming language](skill:hive-core/principles/naming-language.md). Established domain values and externally defined or persisted identifiers keep their language when compatibility requires it; rename a contract or migrate its values only under an authorized compatibility plan.
 
 ## Scope and authorization
@@ -95,7 +96,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - When writing or checking the JSON of the project verification contract: [verification format](skill:hive-core/build/project-verification-format.md).
 - Before a change to stored data: [stored data](skill:hive-core/build/stored-data.md).
 - When a change touches untrusted input, permissions, process execution, data exposure, authentication, secrets, cryptography or dependencies: [security boundaries](skill:hive-core/build/security-boundaries.md).
-- Before a commit message, pull request text or documentation: [prose](skill:hive-core/build/prose.md).
+- Before a commit message, pull request text (including review comments and replies) or documentation: [prose](skill:hive-core/build/prose.md).
 
 ### Delegation
 

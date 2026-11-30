@@ -101,7 +101,7 @@ var homePhrases = []homePhrase{
 	{"Delete every Kill", "content/skills/hive-core/review/no-comments.md"},
 	{"restates a rule the code", "content/skills/hive-core/review/no-comments.md"},
 	{"Name the one fact the change is safe because of", "content/skills/hive-core/review/blast-radius.md"},
-	{"Write so a tired engineer understands on the first read", "content/skills/hive-core/build/prose.md"},
+	{"Write so a tired engineer understands on the first read", "content/skills/unslop/SKILL.md"},
 	{"Break this change. Prove each finding with a run against the real code", "content/skills/hive-core/review/interrogate.md"},
 	{"single-line row per decision and one per external effect", "content/skills/unattended-delegation/SKILL.md"},
 	{"Earlier plans in the repository are context, not a model", "content/skills/hive-core/plan/plan-record.md"},
