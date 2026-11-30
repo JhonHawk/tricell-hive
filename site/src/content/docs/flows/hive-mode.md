@@ -43,6 +43,8 @@ Very little, and only after it has read what the project already answers. It pla
 
 When a ticket you picked has open scope, such as missing criteria or more than one change in it, the agent settles those scope decisions with you during research, before it closes the what.
 
+When you bring several tickets, the first assessment explains which questions they share and which decisions belong in one plan. For example, a portal that records a decision and an app that displays it can share a plan for the contract and ship in two steps. You can see what each step proves and which ticket owns anything deferred.
+
 ## What it does
 
 - Writes the aspects of the question, their sources and which go to a helper agent in its message before the first read, splits across helper agents each aspect that needs more than five large reads (whole files, web pages or logs; filtered reads stay in the main conversation), and hands over the rest of an aspect when its sixth large read in the main conversation still has no answer; names each system the decision touches and whether it searched it, then opens the cited sources of every claim that decides the answer before reporting.
