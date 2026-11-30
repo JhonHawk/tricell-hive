@@ -459,7 +459,7 @@ lists where each flow loops.
   boundary, and your validation through a walkthrough, and then integrates it.
   The checks that always run for each kind of change hold in every delivery
   mode, and the final report ends with how to try the change yourself.
-- [Close](https://hive.tricell.tech/flows/close/) ([skill](content/skills/flow-close/SKILL.md)) runs when you explicitly ask to close the work. Delivery reports the result and evidence first, including the ticket effects that apply. Close then checks the work's record, handles its viewer and support material, and cleans up its eligible resources. Ending a session or starting other work does not close it.
+- [Close](https://hive.tricell.tech/flows/close/) ([skill](content/skills/flow-close/SKILL.md)) runs when you explicitly ask to close the work. Delivery reports the result and evidence first, including the ticket effects that apply. Close then checks the work's record, handles its viewer and support material, and cleans up its eligible resources. Your agreed sign-off, such as “es todo”, can request the same close for the current work. Simply exiting the host or starting other work leaves it open.
 - [Deploy](https://hive.tricell.tech/flows/deploy/) ([skill](content/skills/flow-deploy/SKILL.md)) is a separate stage after
   integration: it promotes through the declared environments and checks what is
   served. It never holds a close open: when a project declares a later

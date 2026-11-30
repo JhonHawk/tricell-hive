@@ -3,7 +3,7 @@ title: Close
 description: Close a named work item and handle its remaining resources when you request it.
 ---
 
-Close handles the remaining hygiene of a work item when you explicitly ask for it. The agent first reports the result as a delivery, with its evidence, omissions and pending actions. Delivery and close are separate events: ending a session, starting another work item or closing a pull request does not close the work.
+Close handles the remaining hygiene of a work item when you explicitly ask for it. The agent first reports the result as a delivery, with its evidence, omissions and pending actions. Delivery and close are separate events: a sign-off you use to request closure, such as “es todo”, closes the current work. Exiting the host, starting another work item or closing a pull request leaves it open.
 
 ## When it starts
 
