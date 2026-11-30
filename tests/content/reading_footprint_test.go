@@ -52,9 +52,9 @@ func TestGuidanceReadingFootprint(t *testing.T) {
 	const global = "content/guidance/global.md"
 	const skills = "content/skills/"
 	// Predicates are explicit scenarios, not a transitive inventory of links.
-	common := []string{global}
+	common := []string{global, skills + "unslop/SKILL.md"}
 	// The question rules live in rule leaves the index and the flow steps link.
-	question := []string{global, skills + "hive-core/messages/questions.md"}
+	question := append(append([]string{}, common...), skills+"hive-core/messages/questions.md")
 	cycle := append(append([]string{}, question...),
 		skills+"hive-core/git/delivery-ask.md", skills+"hive-core/plan/project-settings.md", skills+"hive-core/tracker/ticket-state.md",
 		skills+"flow-plan/SKILL.md", skills+"flow-build/SKILL.md", skills+"flow-close/SKILL.md",
@@ -66,6 +66,7 @@ func TestGuidanceReadingFootprint(t *testing.T) {
 	)
 	// Minimal skills (skills-rebuild): sources absent from the baseline commit.
 	moved := map[string]bool{
+		skills + "unslop/SKILL.md":                    true,
 		skills + "flow-verify/SKILL.md":               true,
 		skills + "hive-core/messages/questions.md":    true,
 		skills + "hive-core/git/delivery-ask.md":      true,
@@ -134,7 +135,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 	}
 	skills := "content/skills/"
 	cycle := []string{
-		"content/guidance/global.md",
+		"content/guidance/global.md", skills + "unslop/SKILL.md",
 		skills + "hive-core/messages/questions.md",
 		skills + "hive-core/git/delivery-ask.md", skills + "hive-core/plan/project-settings.md",
 		skills + "hive-core/tracker/ticket-state.md",
