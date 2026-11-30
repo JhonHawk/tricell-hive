@@ -48,7 +48,7 @@ Command syntax by host, for the next-step block: `/flow-x` in Claude Code, Grok,
 
 Offer a flow's command only when the next step needs that flow's procedure: an investigation, a design in Figma, a plan, a pending close, or a change to the repository's files with its delivery. No flow needs a ticket: when the work has none, the command's argument is a short description of the work or its plan file, never a placeholder, and a ticket is proposed only as [scope changes](../plan/scope-changes.md) sets.
 
-Only the user's reply to this block, or a flow command they type, starts the next flow; a reply to a question or the acceptance of a proposal only settles or redirects the scope, except a fix the close footer's **Resolve findings now** reply or a findings round sends, and the [same-turn continuations](#same-turn-continuations). Keep the question tool for decisions inside a flow: scope, design, delivery and review, validation and findings.
+A reply to this block or a typed command starts the named flow. Exceptions: [same-turn continuations](#same-turn-continuations) and fixes sent by a findings round or the close footer. Use the question tool for decisions inside a flow: scope, design, delivery, review, validation and findings.
 
 Add compacting first as one of the block's replies in two cases:
 
@@ -86,9 +86,10 @@ It recommends closing, unless an open finding is P1 or higher or a plan is in pr
 
 ## Same-turn continuations
 
-Five continuations need no reply and no block; with the stages covered by the explicit [E2E grant](../../flow-build/references/e2e-coordination.md), they are the exceptions to «only the user's reply starts the next flow»:
+These routes and an explicit [E2E grant](../../flow-build/references/e2e-coordination.md) need no further reply for the stages they cover:
 
-- Research into `flow-build`, when the user's own request asked for a change and named it with its target, not whether or how to make one, and research finds it a small understood change ([proportionality](../plan/proportionality.md)), unless it recommends the create-design stage for a new screen. A reply to a question or a proposal never counts as that request.
+- During research, a request to perform a named action on a stated scope, including selection of an option offering that action, authorizes its normal route once prerequisites are settled. “Plan both changes” starts planning; “include both” settles scope. Carry the request through intervening scope questions. Delivery and effect gates still apply.
+- Research into `flow-build`, when the user's own request asked for a change and named it with its target, not whether or how to make one, and research finds it a small understood change ([proportionality](../plan/proportionality.md)), unless it recommends the create-design stage for a new screen.
 - Research into create-design, for a request whose deliverable is the design, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
 - Research into [create-prd](../../create-prd/SKILL.md), for a request whose deliverable is a requirement document, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
 - Build into verify, as [flow-build](../../flow-build/SKILL.md) step 5 sets.
