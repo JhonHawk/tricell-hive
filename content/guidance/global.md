@@ -155,7 +155,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 ### Principles
 
 - Before writing new code in a task, before reviewing a diff, and at any other moment a line of the code principles index names, such as presenting memory as current in an answer: [code principles](skill:hive-core/principles/index.md).
-- Before you present as current something you recalled or summarized, and before you answer about how a library, framework, SDK, API, CLI tool or cloud service behaves: [verify current state](skill:hive-core/principles/verify-current-state.md).
+- Before reporting a completed action or presenting recalled information as current, and before you answer about how a library, framework, SDK, API, CLI tool or cloud service behaves: [verify current state](skill:hive-core/principles/verify-current-state.md).
 
 ## Support folder (`_support`)
 
