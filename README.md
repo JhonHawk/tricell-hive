@@ -397,8 +397,9 @@ flowchart TD
     HiveMode -->|An analysis| Findings["Findings, no flow recommended"]
     Plan --> Build["flow-build<br/><small>tasks · first rendered view (walkthrough)</small>"]
     Build --> Verify["flow-verify<br/><small>suite · UX review · code review · validation (walkthrough)</small>"]
-    Build -->|Mechanical change| Close
-    Verify --> Close["flow-close"]
+    Build -->|Mechanical change| Delivery["Delivery"]
+    Verify --> Delivery
+    Delivery -.->|User requests close| Close["flow-close"]
     Verify -->|Promotion requested| Deploy["flow-deploy"]
 
     Build -.->|scope grows| Plan
@@ -437,7 +438,7 @@ lists where each flow loops.
   the approved examples that
   Plan, Build and Verify compare against, with a rule card beside each frame for the
   business rules it does not say. A work's business rules are written to its ticket
-  when you approve the example, when the build starts and at the close. It draws alternatives only for a screen you
+  when you approve the example, when the build starts and at delivery. It draws alternatives only for a screen you
   name. Applicable mobile frames are ready before approval; corrections return only
   the affected screens for approval. Hive mode recommends it only when the host can
   write to Figma. A web app is drawn at its desktop width plus 440 px when served on
@@ -458,22 +459,7 @@ lists where each flow loops.
   boundary, and your validation through a walkthrough, and then integrates it.
   The checks that always run for each kind of change hold in every delivery
   mode, and the final report ends with how to try the change yourself.
-- [Close](https://hive.tricell.tech/flows/close/) ([skill](content/skills/flow-close/SKILL.md)) moves the ticket, posts the work's evidence and writes its business rules to it at
-  integration, also when a project declares a later completion point in its
-  `Completion` key, and then waits: the cleanup, the viewer close, the inventory of
-  the work's support material and the one final report run when you type `/flow-close`,
-  ask for the close or end the session, not when you start other work. The message
-  at integration shows what was integrated and verified, how to try it and the close
-  command; unattended work closes on its own. The close, when it runs, ends as its
-  situation sets: with a footer that lists
-  replies from the context, such as closing or resolving a finding, or with the report alone
-  for a deploy's cleanup, abandoned work, a session-hygiene request or unattended work. In the close the cleanup runs
-  before the report, with no question: the work's resources and the evidence its ticket
-  or pull request holds, plus your earlier merged branches and their clean worktrees in
-  each repository the work touched. Only what needs your answer waits for a close reply,
-  other work or the end of the session; with nothing waiting, closing is not offered. The plan file stays local and nothing is archived; the pull request body is
-  the work's public record. A
-  promotion not yet made keeps nothing. Unfinished work is preserved.
+- [Close](https://hive.tricell.tech/flows/close/) ([skill](content/skills/flow-close/SKILL.md)) runs when you explicitly ask to close the work. Delivery reports the result and evidence first, including the ticket effects that apply. Close then checks the work's record, handles its viewer and support material, and cleans up its eligible resources. Ending a session or starting other work does not close it.
 - [Deploy](https://hive.tricell.tech/flows/deploy/) ([skill](content/skills/flow-deploy/SKILL.md)) is a separate stage after
   integration: it promotes through the declared environments and checks what is
   served. It never holds a close open: when a project declares a later
