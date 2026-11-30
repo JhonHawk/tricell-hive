@@ -2,7 +2,7 @@
 
 Read from [hive-mode](../SKILL.md#pick-the-playbook) when the work adds a screen or changes what one shows, how it is composed or how it behaves. A change that keeps the layout, such as a copy or a field, is a `feature`.
 
-**Stages.** `hive-mode`, then [create-design](../../create-design/SKILL.md) when [design stage](../../hive-core/ui/design-stage.md) offers it and the user chooses it, then `flow-plan`, `flow-build`, `flow-verify` and `flow-close`. Without a Figma connection or file, the plan settles the UI.
+**Stages.** `hive-mode`, then [create-design](../../create-design/SKILL.md) when [design stage](../../hive-core/ui/design-stage.md) offers it and the user chooses it, then `flow-plan`, `flow-build` and `flow-verify`. Without a Figma connection or file, the plan settles the UI.
 
 **Specific to a screen change**
 - The project's design system governs: the [UI criteria](../../create-design/references/ui-criteria.md) detect it, keep its `DESIGN.md` verified and give observable criteria that never override it.

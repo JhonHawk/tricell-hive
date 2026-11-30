@@ -14,7 +14,7 @@ Read when a verify's reviews and the user's answer are in. Read it before fixing
 
   - before the push when the delivery stops for validation;
   - at the `ready` stop with the pull request open, so a fix-now answer joins it, after which the pull request goes through [merge gate](../git/merge-gate.md) again before stopping;
-  - otherwise, including a finding that arrives after the push and the `automatic`, `direct-base` and `hold` deliveries, as the close's findings, as [close report](../close/close-report.md#findings-at-the-close) sets.
+  - otherwise, including a finding that arrives after the push and the `automatic`, `direct-base` and `hold` deliveries, in the delivery report, or the update for findings received after delivery. Offer the findings decisions under [findings](../close/close-report.md#findings-at-the-close); the user may act on them independently of close.
 
   A fix-now answer is fixed as «Fixing findings after the round» sets. When the delivery does not stop for validation, the final report lists each difference from the approved example that remains.
 - **States the UX reviewer did not cover:** cover each in your own walk, or report it as not verified, in the validation round or, when the delivery does not stop for validation, in the final report.

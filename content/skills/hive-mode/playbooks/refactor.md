@@ -2,7 +2,7 @@
 
 Read from [hive-mode](../SKILL.md#pick-the-playbook) when the work restructures code and keeps its behavior: renaming, moving, splitting, merging, simplifying or replacing an internal design. If any observable behavior is meant to change, it is a `feature` or a `bugfix`.
 
-**Stages.** `flow-plan` unless the restructuring is a mechanical change or a small understood change as [proportionality](../../hive-core/plan/proportionality.md) defines them, which goes straight to `flow-build`; then `flow-verify` and `flow-close`.
+**Stages.** `flow-plan` unless the restructuring is a mechanical change or a small understood change as [proportionality](../../hive-core/plan/proportionality.md) defines them, which goes straight to `flow-build`; then `flow-verify`.
 
 **Specific to a refactor**
 - The proof is the same checks passing before and after, so first make sure the behavior the move touches is pinned by a check through the real path, as [tests](../../hive-core/build/tests.md) sets (with no runner, [no test runner](../../hive-core/build/tests-no-runner.md) sets the direct checks).
