@@ -5,7 +5,7 @@ description: Audit the comments of a repository or an area and remove them in ba
 
 # Comment audit
 
-Remove the comments a codebase does not need, keep what they recorded where it belongs, and stop new ones with a lint that only gets stricter. The [no comments](../hive-core/review/no-comments.md) leaf is the criterion for each comment's category: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) and flow-close follow. When you route between flows, name the audit in the command's argument (`/flow-plan audit-comments <area>`) so this skill keeps applying.
+Remove the comments a codebase does not need, keep what they recorded where it belongs, and stop new ones with a lint that only gets stricter. The [no comments](../hive-core/review/no-comments.md) leaf is the criterion for each comment's category: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) follows. When you route between flows, name the audit in the command's argument (`/flow-plan audit-comments <area>`) so this skill keeps applying.
 
 ## Scope
 
@@ -52,7 +52,7 @@ Steps 6–9 add to flow-build.
 
 ## Report
 
-10. Add to flow-close's final report, against the baseline:
+10. Add to the [delivery report](../hive-core/close/close-report.md#delivery), against the baseline:
     - comments before and after, by category, and the lines shed, with the mixed lines apart;
     - the tickets filed, with links, and the decision-record entries written, with paths;
     - the comments left, by lane, and the rows left unmarked for lack of evidence;

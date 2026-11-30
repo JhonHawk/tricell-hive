@@ -2,10 +2,10 @@
 
 Read before asking the delivery mode, the code review, the security review or the validation stop.
 
-The delivery mode, the code review, the security review and the validation stop repeat in every work item, so they take these templates, with the header in the session language in place of the ID. The recommended option goes first, as `A` with the `(★)`, and the others follow in the order shown here, since the user reads the first option as the recommendation; each template shows one possible recommendation. [Delivery questions](../../git/delivery-ask.md) sets when the first three are asked, which options appear and which one is recommended. `direct-base` is not offered, since a repository's `## Hive` key sets it, so the Delivery card stays within four options; [flow-verify](../../../flow-verify/SKILL.md) step 2 sets when validation is asked. In a card each becomes one question as [questions](../questions.md#channel) sets, such as `question: <Stage> · <ticket> · ❓ Delivery - How is this change delivered? Situation: <…>`.
+The delivery mode, the code review, the security review and the validation stop repeat in every work item, so they take these templates, with the header in the session language in place of the ID. The recommended option goes first, as `A` with the `(★)`, and the others follow in the order shown here, since the user reads the first option as the recommendation; each template shows one possible recommendation. [Delivery questions](../../git/delivery-ask.md) sets when the first three are asked, which options appear and which one is recommended. `direct-base` is not offered, since a repository's `## Hive` key sets it, so the Delivery mode card stays within four options; [flow-verify](../../../flow-verify/SKILL.md) step 2 sets when validation is asked. In a card each becomes one question as [questions](../questions.md#channel) sets, such as `question: <Stage> · <ticket> · ❓ Delivery mode - How is this change delivered? Situation: <…>`.
 
 ```
-❓ **Delivery** - **How is this change delivered?**
+❓ **Delivery mode** - **How is this change delivered?**
 
 Situation: <what the change touches and whether it changes a screen, interface text or the steps of a flow, or the project requires human validation>
 

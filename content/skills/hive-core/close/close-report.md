@@ -1,37 +1,22 @@
 # Final report, findings and candidates
 
-Read before a final report or classifying a finding.
+Read at the agreed delivery endpoint, before a close report or when classifying a finding.
 
-## Final report
+## Delivery
 
-Use one message. Omit empty parts. Within each topic, split bullets by outcome, owner or next action:
+The flow that reaches the agreed result writes one Delivery and ends its turn unless an explicit instruction already authorizes the next action. An inner flow hands its evidence to the outer flow; it does not emit another Delivery. A pause, block or expiry reports its actual state, not a completed result.
 
-- **Integrated:** the pull request, the commits and the ticket's state.
-- **Resolved:** each criterion with its evidence, user corrections, and the [verification floor](../build/verification-floor.md#what-the-report-carries)'s check results and defect proof.
-- **Try it:** the block the [verification floor](../build/verification-floor.md) sets.
-- **Omitted:** each check skipped or unable to run, with its reason, CI-only jobs included.
-- **Repaired:** local environment repairs, such as reinstalled dependencies or seeded data.
-- **Support material:** each item with its path and the action applied or pending, as [support material](../../flow-close/references/support-material.md) sets.
-- **Principles:** when `flow-build` handed it over, or the checkpoint holds its `Principles:` line, one line naming each code principle read that changed a decision, or none.
-- **Findings:** the defects not fixed, as [Findings](#findings) sets.
-- **Candidates:** the work's repetitions, as [Candidates](#candidates) sets.
-- **Next:** each pending action, its owner and what it blocks (merge, bot review, base CI and items [support material](../../flow-close/references/support-material.md) sets to name there).
+Before reporting, retain a delivery receipt in the repository's ignored support work folder, keyed by the ticket or work name, even when there is no plan. Reuse the same receipt on resume and close, including a previous pending-close record. Link it from the plan when one exists. Record the delivery mode, result and revision, evidence and captures, viewer work key, ID from the capture receipt and last capture stage, work-owned resources and their lifetimes, rules, time record ID, and each effect applied or pending. Record where to resume and the owner and blocker of each pending action. Preserve the receipt and evidence for explicit close.
 
-When the user asks to keep or share the report, or it exceeds one screen, offer a `create-report` page as one reply of the close's reply block in [report-endings](../messages/report-endings.md#the-close-footer).
+For paused or held work, keep evidence local and honor publication restrictions. For an operational task, write to its tracker only as global scope permits. Apply the result's ticket state, integration-linked time and business rule writes and evidence attachments under their canonical rules, recording each effect in the receipt so a later close does not repeat it. Mark a retained plan Completed when the agreed result is reached, including `ready` and chosen `hold`: this records delivery, not completed hygiene. For work with captures follow [viewer delivery state](../ui/viewer-close.md#close-and-input-hygiene). Keep resources and support material for review. Do not run close or cleanup at delivery.
 
-## Variants
+Start the report with **Delivery**, then give the result and evidence, omitted checks and reasons, findings and each pending action with its owner and blocker. Name each criterion with its evidence, any user corrections, local repairs and CI-only checks. Include the [verification floor](../build/verification-floor.md#what-the-report-carries) check results and defect proof, Try it when applicable, and the principles handed over by Build. State the pull request and ticket state for an integration, and distinguish a pending base CI check. For `ready`, identify the open PR, head and checked base, CI and who must merge it. For `hold`, identify the verified working tree and publication restrictions. For deployment, give each environment's verified served revision, health and functional acceptance, and any unmet or unrun checks, rollback triggers, accepted pre-existing CI failures and ticket transitions. Name any work-owned process retained for testing and its lifetime. A later observation of a merge updates the ticket under [ticket state](../tracker/ticket-state.md), without polling solely for that purpose, cleanup or a second Delivery.
 
-`flow-close` writes the report at its step 6; the delivery mode in force, or the flow that called the close, picks the row. A close with no row of its own (an abandon, an unattended close, a hygiene request or the session's end with no earlier close) uses the first.
+## Close report
 
-| Variant | Parts | Adds |
-| --- | --- | --- |
-| Close at the completion point (merge done) | every part with content | in Next, the base CI still running, as [merge gate](../git/merge-gate.md) sets |
-| Close pending | Integrated, Resolved, Try it, Omitted, Findings and Next, first line not a bold «Close» | the «Adds» of its later close's row; in Next, what waits, the branch, worktree and processes left and the close command |
-| Pull request left open in `ready` or waiting on a reviewer | every part | in Integrated, the head commit, the base commit its current-base check passed on and the CI result; in Next, the pending merge and on whom |
-| Deployment (a cleanup close that `flow-deploy` calls) | every part | the run named in step 1 of `flow-deploy`; per environment the identity served, the health and the functional acceptance, each as met, failed, blocked or "not run"; the triggers decided; the CI failures from before that step 5 of `flow-deploy` let pass; each ticket that stayed out of its `Completion` state, or moved without a walk, as [ticket state](../tracker/ticket-state.md) sets |
-| `hold` | what is pending, the defect's proof, Try it and Principles | none |
-| Pause outside `hold` | as `hold` | none |
-| Hygiene request or session's end after the work item's close | what ran of the pending items, and what stays pending | none |
+After an explicit close, report only what the close did and what remains, including each retained resource and its reason. Reuse the receipt to avoid repeating delivery effects; update it with the close outcome and pending actions. A second close skips effects already recorded. Report support material as [support material](../../flow-close/references/support-material.md) sets. Include findings and candidates when applicable.
+
+When the user asks to keep or share the report, or it exceeds one screen, offer a `create-report` page as a reply of the close footer in [report endings](../messages/report-endings.md#the-close-footer).
 
 ## Findings at the close
 
@@ -65,4 +50,4 @@ A finding against code that classifies free text by patterns that fails only on 
 
 A candidate is a repetition the work did not turn into a mechanism under [defect fix](../build/defect-fix.md) point 5: an inline script or command chain the work ran two or more times for the same purpose, or a correction the user gave twice in the work. List each on one line, with what repeated, how many times and the mechanism that point would choose, and ask nothing about it; a work with none has no such part. [Script lifecycle](../../project-layout/references/script-lifecycle.md) sets where a script goes.
 
-At step 7, search the project's persistent memory for each candidate by the terms of its purpose, then create or update one record under the topic `candidate/<tool>-<target>` in kebab case, such as `candidate/link-check-docs`, with the sessions that saw it, their dates and its count. A candidate seen in two sessions or more is offered as the **Turn a candidate into a mechanism** reply of the close row of [report-endings](../messages/report-endings.md#the-close-footer); it is not a finding, since it is no defect.
+At close, search the project's persistent memory for each candidate by the terms of its purpose, then create or update one record under the topic `candidate/<tool>-<target>` in kebab case, such as `candidate/link-check-docs`, with the sessions that saw it, their dates and its count. A candidate seen in two sessions or more is offered as the **Turn a candidate into a mechanism** reply of the close row of [report-endings](../messages/report-endings.md#the-close-footer); it is not a finding, since it is no defect.

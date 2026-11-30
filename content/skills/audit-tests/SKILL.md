@@ -9,7 +9,7 @@ description: Audit one area's tests and remove duplicate, implementation-coupled
 
 When the request is driven by CI wait time, begin with [CI performance](references/ci-performance.md) before selecting an area. Enter the pruning steps below only when that investigation identifies tests to remove or consolidate, or when the user directly requests a pruning audit.
 
-Prune an area's tests to one owner per contract, proven by mutation, never by a deletion count. The [Tests](../hive-core/build/tests.md) leaf is the criterion for every mark: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) and flow-close follow, with the exceptions steps 9 and 10 name. When you route between flows, name the audit in the command's argument (`/flow-plan audit-tests <area>`) so this skill keeps applying.
+Prune an area's tests to one owner per contract, proven by mutation, never by a deletion count. The [Tests](../hive-core/build/tests.md) leaf is the criterion for every mark: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) follows, with the exceptions steps 9 and 10 name. When you route between flows, name the audit in the command's argument (`/flow-plan audit-tests <area>`) so this skill keeps applying.
 
 ## Scope
 
@@ -59,7 +59,7 @@ Steps 6–9 add to flow-build.
 
 ## Report
 
-10. Add to flow-close's final report, against the baseline:
+10. Add to the [delivery report](../hive-core/close/close-report.md#delivery), against the baseline:
     - test lines and production lines, before and after, separately, and the number of tests;
     - coverage before and after, when the repository measures it;
     - each suite's wall time before and after: moving proof to a stronger boundary can make a suite slower;

@@ -2,7 +2,7 @@
 
 Read from [hive-mode](../SKILL.md#pick-the-playbook) when the goal is a measured improvement in speed, size, memory or another resource, with no intended change of behavior. A slowness that is a defect against a stated requirement is a `bugfix`.
 
-**Stages.** `flow-plan` with the measurement as part of the plan, then `flow-build`, `flow-verify` and `flow-close`.
+**Stages.** `flow-plan` with the measurement as part of the plan, then `flow-build` and `flow-verify`.
 
 **Specific to a performance goal**
 - Fix the goal as a number before changing anything: the metric, the method that measures it, the baseline measured on the unchanged code, and the threshold that counts as done. A goal without a baseline and a threshold is not yet a criterion.

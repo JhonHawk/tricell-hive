@@ -51,7 +51,7 @@ Settle a not-ready ticket's scope here: the plan settles how, never what enters.
 
 ## Pick the playbook
 
-A playbook orders the stages of a kind of work and names what is specific to it. Pick at most one and read its file in `playbooks/`, when it has one, before step 5's route, since a playbook can change the route; when none fits, or the work crosses two or more kinds of the table and no single kind covers most of the changes the request names, follow steps 0 to 5 and pick none. The stages read it from the `Playbook` record. Read a kind with a file in `playbooks/` from that file and any other from its row; every kind ends in `flow-close`.
+A playbook orders the stages of a kind of work and names what is specific to it. Pick at most one and read its file in `playbooks/`, when it has one, before step 5's route, since a playbook can change the route; when none fits, or the work crosses two or more kinds of the table and no single kind covers most of the changes the request names, follow steps 0 to 5 and pick none. The stages read it from the `Playbook` record. Read a kind with a file in `playbooks/` from that file and any other from its row; delivery follows the flow that owns the result; `flow-close` starts on an explicit request to close the work.
 
 | Playbook | Work and what is specific to it |
 | --- | --- |

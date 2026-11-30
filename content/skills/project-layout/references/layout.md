@@ -66,7 +66,7 @@ Keep, until a decision covers them: the trace of a finding that has no ticket ye
 
 ## Close or maintain material
 
-**Condition:** closing a work item or session.
+**Condition:** an explicit request to close a work item or perform session hygiene.
 
 **Actions:** run [flow-close](../../flow-close/SKILL.md), which sets what it removes, stops and keeps, and what it deletes and leaves of the work's support material.
 

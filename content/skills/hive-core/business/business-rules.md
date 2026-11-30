@@ -21,6 +21,6 @@ When the rule that changes is on a rule card, or a decision contradicts an appro
 
 A rule that changes an observable behavior a contract spec describes is edited in that spec in the same pull request, as [plan record](../plan/plan-record.md#plan-file) sets; when a repository file states a rule the work cancels or replaces, the plan has a task that updates it. A document outside the repository is never edited: the ticket's section records the change.
 
-## At the close
+## At completion
 
-Make write 3 of the [ticket write](business-ticket.md) when it applies; otherwise list the record's rules in the final report. Either way, name in that report each `card stale:` and `frame stale:` line of the record, as «After the design stage» of [rule cards](../../create-design/references/rule-cards.md) sets.
+At the completion point, make write 3 of the [ticket write](business-ticket.md) when it applies; otherwise list the record's rules in the final report. Either way, name in that report each `card stale:` and `frame stale:` line of the record, as «After the design stage» of [rule cards](../../create-design/references/rule-cards.md) sets.
