@@ -12,7 +12,7 @@ raise the minor or the patch version.
 
 ### Changed
 
-- A plan summary names each external service the code starts calling, with its price. An approach that calls a paid service, or one reached only after a promotion, also names how it is tested locally, preferring a container image pinned by digest or a vendor binary over a fake written in the project, and what that stand-in leaves unproven, so its defects show up before a promotion.
+- A plan summary names each external service the code starts calling, with its price. An approach that calls a paid service, or one reached only after a promotion, also names how it is tested locally, preferring a container image pinned by digest or a vendor binary over a fake written in the project, and what that stand-in leaves unproven, so its defects show up before a promotion. The plan reviewer reports an approach that leaves any of this out, and the plan template's `## Design` has a slot for it.
 
 - Test audits can trace a slow CI check to the work that delays it and measure the effect of speeding up a suite.
 

@@ -77,7 +77,7 @@ None: the tasks take no effect on an external system.
 
 <!-- Only when there are design decisions to record; delete the section otherwise. -->
 
-**Approaches.** <The two or three ways of building it that were presented, each with its tradeoff, the one chosen and why; or why only one way was sensible.>
+**Approaches.** <The two or three ways of building it that were presented, each with its tradeoff, the one chosen and why; or why only one way was sensible. For an approach whose code calls a service the external-facts leaf's «Local stand-in» covers: the service, its price or not measured, the stand-in with its rung and price, and what it leaves unproven.>
 
 **Decisions.** <Each design decision with its options, the one chosen and why. Contracts, data shapes, components and how they connect.>
 
