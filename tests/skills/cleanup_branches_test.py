@@ -37,6 +37,12 @@ class CleanupBranchesTests(unittest.TestCase):
             GIT_COMMITTER_NAME="Ana",
             GIT_COMMITTER_EMAIL="ana@example.com",
         )
+        self.fixture_bin = self.tmp / "fixture-bin"
+        self.fixture_bin.mkdir()
+        lsof = self.fixture_bin / "lsof"
+        lsof.write_text("#!/bin/sh\nexit 0\n")
+        lsof.chmod(0o755)
+        self.env["PATH"] = f"{self.fixture_bin}{os.pathsep}{self.env['PATH']}"
         self.origin = self.tmp / "origin.git"
         self.main_repo = self.tmp / "main"
         self.git(self.tmp, "init", "--bare", "-b", "development", str(self.origin))
@@ -63,6 +69,12 @@ class CleanupBranchesTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True,
         )
         return result.returncode, json.loads(result.stdout or result.stderr)
+
+    def resume(self, scope, selection, kind=None, branch=None, path=None):
+        kind = kind or selection["kind"]
+        branch = branch or selection["branch"]
+        paths = ("--worktree", branch, str(path)) if path else ()
+        return self.cleanup(*scope, *paths, "--resume", "--resource", kind, branch, selection=selection)
 
     def remote_only_topic(self):
         branch = "feat/merged"
@@ -94,6 +106,10 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(worktree, "push", "-q", "origin", "HEAD:development")
         self.git(worktree, "reset", "--hard", oid)
         self.git(self.main_repo, "update-ref", "-d", f"refs/remotes/origin/{branch}")
+        index = pathlib.Path(self.git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+        indexed = index.read_bytes()
+        tracked = worktree / "app.txt"
+        os.utime(tracked, ns=(tracked.stat().st_atime_ns, tracked.stat().st_mtime_ns + 2_000_000_000))
         refs_before = self.git(self.main_repo, "show-ref")
         worktrees_before = self.git(self.main_repo, "worktree", "list", "--porcelain")
         code, output = self.cleanup(*scope, "--verify")
@@ -103,13 +119,14 @@ class CleanupBranchesTests(unittest.TestCase):
             code, _ = self.cleanup(*args, selection=selection)
             self.assertNotEqual(code, 0)
             self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
-        code, output = self.cleanup(*scope, "--resume", selection=receipt_row)
+        code, output = self.resume(scope, receipt_row)
         self.assertEqual(code, 0, output)
         self.assertEqual(self.resources(output)["remote_branch"]["status"], "absent")
         self.assertEqual(self.git(self.origin, "ls-remote", str(self.origin), ref), "")
         self.assertEqual(self.git(self.origin, "rev-parse", "refs/heads/other"), oid)
         self.assertEqual(self.git(self.main_repo, "show-ref"), refs_before)
         self.assertEqual(self.git(self.main_repo, "worktree", "list", "--porcelain"), worktrees_before)
+        self.assertEqual(index.read_bytes(), indexed)
         self.assertTrue(worktree.exists())
 
     def test_resume_checks_live_tip_destination_and_recorded_absence(self):
@@ -120,19 +137,19 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "new work")
         later = self.git(self.main_repo, "rev-parse", "HEAD")
         self.git(self.main_repo, "push", "-q", "origin", f"HEAD:{ref}")
-        code, output = self.cleanup(*scope, "--resume", selection=receipt_row)
+        code, output = self.resume(scope, receipt_row)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), later)
         self.git(self.origin, "update-ref", ref, oid)
         alternate = self.tmp / "alternate.git"
         self.git(self.tmp, "clone", "-q", "--bare", str(self.origin), str(alternate))
         self.git(self.main_repo, "remote", "set-url", "--push", "origin", str(alternate))
-        code, output = self.cleanup(*scope, "--resume", selection=receipt_row)
+        code, output = self.resume(scope, receipt_row)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.resources(output)["remote_branch"]["status"], "unverified")
         self.assertEqual(self.git(alternate, "rev-parse", ref), oid)
         self.git(self.main_repo, "remote", "set-url", "origin", str(alternate))
-        code, output = self.cleanup(*scope, "--resume", selection=receipt_row)
+        code, output = self.resume(scope, receipt_row)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.resources(output)["remote_branch"]["status"], "unverified")
         self.assertEqual(self.git(alternate, "rev-parse", ref), oid)
@@ -144,22 +161,32 @@ class CleanupBranchesTests(unittest.TestCase):
         absent = self.resources(output)["remote_branch"]
         self.assertEqual(absent["status"], "absent")
         self.git(self.origin, "update-ref", ref, oid)
-        code, output = self.cleanup(*scope, "--resume", selection=absent)
+        code, output = self.resume(scope, absent)
         self.assertNotEqual(code, 0, output)
         reappeared = self.resources(output)["remote_branch"]
         self.assertEqual(reappeared["status"], "present")
-        code, output = self.cleanup(*scope, "--resume", selection=reappeared)
+        self.git(self.main_repo, "remote", "set-url", "origin", str(self.tmp / "missing.git"))
+        self.git(self.main_repo, "remote", "set-url", "--push", "origin", str(self.tmp / "missing.git"))
+        code, output = self.resume(scope, reappeared)
+        offline = self.resources(output)["remote_branch"]
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(offline["status"], "unverified")
+        self.assertTrue(offline["absence_seen"])
+        self.git(self.main_repo, "remote", "set-url", "origin", str(self.origin))
+        self.git(self.main_repo, "remote", "set-url", "--push", "origin", str(self.origin))
+        code, output = self.resume(scope, offline)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
 
     def test_remote_resume_rejects_a_tip_changed_during_push(self):
-        _, ref, oid, scope = self.remote_only_topic()
+        branch, ref, oid, _ = self.remote_only_topic()
+        scope = ("--candidate", branch)
         code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
         before = self.resources(output)["remote_branch"]
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "next commit")
         later = self.git(self.main_repo, "rev-parse", "HEAD")
-        self.git(self.main_repo, "push", "-q", "origin", "HEAD:refs/heads/other")
+        self.git(self.main_repo, "push", "-q", "origin", "HEAD:development")
         bin_path = self.tmp / "bin"
         bin_path.mkdir()
         wrapper = bin_path / "git"
@@ -178,32 +205,59 @@ class CleanupBranchesTests(unittest.TestCase):
             PATH=f"{bin_path}{os.pathsep}{self.env['PATH']}",
             FIXTURE_GIT=GIT, FIXTURE_ORIGIN=str(self.origin), FIXTURE_REF=ref, FIXTURE_LATER=later,
         )
-        code, output = self.cleanup(*scope, "--resume", selection=before)
+        code, output = self.resume(scope, before)
         self.assertNotEqual(code, 0, output)
-        self.assertEqual(self.resources(output)["remote_branch"]["status"], "present")
+        blocked = self.resources(output)["remote_branch"]
+        self.assertEqual(blocked["status"], "present")
+        self.assertEqual(blocked["authorized_oid"], oid)
+        self.assertEqual(blocked["oid"], later)
+        code, output = self.resume(scope, blocked)
+        self.assertNotEqual(code, 0, output)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), later)
         self.assertNotEqual(later, oid)
 
-    def test_local_retries_remove_only_the_selected_worktree_then_local_branch(self):
+    def test_retry_rejects_another_selector_and_preserves_local_resources(self):
         branch, ref, oid, scope = self.remote_only_topic()
         worktree = self.tmp / "topic worktree"
         self.git(self.main_repo, "worktree", "add", "-q", "-b", branch, str(worktree), "development")
         code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
         resources = self.resources(output)
-        code, output = self.cleanup(*scope, "--resume", selection=resources["local_branch"])
-        self.assertNotEqual(code, 0, output)
+        code, _ = self.resume(scope, resources["remote_branch"], kind="local_branch")
+        self.assertEqual(code, 2)
+        code, _ = self.resume(scope, resources["worktree"], path=self.tmp / "other")
+        self.assertEqual(code, 2)
+        for selected, path in ((resources["local_branch"], None), (resources["worktree"], worktree)):
+            code, output = self.resume(scope, selected, path=path)
+            self.assertEqual(code, 1, output)
+            self.assertEqual(self.resources(output)[selected["kind"]]["reason"], "local_retry_unsafe")
         self.assertTrue(worktree.exists())
-        code, output = self.cleanup(*scope, "--resume", selection=resources["worktree"])
-        self.assertEqual(code, 0, output)
-        self.assertEqual(self.resources(output)["worktree"]["status"], "absent")
-        self.assertFalse(worktree.exists())
         self.assertEqual(self.git(self.main_repo, "rev-parse", ref), oid)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
-        code, output = self.cleanup(*scope, "--resume", selection=resources["local_branch"])
+
+    def test_missing_or_hidden_remote_ref_is_not_verified_absent(self):
+        branch, ref, oid, _ = self.remote_only_topic()
+        scope = ("--candidate", branch)
+        self.git(self.origin, "config", "uploadpack.hideRefs", ref)
+        code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
-        self.assertEqual(self.resources(output)["local_branch"]["status"], "absent")
+        self.assertEqual(self.resources(output)["remote_branch"]["status"], "unverified")
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+        self.git(self.main_repo, "remote", "remove", "origin")
+        code, output = self.cleanup(*scope, "--verify")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.resources(output)["remote_branch"]["status"], "unverified")
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+
+    def test_scoped_http_settings_cannot_enable_redirects_for_origin(self):
+        module = load_module()
+        url = "https://example.invalid/repository.git"
+        self.git(self.main_repo, "config", f"http.{url}.followRedirects", "true")
+        code, active, _ = module.run_origin(
+            str(self.main_repo), url, "config", "--get-urlmatch", "http.followRedirects", url
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(active.strip(), "false")
 
     def test_verify_preserves_protected_material_and_sanitizes_diagnostics(self):
         branch, _, _, scope = self.remote_only_topic()
@@ -224,7 +278,7 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertNotIn(protected_file.name, json.dumps(output))
         self.assertNotIn(str(gone_origin), json.dumps(output))
         self.assertTrue(protected_file.exists())
-        code, output = self.cleanup(*scope, "--resume", selection=resources["worktree"])
+        code, output = self.resume(scope, resources["worktree"], path=worktree)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.resources(output)["worktree"]["reason"], "protected_ignored_material")
         self.assertNotIn(protected_file.name, json.dumps(output))

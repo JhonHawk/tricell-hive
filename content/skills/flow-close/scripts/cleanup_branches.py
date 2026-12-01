@@ -143,7 +143,7 @@ def matches_main_checkout(main_path, wt_path, rel_path):
 
 
 def inspect_worktree_cleanliness(main_path, wt_path):
-    code, out, err = run_git(wt_path, "status", "--ignored", "--porcelain=v1")
+    code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--ignored", "--porcelain=v1")
     if code != 0:
         return False, f"git status failed: {err}"
     for line in out.splitlines():
@@ -676,9 +676,10 @@ def single_origin(repo):
 
 
 def run_origin(repo, origin, *args):
+    redirect = ("-c", f"http.{origin}.followRedirects=false") if origin.startswith(("http://", "https://")) else ()
     return run_git(
         repo, "-c", f"url.{origin}.insteadOf={origin}", "-c", f"url.{origin}.pushInsteadOf={origin}",
-        "-c", "push.pushOption=", "-c", "http.followRedirects=false", *args, timeout=30,
+        "-c", "push.pushOption=", "-c", "http.followRedirects=false", *redirect, *args, timeout=30,
     )
 
 
@@ -701,6 +702,18 @@ def observed_ref(code, output, ref, missing_code):
     if len(matches) == 1 and OID.fullmatch(matches[0]):
         return "present", matches[0]
     return "unverified", None
+
+
+def remote_ref(repo, origin, ref):
+    code, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, ref)
+    status, oid = observed_ref(code, out, ref, 2)
+    if status != "absent":
+        return status, oid, "remote_ref_unavailable" if status == "unverified" else None
+    if os.path.isabs(origin):
+        exists, _, _ = run_git(origin, f"--git-dir={origin}", "show-ref", "--exists", ref)
+        if exists == 2:
+            return "absent", None, None
+    return "unverified", None, "remote_ref_not_advertised"
 
 
 def safe_blocker(reason):
@@ -766,13 +779,10 @@ def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, pro
         status, oid = observed_ref(code, out, ref, None)
         reason = "local_ref_unavailable" if status == "unverified" else None
     elif origin_issue:
-        status = "not_applicable" if origin_issue == "no_origin" and expected is None else "unverified"
-        oid, reason = None, origin_issue
+        status, oid, reason = "unverified", None, origin_issue
     else:
         row["destination"] = fingerprint(origin)
-        code, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, ref)
-        status, oid = observed_ref(code, out, ref, 2)
-        reason = "remote_ref_unavailable" if status == "unverified" else None
+        status, oid, reason = remote_ref(repo, origin, ref)
     if status == "present":
         reason = (
             "protected_branch" if branch in protected else
@@ -780,8 +790,11 @@ def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, pro
             reason or "remaining"
         )
     row.update(status=status, reason=reason)
+    row["absence_seen"] = status == "absent"
     if oid is not None:
         row["oid"] = oid
+    if expected or oid:
+        row["authorized_oid"] = expected or oid
     return row
 
 
@@ -820,107 +833,107 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
     return {"resources": rows}
 
 
-def resume_resource(repo, base, scopes, protected, selected):
+def resume_resource(repo, base, scopes, protected, resource, paths, selected):
     if not isinstance(selected, dict):
         raise ValueError("select one authorized resource row")
-    branch, kind = selected.get("branch"), selected.get("kind")
-    if not isinstance(branch, str) or branch not in scopes or kind not in RESOURCE_KINDS:
-        raise ValueError("resource is outside the selected work")
+    kind, branch = resource
+    if kind not in RESOURCE_KINDS or branch not in scopes or (kind, branch) != (
+        selected.get("kind"), selected.get("branch")
+    ):
+        raise ValueError("resource is outside the authorized selector")
     if selected.get("status") not in ("present", "absent", "unverified"):
         raise ValueError("resource has no retryable status")
     ref = full_branch(repo, branch)
     path = selected.get("path") if kind == "worktree" else None
-    if kind == "worktree" and (not isinstance(path, str) or not os.path.isabs(path)):
+    if kind == "worktree" and (
+        not isinstance(path, str) or not os.path.isabs(path) or paths.get(branch) != {os.path.realpath(path)}
+    ):
         raise ValueError("select an exact worktree path")
+
     identity = repository_identity(repo)
     origin, issue = single_origin(repo) if kind == "remote_branch" else (None, None)
-    inventory = worktree_inventory(repo)
     expected = scopes[branch]
-    if not identity or selected.get("repository") != identity:
-        row = {"kind": kind, "branch": branch, "status": "unverified", "reason": IDENTITY_CHANGED}
-        return False, row
-    if kind == "remote_branch" and (not origin or selected.get("destination") != fingerprint(origin)):
-        row = {"kind": kind, "branch": branch, "repository": identity}
-        for key in ("destination", "oid"):
-            if isinstance(selected.get(key), str) and OID.fullmatch(selected[key]):
-                row[key] = selected[key]
-        row.update(status="unverified", reason=issue or IDENTITY_CHANGED)
-        return False, row
+    recorded = selected.get("authorized_oid")
+    if not isinstance(recorded, str) or not OID.fullmatch(recorded):
+        recorded = None
+    absence_seen = selected.get("absence_seen") is True or selected.get("status") == "absent"
+    absence_seen |= selected.get("reason") == REAPPEARED
+    binding = {}
+    for key in ("repository", "destination"):
+        value = selected.get(key)
+        if isinstance(value, str) and OID.fullmatch(value):
+            binding[key] = value
+
+    def finish(row, *, deleted=False):
+        row = {**row, **binding}
+        row.pop("authorized_oid", None)
+        if recorded:
+            row["authorized_oid"] = recorded
+        if deleted and row["reason"] == "remote_ref_not_advertised":
+            row.update(status="absent", reason=None)
+        row["absence_seen"] = absence_seen or deleted or row["status"] == "absent"
+        if row["absence_seen"] and row["status"] == "present":
+            row["reason"] = REAPPEARED
+        return row["status"] == "absent", row
+
+    def unverified(reason):
+        row = {"kind": kind, "branch": branch, "status": "unverified", "reason": reason}
+        if path is not None:
+            row["path"] = path
+        return finish(row)
+
+    if not identity or binding.get("repository") != identity:
+        return unverified(IDENTITY_CHANGED)
+    if kind == "remote_branch" and (not origin or binding.get("destination") != fingerprint(origin)):
+        return unverified(issue or IDENTITY_CHANGED)
+
+    inventory = worktree_inventory(repo)
+    main = next(iter(inventory), None) if inventory else None
 
     def observe():
+        blocker = None
+        if path and inventory and path in inventory and inventory[path].get("branch") == branch:
+            blocker = worktree_blocker(main, path, default_lsof_runner())
         return resource_row(
             repo, branch, kind, identity, ref=ref, origin=origin, origin_issue=issue,
-            protected=protected, expected=expected, path=path,
-            inventory=worktree_inventory(repo) if kind == "worktree" else None,
+            protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
         )
 
     row = observe()
-    if row["status"] == "absent":
-        return True, row
-    if row["status"] != "present":
-        return False, row
-    if selected.get("status") == "absent" or selected.get("reason") == REAPPEARED:
-        row["reason"] = REAPPEARED
-        return False, row
-    if branch in protected or row["reason"] == "worktree_ownership_changed":
-        return False, row
-    recorded = selected.get("oid", expected)
+    if row["status"] != "present" or absence_seen or branch in protected:
+        return finish(row)
     live = row.get("oid")
-    if not isinstance(recorded, str) or not OID.fullmatch(recorded) or live != recorded or (
-        expected is not None and live != expected
-    ):
-        row["reason"] = "head_changed" if live else "ownership_unverified"
-        if isinstance(recorded, str) and OID.fullmatch(recorded):
-            row["oid"] = recorded
-        else:
-            row.pop("oid", None)
-        return False, row
+    if not recorded or live != recorded or (expected is not None and live != expected):
+        row["reason"] = "head_changed" if live and recorded else "ownership_unverified"
+        return finish(row)
+    if kind != "remote_branch":
+        if row["reason"] == "remaining":
+            row["reason"] = "local_retry_unsafe"
+        return finish(row)
     if expected is None:
-        if kind == "remote_branch":
-            base_ref = full_branch(repo, base)
-            rc, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, base_ref)
-            _, base_oid = observed_ref(rc, out, base_ref, 2)
-            target = base_oid
-        else:
-            target = full_branch(repo, base)
-        if not target or run_git(repo, "merge-base", "--is-ancestor", recorded, target)[0] != 0:
+        _, base_oid, _ = remote_ref(repo, origin, full_branch(repo, base))
+        if not base_oid or run_git(repo, "merge-base", "--is-ancestor", recorded, base_oid)[0] != 0:
             row["reason"] = "integration_unverified"
-            return False, row
-
+            return finish(row)
     if inventory is None:
         row["reason"] = "worktree_unverified"
-        return False, row
-    if kind == "remote_branch":
-        main = next(iter(inventory), None)
-        attached = [item["path"] for item in inventory.values() if item.get("branch") == branch]
-        processes = default_lsof_runner() if attached else (0, "")
-        for attached_path in attached:
-            blocker = worktree_blocker(main, attached_path, processes)
-            if blocker:
-                row["reason"] = blocker
-                return False, row
-        code, _, _ = run_origin(
-            repo, origin, "push", "--no-follow-tags", "--recurse-submodules=no",
-            f"--force-with-lease={ref}:{recorded}", "--", origin, f":{ref}",
-        )
-    else:
-        attached = any(item.get("branch") == branch for item in inventory.values())
-        if kind == "local_branch" and attached:
-            row["reason"] = "worktree_in_use"
-            return False, row
-        if kind == "local_branch":
-            code, _, _ = run_git(repo, "branch", "-d", "--", branch)
-        else:
-            main = next(iter(inventory), None)
-            blocker = worktree_blocker(main, path, default_lsof_runner())
-            if blocker:
-                row["reason"] = blocker
-                return False, row
-            code, _, _ = run_git(repo, "worktree", "remove", "--", path)
+        return finish(row)
+    attached = [item["path"] for item in inventory.values() if item.get("branch") == branch]
+    processes = default_lsof_runner() if attached else (0, "")
+    for attached_path in attached:
+        blocker = worktree_blocker(main, attached_path, processes)
+        if blocker:
+            row["reason"] = blocker
+            return finish(row)
+    code, out, _ = run_origin(
+        repo, origin, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
+        f"--force-with-lease={ref}:{recorded}", "--", origin, f":{ref}",
+    )
+    deleted = code == 0 and any(line.startswith(f"-\t:{ref}\t") for line in out.splitlines())
     remaining = observe()
     if remaining["status"] == "present" and code != 0 and remaining["reason"] == "remaining":
-        remaining["reason"] = "cleanup_refused"
-    return remaining["status"] == "absent", remaining
+        remaining["reason"] = "head_changed" if remaining.get("oid") != recorded else "cleanup_refused"
+    return finish(remaining, deleted=deleted)
 
 
 def main(argv=None):
@@ -934,6 +947,8 @@ def main(argv=None):
     parser.add_argument("--candidate", action="append", default=[], help="Explicit non-PR branch candidate for --merged check")
     parser.add_argument("--worktree", action="append", nargs=2, metavar=("BRANCH", "PATH"), default=[],
                         help="Include the exact path of a worktree already recorded for a selected branch")
+    parser.add_argument("--resource", nargs=2, metavar=("KIND", "BRANCH"),
+                        help="Independently authorized resource selector for a retry")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="Execute removals and branch deletions")
     mode.add_argument("--verify", action="store_true", help="Read current status for the selected resources only")
@@ -941,6 +956,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
+        if args.resume != bool(args.resource):
+            raise ValueError("retry requires an explicit resource selector")
         merged_prs = parse_merged_pr_arg(args.merged_pr)
         scopes = dict.fromkeys(args.candidate)
         scopes.update(merged_prs)
@@ -954,7 +971,7 @@ def main(argv=None):
             for branch, path in args.worktree:
                 if branch not in scopes or not os.path.isabs(path):
                     raise ValueError("worktree is outside the selected work")
-                paths.setdefault(branch, set()).add(path)
+                paths.setdefault(branch, set()).add(os.path.realpath(path))
         # Read the protected environment branches before the fast-forward can
         # change AGENTS.md, so --apply protects what the dry run protected.
         env_branches = set(args.env_branch) | read_agents_env_branches(args.repo)
@@ -968,7 +985,7 @@ def main(argv=None):
             raw = sys.stdin.read(65537)
             if not raw or len(raw) > 65536:
                 raise ValueError("select one authorized resource row")
-            ok, row = resume_resource(args.repo, args.base, scopes, protected, json.loads(raw))
+            ok, row = resume_resource(args.repo, args.base, scopes, protected, args.resource, paths, json.loads(raw))
             print(json.dumps({"ok": ok, "hygiene": {"resources": [row]}}, indent=2))
             return 0 if ok else 1
         if args.apply:
