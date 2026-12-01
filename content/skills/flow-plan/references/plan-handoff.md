@@ -9,7 +9,7 @@ Ask outstanding decisions with just the facts needed to choose. Then give the fu
 1. The objective in one or two sentences, and the files and areas of the scope line [hive-mode](../../hive-mode/SKILL.md) step 5 sets, recounted from the plan; its stages and checks go in items 8 and 9. When research gave that line in this conversation and the file count differs by more than a quarter, or an area was added or removed, say what changed and why, such as "~42 files, not ~30: the retired contract's tests are removed"; without that line, give the count alone.
 2. The text of each acceptance criterion `AC<n>`: they are the contract the user approves.
 3. The decisions in force and those taken without asking, as [questions](../../hive-core/messages/questions.md) «Decide and list» sets.
-4. Each external service the delivered code starts calling, by product name, with its price or `not measured` and its [local stand-in](../../hive-core/plan/external-facts.md#local-stand-in).
+4. Each external service the delivered code starts calling, by product name, with its price or `not measured` and any [local stand-in](../../hive-core/plan/external-facts.md#local-stand-in).
 5. For a change to a screen, the sketch of each changed region before and after from the `UI` part of the plan's `## Design`, with its components and states; for a region with an approved example, the example's record in place of its after sketch. Check that each sketch matches the text that describes it.
 6. Each task on one line: the change it delivers and who executes it.
 7. The prerequisites still unmet, with who provides each, and each external fact written as not measured, with the task that meets it first.
