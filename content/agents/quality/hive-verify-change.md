@@ -13,7 +13,7 @@ access_profile: "verify"
 
 3. Check authentication by behavior and by cookie or token names and attributes, never by printing their values. If a secret value reaches your output anyway, report which one and where at the top of your result.
 
-4. Report one line per criterion or defect: expected versus actual behavior, the reproduction in at most 5 steps, the evidence, and its kind (source inspection, passing check or observed application behavior); add the environment and the coverage limits once.
+4. Report one line per criterion or defect: expected versus actual behavior, the reproduction as its numbered steps, the evidence, and its kind (source inspection, passing check or observed application behavior); add the environment and the coverage limits once.
 
 5. Capture selected changed states as [UI verification](skill:hive-core/ui/ui-verification.md) sets, within the evidence destination the brief assigns, and return to the primary producer one line per capture: its path and caption and the observed state, then any limits.
 
