@@ -1,6 +1,6 @@
 # Outside the repository
 
-Read when an approach reads or changes an external system. Read it from [flow-plan](../../flow-plan/SKILL.md) step 2, after the approach is chosen. An external system is one provider account or service reached by its own credential or CLI, such as a cloud account, a GitHub organization or a third-party service. What the delivery already uses of this repository's remote, CI and tracker (the work branch, its pull request, its checks, the ticket's moves and the write of its business rules) does not count; anything else in them does, such as another branch's contents, a branch's protections or an environment's permissions. Reading this leaf authorizes no effect.
+Read when an approach reads or changes an external system. Read it from [flow-plan](../../flow-plan/SKILL.md) step 2: «Local stand-in» while presenting the approaches, the rest after the approach is chosen. An external system is one provider account or service reached by its own credential or CLI, such as a cloud account, a GitHub organization or a third-party service. What the delivery already uses of this repository's remote, CI and tracker (the work branch, its pull request, its checks, the ticket's moves and the write of its business rules) does not count; anything else in them does, such as another branch's contents, a branch's protections or an environment's permissions. Reading this leaf authorizes no effect.
 
 ## External facts
 
@@ -10,3 +10,13 @@ Before writing the tasks:
 2. With one external system, the main thread measures. With two or more, launch side by side one read-only `hive-read-state` child per system, as [delegation](../delegation/delegation.md) sets, whose brief names the system, how it is reached, the facts and their targets, and asks for each fact the exact read-only command and a verbatim excerpt of its output. A fact whose read the child cannot run is not measured.
 3. Cross-check each fact in the main thread and accept it only with that command and excerpt. Compare a fact about what an account allows, a limit or a permission with the provider's current documentation too, read as [verify current state](../principles/verify-current-state.md) sets. A fact on which the observed state and the documentation disagree, or that no read-only read can show, is written `not measured`, with the task that meets it first and what happens when it turns out false.
 4. Record one line per fact in the plan's `## Verified context` section, or in the summary of a plan kept in the conversation: the fact, its command or source, its result and its date.
+
+## Local stand-in
+
+When an approach makes the delivered code call an external service that charges for use, or one the candidate reaches only after a promotion, name in that approach the service by its product name, its price from the provider's current pricing or `not measured`, and the local stand-in its checks would use, with the stand-in's price or licence and what it leaves unproven, so that no criterion is first tried in a deployed environment. Choose the stand-in on the first rung that exists for that service:
+
+1. A container image of the service or of its emulator, published by its vendor or by the emulator's project, at a pinned version or digest and started through the project's own mechanism, such as its compose file or test containers, so CI runs it too. The image is a registry package, checked as the global guidance's package check sets, by the registry's publish date, since `check_package.py` does not read container registries.
+2. A binary or emulator the vendor publishes, when no image fits or this machine or CI cannot run containers, saying which.
+3. A fake written in the project, saying why the first two do not fit.
+
+A check against a stand-in supports a task and closes no criterion, as [flow-plan](../../flow-plan/SKILL.md#acceptance-criteria) «Acceptance criteria» sets.
