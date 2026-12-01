@@ -11,6 +11,8 @@ Record an item only when you have a file path as evidence.
 3. Find the customization layer and record the path of each piece: the preset or theme (`definePreset` in PrimeNG v20, the `heroui()` theme in HeroUI v2), CSS variables, `@theme` or the Tailwind theme (HeroUI v3), global overrides (`pt` and `cssLayer` in PrimeNG), and the project's own wrapper components and copied component code.
 4. When the library's MCP server or skill is installed, use it before reading files and record which one. Read the documentation of the installed version (Context7 when installed, otherwise the official site) before stating any API or token, since a major version changes the customization mechanism.
 
+5. For **Token roles**, take each project token's role from the customization-layer file that defines it, and each library token's from the documentation of the installed version, recording its URL as the evidence in place of a file path.
+
 When the project has no tokens, theme or component library, record exactly that.
 
 ## Format
