@@ -12,7 +12,7 @@ Exercise changed screens, each state the change adds or alters and each existing
   - the shell floor, the narrowest desktop width the project's `DESIGN.md` or guidance names, else 1280 CSS px, with each collapsible sidebar or panel of the app shell expanded, since alignment breaks first where the shell leaves the least space.
 
   Check also the mobile viewport of 440 × 956 CSS pixels (iPhone 16 Pro Max) when the application has a responsive layout (a breakpoint or a viewport meta tag) and the diff changes a rendered component, style or layout, and each affected supported theme.
-- The review measures at the shell floor and at the mobile width: its layout-integrity checks and its [automated audit](a11y-audit.md) run there. The presentation width is a capture for the person, not a reviewed width.
+- The review's layout-integrity checks run at both desktop widths and at the mobile width, since a breakpoint between the two desktop widths can break only one of them; its [automated audit](a11y-audit.md) runs at the shell floor and at the mobile width.
 - 440 is the only mobile width: check the reflow of [criteria](../../create-design/references/criteria.md#accessibility-floors) in it, and another narrow width only when the project or the ticket names it.
 
 Record which widths, themes and states were checked, and claim no coverage for one that was not exercised.
