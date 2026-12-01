@@ -25,6 +25,8 @@ A work on hold or paused retains the material needed to resume it. If the viewer
 
 Close reports what it did and what remains. It does not repeat the delivery report. An unresolved decision stays with its owner. The [close report](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/close/close-report.md) describes both reports and their contents.
 
+If Git cleanup is partial, the close lists what remains or could not be verified. A local branch, its remote copy and its worktree are tracked separately, with a reason and what would unblock each one. You can authorize a retry for just the remote branch without reopening the ticket or touching either local resource. A local branch or worktree that still needs removal stays pending for full cleanup. See [branch cleanup](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-close/references/branch-cleanup.md#verify-and-retry).
+
 ## Related flows
 
 - [Build](/flows/build/) and [Verify](/flows/verify/) report delivery when they reach the agreed result.
