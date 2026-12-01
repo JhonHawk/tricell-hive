@@ -22,6 +22,9 @@ const (
 	boundaryRun               = "Run install, build and test commands in the foreground with a timeout of at most 10 minutes; report a timeout as not completed. "
 	boundaryStop              = "Stop any process you started before returning. "
 	boundaryReturn            = "Return evidence, limitations and needed decisions in one final reply; before it, send at most one message to the parent, for a blocker that needs its decision, and make that the final reply when no independent work remains."
+	boundaryReturnShort       = "Return one final reply the parent can read in one pass: your verdict, then one line per finding, criterion or fact with its priority when it has one and its location, then what you did not cover; keep it under about 400 words unless the brief sets another shape or size, and leave out narration, restated input and raw output. " + boundaryBlocker
+	boundaryReturnFile        = "Write your full report, with commands, outputs and evidence, to a file in the host's temporary location or the destination the brief assigns, even when the brief names no such path, and return a final reply of at most 15 lines unless the brief sets another shape: your status, each check with its result, what remains unverified, the decisions you need, each item your steps or the brief ask you to name, and the report's path. " + boundaryBlocker
+	boundaryBlocker           = "Before it, send at most one message to the parent, for a blocker that needs its decision, and make that the final reply when no independent work remains."
 )
 
 // A role's closing paragraph may start with its own final instruction, so the
@@ -29,11 +32,11 @@ const (
 // typographic apostrophe and the return sentence an ASCII one, as every role does.
 var boundaryByProfile = map[string]string{
 	// implement: may write, so it also carries the write-scope rules.
-	"implement": boundaryScope + boundaryWrites + boundaryGit + boundaryDeps + boundarySvc + boundaryRun + boundaryStop + boundaryReturn,
+	"implement": boundaryScope + boundaryWrites + boundaryGit + boundaryDeps + boundarySvc + boundaryRun + boundaryStop + boundaryReturnFile,
 	// observe: does not install, run suites or write.
-	"observe": boundaryScope + boundaryGit + boundaryStop + boundaryReturn,
+	"observe": boundaryScope + boundaryGit + boundaryStop + boundaryReturnShort,
 	// verify: runs commands, does not write the work under check.
-	"verify": boundaryScope + boundaryGit + boundaryDeps + boundarySvc + boundaryRun + boundaryStop + boundaryReturn,
+	"verify": boundaryScope + boundaryGit + boundaryDeps + boundarySvc + boundaryRun + boundaryStop + boundaryReturnShort,
 }
 
 // boundaryOverrides lists the roles whose block is not the one of their
@@ -50,13 +53,17 @@ var boundaryOverrides = map[string]struct {
 		block:  boundaryScope + boundaryTicketOwnerWrites + boundaryGit + boundaryDeps + boundarySvc + boundaryRun + boundaryStop + boundaryReturn,
 		reason: "only the swarm mode's ticket owner writes its plan and commits locally in its assigned worktree; ordinary implementers retain the no-commit boundary",
 	},
+	"hive-write-ledger": {
+		block:  boundaryScope + boundaryWrites + boundaryGit + boundaryDeps + boundarySvc + boundaryRun + boundaryStop + boundaryReturn,
+		reason: "its ledger is its one output file and its reply is already the ledger's path and counts, so it writes no second report file",
+	},
 	"hive-review-ux": {
 		block:  boundaryByProfile["verify"],
 		reason: "observes the source but drives a browser and a dev server, so it runs commands like a verifier",
 	},
 	"hive-verify-task": {
 		// Its step 3 sets foreground runs, so the run sentence is absent.
-		block:  boundaryScope + boundaryGit + boundaryDeps + boundarySvc + boundaryStop + boundaryReturn,
+		block:  boundaryScope + boundaryGit + boundaryDeps + boundarySvc + boundaryStop + boundaryReturnShort,
 		reason: "its step 3 already sets foreground runs, so it carries no long-command sentence",
 	},
 }
