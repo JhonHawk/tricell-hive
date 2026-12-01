@@ -16,7 +16,10 @@ Read when reviewing the UX of a UI change. The audit measures; it does not repla
 
 An accessibility finding, from the audit or from the review's keyboard, focus and accessible-name checks, takes its priority from what it does to the reviewed task, so that a margin that leaves the task possible is listed instead of starting a round of fixes:
 
-- At least P2 when a person using a keyboard, a screen reader or zoom cannot reach, operate, identify or read what the task needs: a keyboard trap, a control that cannot be reached or has no accessible name, focus lost or hidden, content or an action lost at 200 % text or at the reflow width. It is higher when [Findings](../close/close-report.md#findings) gives more, such as a P1 that breaks a criterion.
-- Contrast: text or a control the task needs below 3:1 is P2; normal-size text between 3:1 and 4.5:1 is P3.
+- At least P2 when a person using a keyboard, a screen reader, zoom or color vision other than the typical cannot reach, operate, identify or read what the task needs: a keyboard trap, a control that cannot be reached or has no accessible name, focus lost or hidden, status shown by color alone, content or an action lost at 200 % text or at the reflow width.
+- At least P2 when what the change builds fails an accessibility requirement the project declares, as [precedence](../../create-design/references/ui-criteria.md#precedence) level 1 sets.
+- Contrast: text or a control the task needs below 3:1 is P2; normal-size text between 3:1 and 4.5:1 is P3, unless the bullet above applies.
 - A violation with only `best-practice` and category tags is P3, marked best-practice, not reported as a WCAG failure.
 - Any other accessibility finding is P3.
+
+Each of these is a floor: a finding takes the higher priority when [Findings](../close/close-report.md#findings) gives one, such as a P1 that breaks a criterion.

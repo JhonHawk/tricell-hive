@@ -7,7 +7,7 @@ For a web interface, drive the browser as [Browser tool](#browser-tool) sets. Fo
 Exercise changed screens, each state the change adds or alters and each existing state of a changed screen, such as loading, empty, error, permission, success or disabled, and regions displaced, resized or reflowed, with realistic data, and capture what a person needs to review. Check the widths and themes of a web interface as follows:
 
 - A web app that runs only on mobile, as [draw](../../create-design/references/draw.md#width) sets: check the 440 px mobile viewport alone and compare it against its approved example.
-- Any other web app: capture desktop at two widths, in the same browser session and state, by changing the viewport (such as `agent-browser set viewport <width> <height>`) and never by walking the flow again:
+- Any other web app: capture desktop at two widths, in the same browser session and state, by changing the viewport (such as `agent-browser set viewport <width> <height>`) rather than walking the flow again, so both show the same state; when the screen sets its layout from the width at load, such as a sidebar collapsed on mount, reload the same URL at the new width before capturing and measuring:
   - the presentation width, 1440 CSS px unless the project's `DESIGN.md` or guidance names another, which shows the person the screen as most of its users see it;
   - the shell floor, the narrowest desktop width the project's `DESIGN.md` or guidance names, else 1280 CSS px, with each collapsible sidebar or panel of the app shell expanded, since alignment breaks first where the shell leaves the least space.
 
