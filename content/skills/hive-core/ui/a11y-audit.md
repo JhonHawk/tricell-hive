@@ -2,7 +2,7 @@
 
 Read when reviewing the UX of a UI change. The audit measures; it does not replace the keyboard, focus and interaction checks of the review.
 
-- When `agent-browser` drives the review, run `agent-browser a11y --tags wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa,best-practice --json` in that review's session, under the time limit of [Browser tool](ui-verification.md#browser-tool), on each reviewed state at each width and theme the review checks: every changed screen and every state reached by interaction (an open dialog, popover, menu, panel or mobile navigation), since the audit sees only what is rendered.
+- When `agent-browser` drives the review, run `agent-browser a11y --tags wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa,best-practice --json` in that review's session, under the time limit of [Browser tool](ui-verification.md#browser-tool), on each reviewed state at each width [UI verification](ui-verification.md) sets for the audit and each theme the review checks: every changed screen and every state reached by interaction (an open dialog, popover, menu, panel or mobile navigation), since the audit sees only what is rendered.
   - Scope it with `--selector` to the container of the reviewed regions when one holds them all; otherwise audit the page and report only the results inside those regions.
   - Before each run, wait for a selector or text that shows the state is ready (or `--load networkidle` on a page that does not poll or stream), not a fixed delay.
 - When another browser tool drives the review, run the audit there only when it can execute axe-core in the same page; otherwise report the audit as not run.
