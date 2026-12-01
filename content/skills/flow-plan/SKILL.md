@@ -36,14 +36,13 @@ End each criterion with `Observed in: <place>`: where its real effect shows. For
 
 ## Verification lines
 
-A task's `Verification:` line names the check the project guidance assigns to the task's paths when it assigns one, not the full suite, which belongs to the candidate's verification. Before writing a task's `Verification:` line, run each command it names once on the base, without switching or stashing the checkout; an observation or a walk is not a command.
+Give each task's path-specific check as a command and expected result. Reserve the full suite for the candidate. A walk needs no command.
 
-- For one that needs the change, such as a file the task adds, run its nearest form: the same runner on an existing test, plus a throwaway test importing only the new test's modules, in the host's temporary location or, if the runner reads only the repository, untracked and deleted in the same command.
-- Never run one that changes tracked files, a non-local database, or shared, remote or external resources.
-- One whose last measured run took over 5 minutes runs only its shortest form, such as one test; one never measured is cut to it at 5 minutes, in place of the 30-minute question of [checks](../hive-core/build/checks.md#long-checks).
-- Record each in the verified context as command, result and date, or `not measured` with the first task that runs it, as for one needing a service the build starts.
-- A command failing for a missing script, runner or dependency no task adds, or a module that does not load, is a plan gap to fix before the plan's review.
-- A revision reruns each command whose text, runner, dependency or imported module it changes, on the working tree during a build, and updates its line before the next review round.
+Inspect scripts, runner configuration and relevant tests or imports. Correct a command with a missing prerequisite unless a task supplies it. In verified context, cite a dated result only for an observed run that [Check reuse](../hive-core/build/checks.md#check-reuse) covers. Otherwise record `not measured`, the first task that runs it and any prerequisite that task needs to check.
+
+During planning, run a project check only when its result would change an unresolved design choice. State the choice, the smallest trial that distinguishes the options and which result favors each. Obtain the user's approval for that trial before running it. Keep the base checkout in place and exclude trials that change tracked files, a non-local database or shared, remote or external resources. Record what the trial actually demonstrated.
+
+When a revision changes a command, runner, dependency or imported module, reassess its evidence before the next review. Use inspection in Plan. In Build, rerun the changed check on the working tree once its prerequisites exist.
 
 ## Where the plan lives
 
