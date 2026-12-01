@@ -5,7 +5,7 @@ Read from [hive-mode](../SKILL.md#pick-the-playbook) when the goal is a measured
 **Stages.** `flow-plan` with the measurement as part of the plan, then `flow-build` and `flow-verify`.
 
 **Specific to a performance goal**
-- Fix the goal as a number before changing anything: the metric, the method that measures it, the baseline measured on the unchanged code, and the threshold that counts as done. A goal without a baseline and a threshold is not yet a criterion.
+- Fix the goal as a number before changing anything: the metric, the method that measures it, the baseline measured on the unchanged code, and the threshold that counts as done. When the baseline needs a project check, use [Verification lines](../../flow-plan/SKILL.md#verification-lines) in Plan. If deferred, measure the unchanged base at Build entry and confirm the threshold before editing.
 - Take the baseline and every later measurement the same way, on the real path with data of realistic volume, as [acceptance criteria](../../flow-plan/SKILL.md#acceptance-criteria) sets for a criterion's real effect.
 - Change and measure in cycles as [loops](../../hive-core/plan/loops.md) sets, so each gain is attributed to one change.
 - Report baseline, final value, threshold, method and what was not measured, and record each measurement as evidence in the checkpoint ([checkpoint](../../hive-core/plan/checkpoint.md)).
