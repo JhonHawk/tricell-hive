@@ -12,6 +12,8 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A plan summary names each external service the code starts calling, with its price. An approach that calls a paid service, or one reached only after a promotion, also names how it is tested locally, preferring a container image pinned by digest or a vendor binary over a fake written in the project, and what that stand-in leaves unproven, so its defects show up before a promotion.
+
 - Test audits can trace a slow CI check to the work that delays it and measure the effect of speeding up a suite.
 
 - Compatibility plans for retiring public or persisted contracts now specify the evidence required for removal and identify consumers it leaves unverified.
