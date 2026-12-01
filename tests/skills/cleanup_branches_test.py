@@ -160,12 +160,24 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "next commit")
         later = self.git(self.main_repo, "rev-parse", "HEAD")
         self.git(self.main_repo, "push", "-q", "origin", "HEAD:refs/heads/other")
-        hook = self.main_repo / ".git" / "hooks" / "pre-push"
-        hook.write_text(
-            '#!/bin/sh\nexec git -C "$FIXTURE_ORIGIN" update-ref "$FIXTURE_REF" "$FIXTURE_LATER"\n'
+        bin_path = self.tmp / "bin"
+        bin_path.mkdir()
+        wrapper = bin_path / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'for arg do\n'
+            '  if [ "$arg" = push ]; then\n'
+            '    "$FIXTURE_GIT" -C "$FIXTURE_ORIGIN" update-ref "$FIXTURE_REF" "$FIXTURE_LATER" || exit\n'
+            '    break\n'
+            '  fi\n'
+            'done\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
         )
-        hook.chmod(0o755)
-        self.env.update(FIXTURE_ORIGIN=str(self.origin), FIXTURE_REF=ref, FIXTURE_LATER=later)
+        wrapper.chmod(0o755)
+        self.env.update(
+            PATH=f"{bin_path}{os.pathsep}{self.env['PATH']}",
+            FIXTURE_GIT=GIT, FIXTURE_ORIGIN=str(self.origin), FIXTURE_REF=ref, FIXTURE_LATER=later,
+        )
         code, output = self.cleanup(*scope, "--resume", selection=before)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.resources(output)["remote_branch"]["status"], "present")
