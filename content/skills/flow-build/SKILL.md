@@ -17,7 +17,7 @@ Enter with a ready plan, in a plan file or kept in the conversation as [flow-pla
 
 1. Check the plan's prerequisites. For each unmet one, ask the user for it and start the tasks that do not need it; mark it done once confirmed, without writing a secret's value. Move the tracked ticket to in progress, except for an operational task, as [ticket state](../hive-core/tracker/ticket-state.md) sets, and write the work's business rules to it as [business rules ticket](../hive-core/business/business-ticket.md) sets. When the delivery makes commits, work on a branch named by the repository's convention.
 2. For each task:
-   1. Implement it, or delegate it as [delegation](../hive-core/delegation/delegation.md) sets.
+   1. At the first task that depends on an unconfirmed verification prerequisite, check it before implementation, or as soon as it exists if the task supplies it. Implement the task, or delegate it as [delegation](../hive-core/delegation/delegation.md) sets.
    2. Run the checks that cover the task, reading their results and ordering the reruns of a round of fixes as [check reuse](../hive-core/build/checks.md#check-reuse) sets.
    3. Commit it when the delivery makes commits, reading [git commit](../hive-core/git/git-commit.md) before its first `git add`.
    4. When the work has a plan file, tick the task's boxes in it and add one line: done, its commit, and anything left unverified, including each criterion whose only evidence is a check against a substitute or whose `Observed in:` names a deployed environment, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets.

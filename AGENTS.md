@@ -65,7 +65,7 @@ Sessions in this repository require the deployed Hive global guidance, whose sup
 
 ## Checks by path
 
-This table is the scope `content/skills/hive-core/build/checks.md` reads: after a fix, and in a plan task's `Verification:` line, run the command of each changed path's row instead of the full suite. The full suite, `go run ./tooling/checks full` (`CONTRIBUTING.md` «Run the full local test suite»), gives the candidate its passing evidence right before each push, as `checks.md` «Local CI» sets, and also runs after a fix that renames or removes a skill or resource, as `_support/docs/architecture/instruction-resources.md` sets.
+This table is the scope `content/skills/hive-core/build/checks.md` reads: list each changed path's command in the plan task's `Verification:` line and run it after the fix. The full suite, `go run ./tooling/checks full` (`CONTRIBUTING.md` «Run the full local test suite»), gives the candidate its passing evidence right before each push, as `checks.md` «Local CI» sets, and also runs after a fix that renames or removes a skill or resource, as `_support/docs/architecture/instruction-resources.md` sets.
 
 | Changed paths | Check |
 | --- | --- |

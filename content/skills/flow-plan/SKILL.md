@@ -30,20 +30,19 @@ When the user changes the work while it is open, classify the change as [scope c
 
 ## Acceptance criteria
 
-Number them `AC1`, `AC2`…, one observable behavior each. Name for each the observation that would show it false, and check that it is false on the current base branch: a criterion already true there, or one that restates the request, grades nothing; rewrite or drop it. An observation of data, such as a count, a total, records or a generated file, names the expected value and a source that does not run the code under test, such as the seed or a database query. Every criterion appears in the `Closes:` line of at least one task, whose verification covers it or names the stage that reaches its place.
+Number them `AC1`, `AC2`…, one observable behavior each. Name for each the observation that would show it false, and check the current base. If establishing the baseline needs a project check, apply [Verification lines](#verification-lines); when deferred, confirm it before the first dependent edit. Rewrite or drop a criterion already met or merely restating the request. An observation of data, such as a count, a total, records or a generated file, names the expected value and a source that does not run the code under test, such as the seed or a database query. Every criterion appears in the `Closes:` line of at least one task, whose verification covers it or names the stage that reaches its place.
 
 End each criterion with `Observed in: <place>`: where its real effect shows. For a screen or an API the project serves, the candidate served locally with the project's real build and seeded data of realistic volume is the real effect. A mock, a stub or an emulation of a service the project does not own, such as a cloud account, a payment provider or another team's system, and a dry run, are substitutes: a check against one supports a task and never closes a criterion. Until a walk observes a criterion in its place, its task keeps it in `Closes:` and reports it as not verified. The walk of `flow-verify` closes each criterion whose place it reaches; one whose place is a deployed environment stays not verified until the functional walk of `flow-deploy` observes it there, when that walk runs, and naming the environment does not ask for the walk. Name a deployed environment only when the effect exists nowhere else, such as a change to infrastructure.
 
 ## Verification lines
 
-A task's `Verification:` line names the check the project guidance assigns to the task's paths when it assigns one, not the full suite, which belongs to the candidate's verification. Before writing a task's `Verification:` line, run each command it names once on the base, without switching or stashing the checkout; an observation or a walk is not a command.
+Give each task's path-specific check as a command and expected result. Reserve the full suite for the candidate. A walk needs no command.
 
-- For one that needs the change, such as a file the task adds, run its nearest form: the same runner on an existing test, plus a throwaway test importing only the new test's modules, in the host's temporary location or, if the runner reads only the repository, untracked and deleted in the same command.
-- Never run one that changes tracked files, a non-local database, or shared, remote or external resources.
-- One whose last measured run took over 5 minutes runs only its shortest form, such as one test; one never measured is cut to it at 5 minutes, in place of the 30-minute question of [checks](../hive-core/build/checks.md#long-checks).
-- Record each in the verified context as command, result and date, or `not measured` with the first task that runs it, as for one needing a service the build starts.
-- A command failing for a missing script, runner or dependency no task adds, or a module that does not load, is a plan gap to fix before the plan's review.
-- A revision reruns each command whose text, runner, dependency or imported module it changes, on the working tree during a build, and updates its line before the next review round.
+Inspect scripts, runner configuration and relevant tests or imports. Correct a command with a missing prerequisite unless a task supplies it. Record the source and date of an observed failure or a pass valid under [Check reuse](../hive-core/build/checks.md#check-reuse). With no applicable observation, write `not measured`. Name the first task that runs the check and any uncertain prerequisite.
+
+During planning, run a project check only when its result would change an unresolved design choice. State the choice, the smallest trial that distinguishes the options and which result favors each. Obtain the user's approval for that trial before running it. Keep the base checkout in place and exclude trials that change tracked files, a non-local database or shared, remote or external resources. Record what the trial actually demonstrated.
+
+When a revision changes a command, runner, dependency or imported module, reassess its evidence before the next review. Use inspection in Plan. In Build, rerun the changed check on the working tree once its prerequisites exist.
 
 ## Where the plan lives
 

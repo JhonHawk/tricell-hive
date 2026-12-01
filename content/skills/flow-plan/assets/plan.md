@@ -59,7 +59,7 @@ None: the build needs nothing from outside the repository.
 
 <!-- One line per command a task's `Verification:` line names, as flow-plan's Verification lines (`flow-plan/SKILL.md#verification-lines`) sets: the command, its result or not measured, and the date. -->
 
-- <verification command> · <result, or not measured with the task that meets it first> · <date>
+- <verification command> · <expected result> · <observed result and source, or not measured with the first task and any unresolved prerequisite> · <date>
 
 ## Effects
 
