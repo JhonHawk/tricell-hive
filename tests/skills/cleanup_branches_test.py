@@ -70,11 +70,12 @@ class CleanupBranchesTests(unittest.TestCase):
         )
         return result.returncode, json.loads(result.stdout or result.stderr)
 
-    def resume(self, scope, selection, kind=None, branch=None, path=None):
+    def resume(self, scope, selection, kind=None, branch=None, path=None, authorized_oid=None):
         kind = kind or selection["kind"]
         branch = branch or selection["branch"]
         paths = ("--worktree", branch, str(path)) if path else ()
-        return self.cleanup(*scope, *paths, "--resume", "--resource", kind, branch, selection=selection)
+        proof = ("--authorized-oid", authorized_oid) if authorized_oid else ()
+        return self.cleanup(*scope, *paths, *proof, "--resume", "--resource", kind, branch, selection=selection)
 
     def remote_only_topic(self):
         branch = "feat/merged"
@@ -184,6 +185,11 @@ class CleanupBranchesTests(unittest.TestCase):
         code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
         before = self.resources(output)["remote_branch"]
+        self.assertNotIn("authorized_oid", before)
+        code, output = self.resume(scope, before)
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.resources(output)["remote_branch"]["reason"], "ownership_unverified")
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "next commit")
         later = self.git(self.main_repo, "rev-parse", "HEAD")
         self.git(self.main_repo, "push", "-q", "origin", "HEAD:development")
@@ -205,13 +211,13 @@ class CleanupBranchesTests(unittest.TestCase):
             PATH=f"{bin_path}{os.pathsep}{self.env['PATH']}",
             FIXTURE_GIT=GIT, FIXTURE_ORIGIN=str(self.origin), FIXTURE_REF=ref, FIXTURE_LATER=later,
         )
-        code, output = self.resume(scope, before)
+        code, output = self.resume(scope, before, authorized_oid=oid)
         self.assertNotEqual(code, 0, output)
         blocked = self.resources(output)["remote_branch"]
         self.assertEqual(blocked["status"], "present")
         self.assertEqual(blocked["authorized_oid"], oid)
         self.assertEqual(blocked["oid"], later)
-        code, output = self.resume(scope, blocked)
+        code, output = self.resume(scope, blocked, authorized_oid=oid)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), later)
         self.assertNotEqual(later, oid)
@@ -227,6 +233,11 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(code, 2)
         code, _ = self.resume(scope, resources["worktree"], path=self.tmp / "other")
         self.assertEqual(code, 2)
+        path_alias = worktree.parent / "missing" / ".." / worktree.name
+        alternate_row = {**resources["worktree"], "path": str(path_alias)}
+        code, output = self.resume(scope, alternate_row, path=worktree)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.resources(output)["worktree"]["status"], "present")
         for selected, path in ((resources["local_branch"], None), (resources["worktree"], worktree)):
             code, output = self.resume(scope, selected, path=path)
             self.assertEqual(code, 1, output)
@@ -241,12 +252,35 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.origin, "config", "uploadpack.hideRefs", ref)
         code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
-        self.assertEqual(self.resources(output)["remote_branch"]["status"], "unverified")
+        hidden = self.resources(output)["remote_branch"]
+        self.assertEqual(hidden["status"], "present")
+        self.assertEqual(hidden["reason"], "remote_ref_hidden")
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
         self.git(self.main_repo, "remote", "remove", "origin")
         code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
         self.assertEqual(self.resources(output)["remote_branch"]["status"], "unverified")
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+
+    def test_reappeared_hidden_ref_overrides_deletion_acknowledgment(self):
+        _, ref, oid, scope = self.remote_only_topic()
+        code, output = self.cleanup(*scope, "--verify")
+        self.assertEqual(code, 0, output)
+        receipt_row = self.resources(output)["remote_branch"]
+        hook = self.origin / "hooks" / "post-receive"
+        hook.write_text(
+            '#!/bin/sh\n'
+            '"$FIXTURE_GIT" update-ref "$FIXTURE_REF" "$FIXTURE_OID" &&\n'
+            'exec "$FIXTURE_GIT" config uploadpack.hideRefs "$FIXTURE_REF"\n'
+        )
+        hook.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_REF=ref, FIXTURE_OID=oid)
+        code, output = self.resume(scope, receipt_row)
+        self.assertEqual(code, 1, output)
+        current = self.resources(output)["remote_branch"]
+        self.assertEqual(current["status"], "present")
+        self.assertTrue(current["absence_seen"])
+        self.assertEqual(current["reason"], "resource_reappeared")
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
 
     def test_scoped_http_settings_cannot_enable_redirects_for_origin(self):

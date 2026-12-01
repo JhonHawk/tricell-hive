@@ -710,9 +710,15 @@ def remote_ref(repo, origin, ref):
     if status != "absent":
         return status, oid, "remote_ref_unavailable" if status == "unverified" else None
     if os.path.isabs(origin):
-        exists, _, _ = run_git(origin, f"--git-dir={origin}", "show-ref", "--exists", ref)
-        if exists == 2:
+        code, refs, _ = run_git(
+            origin, f"--git-dir={origin}", "for-each-ref", "--format=%(objectname)%09%(refname)", ref
+        )
+        direct, direct_oid = observed_ref(code, refs, ref, None)
+        if direct == "absent":
             return "absent", None, None
+        if direct == "present":
+            return "present", direct_oid, "remote_ref_hidden"
+        return "unverified", None, "remote_ref_unavailable"
     return "unverified", None, "remote_ref_not_advertised"
 
 
@@ -793,8 +799,8 @@ def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, pro
     row["absence_seen"] = status == "absent"
     if oid is not None:
         row["oid"] = oid
-    if expected or oid:
-        row["authorized_oid"] = expected or oid
+    if expected:
+        row["authorized_oid"] = expected
     return row
 
 
@@ -833,7 +839,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
     return {"resources": rows}
 
 
-def resume_resource(repo, base, scopes, protected, resource, paths, selected):
+def resume_resource(repo, base, scopes, protected, resource, paths, explicit_oid, selected):
     if not isinstance(selected, dict):
         raise ValueError("select one authorized resource row")
     kind, branch = resource
@@ -849,6 +855,8 @@ def resume_resource(repo, base, scopes, protected, resource, paths, selected):
         not isinstance(path, str) or not os.path.isabs(path) or paths.get(branch) != {os.path.realpath(path)}
     ):
         raise ValueError("select an exact worktree path")
+    if path is not None:
+        path = os.path.realpath(path)
 
     identity = repository_identity(repo)
     origin, issue = single_origin(repo) if kind == "remote_branch" else (None, None)
@@ -856,6 +864,11 @@ def resume_resource(repo, base, scopes, protected, resource, paths, selected):
     recorded = selected.get("authorized_oid")
     if not isinstance(recorded, str) or not OID.fullmatch(recorded):
         recorded = None
+    authorized = expected or explicit_oid
+    if explicit_oid and expected and explicit_oid != expected:
+        raise ValueError("retry OID differs from the merged PR")
+    if not recorded:
+        recorded = authorized
     absence_seen = selected.get("absence_seen") is True or selected.get("status") == "absent"
     absence_seen |= selected.get("reason") == REAPPEARED
     binding = {}
@@ -900,11 +913,15 @@ def resume_resource(repo, base, scopes, protected, resource, paths, selected):
         )
 
     row = observe()
-    if row["status"] != "present" or absence_seen or branch in protected:
+    if row["status"] != "present" or absence_seen or branch in protected or row["reason"] == "remote_ref_hidden":
         return finish(row)
     live = row.get("oid")
-    if not recorded or live != recorded or (expected is not None and live != expected):
-        row["reason"] = "head_changed" if live and recorded else "ownership_unverified"
+    if not authorized or (recorded is not None and recorded != authorized):
+        row["reason"] = "ownership_unverified"
+        return finish(row)
+    recorded = authorized
+    if live != recorded:
+        row["reason"] = "head_changed"
         return finish(row)
     if kind != "remote_branch":
         if row["reason"] == "remaining":
@@ -949,6 +966,7 @@ def main(argv=None):
                         help="Include the exact path of a worktree already recorded for a selected branch")
     parser.add_argument("--resource", nargs=2, metavar=("KIND", "BRANCH"),
                         help="Independently authorized resource selector for a retry")
+    parser.add_argument("--authorized-oid", help="Original work or explicitly authorized OID for a non-PR retry")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="Execute removals and branch deletions")
     mode.add_argument("--verify", action="store_true", help="Read current status for the selected resources only")
@@ -958,6 +976,8 @@ def main(argv=None):
     try:
         if args.resume != bool(args.resource):
             raise ValueError("retry requires an explicit resource selector")
+        if args.authorized_oid is not None and (not args.resume or not OID.fullmatch(args.authorized_oid)):
+            raise ValueError("invalid authorized retry OID")
         merged_prs = parse_merged_pr_arg(args.merged_pr)
         scopes = dict.fromkeys(args.candidate)
         scopes.update(merged_prs)
@@ -985,7 +1005,9 @@ def main(argv=None):
             raw = sys.stdin.read(65537)
             if not raw or len(raw) > 65536:
                 raise ValueError("select one authorized resource row")
-            ok, row = resume_resource(args.repo, args.base, scopes, protected, args.resource, paths, json.loads(raw))
+            ok, row = resume_resource(
+                args.repo, args.base, scopes, protected, args.resource, paths, args.authorized_oid, json.loads(raw)
+            )
             print(json.dumps({"ok": ok, "hygiene": {"resources": [row]}}, indent=2))
             return 0 if ok else 1
         if args.apply:
