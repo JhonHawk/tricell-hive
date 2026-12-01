@@ -12,6 +12,8 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Child roles end with a return sentence set by their access profile. Roles that only read or verify return a verdict or answer and one line per finding, criterion or capture, under about 400 words but never by dropping such a line; roles that build write the full report, with its commands and outputs, to a new file and reply in 15 lines or fewer with its path. Both put a secret exposure first. A brief that sets another shape or size takes precedence, and the consumers that need more than the default now say so in their briefs. The two owners and `hive-write-ledger` keep their earlier return.
+
 - A plan summary names each external service the code starts calling, with its price. An approach that calls a paid service, or one reached only after a promotion, also names how it is tested locally, preferring a container image pinned by digest or a vendor binary over a fake written in the project, and what that stand-in leaves unproven, so its defects show up before a promotion. The plan reviewer reports an approach that leaves any of this out, and the plan template's `## Design` has a slot for it.
 
 - Test audits can trace a slow CI check to the work that delays it and measure the effect of speeding up a suite.
