@@ -258,13 +258,9 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue):
         if code or not OID.fullmatch(base_oid) or run_git(repo, "merge-base", "--is-ancestor", local_oid, base_oid)[0] != 0:
             return {**entry, "reason": "branch has commits not merged into base"}
         entry["base_oid"] = base_oid
-        if remote_oid:
-            _, remote_base_oid, issue = remote_ref(repo, origin, base_ref)
-            if (issue or not remote_base_oid
-                    or run_git(repo, "merge-base", "--is-ancestor", remote_oid, remote_base_oid)[0] != 0):
-                return {**entry, "reason": "integration_unverified"}
-            entry["remote_base_oid"] = remote_base_oid
         entry["authorized_oid"] = local_oid
+        if origin and remote_status != "absent":
+            return {**entry, "reason": reason or "remote_integration_not_atomic"}
     if not local_oid and not remote_oid:
         return {**entry, "reason": "no_branch"}
     return {**entry, "action": "delete_branch", "has_local": bool(local_oid),
@@ -380,18 +376,14 @@ def apply_cleanup(repo, plan):
         ref = full_branch(repo, branch)
         base_ref = full_branch(repo, plan["base"])
         local_base_oid = entry.get("base_oid")
-        remote_base_oid = entry.get("remote_base_oid")
-
-        def base_unchanged():
-            if local_base_oid:
-                code, out, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
-                if code or out.strip() != local_base_oid:
-                    return False
-            return not remote_base_oid or remote_ref(repo, origin, base_ref) == ("present", remote_base_oid, None)
-
-        if not base_unchanged():
-            retain(entry, "integration_unverified")
-            continue
+        if local_base_oid:
+            code, out, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
+            if code or out.strip() != local_base_oid:
+                retain(entry, "integration_unverified")
+                continue
+            if remote_oid:
+                retain(entry, "remote_integration_not_atomic")
+                continue
         code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
         if observed_ref(code, out, ref, None) != (("present", local_oid) if local_oid else ("absent", None)):
             retain(entry, "head_changed")
@@ -443,9 +435,6 @@ def apply_cleanup(repo, plan):
             retain(entry, "worktree_unverified" if inventory is None else "worktree_ownership_changed")
             continue
         if remote_oid:
-            if not base_unchanged():
-                retain(entry, "integration_unverified")
-                continue
             deleted = delete_remote_ref(repo, origin, ref, remote_oid)
             if not deleted:
                 retain(entry, "cleanup_refused")
@@ -816,6 +805,12 @@ def delete_remote_ref(repo, origin, ref, expected):
 
 def prune_tracking_ref(repo, origin, branch, ref, expected):
     tracking = f"refs/remotes/origin/{branch}"
+
+    def direct_ref():
+        return run_git(repo, "symbolic-ref", "--quiet", tracking)[0] == 1
+
+    if not direct_ref():
+        return False
     code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", tracking)
     status, oid = observed_ref(code, out, tracking, None)
     if status == "absent":
@@ -830,15 +825,38 @@ def prune_tracking_ref(repo, origin, branch, ref, expected):
     status, _, reason = remote_ref(repo, origin, ref)
     if not (status == "absent" or reason == "remote_ref_not_advertised"):
         return False
-    return run_git(repo, "update-ref", "--no-deref", "-d", tracking, expected)[0] == 0
+    return prepared_ref_transaction(repo, f"delete {tracking} {expected}", direct_ref, commit=True)
 
 
 def prune_branch_config(repo, branch, ref):
     section = f"branch.{branch}"
     code, _, _ = run_git(repo, "config", "--local", "--no-includes", "--name-only",
-                         "--get-regexp", rf"^{re.escape(section)}\.")
+                         "--get-regexp", rf"^{re.escape(section)}\.[^.]+$")
     if code:
         return code == 1
+    return prepared_ref_transaction(
+        repo, f"verify {ref}",
+        lambda: run_git(repo, "config", "--local", "--remove-section", section, timeout=5)[0] == 0,
+    )
+
+
+def transaction_response(stdout, expected):
+    deadline = time.monotonic() + 5
+    output = b""
+    while output != expected:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([stdout], [], [], remaining)[0]:
+            return False
+        part = os.read(stdout.fileno(), len(expected) + 1)
+        if not part:
+            return False
+        output += part
+        if not expected.startswith(output):
+            return False
+    return True
+
+
+def prepared_ref_transaction(repo, operation, action, *, commit=False):
     git = shutil.which("git") or "git"
     try:
         with subprocess.Popen(
@@ -846,22 +864,13 @@ def prune_branch_config(repo, branch, ref):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
         ) as transaction:
             try:
-                transaction.stdin.write(f"start\nverify {ref}\nprepare\n".encode())
-                prepared = b"start: ok\nprepare: ok\n"
-                deadline = time.monotonic() + 5
-                output = b""
-                while output != prepared:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not select.select([transaction.stdout], [], [], remaining)[0]:
-                        return False
-                    part = os.read(transaction.stdout.fileno(), len(prepared) + 1)
-                    if not part:
-                        return False
-                    output += part
-                    if not prepared.startswith(output):
-                        return False
-                removed = run_git(repo, "config", "--local", "--remove-section", section, timeout=5)[0] == 0
-                return removed
+                transaction.stdin.write(os.fsencode(f"start\n{operation}\nprepare\n"))
+                if not transaction_response(transaction.stdout, b"start: ok\nprepare: ok\n") or not action():
+                    return False
+                if not commit:
+                    return True
+                transaction.stdin.write(b"commit\n")
+                return transaction_response(transaction.stdout, b"commit: ok\n")
             finally:
                 transaction.stdin.close()
                 try:
@@ -878,7 +887,7 @@ def safe_blocker(reason):
         "worktree_ownership_changed", "worktree_unverified", "worktree_locked",
         "worktree_remove_refused", "protected_worktree", "cleanup_refused",
         "worktree_in_use", "local_delete_refused", "local_recovery_unverified", "ownership_unverified",
-        "integration_unverified",
+        "integration_unverified", "remote_integration_not_atomic", "remote_ref_not_advertised",
     }:
         return reason
     for prefix, category in (
@@ -1055,7 +1064,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
     return {"resources": rows}
 
 
-def resume_resource(repo, base, scopes, protected, resource, paths, explicit_oid, selected):
+def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, selected):
     if not isinstance(selected, dict):
         raise ValueError("select one authorized resource row")
     kind, branch = resource
@@ -1144,10 +1153,8 @@ def resume_resource(repo, base, scopes, protected, resource, paths, explicit_oid
             row["reason"] = "local_retry_unsafe"
         return finish(row)
     if expected is None:
-        _, base_oid, _ = remote_ref(repo, origin, full_branch(repo, base))
-        if not base_oid or run_git(repo, "merge-base", "--is-ancestor", recorded, base_oid)[0] != 0:
-            row["reason"] = "integration_unverified"
-            return finish(row)
+        row["reason"] = "remote_integration_not_atomic"
+        return finish(row)
     current_inventory = worktree_inventory(repo)
     if current_inventory is None or detached_operation_present(current_inventory):
         row["reason"] = "worktree_unverified"
@@ -1175,7 +1182,7 @@ def main(argv=None):
     parser.add_argument("--active-branch", action="append", default=[], help="Branch named in active plan/checkpoint")
     parser.add_argument("--open-pr-base", action="append", default=[], help="Branch used as base of an open PR")
     parser.add_argument("--merged-pr", action="append", default=[], help="Merged PR mapping BRANCH=HEAD_SHA")
-    parser.add_argument("--candidate", action="append", default=[], help="Explicit non-PR branch candidate for --merged check")
+    parser.add_argument("--candidate", action="append", default=[], help="Explicit non-PR candidate for local-only ancestry cleanup")
     parser.add_argument("--worktree", action="append", nargs=2, metavar=("BRANCH", "PATH"), default=[],
                         help="Include the exact path of a worktree already recorded for a selected branch")
     parser.add_argument("--resource", nargs=2, metavar=("KIND", "BRANCH"),
@@ -1229,7 +1236,7 @@ def main(argv=None):
             if not raw or len(raw) > 65536:
                 raise ValueError("select one authorized resource row")
             ok, row = resume_resource(
-                args.repo, args.base, scopes, protected, args.resource, paths, args.authorized_oid, json.loads(raw)
+                args.repo, scopes, protected, args.resource, paths, args.authorized_oid, json.loads(raw)
             )
             print(json.dumps({"ok": ok, "hygiene": {"resources": [row]}}, indent=2))
             return 0 if ok else 1

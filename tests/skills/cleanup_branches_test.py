@@ -416,14 +416,13 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "integrated work")
         tip = self.git(self.main_repo, "rev-parse", "HEAD")
         self.git(self.main_repo, "branch", "topic", tip)
-        self.git(self.main_repo, "push", "-q", "origin", "development", "topic")
+        self.git(self.main_repo, "push", "-q", "origin", "development")
         plan = mod.plan_cleanup(str(self.main_repo), candidates=["topic"])
         self.git(self.main_repo, "reset", "--hard", start)
         self.git(self.origin, "update-ref", "refs/heads/development", start)
         result = mod.apply_cleanup(str(self.main_repo), plan)
         self.assertFalse(result["ok"], result)
-        for repo in (self.main_repo, self.origin):
-            self.assertEqual(self.git(repo, "rev-parse", "refs/heads/topic"), tip)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", "refs/heads/topic"), tip)
 
     def test_non_pr_local_delete_verifies_base_in_same_transaction(self):
         start = self.git(self.main_repo, "rev-parse", "HEAD")
@@ -472,6 +471,63 @@ class CleanupBranchesTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True,
         )
         self.assertEqual(configured.returncode, 1)
+
+    def test_full_apply_preserves_symbolic_tracking_ref(self):
+        branch, _, oid, scope = self.remote_only_topic()
+        tracking = f"refs/remotes/origin/{branch}"
+        self.git(self.main_repo, "symbolic-ref", tracking, "refs/remotes/origin/development")
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.git(self.main_repo, "symbolic-ref", tracking), "refs/remotes/origin/development")
+        self.assertEqual(self.git(self.main_repo, "rev-parse", tracking), oid)
+        self.assertIn({"branch": branch, "kind": "remote_tracking_ref"}, result["applied"]["metadata_retained"])
+
+    def test_full_apply_preserves_tracking_ref_that_becomes_symbolic_before_lock(self):
+        branch, _, _, scope = self.remote_only_topic()
+        tracking = f"refs/remotes/origin/{branch}"
+        self.git(self.main_repo, "fetch", "-q", "origin")
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" symbolic-ref "$FIXTURE_TRACKING" refs/remotes/origin/development || exit\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_TRACKING=tracking)
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.git(self.main_repo, "symbolic-ref", tracking), "refs/remotes/origin/development")
+        self.assertIn({"branch": branch, "kind": "remote_tracking_ref"}, result["applied"]["metadata_retained"])
+
+    def test_branch_config_cleanup_does_not_match_a_dotted_sibling(self):
+        branch, _, oid, scope = self.remote_only_topic()
+        self.git(self.main_repo, "branch", branch, oid)
+        sibling_config = f"branch.{branch}.sibling.remote"
+        self.git(self.main_repo, "config", sibling_config, "other")
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.git(self.main_repo, "config", "--local", "--get", sibling_config), "other")
+        self.assertEqual(result["applied"]["metadata_retained"], [])
+
+    def test_non_pr_remote_cleanup_keeps_merged_worktree_and_both_refs(self):
+        branch, ref, oid, _ = self.remote_only_topic()
+        wt = self.tmp / "non-pr"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        scope = ("--candidate", branch)
+        code, result = self.cleanup(*scope, "--apply")
+        self.assertEqual(code, 0, result)
+        resources = self.resources(result)
+        for row in resources.values():
+            self.assertEqual(row["status"], "present")
+            self.assertEqual(row["reason"], "remote_integration_not_atomic")
+        code, result = self.resume(scope, resources["remote_branch"], authorized_oid=oid)
+        self.assertNotEqual(code, 0, result)
+        self.assertEqual(self.resources(result)["remote_branch"]["reason"], "remote_integration_not_atomic")
+        for repo in (self.origin, self.main_repo):
+            self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD"), oid)
 
     def test_remote_resume_never_touches_local_branch_worktree_or_base(self):
         branch, ref, oid, scope = self.remote_only_topic()
@@ -555,27 +611,21 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
 
     def test_remote_resume_rejects_a_tip_changed_during_push(self):
-        branch, ref, oid, _ = self.remote_only_topic()
-        scope = ("--candidate", branch)
+        _, ref, oid, scope = self.remote_only_topic()
         code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
         before = self.resources(output)["remote_branch"]
-        self.assertNotIn("authorized_oid", before)
-        code, output = self.resume(scope, before)
-        self.assertNotEqual(code, 0, output)
-        self.assertEqual(self.resources(output)["remote_branch"]["reason"], "ownership_unverified")
-        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "next commit")
         later = self.git(self.main_repo, "rev-parse", "HEAD")
         self.git(self.main_repo, "push", "-q", "origin", "HEAD:development")
         self.advance_when_pushing(ref, later)
-        code, output = self.resume(scope, before, authorized_oid=oid)
+        code, output = self.resume(scope, before)
         self.assertNotEqual(code, 0, output)
         blocked = self.resources(output)["remote_branch"]
         self.assertEqual(blocked["status"], "present")
         self.assertEqual(blocked["authorized_oid"], oid)
         self.assertEqual(blocked["oid"], later)
-        code, output = self.resume(scope, blocked, authorized_oid=oid)
+        code, output = self.resume(scope, blocked)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), later)
         self.assertNotEqual(later, oid)
@@ -1004,11 +1054,12 @@ class BaseFastForwardTests(unittest.TestCase):
         (self.other / "up.txt").write_text("u\n")
         self.git(self.other, "add", "up.txt")
         self.git(self.other, "commit", "-q", "-m", "up")
-        self.git(self.other, "push", "-q", "origin", "feat/up")
+        topic = self.git(self.other, "rev-parse", "HEAD")
         self.git(self.other, "switch", "-q", "development")
         self.git(self.other, "merge", "-q", "--no-ff", "--no-edit", "feat/up")
         self.git(self.other, "push", "-q", "origin", "development")
-        self.git(self.main_repo, "fetch", "-q", "origin", "feat/up:feat/up")
+        self.git(self.main_repo, "fetch", "-q", "origin", "development")
+        self.git(self.main_repo, "branch", "feat/up", topic)
         code, plan = self.run_main("--apply", "--candidate", "feat/up")
         self.assertEqual(plan["base_update"]["action"], "fast_forward", plan["base_update"])
         self.assertIn("feat/up", plan["applied"]["deleted_branches"], plan)
