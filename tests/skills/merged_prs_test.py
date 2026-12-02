@@ -39,10 +39,18 @@ class MergedPRsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), [{"branch": "other", "oid": OID}])
 
-    def test_incomplete_or_ambiguous_evidence_never_returns_partial_authority(self):
+    def test_uncertain_history_only_blocks_the_affected_branches(self):
         hidden = pull("hidden")
         hidden["head"]["repo"] = None
-        for pages in ([[pull("ok"), hidden]], [[pull("reused"), pull("reused", oid="b" * 40)]], []):
+        result = select([[pull("verified"), pull("hidden"), hidden],
+                         [pull("reused"), pull("reused", oid="b" * 40)]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [{"branch": "verified", "oid": OID}])
+        self.assertIn("hidden", result.stderr)
+        self.assertIn("reused", result.stderr)
+
+    def test_incomplete_page_never_returns_partial_authority(self):
+        for pages in ([], [[pull("eligible")], None]):
             with self.subTest(pages=pages):
                 result = select(pages)
                 self.assertNotEqual(result.returncode, 0)

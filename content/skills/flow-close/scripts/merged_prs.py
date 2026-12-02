@@ -19,16 +19,23 @@ def candidates(pages, repo_id, author_id, base):
         raise ValueError("expected a complete list of pages")
     heads = {}
     other_authors = set()
+    uncertain = set()
     for page in pages:
         for pull in page:
             if pull["merged_at"] is None or pull["base"]["ref"] != base:
                 continue
             if provider_id(pull["base"]["repo"]) != repo_id:
                 raise ValueError("base repository does not match the selected destination")
-            if provider_id(pull["head"]["repo"]) != repo_id:
-                continue
             name, oid = pull["head"]["ref"], pull["head"]["sha"]
-            if provider_id(pull["user"]) != author_id:
+            try:
+                source = provider_id(pull["head"]["repo"])
+                author = provider_id(pull["user"])
+            except ValueError:
+                uncertain.add(name)
+                continue
+            if source != repo_id:
+                continue
+            if author != author_id:
                 other_authors.add(name)
                 continue
             if not isinstance(name, str) or not name or name.startswith("-") or "=" in name:
@@ -38,8 +45,11 @@ def candidates(pages, repo_id, author_id, base):
             if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", oid):
                 raise ValueError("missing merged head")
             if heads.setdefault(name, oid) != oid:
-                raise ValueError("multiple merged heads for the same branch")
-    return [{"branch": branch, "oid": oid} for branch, oid in sorted(heads.items()) if branch not in other_authors]
+                uncertain.add(name)
+    for name in sorted(uncertain):
+        print(f"Kept {json.dumps(name)}: incomplete or ambiguous PR evidence.", file=sys.stderr)
+    excluded = uncertain | other_authors
+    return [{"branch": branch, "oid": oid} for branch, oid in sorted(heads.items()) if branch not in excluded]
 
 
 def main():
