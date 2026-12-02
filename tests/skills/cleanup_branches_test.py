@@ -241,6 +241,88 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(self.git(self.main_repo, "rev-parse", ref), oid)
         self.assertEqual(self.git(wt, "rev-parse", "HEAD"), oid)
         self.assertEqual(self.resources(output)["local_branch"]["reason"], "worktree_ownership_changed")
+        self.assertFalse(self.resources(output)["local_branch"]["absence_seen"])
+
+    def test_apply_records_acknowledged_local_ref_deletion_even_when_recreated(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        self.git(self.origin, "update-ref", "-d", ref)
+        self.git(self.main_repo, "branch", branch, oid)
+        self.git(self.main_repo, "config", f"branch.{branch}.remote", "original")
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ] && [ "$5" = -d ]; then\n'
+            '  "$FIXTURE_GIT" "$@" && "$FIXTURE_GIT" -C "$2" update-ref "$FIXTURE_REF" "$FIXTURE_OID" &&\n'
+            '    exec "$FIXTURE_GIT" -C "$2" config "$FIXTURE_BRANCH_CONFIG" recreated\n'
+            '  exit 1\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        config_key = f"branch.{branch}.remote"
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_REF=ref, FIXTURE_OID=oid, FIXTURE_BRANCH_CONFIG=config_key)
+        _, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        row = self.resources(output)["local_branch"]
+        self.assertEqual(self.git(self.main_repo, "rev-parse", ref), oid)
+        self.assertEqual(row["status"], "present")
+        self.assertTrue(row["absence_seen"])
+        self.assertEqual(row["reason"], "resource_reappeared")
+        self.assertEqual(self.git(self.main_repo, "config", "--local", "--get", config_key), "recreated")
+        self.assertIn({"branch": branch, "kind": "local_branch_config"}, output["applied"]["metadata_retained"])
+
+    def test_apply_keeps_ignored_material_when_main_copy_links_into_worktree(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "snapshot tree"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        main_file = self.main_repo / ".env"
+        main_file.unlink()
+        unique = wt / ".env"
+        unique.write_text("only worktree copy")
+        main_file.symlink_to(unique)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(unique.read_text(), "only worktree copy")
+        self.assertEqual(self.resources(output)["worktree"]["reason"], "protected_ignored_material")
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+
+    def test_apply_records_acknowledged_worktree_removal_even_when_recreated(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "recreated tree"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = worktree ] && [ "$4" = remove ]; then\n'
+            '  "$FIXTURE_GIT" "$@" && exec "$FIXTURE_GIT" -C "$2" worktree add -q "$FIXTURE_WORKTREE" "$FIXTURE_BRANCH"\n'
+            '  exit 1\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_WORKTREE=str(wt), FIXTURE_BRANCH=branch)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD"), oid)
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+        row = self.resources(output)["worktree"]
+        self.assertTrue(row["absence_seen"])
+        self.assertEqual(row["reason"], "resource_reappeared")
+
+    def test_apply_keeps_ignored_directory_when_main_component_links_into_worktree(self):
+        branch, _, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "snapshot tree"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        self.git(self.main_repo, "config", "core.excludesFile", str(self.tmp / "ignores"))
+        (self.tmp / "ignores").write_text("/snapshot\n")
+        snapshot = wt / "snapshot"
+        snapshot.mkdir()
+        (snapshot / "notes").write_text("only worktree copy")
+        (self.main_repo / "snapshot").symlink_to(snapshot, target_is_directory=True)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, output)
+        self.assertEqual((snapshot / "notes").read_text(), "only worktree copy")
+        self.assertEqual(self.resources(output)["worktree"]["reason"], "protected_ignored_material")
 
     def test_apply_rejects_a_remote_tip_changed_during_push_with_local_branch(self):
         branch, ref, oid, scope = self.remote_only_topic()
@@ -327,6 +409,69 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertEqual(self.git(repo, "rev-parse", ref), later)
             self.assertEqual(self.resources(output)[kind]["authorized_oid"], oid)
             self.assertEqual(self.resources(output)[kind]["reason"], "head_changed")
+
+    def test_non_pr_cleanup_keeps_branch_when_base_rewinds_after_plan(self):
+        mod = load_module()
+        start = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "integrated work")
+        tip = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "branch", "topic", tip)
+        self.git(self.main_repo, "push", "-q", "origin", "development", "topic")
+        plan = mod.plan_cleanup(str(self.main_repo), candidates=["topic"])
+        self.git(self.main_repo, "reset", "--hard", start)
+        self.git(self.origin, "update-ref", "refs/heads/development", start)
+        result = mod.apply_cleanup(str(self.main_repo), plan)
+        self.assertFalse(result["ok"], result)
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", "refs/heads/topic"), tip)
+
+    def test_non_pr_local_delete_verifies_base_in_same_transaction(self):
+        start = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "work only integrated locally")
+        tip = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "branch", "topic", tip)
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" update-ref refs/heads/development "$FIXTURE_BASE" || exit\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_BASE=start)
+        code, output = self.cleanup("--apply", "--candidate", "topic")
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", "refs/heads/development"), start)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", "refs/heads/topic"), tip)
+
+    def test_full_apply_removes_matching_tracking_ref_and_branch_config(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        self.git(self.main_repo, "fetch", "-q", "origin")
+        self.git(self.main_repo, "branch", "--track", branch, f"origin/{branch}")
+        attempt = self.tmp / "racing-branch-result"
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = config ] && [ "$5" = --remove-section ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" update-ref "$FIXTURE_REF" "$FIXTURE_OID"\n'
+            '  printf "%s\\n" "$?" > "$FIXTURE_ATTEMPT"\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_REF=ref, FIXTURE_OID=oid, FIXTURE_ATTEMPT=str(attempt))
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertNotEqual(attempt.read_text().strip(), "0")
+        self.assertEqual(self.git(self.origin, "ls-remote", str(self.origin), ref), "")
+        self.assertEqual(self.git(self.main_repo, "branch", "--list", branch), "")
+        self.assertEqual(self.git(self.main_repo, "branch", "-r", "--list", f"origin/{branch}"), "")
+        configured = subprocess.run(
+            [GIT, "-C", str(self.main_repo), "config", "--local", "--get", f"branch.{branch}.remote"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(configured.returncode, 1)
 
     def test_remote_resume_never_touches_local_branch_worktree_or_base(self):
         branch, ref, oid, scope = self.remote_only_topic()

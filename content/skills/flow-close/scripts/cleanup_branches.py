@@ -36,9 +36,12 @@ import json
 import os
 import pathlib
 import re
+import select
 import shutil
+import stat
 import subprocess
 import sys
+import time
 from urllib.parse import unquote, urlsplit
 
 DISPOSABLE_BUILD_DIRS = {"node_modules", ".venv", "venv", "dist", "build", ".next", "target", "out", "coverage"}
@@ -46,12 +49,12 @@ DISPOSABLE_CACHE_DIRS = {".turbo", "__pycache__", ".pytest_cache", ".mypy_cache"
 DISPOSABLE_FILE_GLOBS = ("*.tsbuildinfo", "next-env.d.ts", "*.pyc", ".DS_Store")
 
 
-def run_git(repo, *args, timeout=None):
+def run_git(repo, *args, timeout=None, input_data=None):
     git = shutil.which("git") or "git"
     try:
         proc = subprocess.run(
             [git, "-C", str(repo), *args],
-            stdin=subprocess.DEVNULL,
+            **({"stdin": subprocess.DEVNULL} if input_data is None else {"input": input_data}),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -131,12 +134,16 @@ def dir_matches_main(main_dir, wt_dir):
     for root, dirs, files in os.walk(wt_dir, onerror=raise_walk_error):
         rel = pathlib.Path(root).relative_to(wt_dir)
         target_root = main_dir / rel
-        if not target_root.is_dir():
+        if target_root.is_symlink() or not target_root.is_dir():
             return False
+        for dname in dirs:
+            if (pathlib.Path(root) / dname).is_symlink() or (target_root / dname).is_symlink():
+                return False
         for fname in files:
             wfile = pathlib.Path(root) / fname
             mfile = target_root / fname
-            if not mfile.is_file() or not filecmp.cmp(str(mfile), str(wfile), shallow=False):
+            if (wfile.is_symlink() or mfile.is_symlink() or not mfile.is_file()
+                    or not wfile.is_file() or not filecmp.cmp(str(mfile), str(wfile), shallow=False)):
                 return False
     return True
 
@@ -144,8 +151,17 @@ def dir_matches_main(main_dir, wt_dir):
 def matches_main_checkout(main_path, wt_path, rel_path):
     if not main_path:
         return False
-    m_target = pathlib.Path(main_path) / rel_path.rstrip("/")
-    w_target = pathlib.Path(wt_path) / rel_path.rstrip("/")
+    parts = pathlib.PurePosixPath(rel_path).parts
+    if not parts or "/" in parts or ".." in parts:
+        return False
+    m_target, w_target = pathlib.Path(main_path), pathlib.Path(wt_path)
+    try:
+        for part in parts:
+            m_target, w_target = m_target / part, w_target / part
+            if any(stat.S_ISLNK(target.lstat().st_mode) for target in (m_target, w_target)):
+                return False
+    except FileNotFoundError:
+        return False
     if w_target.is_file():
         return m_target.is_file() and filecmp.cmp(str(m_target), str(w_target), shallow=False)
     if w_target.is_dir():
@@ -236,12 +252,18 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue):
             return {**entry, "reason": "ownership_unverified" if remote_oid else "no_branch"}
         if remote_oid and remote_oid != local_oid:
             return {**entry, "reason": "head_changed"}
-        if run_git(repo, "merge-base", "--is-ancestor", local_oid, f"refs/heads/{base}")[0] != 0:
+        base_ref = full_branch(repo, base)
+        code, base_oid, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
+        base_oid = base_oid.strip()
+        if code or not OID.fullmatch(base_oid) or run_git(repo, "merge-base", "--is-ancestor", local_oid, base_oid)[0] != 0:
             return {**entry, "reason": "branch has commits not merged into base"}
+        entry["base_oid"] = base_oid
         if remote_oid:
-            _, base_oid, issue = remote_ref(repo, origin, full_branch(repo, base))
-            if issue or not base_oid or run_git(repo, "merge-base", "--is-ancestor", remote_oid, base_oid)[0] != 0:
+            _, remote_base_oid, issue = remote_ref(repo, origin, base_ref)
+            if (issue or not remote_base_oid
+                    or run_git(repo, "merge-base", "--is-ancestor", remote_oid, remote_base_oid)[0] != 0):
                 return {**entry, "reason": "integration_unverified"}
+            entry["remote_base_oid"] = remote_base_oid
         entry["authorized_oid"] = local_oid
     if not local_oid and not remote_oid:
         return {**entry, "reason": "no_branch"}
@@ -334,6 +356,8 @@ def plan_cleanup(
 
 def apply_cleanup(repo, plan):
     errors, removed_worktrees, deleted_branches, remote_deleted = [], [], [], []
+    local_deleted = []
+    metadata_retained = []
     origin, issue = single_origin(repo)
 
     def retain(entry, reason):
@@ -354,6 +378,20 @@ def apply_cleanup(repo, plan):
             retain(entry, issue or IDENTITY_CHANGED)
             continue
         ref = full_branch(repo, branch)
+        base_ref = full_branch(repo, plan["base"])
+        local_base_oid = entry.get("base_oid")
+        remote_base_oid = entry.get("remote_base_oid")
+
+        def base_unchanged():
+            if local_base_oid:
+                code, out, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
+                if code or out.strip() != local_base_oid:
+                    return False
+            return not remote_base_oid or remote_ref(repo, origin, base_ref) == ("present", remote_base_oid, None)
+
+        if not base_unchanged():
+            retain(entry, "integration_unverified")
+            continue
         code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
         if observed_ref(code, out, ref, None) != (("present", local_oid) if local_oid else ("absent", None)):
             retain(entry, "head_changed")
@@ -405,17 +443,28 @@ def apply_cleanup(repo, plan):
             retain(entry, "worktree_unverified" if inventory is None else "worktree_ownership_changed")
             continue
         if remote_oid:
+            if not base_unchanged():
+                retain(entry, "integration_unverified")
+                continue
             deleted = delete_remote_ref(repo, origin, ref, remote_oid)
             if not deleted:
                 retain(entry, "cleanup_refused")
                 continue
             remote_deleted.append(branch)
+            if not prune_tracking_ref(repo, origin, branch, ref, remote_oid):
+                metadata_retained.append({"branch": branch, "kind": "remote_tracking_ref"})
         if local_oid:
             inventory = worktree_inventory(repo)
             if not local_deletion_safe(inventory, branch):
                 retain(entry, "worktree_unverified" if inventory is None else "worktree_ownership_changed")
                 continue
-            code, _, _ = run_git(repo, "update-ref", "--no-deref", "-d", ref, local_oid)
+            if local_base_oid:
+                code, _, _ = run_git(
+                    repo, "update-ref", "--no-deref", "--stdin",
+                    input_data=f"verify {base_ref} {local_base_oid}\ndelete {ref} {local_oid}\n",
+                )
+            else:
+                code, _, _ = run_git(repo, "update-ref", "--no-deref", "-d", ref, local_oid)
             if code != 0:
                 retain(entry, "local_delete_refused")
                 continue
@@ -425,14 +474,20 @@ def apply_cleanup(repo, plan):
                     repository_identity(repo) == plan["repository"]
                     and run_git(repo, "update-ref", "--no-deref", ref, local_oid, "")[0] == 0
                 )
+                if not restored:
+                    local_deleted.append(branch)
                 blocker = "worktree_unverified" if current is None else "worktree_ownership_changed"
                 retain(entry, blocker if restored else "local_recovery_unverified")
                 continue
+            local_deleted.append(branch)
+            if not prune_branch_config(repo, branch, ref):
+                metadata_retained.append({"branch": branch, "kind": "local_branch_config"})
         deleted_branches.append(branch)
 
     return {
         "ok": not errors, "removed_worktrees": removed_worktrees,
-        "deleted_branches": deleted_branches, "remote_deleted": remote_deleted, "errors": errors,
+        "deleted_branches": deleted_branches, "remote_deleted": remote_deleted,
+        "local_deleted": local_deleted, "metadata_retained": metadata_retained, "errors": errors,
     }
 
 
@@ -759,6 +814,64 @@ def delete_remote_ref(repo, origin, ref, expected):
     return code == 0 and any(line.startswith(f"-\t:{ref}\t") for line in out.splitlines())
 
 
+def prune_tracking_ref(repo, origin, branch, ref, expected):
+    tracking = f"refs/remotes/origin/{branch}"
+    code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", tracking)
+    status, oid = observed_ref(code, out, tracking, None)
+    if status == "absent":
+        return True
+    if status != "present" or oid != expected or single_origin(repo) != (origin, None):
+        return False
+    code, out, _ = run_git(repo, "config", "--get-all", "remote.origin.fetch")
+    if code or out.rstrip("\n").removeprefix("+") not in (
+        "refs/heads/*:refs/remotes/origin/*", f"{ref}:{tracking}",
+    ):
+        return False
+    status, _, reason = remote_ref(repo, origin, ref)
+    if not (status == "absent" or reason == "remote_ref_not_advertised"):
+        return False
+    return run_git(repo, "update-ref", "--no-deref", "-d", tracking, expected)[0] == 0
+
+
+def prune_branch_config(repo, branch, ref):
+    section = f"branch.{branch}"
+    code, _, _ = run_git(repo, "config", "--local", "--no-includes", "--name-only",
+                         "--get-regexp", rf"^{re.escape(section)}\.")
+    if code:
+        return code == 1
+    git = shutil.which("git") or "git"
+    try:
+        with subprocess.Popen(
+            [git, "-C", str(repo), "update-ref", "--no-deref", "--stdin"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+        ) as transaction:
+            try:
+                transaction.stdin.write(f"start\nverify {ref}\nprepare\n".encode())
+                prepared = b"start: ok\nprepare: ok\n"
+                deadline = time.monotonic() + 5
+                output = b""
+                while output != prepared:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([transaction.stdout], [], [], remaining)[0]:
+                        return False
+                    part = os.read(transaction.stdout.fileno(), len(prepared) + 1)
+                    if not part:
+                        return False
+                    output += part
+                    if not prepared.startswith(output):
+                        return False
+                removed = run_git(repo, "config", "--local", "--remove-section", section, timeout=5)[0] == 0
+                return removed
+            finally:
+                transaction.stdin.close()
+                try:
+                    transaction.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    transaction.kill()
+    except (OSError, ValueError):
+        return False
+
+
 def safe_blocker(reason):
     if reason in {
         IDENTITY_CHANGED, "origin_ambiguous", "origin_unavailable", "head_changed",
@@ -887,13 +1000,15 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
     inventory = worktree_inventory(repo)
     origin, issue = single_origin(repo)
     worktree_keep, branch_keep = {}, {}
-    remote_deleted = set()
+    remote_deleted, local_deleted, removed_worktrees = set(), set(), set()
     destination = None
     if plan is not None:
         destination = plan["destination"]
         if destination and (not origin or fingerprint(origin) != destination):
             issue = issue or IDENTITY_CHANGED
         remote_deleted = set(plan["applied"]["remote_deleted"])
+        local_deleted = set(plan["applied"]["local_deleted"])
+        removed_worktrees = set(plan["applied"]["removed_worktrees"])
         branch_keep = {item["branch"]: safe_blocker(item["reason"]) for item in plan["branches"]
                        if item["action"] == "keep"}
         for item in plan["worktrees"]:
@@ -926,13 +1041,16 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
                     row["absence_seen"] = True
                     if row["reason"] == "remote_ref_not_advertised":
                         row.update(status="absent", reason=None)
-                    if row["status"] == "present":
-                        row["reason"] = REAPPEARED
+                if ((kind == "local_branch" and branch in local_deleted)
+                        or (kind == "worktree" and path in removed_worktrees)):
+                    row["absence_seen"] = True
+                if row["absence_seen"] and row["status"] == "present":
+                    row["reason"] = REAPPEARED
                 if row["status"] == "present" and row["reason"] == "remaining" and branch in branch_keep:
                     row["reason"] = branch_keep[branch]
                 if (kind == "local_branch" and row["status"] == "absent"
                         and branch_keep.get(branch) == "local_recovery_unverified"):
-                    row.update(status="unverified", reason=branch_keep[branch], absence_seen=False)
+                    row.update(status="unverified", reason=branch_keep[branch])
                 rows.append(row)
     return {"resources": rows}
 
