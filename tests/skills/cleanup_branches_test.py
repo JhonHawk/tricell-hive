@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -87,16 +88,446 @@ class CleanupBranchesTests(unittest.TestCase):
     def resources(self, output):
         return {row["kind"]: row for row in output["hygiene"]["resources"]}
 
-    def test_apply_reports_remote_still_present_without_tracking_ref(self):
+    def destination(self):
+        return hashlib.sha256(os.fsencode(self.origin.resolve())).hexdigest()
+
+    def advance_when_pushing(self, ref, later):
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'for arg do\n'
+            '  if [ "$arg" = push ]; then\n'
+            '    "$FIXTURE_GIT" -C "$FIXTURE_ORIGIN" update-ref "$FIXTURE_REF" "$FIXTURE_LATER" || exit\n'
+            '    break\n'
+            '  fi\n'
+            'done\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_ORIGIN=str(self.origin), FIXTURE_REF=ref, FIXTURE_LATER=later)
+
+    def test_apply_removes_remote_only_branch_without_tracking_ref(self):
         _, ref, oid, scope = self.remote_only_topic()
-        code, output = self.cleanup(*scope, "--apply")
-        self.assertEqual(code, 0, output)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.git(self.origin, "ls-remote", str(self.origin), ref), "")
         resources = self.resources(output)
         self.assertEqual(resources["local_branch"]["status"], "absent")
-        self.assertEqual(resources["remote_branch"]["status"], "present")
-        self.assertEqual(resources["remote_branch"]["oid"], oid)
+        self.assertEqual(resources["remote_branch"]["status"], "absent")
+        self.assertEqual(resources["remote_branch"]["authorized_oid"], oid)
+        self.assertEqual(resources["remote_branch"]["destination"], self.destination())
         self.assertEqual(resources["worktree"]["status"], "not_applicable")
+
+    def test_apply_preserves_same_name_and_tip_on_another_destination(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        self.git(self.main_repo, "branch", branch, oid)
+        self.git(self.main_repo, "fetch", "-q", "origin")
+        code, _ = self.cleanup(*scope, "--apply")
+        self.assertNotEqual(code, 0)
+        alternate = self.tmp / "alternate.git"
+        self.git(self.tmp, "clone", "-q", "--bare", str(self.origin), str(alternate))
+        self.git(self.main_repo, "remote", "set-url", "--push", "origin", str(alternate))
+        for fetch_changed in (False, True):
+            if fetch_changed:
+                self.git(self.main_repo, "remote", "set-url", "origin", str(alternate))
+            code, _ = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+            self.assertNotEqual(code, 0)
+            for repo in (self.main_repo, alternate, self.origin):
+                self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+
+    def test_apply_rechecks_live_worktree_use_after_planning(self):
+        mod = load_module()
+        branch, ref, oid, _ = self.remote_only_topic()
+        wt = self.tmp / "busy"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        self.git(self.main_repo, "fetch", "-q", "origin")
+        ignored = wt / ".DS_Store"
+        ignored.write_text("generated\n")
+        plan = mod.plan_cleanup(str(self.main_repo), merged_prs={branch: oid}, lsof_runner=lambda: (0, ""))
+        self.assertEqual(plan["worktrees"][0]["action"], "remove_worktree")
+        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], cwd=wt,
+                              stdin=subprocess.PIPE) as process:
+            lsof = mod.default_lsof_runner()
+            self.assertTrue(mod.worktree_has_active_path(str(wt), *lsof)[0])
+            try:
+                result = mod.apply_cleanup(str(self.main_repo), plan)
+                self.assertFalse(result["ok"], result)
+                self.assertEqual(ignored.read_text(), "generated\n")
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+            finally:
+                process.terminate()
+
+    def test_apply_keeps_worktree_with_an_open_file_from_outside(self):
+        mod = load_module()
+        branch, ref, oid, _ = self.remote_only_topic()
+        wt = self.tmp / "busy"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        plan = mod.plan_cleanup(str(self.main_repo), merged_prs={branch: oid}, lsof_runner=lambda: (0, ""))
+        with subprocess.Popen(
+            [sys.executable, "-c", "import sys; f = open(sys.argv[1]); print('ready', flush=True); sys.stdin.read()",
+             str(wt / "app.txt")],
+            cwd=self.main_repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                self.assertEqual(process.stdout.readline(), "ready\n")
+                result = mod.apply_cleanup(str(self.main_repo), plan)
+                self.assertFalse(result["ok"], result)
+                self.assertTrue(wt.exists())
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+            finally:
+                process.terminate()
+
+    def test_squash_cleanup_cannot_delete_a_racing_local_commit(self):
+        branch, ref, _, _ = self.remote_only_topic()
+        self.git(self.origin, "update-ref", "-d", ref)
+        self.git(self.main_repo, "switch", "-qc", branch)
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "merged by squash")
+        oid = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "not merged")
+        later = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "switch", "-q", "development")
+        self.git(self.main_repo, "update-ref", ref, oid)
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ] || { [ "$3" = branch ] && [ "$4" = -D ]; }; then\n'
+            '  "$FIXTURE_GIT" -C "$2" update-ref "$FIXTURE_REF" "$FIXTURE_LATER" || exit\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_REF=ref, FIXTURE_LATER=later)
+        code, output = self.cleanup("--apply", "--merged-pr", f"{branch}={oid}", "--destination", self.destination())
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", ref), later)
+        self.assertEqual(self.resources(output)["local_branch"]["authorized_oid"], oid)
+
+    def test_apply_keeps_branch_used_by_a_detached_bisect(self):
+        branch, ref, start, _ = self.remote_only_topic()
+        wt = self.tmp / "bisect"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), start)
+        for i in range(3):
+            self.git(wt, "commit", "--allow-empty", "-qm", f"test revision {i}")
+        tip = self.git(wt, "rev-parse", "HEAD")
+        self.git(wt, "push", "-q", "origin", branch)
+        self.git(wt, "bisect", "start", tip, start)
+        self.assertEqual(self.git(wt, "branch", "--show-current"), "")
+        code, output = self.cleanup("--apply", "--merged-pr", f"{branch}={tip}", "--destination", self.destination())
+        self.assertNotEqual(code, 0, output)
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", ref), tip)
+        self.assertTrue(wt.exists())
+
+    def test_apply_restores_local_ref_when_a_worktree_attaches_at_delete(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        self.git(self.origin, "update-ref", "-d", ref)
+        self.git(self.main_repo, "branch", branch, oid)
+        wt = self.tmp / "racing worktree"
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ] && [ "$5" = -d ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" worktree add -q "$FIXTURE_WORKTREE" "$FIXTURE_BRANCH" || exit\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_WORKTREE=str(wt), FIXTURE_BRANCH=branch)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", ref), oid)
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD"), oid)
+        self.assertEqual(self.resources(output)["local_branch"]["reason"], "worktree_ownership_changed")
+        self.assertFalse(self.resources(output)["local_branch"]["absence_seen"])
+
+    def test_apply_records_acknowledged_local_ref_deletion_even_when_recreated(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        self.git(self.origin, "update-ref", "-d", ref)
+        self.git(self.main_repo, "branch", branch, oid)
+        self.git(self.main_repo, "config", f"branch.{branch}.remote", "original")
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ] && [ "$5" = -d ]; then\n'
+            '  "$FIXTURE_GIT" "$@" && "$FIXTURE_GIT" -C "$2" update-ref "$FIXTURE_REF" "$FIXTURE_OID" &&\n'
+            '    exec "$FIXTURE_GIT" -C "$2" config "$FIXTURE_BRANCH_CONFIG" recreated\n'
+            '  exit 1\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        config_key = f"branch.{branch}.remote"
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_REF=ref, FIXTURE_OID=oid, FIXTURE_BRANCH_CONFIG=config_key)
+        _, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        row = self.resources(output)["local_branch"]
+        self.assertEqual(self.git(self.main_repo, "rev-parse", ref), oid)
+        self.assertEqual(row["status"], "present")
+        self.assertTrue(row["absence_seen"])
+        self.assertEqual(row["reason"], "resource_reappeared")
+        self.assertEqual(self.git(self.main_repo, "config", "--local", "--get", config_key), "recreated")
+        self.assertIn({"branch": branch, "kind": "local_branch_config"}, output["applied"]["metadata_retained"])
+
+    def test_apply_keeps_ignored_material_when_main_copy_links_into_worktree(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "snapshot tree"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        main_file = self.main_repo / ".env"
+        main_file.unlink()
+        unique = wt / ".env"
+        unique.write_text("only worktree copy")
+        main_file.symlink_to(unique)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(unique.read_text(), "only worktree copy")
+        self.assertEqual(self.resources(output)["worktree"]["reason"], "protected_ignored_material")
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+
+    def test_apply_records_acknowledged_worktree_removal_even_when_recreated(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "recreated tree"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = worktree ] && [ "$4" = remove ]; then\n'
+            '  "$FIXTURE_GIT" "$@" && exec "$FIXTURE_GIT" -C "$2" worktree add -q "$FIXTURE_WORKTREE" "$FIXTURE_BRANCH"\n'
+            '  exit 1\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_WORKTREE=str(wt), FIXTURE_BRANCH=branch)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD"), oid)
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+        row = self.resources(output)["worktree"]
+        self.assertTrue(row["absence_seen"])
+        self.assertEqual(row["reason"], "resource_reappeared")
+
+    def test_apply_keeps_ignored_directory_when_main_component_links_into_worktree(self):
+        branch, _, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "snapshot tree"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        self.git(self.main_repo, "config", "core.excludesFile", str(self.tmp / "ignores"))
+        (self.tmp / "ignores").write_text("/snapshot\n")
+        snapshot = wt / "snapshot"
+        snapshot.mkdir()
+        (snapshot / "notes").write_text("only worktree copy")
+        (self.main_repo / "snapshot").symlink_to(snapshot, target_is_directory=True)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, output)
+        self.assertEqual((snapshot / "notes").read_text(), "only worktree copy")
+        self.assertEqual(self.resources(output)["worktree"]["reason"], "protected_ignored_material")
+
+    def test_apply_rejects_a_remote_tip_changed_during_push_with_local_branch(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        self.git(self.main_repo, "branch", branch, oid)
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "next commit")
+        later = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "push", "-q", "origin", "HEAD:development")
+        self.git(self.main_repo, "fetch", "-q", "origin")
+        self.advance_when_pushing(ref, later)
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", ref), oid)
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), later)
+        remote = self.resources(output)["remote_branch"]
+        self.assertEqual(remote["reason"], "head_changed")
+        self.assertEqual(remote["oid"], later)
+        self.assertEqual(remote["authorized_oid"], oid)
+
+    def test_apply_records_busy_resources_for_the_next_full_cleanup(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "occupied tree"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        self.git(self.origin, "update-ref", "refs/heads/another-merged", oid)
+        self.git(self.origin, "update-ref", "refs/heads/protected-branch", oid)
+        (wt / ".DS_Store").write_text("generated")
+        lsof = self.fixture_bin / "lsof"
+        self.env["FIXTURE_CWD"] = str(wt.resolve())
+        lsof.write_text('#!/bin/sh\nprintf "n%s\\000" "$FIXTURE_CWD"\n')
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, output)
+        rows = self.resources(output)
+        for row in rows.values():
+            self.assertEqual(row["status"], "present")
+            self.assertEqual(row["reason"], "worktree_in_use")
+            self.assertEqual(row["authorized_oid"], oid)
+            self.assertFalse(row["absence_seen"])
+        self.assertEqual(rows["remote_branch"]["destination"], self.destination())
+        receipt = self.tmp / "close-receipt.json"
+        receipt.write_text(json.dumps(output["hygiene"]["resources"]))
+        blocked = json.loads(receipt.read_text())
+        remote = next(row for row in blocked if row["kind"] == "remote_branch")
+        self.assertEqual((wt / ".DS_Store").read_text(), "generated")
+        code, pending = self.resume(scope, remote)
+        self.assertEqual(code, 1, pending)
+        self.assertEqual(self.resources(pending)["remote_branch"]["reason"], "worktree_in_use")
+        lsof.write_text("#!/bin/sh\nexit 0\n")
+
+        code, result = self.cleanup(
+            "--merged-pr", f"another-merged={oid}", "--active-branch", "protected-branch",
+            "--merged-pr", f"protected-branch={oid}", "--merged-pr", f"{remote['branch']}={remote['authorized_oid']}",
+            "--destination", remote["destination"], "--apply",
+        )
+        self.assertEqual(code, 0, result)
+        old_rows = [row for row in result["hygiene"]["resources"] if row["branch"] == branch]
+        self.assertEqual({row["status"] for row in old_rows}, {"absent"})
+        self.assertEqual({row["repository"] for row in old_rows}, {remote["repository"]})
+        self.assertEqual(self.git(self.origin, "ls-remote", str(self.origin), ref, "refs/heads/another-merged"), "")
+        self.assertEqual(self.git(self.origin, "rev-parse", "refs/heads/protected-branch"), oid)
+        self.assertFalse(wt.exists())
+
+    def test_local_ancestry_cleanup_without_origin_keeps_remote_unverified(self):
+        self.git(self.main_repo, "remote", "remove", "origin")
+        self.git(self.main_repo, "branch", "merged-local")
+        code, output = self.cleanup("--apply", "--candidate", "merged-local")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.git(self.main_repo, "branch", "--list", "merged-local"), "")
+        self.assertEqual(self.resources(output)["remote_branch"]["status"], "unverified")
+
+    def test_historical_non_pr_cleanup_checks_both_tips_and_does_not_adopt_remote_only(self):
+        branch, ref, oid, _ = self.remote_only_topic()
+        code, output = self.cleanup("--apply", "--candidate", branch)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "later integrated work")
+        later = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "push", "-q", "origin", "development")
+        self.git(self.main_repo, "branch", branch, later)
+        self.git(self.origin, "update-ref", ref, later)
+        code, output = self.cleanup(
+            "--apply", "--candidate", branch, "--authorized-oid", oid, "--destination", self.destination(),
+        )
+        self.assertEqual(code, 0, output)
+        for kind, repo in (("local_branch", self.main_repo), ("remote_branch", self.origin)):
+            self.assertEqual(self.git(repo, "rev-parse", ref), later)
+            self.assertEqual(self.resources(output)[kind]["authorized_oid"], oid)
+            self.assertEqual(self.resources(output)[kind]["reason"], "head_changed")
+
+    def test_non_pr_cleanup_keeps_branch_when_base_rewinds_after_plan(self):
+        mod = load_module()
+        start = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "integrated work")
+        tip = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "branch", "topic", tip)
+        self.git(self.main_repo, "push", "-q", "origin", "development")
+        plan = mod.plan_cleanup(str(self.main_repo), candidates=["topic"])
+        self.git(self.main_repo, "reset", "--hard", start)
+        self.git(self.origin, "update-ref", "refs/heads/development", start)
+        result = mod.apply_cleanup(str(self.main_repo), plan)
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", "refs/heads/topic"), tip)
+
+    def test_non_pr_local_delete_verifies_base_in_same_transaction(self):
+        start = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "commit", "--allow-empty", "-qm", "work only integrated locally")
+        tip = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "branch", "topic", tip)
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" update-ref refs/heads/development "$FIXTURE_BASE" || exit\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_BASE=start)
+        code, output = self.cleanup("--apply", "--candidate", "topic")
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", "refs/heads/development"), start)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", "refs/heads/topic"), tip)
+
+    def test_full_apply_removes_matching_tracking_ref_and_branch_config(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        self.git(self.main_repo, "fetch", "-q", "origin")
+        self.git(self.main_repo, "branch", "--track", branch, f"origin/{branch}")
+        attempt = self.tmp / "racing-branch-result"
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = config ] && [ "$5" = --remove-section ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" update-ref "$FIXTURE_REF" "$FIXTURE_OID"\n'
+            '  printf "%s\\n" "$?" > "$FIXTURE_ATTEMPT"\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_REF=ref, FIXTURE_OID=oid, FIXTURE_ATTEMPT=str(attempt))
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertNotEqual(attempt.read_text().strip(), "0")
+        self.assertEqual(self.git(self.origin, "ls-remote", str(self.origin), ref), "")
+        self.assertEqual(self.git(self.main_repo, "branch", "--list", branch), "")
+        self.assertEqual(self.git(self.main_repo, "branch", "-r", "--list", f"origin/{branch}"), "")
+        configured = subprocess.run(
+            [GIT, "-C", str(self.main_repo), "config", "--local", "--get", f"branch.{branch}.remote"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(configured.returncode, 1)
+
+    def test_full_apply_preserves_symbolic_tracking_ref(self):
+        branch, _, oid, scope = self.remote_only_topic()
+        tracking = f"refs/remotes/origin/{branch}"
+        self.git(self.main_repo, "symbolic-ref", tracking, "refs/remotes/origin/development")
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.git(self.main_repo, "symbolic-ref", tracking), "refs/remotes/origin/development")
+        self.assertEqual(self.git(self.main_repo, "rev-parse", tracking), oid)
+        self.assertIn({"branch": branch, "kind": "remote_tracking_ref"}, result["applied"]["metadata_retained"])
+
+    def test_full_apply_preserves_tracking_ref_that_becomes_symbolic_before_lock(self):
+        branch, _, _, scope = self.remote_only_topic()
+        tracking = f"refs/remotes/origin/{branch}"
+        self.git(self.main_repo, "fetch", "-q", "origin")
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" symbolic-ref "$FIXTURE_TRACKING" refs/remotes/origin/development || exit\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_TRACKING=tracking)
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.git(self.main_repo, "symbolic-ref", tracking), "refs/remotes/origin/development")
+        self.assertIn({"branch": branch, "kind": "remote_tracking_ref"}, result["applied"]["metadata_retained"])
+
+    def test_branch_config_cleanup_does_not_match_a_dotted_sibling(self):
+        branch, _, oid, scope = self.remote_only_topic()
+        self.git(self.main_repo, "branch", branch, oid)
+        sibling_config = f"branch.{branch}.sibling.remote"
+        self.git(self.main_repo, "config", sibling_config, "other")
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.git(self.main_repo, "config", "--local", "--get", sibling_config), "other")
+        self.assertEqual(result["applied"]["metadata_retained"], [])
+
+    def test_non_pr_remote_cleanup_keeps_merged_worktree_and_both_refs(self):
+        branch, ref, oid, _ = self.remote_only_topic()
+        wt = self.tmp / "non-pr"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        scope = ("--candidate", branch)
+        code, result = self.cleanup(*scope, "--apply")
+        self.assertEqual(code, 0, result)
+        resources = self.resources(result)
+        for row in resources.values():
+            self.assertEqual(row["status"], "present")
+            self.assertEqual(row["reason"], "remote_integration_not_atomic")
+        code, result = self.resume(scope, resources["remote_branch"], authorized_oid=oid)
+        self.assertNotEqual(code, 0, result)
+        self.assertEqual(self.resources(result)["remote_branch"]["reason"], "remote_integration_not_atomic")
+        for repo in (self.origin, self.main_repo):
+            self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD"), oid)
 
     def test_remote_resume_never_touches_local_branch_worktree_or_base(self):
         branch, ref, oid, scope = self.remote_only_topic()
@@ -180,44 +611,21 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
 
     def test_remote_resume_rejects_a_tip_changed_during_push(self):
-        branch, ref, oid, _ = self.remote_only_topic()
-        scope = ("--candidate", branch)
+        _, ref, oid, scope = self.remote_only_topic()
         code, output = self.cleanup(*scope, "--verify")
         self.assertEqual(code, 0, output)
         before = self.resources(output)["remote_branch"]
-        self.assertNotIn("authorized_oid", before)
-        code, output = self.resume(scope, before)
-        self.assertNotEqual(code, 0, output)
-        self.assertEqual(self.resources(output)["remote_branch"]["reason"], "ownership_unverified")
-        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "next commit")
         later = self.git(self.main_repo, "rev-parse", "HEAD")
         self.git(self.main_repo, "push", "-q", "origin", "HEAD:development")
-        bin_path = self.tmp / "bin"
-        bin_path.mkdir()
-        wrapper = bin_path / "git"
-        wrapper.write_text(
-            '#!/bin/sh\n'
-            'for arg do\n'
-            '  if [ "$arg" = push ]; then\n'
-            '    "$FIXTURE_GIT" -C "$FIXTURE_ORIGIN" update-ref "$FIXTURE_REF" "$FIXTURE_LATER" || exit\n'
-            '    break\n'
-            '  fi\n'
-            'done\n'
-            'exec "$FIXTURE_GIT" "$@"\n'
-        )
-        wrapper.chmod(0o755)
-        self.env.update(
-            PATH=f"{bin_path}{os.pathsep}{self.env['PATH']}",
-            FIXTURE_GIT=GIT, FIXTURE_ORIGIN=str(self.origin), FIXTURE_REF=ref, FIXTURE_LATER=later,
-        )
-        code, output = self.resume(scope, before, authorized_oid=oid)
+        self.advance_when_pushing(ref, later)
+        code, output = self.resume(scope, before)
         self.assertNotEqual(code, 0, output)
         blocked = self.resources(output)["remote_branch"]
         self.assertEqual(blocked["status"], "present")
         self.assertEqual(blocked["authorized_oid"], oid)
         self.assertEqual(blocked["oid"], later)
-        code, output = self.resume(scope, blocked, authorized_oid=oid)
+        code, output = self.resume(scope, blocked)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), later)
         self.assertNotEqual(later, oid)
@@ -428,13 +836,13 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(wt, "commit", "-q", "-m", "locked")
         head_sha = self.git(wt, "rev-parse", "HEAD")
         self.git(wt, "push", "-q", "origin", "feat/locked")
-        self.git(self.main_repo, "worktree", "lock", str(wt))
         plan = mod.plan_cleanup(
             str(self.main_repo),
             base="development",
             merged_prs={"feat/locked": head_sha},
             lsof_runner=lambda: (0, ""),
         )
+        self.git(self.main_repo, "worktree", "lock", str(wt))
         applied = mod.apply_cleanup(str(self.main_repo), plan)
         self.assertFalse(applied["ok"])
         self.assertNotIn("feat/locked", applied["deleted_branches"])
@@ -517,6 +925,7 @@ class BaseFastForwardTests(unittest.TestCase):
 
     tearDown = CleanupBranchesTests.tearDown
     git = CleanupBranchesTests.git
+    destination = CleanupBranchesTests.destination
 
     def setUp(self):
         CleanupBranchesTests.setUp(self)
@@ -645,11 +1054,12 @@ class BaseFastForwardTests(unittest.TestCase):
         (self.other / "up.txt").write_text("u\n")
         self.git(self.other, "add", "up.txt")
         self.git(self.other, "commit", "-q", "-m", "up")
-        self.git(self.other, "push", "-q", "origin", "feat/up")
+        topic = self.git(self.other, "rev-parse", "HEAD")
         self.git(self.other, "switch", "-q", "development")
         self.git(self.other, "merge", "-q", "--no-ff", "--no-edit", "feat/up")
         self.git(self.other, "push", "-q", "origin", "development")
-        self.git(self.main_repo, "fetch", "-q", "origin", "feat/up:feat/up")
+        self.git(self.main_repo, "fetch", "-q", "origin", "development")
+        self.git(self.main_repo, "branch", "feat/up", topic)
         code, plan = self.run_main("--apply", "--candidate", "feat/up")
         self.assertEqual(plan["base_update"]["action"], "fast_forward", plan["base_update"])
         self.assertIn("feat/up", plan["applied"]["deleted_branches"], plan)
@@ -693,7 +1103,7 @@ class BaseFastForwardTests(unittest.TestCase):
         (self.other / "AGENTS.md").write_text("## Hive\n\n- Base branch: development\n")
         self.git(self.other, "commit", "-q", "-am", "drop environments")
         self.git(self.other, "push", "-q", "origin", "development")
-        code, plan = self.run_main("--apply", "--merged-pr", f"qa={qa}")
+        code, plan = self.run_main("--apply", "--merged-pr", f"qa={qa}", "--destination", self.destination())
         self.assertEqual(plan["base_update"]["action"], "fast_forward", plan["base_update"])
         self.assertNotIn("qa", plan["applied"]["deleted_branches"], plan)
         self.assertTrue(self.git(self.main_repo, "ls-remote", "--heads", "origin", "qa"))
