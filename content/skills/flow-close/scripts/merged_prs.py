@@ -22,7 +22,7 @@ def candidates(pages, repo_id, author_id, base):
     uncertain = set()
     for page in pages:
         for pull in page:
-            if pull["merged_at"] is None or pull["base"]["ref"] != base:
+            if pull["base"]["ref"] != base:
                 continue
             if provider_id(pull["base"]["repo"]) != repo_id:
                 raise ValueError("base repository does not match the selected destination")
@@ -38,7 +38,12 @@ def candidates(pages, repo_id, author_id, base):
             if author != author_id:
                 other_authors.add(name)
                 continue
-            if not isinstance(name, str) or not name or name.startswith("-") or "=" in name:
+            if pull["merged_at"] is None:
+                continue
+            if isinstance(name, str) and "=" in name:
+                uncertain.add(name)
+                continue
+            if not isinstance(name, str) or not name or name.startswith("-"):
                 raise ValueError("branch cannot be encoded as a cleanup candidate")
             if subprocess.run(["git", "check-ref-format", f"refs/heads/{name}"]).returncode:
                 raise ValueError("invalid branch name")

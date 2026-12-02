@@ -34,7 +34,7 @@ class MergedPRsTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), [{"branch": "eligible", "oid": OID}])
 
     def test_branch_reused_by_another_author_is_not_a_sweep_candidate(self):
-        pages = [[pull("shared"), pull("other")], [pull("shared", author=4)]]
+        pages = [[pull("shared"), pull("other")], [pull("shared", author=4, merged=False)]]
         result = select(pages)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), [{"branch": "other", "oid": OID}])
@@ -42,10 +42,11 @@ class MergedPRsTest(unittest.TestCase):
     def test_uncertain_history_only_blocks_the_affected_branches(self):
         hidden = pull("hidden")
         hidden["head"]["repo"] = None
-        result = select([[pull("verified"), pull("hidden"), hidden],
+        result = select([[pull("verified"), pull("hidden"), hidden, pull("old=branch")],
                          [pull("reused"), pull("reused", oid="b" * 40)]])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), [{"branch": "verified", "oid": OID}])
+        self.assertIn("old=branch", result.stderr)
         self.assertIn("hidden", result.stderr)
         self.assertIn("reused", result.stderr)
 
