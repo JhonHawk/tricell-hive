@@ -12,6 +12,8 @@ raise the minor or the patch version.
 
 ### Changed
 
+- The UX review enlarges text to 200 % only when your project or the ticket declares an accessibility requirement, or you ask for that check. It requires truncation with an ellipsis and the full value on hover only in an interface the user operates; in an email or a printed document a long value wraps and shows whole.
+
 - Plan prepares project checks by inspection. It asks before running a trial whose outcome would decide between designs. Build checks any unresolved prerequisite at the first task that needs it.
 
 - A token of your design system, such as HeroUI's or ReUI's, that a change uses in the role and on the surface the app's `DESIGN.md` «Token roles» or the design system's documentation gives it, and that exists before the change, carries that system's decision instead of being charged to the change: without a declared accessibility requirement, a library token's contrast is recorded as not applicable, like a library default, and a project token's is listed among the defects already there, like an earlier customization; with a declared requirement, both are listed as failing it.
