@@ -22,8 +22,6 @@ def candidates(pages, repo_id, author_id, base):
     uncertain = set()
     for page in pages:
         for pull in page:
-            if pull["base"]["ref"] != base:
-                continue
             if provider_id(pull["base"]["repo"]) != repo_id:
                 raise ValueError("base repository does not match the selected destination")
             name, oid = pull["head"]["ref"], pull["head"]["sha"]
@@ -38,7 +36,7 @@ def candidates(pages, repo_id, author_id, base):
             if author != author_id:
                 other_authors.add(name)
                 continue
-            if pull["merged_at"] is None:
+            if pull["base"]["ref"] != base or pull["merged_at"] is None:
                 continue
             if isinstance(name, str) and "=" in name:
                 uncertain.add(name)

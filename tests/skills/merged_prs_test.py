@@ -34,7 +34,7 @@ class MergedPRsTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), [{"branch": "eligible", "oid": OID}])
 
     def test_branch_reused_by_another_author_is_not_a_sweep_candidate(self):
-        pages = [[pull("shared"), pull("other")], [pull("shared", author=4, merged=False)]]
+        pages = [[pull("shared"), pull("other")], [pull("shared", author=4, base="release", merged=False)]]
         result = select(pages)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), [{"branch": "other", "oid": OID}])
