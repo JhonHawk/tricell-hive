@@ -12,7 +12,7 @@ raise the minor or the patch version.
 
 ### Changed
 
-- The UX review enlarges text to 200 % only when your project or the ticket declares an accessibility requirement, or you ask for that check. It requires truncation with an ellipsis and the full value on hover only in an interface the user operates; in an email or a printed document a long value wraps and shows whole.
+- The UX review enlarges text to 200 % only when your project or the ticket declares an accessibility requirement, or you ask for that check, which the reviewer's brief then carries; the automated audit treats a viewport that blocks zoom the same way. It requires truncation with an ellipsis and the full value on hover only in an interface the user operates; in an email or a printed document a long value wraps and shows whole.
 
 - Plan prepares project checks by inspection. It asks before running a trial whose outcome would decide between designs. Build checks any unresolved prerequisite at the first task that needs it.
 
