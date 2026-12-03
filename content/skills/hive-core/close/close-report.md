@@ -1,36 +1,24 @@
 # Final report, findings and candidates
 
-Read before a final report or classifying a finding. It applies when you write a work item's final report, in any variant below, or classify a finding.
+Read at the agreed delivery endpoint, before a close report or when classifying a finding.
 
-## Final report
+## Delivery
 
-One message for the whole work item, each part only when it has content:
+The flow that reaches the agreed result writes one Delivery and ends its turn unless an explicit instruction already authorizes the next action. An inner flow hands its evidence to the outer flow; it does not emit another Delivery. A pause, block or expiry reports its actual state, not a completed result.
 
-- **Integrated:** the pull request, the commits and the ticket's state.
-- **Resolved:** each acceptance criterion with how it was shown, the user's corrections, and the defect's proof the [verification floor](../build/verification-floor.md) sets.
-- **Try it:** the block the [verification floor](../build/verification-floor.md) sets.
-- **Omitted:** each check skipped or unable to run, with its reason, CI-only jobs included.
-- **Repaired:** local environment repairs, such as reinstalled dependencies or seeded data.
-- **Support material:** each item with its path and the action applied or pending, as [support material](../../flow-close/references/support-material.md) sets.
-- **Principles:** when `flow-build` handed it over, or the checkpoint holds its `Principles:` line, one line naming each code principle read that changed a decision, or none.
-- **Findings:** the defects not fixed, as [Findings](#findings) sets.
-- **Candidates:** the work's repetitions, as [Candidates](#candidates) sets.
-- **Next:** what remains and who owns it (the merge left to the user, review bots or base CI pending, what [support material](../../flow-close/references/support-material.md) sets to name there).
+Before reporting, retain a delivery receipt in the repository's ignored support work folder, keyed by the ticket or work name, even when there is no plan. Reuse the same receipt on resume and close, including a previous pending-close record. Link it from the plan when one exists. Record the delivery mode, result and revision, evidence and captures, viewer work key, ID from the capture receipt and last capture stage, work-owned resources and their lifetimes, rules, time record ID, and each effect applied or pending. Record where to resume and the owner and blocker of each pending action. Preserve the receipt and evidence for explicit close.
 
-When the user asks to keep or share the report, or it exceeds one screen, offer a `create-report` page as one reply of the close's reply block in [report-endings](../messages/report-endings.md#the-close-footer).
+For paused or held work, keep evidence local and honor publication restrictions. For an operational task, write to its tracker only as global scope permits. Apply the result's ticket state, integration-linked time and business rule writes and evidence attachments under their canonical rules, recording each effect in the receipt so a later close does not repeat it. Mark a retained plan Completed when the agreed result is reached, including `ready` and chosen `hold`: this records delivery, not completed hygiene. For work with captures follow [viewer delivery state](../ui/viewer-close.md#close-and-input-hygiene). Keep resources and support material for review. Do not run close or cleanup at delivery.
 
-## Variants
+Start the report with **Delivery**, then give the result and evidence, omitted checks and reasons, findings and each pending action with its owner and blocker. Name each criterion with its evidence, any user corrections, local repairs and CI-only checks. Include the [verification floor](../build/verification-floor.md#what-the-report-carries) check results and defect proof, Try it when applicable, and the principles handed over by Build. State the pull request and ticket state for an integration, and distinguish a pending base CI check. For `ready`, identify the open PR, head and checked base, CI and who must merge it. For `hold`, identify the verified working tree and publication restrictions. For deployment, give each environment's verified served revision, health and functional acceptance, and any unmet or unrun checks, rollback triggers, accepted pre-existing CI failures and ticket transitions. Name any work-owned process retained for testing and its lifetime. A later observation of a merge updates the ticket under [ticket state](../tracker/ticket-state.md), without polling solely for that purpose, cleanup or a second Delivery.
 
-`flow-close` writes the report at its step 6; the delivery mode in force, or the flow that called the close, picks the row. A close with no row of its own (an abandon, an unattended close, a hygiene request or the session's end with no earlier close) uses the first.
+## Close report
 
-| Variant | Parts | Adds |
-| --- | --- | --- |
-| Close at the completion point (merge done) | every part with content | in Next, the base CI still running, as [merge gate](../git/merge-gate.md) sets |
-| Pull request left open in `ready` or waiting on a reviewer | every part | in Integrated, the head commit, the base commit its current-base check passed on and the CI result; in Next, the pending merge and on whom |
-| Deployment (a cleanup close that `flow-deploy` calls) | every part | the run named in step 1 of `flow-deploy`; per environment the identity served, the health and the functional acceptance, each as met, failed, blocked or "not run"; the triggers decided; the CI failures from before that step 5 of `flow-deploy` let pass; each ticket that stayed out of its `Completion` state, or moved without a walk, as [ticket state](../tracker/ticket-state.md) sets |
-| `hold` | what is pending, the defect's proof, Try it and Principles | none |
-| Pause outside `hold` | as `hold` | none |
-| Hygiene request or session's end after the work item's close | what ran of the pending items, and what stays pending | none |
+After an explicit close, report only what the close did and what remains, including each retained resource and its reason. Reuse the receipt to avoid repeating delivery effects; update it with the close outcome and pending actions. A second close skips effects already recorded. Report support material as [support material](../../flow-close/references/support-material.md) sets. Include findings and candidates when applicable.
+
+Use the [Git read-back and receipt](../../flow-close/references/branch-cleanup.md#verify-and-retry). Report repositories checked, base updates, confirmed absences and stray clones. Under **Pending Git cleanup**, give each present or unverified resource its repository, kind, exact identifier, state, reason, owner and retry condition. For a retained branch write ``kept `<branch>``` and name the local or remote copy. Keep protected material private and hygiene pending independently of delivery or ticket state.
+
+When the user asks to keep or share the report, or it exceeds one screen, offer a `create-report` page as a reply of the close footer in [report endings](../messages/report-endings.md#the-close-footer).
 
 ## Findings at the close
 
@@ -40,16 +28,28 @@ When the user asks to keep or share the report, or it exceeds one screen, offer 
 | --- | --- | --- | --- |
 | H1 | <what, with its severity> | <where, how it fails, who it affects, the evidence> | <listed, in the ticket proposal, or asked: fix now, ticket or ignore recommended, with its reason> |
 
-Each decision is the one the sorting of [review findings](../review/review-findings.md) gives it. Then ask as a round ([asking a round](../messages/questions.md)) only what that sorting leaves to the user and has no answer yet: the ticket proposal, and each finding asked on its own with the options fix now, ticket and ignore, its recommendation starred, recommending fixing now or a ticket as the ticket rule of [scope changes](../plan/scope-changes.md) sets and ignoring when the finding did not recur or has no impact; a listed finding is acted on only when the user names it. The user may answer all at once or a few at a time, such as "H1 ticket, H2 ignore". A ticket answer creates it as that skill sets; a fix-now answer goes as **Resolve findings now** in [report-endings](../messages/report-endings.md#the-close-footer) sets; an ignore answer is noted in the report. When every finding has an answer, end again with the close's reply block, without the findings replies.
+Each decision is the one the sorting of [review findings](../review/review-findings.md) gives it. Then ask as a round ([asking a round](../messages/questions.md)) only what that sorting leaves to the user and has no answer yet:
+
+- the ticket proposal;
+- each finding asked on its own, with the options fix now, ticket and ignore and its recommendation starred: fixing now or a ticket as the ticket rule of [scope changes](../plan/scope-changes.md) sets, ignoring when the finding did not recur or has no impact.
+
+A listed finding is acted on only when the user names it. The user may answer all at once or a few at a time, such as "H1 ticket, H2 ignore". A ticket answer creates it as create-issue sets; a fix-now answer runs **Resolve findings now** as [report-endings](../messages/report-endings.md#the-close-footer) sets; an ignore answer is noted in the report. When every finding has an answer, end again with the close's reply block, without the findings replies.
 
 **Find the next ticket** runs research's [status report](../../hive-mode/playbooks/ticket-status.md#find-the-next-ticket) for that reply.
 
 ## Findings
 
-A finding is a defect the work found but did not fix: a review finding below P1, a UI defect that was already there, a test that already failed or fails intermittently (keep its error output), or anything else noticed on the way. Each carries one priority by its observable impact, whatever scale its source used: P0 blocks the release, an operation or a core flow for every input; P1 is blocking, one that breaks a criterion, a contract, data, security or the build, and must be fixed before merge; P2 should be fixed but does not block; P3 is minor. A finding against code that classifies free text by patterns that fails only on text the reviewer wrote, not on a file or record that predates the review, is at most P2 unless it breaks a contract, data or the build, or sits at a [security boundary](../build/security-boundaries.md). Each finding takes the decision the sorting of [review findings](../review/review-findings.md) gives it, and one no review sorted, such as one noticed on the way, is sorted the same way at the close. The report gives each finding one line with its decision. Never open a ticket without the user's answer, which unattended delegation gives at its step 5.
+A finding is a defect the work found but did not fix: a review finding below P1, a UI defect that was already there, a test that already failed or fails intermittently (keep its error output), or anything else noticed on the way. Each carries one priority by its observable impact, whatever scale its source used:
+
+- P0 blocks the release, an operation or a core flow for every input.
+- P1 is blocking, one that breaks a criterion, a contract, data, security or the build, and must be fixed before merge.
+- P2 should be fixed but does not block.
+- P3 is cosmetic or internal: it breaks no criterion, contract, data or flow.
+
+A finding against code that classifies free text by patterns that fails only on text the reviewer wrote, not on a file or record that predates the review, is at most P2 unless it breaks a contract, data or the build, or sits at a [security boundary](../build/security-boundaries.md). Each finding takes the decision the sorting of [review findings](../review/review-findings.md) gives it, and one no review sorted, such as one noticed on the way, is sorted the same way at the close. The report gives each finding one line with its decision. Never open a ticket without the user's answer, which unattended delegation gives at its step 5.
 
 ## Candidates
 
 A candidate is a repetition the work did not turn into a mechanism under [defect fix](../build/defect-fix.md) point 5: an inline script or command chain the work ran two or more times for the same purpose, or a correction the user gave twice in the work. List each on one line, with what repeated, how many times and the mechanism that point would choose, and ask nothing about it; a work with none has no such part. [Script lifecycle](../../project-layout/references/script-lifecycle.md) sets where a script goes.
 
-At step 7, search the project's persistent memory for each candidate by the terms of its purpose, then create or update one record under the topic `candidate/<tool>-<target>` in kebab case, such as `candidate/link-check-docs`, with the sessions that saw it, their dates and its count. A candidate seen in two sessions or more is offered as the **Turn a candidate into a mechanism** reply of the close row of [report-endings](../messages/report-endings.md#the-close-footer); it is not a finding, since it is no defect.
+At close, search the project's persistent memory for each candidate by the terms of its purpose, then create or update one record under the topic `candidate/<tool>-<target>` in kebab case, such as `candidate/link-check-docs`, with the sessions that saw it, their dates and its count. A candidate seen in two sessions or more is offered as the **Turn a candidate into a mechanism** reply of the close row of [report-endings](../messages/report-endings.md#the-close-footer); it is not a finding, since it is no defect.

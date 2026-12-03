@@ -54,7 +54,56 @@ var (
 	// leftPending names a decision as still to confirm, such as «queda por
 	// confirmar la entrega»: the question is open and nothing asks it.
 	leftPending = regexp.MustCompile(`(?i)\b(?:queda|quedan|falta|faltan)\s+(?:por|de)\s+confirmar\b|\bpendientes?\s+de\s+confirm(?:ar|aci[oó]n)\b|\bstill\s+needs?\s+confirm(?:ing|ation)\b|\bawaiting\s+your\s+confirmation\b`)
+	// listedMode is a list item whose label is a delivery mode, with or without
+	// a letter, such as "- **A — `interactive` (recomendado).**", "- a) `hold`"
+	// or "- **Interactiva (recomendada)** — …", the word «modo» or «mode»
+	// allowed before it. Its first group is the letter and its second the mode
+	// word.
+	listedMode = regexp.MustCompile("(?im)^[ \\t]*(?:[-*•+]|\\d+[.)])[ \\t]+[*_`\\s]*(?:([A-Z])[ \\t]*[—–:.)-][ \\t]*[*_`\\s]*)?(?:mod[oe][ \\t]+)?(interactiv[eao]|autom[aá]tic[ao]?|ready|hold|local|direct-base)\\b[^\\n]*")
+	// namedMode is a mode word that is not also an ordinary word, such as
+	// «ready» or «local»: an unlettered list needs one to be a delivery
+	// question.
+	namedMode = regexp.MustCompile(`(?i)^(?:interactiv[eao]|autom[aá]tic[ao]?|hold|direct-base)$`)
+	// recommendedItem marks the item offered as the recommendation.
+	recommendedItem = regexp.MustCompile(`(?i)recomendad[ao]|recommended|★`)
 )
+
+// listedModeOptions returns the list items that offer delivery modes as
+// options in a message that is not a round written in the text: two or more
+// items, lettered or one of them recommended, ask the delivery question as a
+// list instead of a round. A list with no mode that is not an ordinary word,
+// such as only ready and local, needs two lettered items and either a
+// recommendation or modes written as code; items that only explain each mode's
+// effect, with no letter and no recommendation, are a report. A message with
+// a round is not read here, and nothing judges a delivery list inside it: the
+// gap the user accepted (D7 A, 2026-11-26) to keep this check per message.
+func listedModeOptions(text string) []string {
+	if isTextRound(text) {
+		return nil
+	}
+	matches := listedMode.FindAllStringSubmatch(text, -1)
+	if len(matches) < 2 {
+		return nil
+	}
+	offered, named, recommended, lettered, coded := false, false, false, 0, 0
+	var items []string
+	for _, m := range matches {
+		if m[1] != "" {
+			lettered++
+		}
+		if strings.Contains(strings.ToLower(m[0]), "`"+strings.ToLower(m[2])+"`") {
+			coded++
+		}
+		recommended = recommended || recommendedItem.MatchString(m[0])
+		offered = offered || m[1] != "" || recommendedItem.MatchString(m[0])
+		named = named || namedMode.MatchString(m[2])
+		items = append(items, m[0])
+	}
+	if !offered || !named && (lettered < 2 || !recommended && coded < 2) {
+		return nil
+	}
+	return items
+}
 
 func backtickedMode(s string) bool {
 	for _, span := range codeSpan.FindAllString(s, -1) {
@@ -75,6 +124,9 @@ func unquoted(s string) string {
 // alternatives in prose, or a session question asked as a yes or no.
 func proseChoices(text string) (choices []string, session bool) {
 	text = nextStepBlock.ReplaceAllString(fencedCode.ReplaceAllString(text, ""), "")
+	if items := listedModeOptions(text); len(items) > 0 {
+		choices, session = append(choices, strings.Join(items, "\n")), true
+	}
 	text = spanishQuestion.ReplaceAllStringFunc(text, func(q string) string { return strings.ReplaceAll(q, "\n", " ") })
 	for _, q := range proseQuestions(text) {
 		offers := alternatives.MatchString(q)

@@ -170,6 +170,9 @@ export function TimelineContent({
   const t = timelineCopy(lang);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const captureScroll = useRef<HTMLDivElement>(null);
+  const previousCapture = useRef<HTMLButtonElement>(null);
+  const nextCapture = useRef<HTMLButtonElement>(null);
   const events = [...session.events].sort((a, b) => a.sequence - b.sequence);
   const groups = groupTimeline(session);
   const [expandedStages, setExpandedStages] = useState<Record<string, boolean>>(
@@ -215,7 +218,11 @@ export function TimelineContent({
     (snapshot.sessionID !== session.viewer_session_id ||
       snapshot.sessionVersion !== session.version);
   const selected = snapshot?.images[snapshot.index];
-  const move = (direction: number) =>
+  const move = (direction: number) => {
+    if (captureScroll.current?.contains(document.activeElement)) {
+      const control = direction < 0 ? previousCapture : nextCapture;
+      control.current?.focus({ preventScroll: true });
+    }
     setSnapshot((current) =>
       current?.images.length
         ? {
@@ -226,6 +233,7 @@ export function TimelineContent({
           }
         : current,
     );
+  };
   const renderEvent = (
     event: TimelineEvent,
     index: number,
@@ -848,15 +856,18 @@ export function TimelineContent({
               </div>
             </div>
           ) : selected ? (
-            <div className="flex min-h-0 flex-col gap-3 overflow-auto">
+            <div
+              key={selected.url}
+              ref={captureScroll}
+              className="flex min-h-0 flex-col gap-3 overflow-auto"
+            >
               <CaptureImage
-                key={selected.url}
                 src={selected.url}
                 alt={selected.ref.alt ?? selected.ref.caption}
                 label={t.imageFailed}
                 retryLabel={t.retry}
                 onRetry={onRetry}
-                className="mx-auto max-w-full"
+                className="mx-auto min-h-[min(8rem,25dvh)] max-w-full object-contain"
               />
               <p className="text-sm">{selected.ref.caption}</p>
               <p className="text-xs text-muted-foreground">
@@ -886,6 +897,7 @@ export function TimelineContent({
             {snapshot?.mode === "images" && snapshot.images.length > 0 ? (
               <div className="flex items-center gap-2">
                 <Button
+                  ref={previousCapture}
                   type="button"
                   variant="outline"
                   size="icon-sm"
@@ -899,6 +911,7 @@ export function TimelineContent({
                   {snapshot.index + 1} / {snapshot.images.length}
                 </span>
                 <Button
+                  ref={nextCapture}
                   type="button"
                   variant="outline"
                   size="icon-sm"

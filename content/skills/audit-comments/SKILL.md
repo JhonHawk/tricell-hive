@@ -5,7 +5,7 @@ description: Audit the comments of a repository or an area and remove them in ba
 
 # Comment audit
 
-Remove the comments a codebase does not need, keep what they recorded where it belongs, and stop new ones with a lint that only gets stricter. The [no comments](../hive-core/review/no-comments.md) leaf is the criterion for each comment's category: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) and flow-close follow. When you route between flows, name the audit in the command's argument (`/flow-plan audit-comments <area>`) so this skill keeps applying.
+Remove the comments a codebase does not need, keep what they recorded where it belongs, and stop new ones with a lint that only gets stricter. The [no comments](../hive-core/review/no-comments.md) leaf is the criterion for each comment's category: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) follows. When you route between flows, name the audit in the command's argument (`/flow-plan audit-comments <area>`) so this skill keeps applying.
 
 ## Scope
 
@@ -18,12 +18,21 @@ Remove the comments a codebase does not need, keep what they recorded where it b
 
 ## Ledger
 
-4. **Mark every comment.** With at most 200 comments in scope, mark them in the main thread; otherwise give each lane (one app or package) to one `hive-write-ledger` child, briefed as [delegation](../hive-core/delegation/delegation.md) sets, with this section, the no-comments leaf, the lane's inventory lines in a file of their own in the host's temporary location, since a comment's text can hold a secret that a brief never carries, and a ledger file of its own there as its output destination. The child marks only the comments of its inventory file. It reads each comment with the code around it and its history (`git log -S`), writes one row per comment as `category · file:line · evidence` and returns its counts per category. A mechanical class (banners like `// ======`, labels like `// Arrange`) is one row with the exact pattern that found it, so a later batch can repeat it. The categories, with their no-comments counterpart:
+4. **Mark every comment.** With at most 200 comments in scope, mark them in the main thread; otherwise give each lane (one app or package) to one `hive-write-ledger` child, briefed as [delegation](../hive-core/delegation/delegation.md) sets, with:
+   - this section;
+   - the no-comments leaf;
+   - the lane's inventory lines in a file of their own in the host's temporary location, since a comment's text can hold a secret that a brief never carries;
+   - a ledger file of its own there as its output destination.
+
+   The child marks only the comments of its inventory file. It reads each comment with the code around it and its history (`git log -S`), writes one row per comment as `category · file:line · evidence` and returns its counts per category. A mechanical class (banners like `// ======`, labels like `// Arrange`) is one row with the exact pattern that found it, so a later batch can repeat it.
+
+   The categories, with their no-comments counterpart:
    - **Tautology** (Kill): it repeats what the code, a name or a type already says, including a rule the code expresses as the leaf's Kill sets, or marks a section the structure shows.
    - **Stale** (Kill): it describes code or behavior the current source or its history contradicts, records a past change, or holds commented-out code.
    - **Excuse** (new): it justifies a shortcut, such as a silent catch or a fallback, so the shortcut looks acceptable. Name the shortcut and its consequence.
-   - **Decision record** (Keep): it states a non-obvious decision or a constraint from outside the code, confirmed as step 4 of the leaf sets. A Keep that fails that confirmation is Stale.
+   - **Decision record** (Keep): it states a decision the code and its tests do not show, or a constraint from outside the code, confirmed as step 4 of the leaf sets. A Keep that fails that confirmation is Stale.
    - **Constraint** (Constraint): it tells the next editor what not to do; propose the check the leaf's step 5 sets.
+   - **Public API contract**: apply the leaf’s public API contract criterion. Keep the contract on the declaration and record the public surface and supporting code or test in its ledger row. Verify these rows even when the inventory flags the block as a public API doc candidate. Configure and test the project’s matcher as [ratchet](references/ratchet.md) sets before deleting any comments.
    - **Directive**: a tool reads it, or it is a license header; it stays. A lint or type-checker suppression among them goes to [suppression review](../hive-core/review/suppression-review.md).
 
    A Tautology under that clause that also holds a part the code does not express gets one row per part: the restated part Tautology, the rest under its own category, so step 6's record commit keeps that part before the removal commit deletes the comment. A row without evidence stays unmarked and the report names it. A comment that holds a credential is reported as an exposed secret, as the global guidance's «Secrets» sets, and its text is never copied to the ledger, a ticket or the decision record.
@@ -43,7 +52,7 @@ Steps 6–9 add to flow-build.
 
 ## Report
 
-10. Add to flow-close's final report, against the baseline:
+10. Add to the [delivery report](../hive-core/close/close-report.md#delivery), against the baseline:
     - comments before and after, by category, and the lines shed, with the mixed lines apart;
     - the tickets filed, with links, and the decision-record entries written, with paths;
     - the comments left, by lane, and the rows left unmarked for lack of evidence;

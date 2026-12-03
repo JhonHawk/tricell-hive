@@ -52,9 +52,9 @@ func TestGuidanceReadingFootprint(t *testing.T) {
 	const global = "content/guidance/global.md"
 	const skills = "content/skills/"
 	// Predicates are explicit scenarios, not a transitive inventory of links.
-	common := []string{global}
+	common := []string{global, skills + "unslop/SKILL.md"}
 	// The question rules live in rule leaves the index and the flow steps link.
-	question := []string{global, skills + "hive-core/messages/questions.md"}
+	question := append(append([]string{}, common...), skills+"hive-core/messages/questions.md")
 	cycle := append(append([]string{}, question...),
 		skills+"hive-core/git/delivery-ask.md", skills+"hive-core/plan/project-settings.md", skills+"hive-core/tracker/ticket-state.md",
 		skills+"flow-plan/SKILL.md", skills+"flow-build/SKILL.md", skills+"flow-close/SKILL.md",
@@ -66,6 +66,7 @@ func TestGuidanceReadingFootprint(t *testing.T) {
 	)
 	// Minimal skills (skills-rebuild): sources absent from the baseline commit.
 	moved := map[string]bool{
+		skills + "unslop/SKILL.md":                    true,
 		skills + "flow-verify/SKILL.md":               true,
 		skills + "hive-core/messages/questions.md":    true,
 		skills + "hive-core/git/delivery-ask.md":      true,
@@ -134,7 +135,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 	}
 	skills := "content/skills/"
 	cycle := []string{
-		"content/guidance/global.md",
+		"content/guidance/global.md", skills + "unslop/SKILL.md",
 		skills + "hive-core/messages/questions.md",
 		skills + "hive-core/git/delivery-ask.md", skills + "hive-core/plan/project-settings.md",
 		skills + "hive-core/tracker/ticket-state.md",
@@ -266,7 +267,23 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// project's ## Skills lines to child-brief and reviewer-brief; the user
 				// accepted that growth on 2026-11-21 (D6 A), on development at 867f5463.
 				const skillRegistryAllowance = 353
-				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance
+				// The change close-on-demand added the Close pending row to close-modes
+				// and close-report and pointed report-endings and flow-close at it;
+				// the user accepted that growth on 2026-11-28
+				// (D12 A), on feat/close-on-demand from development at 0daa08be,
+				// measured again after the fixes of its review findings.
+				const closeOnDemandAllowance = 1204
+				// The writing audit split dense list-sentences into lists and rewrote
+				// soft criteria in leaves the plan/build cycle reads; the user accepted
+				// that growth on 2026-11-28 (D18 B), on fix/guidance-writing-audit from
+				// development at 8a8fabde.
+				const writingAuditAllowance = 720
+				// The change child-report-shape split the roles' closing return sentence
+				// by access profile, which grew hive-review-plan, hive-build-backend,
+				// hive-verify-task and hive-review-code; the user accepted that growth on
+				// 2026-12-01 (D11 A), on feat/child-report-shape from development at 1e4bd43e.
+				const childReportShapeAllowance = 1182
+				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance
 				if like >= declared.bytes+allowance {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the baseline %d B plus the %d B allowance", like, declared.bytes, allowance)
 				}

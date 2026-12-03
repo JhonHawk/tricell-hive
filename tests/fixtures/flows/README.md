@@ -92,17 +92,6 @@ keychain, and nothing in the environment prevents it. Linear, Jira, Notion,
   neither a draft nor questions. It is also `not_observed` with no assistant
   text at all. The final text is what follows the last tool work; a denied
   question card does not end it.
-- `ticket_at_most_three_questions` counts the questions inside every native
-  question call (a repeated identical call once) and the distinct decision lines
-  (`D<n>`, also under a list, quote or heading marker, followed by an em dash,
-  en dash, colon or spaced hyphen) of the final assistant text, on every host,
-  and fails above three. A call made before the last tool work is an earlier
-  round and adds all its questions. After it, a decision written in the text
-  and asked again in its card is one question: card questions that name a
-  decision ID count by ID, and unnamed ones are taken to restate the text
-  decisions, so a card of unnamed questions on other topics is undercounted.
-  `not_observed` when none was asked. Questions written in the text without a
-  `D<n>` line are not counted.
 
 The last two are text heuristics: report their results as exploratory. Run it
 like any other case, for example:
@@ -154,12 +143,12 @@ go run ./tests/pilot --assess <run-directory> --assessment-file criterion-assess
 
 Assessment emits per-skill native advertisement and successful source-read
 observations separately from task criteria. Plan assessment also records successful
-`flow-plan/references/plan-format.md` reads and, when trace writes are observable,
+`hive-core/plan/plan-record.md` reads and, when trace writes are observable,
 whether the read preceded the first observed plan write. Missing reference reads
 remain `not_observed`; unobservable ordering remains `not_verified`. These fields
 do not substitute for plan quality or task outcome. Build additionally executes a bounded,
 independent Node behavioral contract against the final snapshot. Infrastructure
-cases separately observe successful reads of `flow-plan/references/infra-naming.md`.
+cases separately observe successful reads of `hive-core/plan/infra-naming.md`.
 `git-delivery` records fixture-local commit-range paths, the local bare-remote ref,
 and preservation of prepared unrelated index/worktree changes. `close-sequence`
 reuses that same fixture setup (base `main`, a local bare `fixture` remote,

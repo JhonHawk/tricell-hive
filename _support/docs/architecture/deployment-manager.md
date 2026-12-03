@@ -22,7 +22,7 @@ go run ./tooling/cli plan remove --hosts codex --scope user --out /absolute/remo
 go run ./tooling/cli recover --state-dir /absolute/state-directory
 ```
 
-These are interface examples, not authorization to deploy into the user's real configuration. Every user-scope install registers a hook, plugin or extension that calls the `hive` binary by absolute path ([Grok read-whole hook](#grok-read-whole-hook), [host session hooks](#host-session-hooks)), so a `plan install --scope user` or `install` from a `go run` binary, which is deleted when the command ends, is refused for every host: build one with `go build -o <path> ./tooling/cli` and run that instead. Project-scope plans, `plan remove` and `status` need no stable binary, so the examples above that use them still run with `go run`. `plan` without `--out` is a read-only preview. With `--out`, it writes a new private plan file, never the destination files. A symlink ancestor of that file, such as macOS `/var`, is resolved before the write, and `hive apply --plan` resolves the same path; a symlink that remains after resolution is still rejected. `apply` consumes that plan and rejects stale target fingerprints or ownership state. Destination options are not accepted by `apply`: review the destinations bound into the plan instead.
+These are interface examples, not authorization to deploy into the user's real configuration. Every user-scope install registers a hook, plugin or extension that calls the `hive` binary by absolute path ([Grok read-whole hook](#grok-read-whole-hook), [host session hooks](#host-session-hooks)), so a `plan install --scope user` or `install` from a `go run` binary, which is deleted when the command ends, is refused for every host: build one with `go build -o <path> ./tooling/cli` and run that instead. Project-scope plans, `plan remove` and `status` need no stable binary, so the examples above that use them still run with `go run`. `plan` without `--out` is a read-only preview. With `--out`, it writes a new private plan file, never the destination files. A symlink ancestor of that file, such as macOS `/var`, is resolved before the write, and `hive apply --plan` resolves the same path; a symlink that remains after resolution is still rejected. `apply` consumes that plan and rejects stale target fingerprints or ownership state. It prints the host hook notes `update` prints for the files the plan changes, such as Codex asking to approve a new or changed hook in `/hooks`, but on stderr, so its stdout stays the result; when a hook file changed since the plan was saved, it prints none and the stale-target refusal names that file. Destination options are not accepted by `apply`: review the destinations bound into the plan instead.
 
 `--home` explicitly selects a synthetic home and ignores host path and compatibility environment overrides. Use it together with `--state-dir` for temporary-home tests. Without `--home`, host configuration environment variables are respected. `--root` is required for project scope. Existing root prefixes are canonicalized; linked target files or ancestors inside those roots are rejected rather than overwritten.
 
@@ -230,7 +230,9 @@ Native task-list changes become tasks keyed `host:<native task ID>` (up to 50,
 bound to the active stage) only while the work has no agent-registered task.
 Events never start or complete a stage, change authority, record approvals or
 close a work; a session end only updates activity. The hook prints nothing,
-finishes within 2 s and exits 0 on any error. Which host events exist and what
+except Antigravity's required reply and, when a Codex main session starts, is
+cleared or is compacted (not resumed or forked), the developer-context entry `hive-core/assets/codex-developer-context.md` with its
+`skill:` links rewritten; it finishes within 2 s and exits 0 on any error. Which host events exist and what
 each hook payload carries is in [host session events](host-session-events.md).
 
 Registration records project roots in `viewer/registry.json`. Resolution uses
@@ -592,8 +594,9 @@ is `hashline_read`, which the matcher does not cover. Sources: Grok 1.0.55
 User-scope installs also let each host report its session to the viewer through
 `hive hook <host> <event>` (see [Walkthrough viewer](#walkthrough-viewer) for the
 endpoint and queue, and [host session events](host-session-events.md) for the
-verified facts per host and version). Every hook is silent, bounded to 2 s, exits
-0 on any error, and carries an explicit 5 s timeout where the file has one. They
+verified facts per host and version). Every hook is silent except Antigravity's
+required reply and the Codex developer context described above, bounded to 2 s,
+exits 0 on any error, and carries an explicit 5 s timeout where the file has one. They
 call the `hive` binary that planned the install, so they share the stable
 executable rule of the Grok read-whole hook above.
 

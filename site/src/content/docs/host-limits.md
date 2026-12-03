@@ -32,7 +32,7 @@ verified.
 - **Host hooks load when a session starts.** The hooks that report a session to
   the [viewer](/viewer/#host-observed-activity) are read at session start, so
   restart open sessions after installing them. Codex also skips them until you
-  approve them in `/hooks`, and Cursor CLI's use of its hooks file is verified
+  approve them in `/hooks`, and again after a Hive update that changes them, and Cursor CLI's use of its hooks file is verified
   only in the installed code. Antigravity's turn-end hook reply is not yet
   verified in a live session.
 
@@ -54,12 +54,25 @@ verified.
   session there, and that its isolation checks do not track files a plain shell
   command writes, which stay under your permission and sandboxing settings.
   Hive uses that known gap only to add new entries to the main checkout's
-  `HIVE.local.md` and `ACCOUNTS.md` and to write new local scripts; a change to
-  an existing entry, and any write your settings or the sandbox refuse, the
+  `HIVE.local.md` and `ACCOUNTS.md` and to write new local scripts and
+  second-factor key files, and to save a sign-in state where the
+  [Browser tool rule](https://github.com/JhonHawk/tricell-hive/blob/development/content/skills/hive-core/ui/ui-verification.md#browser-tool) saves it.
+  A change to an existing entry, and any write your settings or the sandbox refuse, the
   agent names in its report instead.
 
 ## Codex
 
+- **Hive's message formats arrive as developer context.**
+  Codex sends `AGENTS.md` and skills as user messages, where a format Hive sets
+  lost to Codex's own formatting. When a main session starts, is cleared or is
+  compacted, Hive's `SessionStart` hook prints a short entry that names each
+  format's parts and links the file that sets it; Codex adds it as developer
+  context. A resumed or forked session keeps the copy its history already holds,
+  so a session started before you installed or approved the hook gets it at its
+  next compaction. Subagents do not receive it. Codex's `/hooks` screen names
+  this hook "Hive: add message formats as developer context and report session
+  start"; approve it there for the entry to arrive, and again after a Hive update
+  that changes it.
 - **A decision round is asked once, through the waiting card or in the chat in
   full, also in Default mode.**
   Codex's Default-mode instructions reserve the card for optional questions and

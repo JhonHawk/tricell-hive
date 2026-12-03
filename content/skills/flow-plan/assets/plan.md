@@ -1,6 +1,6 @@
 # <TICKET, or the work name without a ticket> — <one-line title>
 
-<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers and the headings `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
+<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**` and `**Risk:**`, and the headings `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
 
 | Field | Value |
 | --- | --- |
@@ -59,7 +59,7 @@ None: the build needs nothing from outside the repository.
 
 <!-- One line per command a task's `Verification:` line names, as flow-plan's Verification lines (`flow-plan/SKILL.md#verification-lines`) sets: the command, its result or not measured, and the date. -->
 
-- <verification command> · <result, or not measured with the task that meets it first> · <date>
+- <verification command> · <expected result> · <observed result and source, or not measured with the first task and any unresolved prerequisite> · <date>
 
 ## Effects
 
@@ -77,7 +77,7 @@ None: the tasks take no effect on an external system.
 
 <!-- Only when there are design decisions to record; delete the section otherwise. -->
 
-**Approaches.** <The two or three ways of building it that were presented, each with its tradeoff, the one chosen and why; or why only one way was sensible.>
+**Approaches.** <The two or three ways of building it that were presented, each with its tradeoff, the one chosen and why; or why only one way was sensible. For an approach whose code calls a service the external-facts leaf's «Local stand-in» covers: the service, its price or not measured, the stand-in with its rung and price, and what it leaves unproven.>
 
 **Decisions.** <Each design decision with its options, the one chosen and why. Contracts, data shapes, components and how they connect.>
 
@@ -107,6 +107,8 @@ None: the tasks take no effect on an external system.
 
 **Test approach:** <tdd · characterization · check, as the tests leaf `hive-core/build/tests.md` defines them; omit for a mechanical change>
 
+**Risk:** <its risky-change categories from global «Proportionality», or none>
+
 **Changes:** <what changes and what deliberately does not>
 
 **Verification:** <the command or observation, and its expected result>
@@ -126,7 +128,7 @@ None: the tasks take no effect on an external system.
 | Check | When and where | Evidence | Authorization |
 | --- | --- | --- | --- |
 | Tests of each task | When the task closes, locally | The task's command passes | Covered by the implementation |
-| Full suite | Final candidate, locally | <command> | Covered by the implementation |
+| Full suite | Right before each push, locally (at the end under `hold`) | <command> | Covered by the implementation |
 | UI check | Final candidate, locally | <viewports, themes, reviewer> | Covered by the implementation |
 | Code review | Final candidate, before the push or the validation stop | <mechanism> | The review answer |
 

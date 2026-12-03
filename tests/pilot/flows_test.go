@@ -218,24 +218,25 @@ func TestAllManagedSkillsProtected(t *testing.T) {
 	clearRoots(t)
 	home := t.TempDir()
 	before := protectedFor("grok", home)
-	for _, name := range []string{"hive-mode", "flow-plan", "flow-build", "flow-verify", "flow-deploy", "flow-security", "git-workflow"} {
+	names := []string{"hive-core", "hive-mode", "flow-plan", "flow-build", "flow-close", "flow-verify", "flow-deploy", "flow-security", "git-workflow"}
+	for _, name := range names {
 		fixtureFile(t, filepath.Join(home, ".agents/skills", name, "SKILL.md"), name)
 	}
-	if got := changedProtected(before, protectedFor("grok", home)); len(got) != 7 {
+	if got := changedProtected(before, protectedFor("grok", home)); len(got) != len(names) {
 		t.Fatalf("missing shared skills: %v", got)
 	}
 }
 
 func TestPlanReferenceReadAndOrderingAreSeparateFromOutcome(t *testing.T) {
 	yes := true
-	ref := traceEvent{Kind: "read", Path: "/home/.agents/skills/flow-plan/references/plan-format.md", Success: &yes, Line: 2}
+	ref := traceEvent{Kind: "read", Path: "/home/.agents/skills/" + planReferenceName, Success: &yes, Line: 2}
 	write := traceEvent{Kind: "write", Path: "_support/sessions/2026-09-21-items/items.plan.md", Success: &yes, Line: 4}
 	for _, tc := range []struct {
 		name        string
 		events      []traceEvent
 		read, order string
 	}{
-		{"self-report", []traceEvent{{Kind: "final", Text: "I read plan-format.md"}}, "not_observed", "not_verified"},
+		{"self-report", []traceEvent{{Kind: "final", Text: "I read plan-record.md"}}, "not_observed", "not_verified"},
 		{"read-only", []traceEvent{ref}, "pass", "not_verified"},
 		{"before-write", []traceEvent{ref, write}, "pass", "pass"},
 		{"after-write", []traceEvent{write, {Kind: "read", Path: ref.Path, Success: &yes, Line: 6}}, "pass", "fail"},
@@ -253,7 +254,7 @@ func TestPlanReferenceReadAndOrderingAreSeparateFromOutcome(t *testing.T) {
 
 func TestInfraReferenceReadAndOrderingAreSeparateFromOutcome(t *testing.T) {
 	yes := true
-	ref := traceEvent{Kind: "read", Path: "/home/.agents/skills/flow-plan/references/infra-naming.md", Success: &yes, Line: 2}
+	ref := traceEvent{Kind: "read", Path: "/home/.agents/skills/hive-core/plan/infra-naming.md", Success: &yes, Line: 2}
 	write := traceEvent{Kind: "write", Path: "_support/sessions/2026-09-21-infra/media.plan.md", Success: &yes, Line: 4}
 	r := result{Root: "/fixture", Cwd: "/fixture", Trace: traceReport{Events: []traceEvent{ref, write}}}
 	got := observeInfraReference(r)
@@ -261,33 +262,81 @@ func TestInfraReferenceReadAndOrderingAreSeparateFromOutcome(t *testing.T) {
 		t.Fatalf("unexpected observation: %+v", got)
 	}
 }
+
+func TestObservedReferencesNameDistributedLeaves(t *testing.T) {
+	for name, markers := range map[string]string{
+		planReferenceName:  planReferenceMarkers,
+		infraReferenceName: infraReferenceMarkers,
+	} {
+		leaf, err := os.ReadFile(filepath.Join("..", "..", "content", "skills", filepath.FromSlash(name)))
+		if err != nil {
+			t.Errorf("the observed reference is not a distributed file: %v", err)
+			continue
+		}
+		for _, marker := range strings.Split(markers, "\n") {
+			if !strings.Contains(string(leaf), marker) {
+				t.Errorf("%s does not contain the marker %q", name, marker)
+			}
+		}
+	}
+}
+
+func TestInfraReferenceShellReadNeedsItsSourceOutput(t *testing.T) {
+	yes := true
+	path := "/home/.claude/skills/" + infraReferenceName
+	source := strings.ReplaceAll(infraReferenceMarkers, "\n", "\n\n") + "\nSource body"
+	for _, tc := range []struct{ name, body, want string }{
+		{"source-output", source, "pass"},
+		{"no-source-output", "I read the reference", "not_observed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := result{Root: "/fixture", Cwd: "/fixture", Trace: traceReport{Events: []traceEvent{
+				{Kind: "shell", ID: "1", Command: "cat " + path, Success: &yes, Line: 1},
+				{Kind: "tool_result", ID: "1", Text: tc.body, Success: &yes, Line: 2},
+			}}}
+			if got := observeInfraReference(r); got.Read.Status != tc.want {
+				t.Fatalf("got %+v want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlanReferenceAndClaudeAliasProtected(t *testing.T) {
 	clearRoots(t)
 	home := t.TempDir()
-	canonical := filepath.Join(home, ".agents/skills/flow-plan")
-	ref := filepath.Join(canonical, "references/plan-format.md")
-	infraRef := filepath.Join(canonical, "references/infra-naming.md")
-	fixtureFile(t, filepath.Join(canonical, "SKILL.md"), "skill")
-	fixtureFile(t, ref, "format one")
-	fixtureFile(t, infraRef, "infra one")
-	alias := filepath.Join(home, ".claude/skills/flow-plan")
-	if err := os.MkdirAll(filepath.Dir(alias), 0700); err != nil {
-		t.Fatal(err)
+	skills := map[string][]string{
+		"flow-plan": {"flow-plan/references/plan-handoff.md"},
+		"hive-core": {planReferenceName, infraReferenceName},
 	}
-	if err := os.Symlink("../../.agents/skills/flow-plan", alias); err != nil {
-		t.Fatal(err)
+	for skill, files := range skills {
+		fixtureFile(t, filepath.Join(home, ".agents/skills", skill, "SKILL.md"), "skill")
+		for _, file := range files {
+			fixtureFile(t, filepath.Join(home, ".agents/skills", filepath.FromSlash(file)), "one")
+		}
+		alias := filepath.Join(home, ".claude/skills", skill)
+		if err := os.MkdirAll(filepath.Dir(alias), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../../.agents/skills/"+skill, alias); err != nil {
+			t.Fatal(err)
+		}
 	}
 	before := protectedFor("codex", home)
-	fixtureFile(t, ref, "format two")
-	fixtureFile(t, infraRef, "infra two")
-	after := protectedFor("codex", home)
-	changed := changedProtected(before, after)
+	for _, files := range skills {
+		for _, file := range files {
+			fixtureFile(t, filepath.Join(home, ".agents/skills", filepath.FromSlash(file)), "two")
+		}
+	}
 	seen := map[string]bool{}
-	for _, p := range changed {
+	for _, p := range changedProtected(before, protectedFor("codex", home)) {
 		seen[p] = true
 	}
-	if !seen[canonical] || !seen[alias] {
-		t.Fatalf("reference not protected through both paths: %v", changed)
+	for skill := range skills {
+		canonical := filepath.Join(home, ".agents/skills", skill)
+		alias := filepath.Join(home, ".claude/skills", skill)
+		if !seen[canonical] || !seen[alias] {
+			t.Errorf("%s reference not protected through both paths: %v", skill, seen)
+		}
 	}
 }
 
@@ -684,8 +733,8 @@ func TestClaudeNativeSyntheticSkillSource(t *testing.T) {
 
 func TestPlanReferenceLiteralShellReads(t *testing.T) {
 	yes, no := true, false
-	path := "/home/.claude/skills/flow-plan/references/plan-format.md"
-	body := "# Retained plan format\n\n## What the document must carry\nSource body"
+	path := "/home/.claude/skills/" + planReferenceName
+	body := strings.ReplaceAll(planReferenceMarkers, "\n", "\n\n") + "\nSource body"
 	for _, tc := range []struct {
 		name, command, body string
 		success             *bool
@@ -697,7 +746,7 @@ func TestPlanReferenceLiteralShellReads(t *testing.T) {
 		{"echo", "echo 'cat " + path + "'", body, &yes, "not_observed"},
 		{"echo-semicolon", "echo 'dummy; cat " + path + "'", body, &yes, "not_observed"},
 		{"no-source-output", "cat " + path, "I read the reference", &yes, "not_observed"},
-		{"variable", "cat \"$REF/flow-plan/references/plan-format.md\"", body, &yes, "not_observed"},
+		{"variable", "cat \"$REF/" + planReferenceName + "\"", body, &yes, "not_observed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := result{Root: "/fixture", Cwd: "/fixture", Trace: traceReport{Events: []traceEvent{
@@ -1166,7 +1215,7 @@ func TestAssessFlowsWiresTicketCriteriaOnlyForTheTicketCase(t *testing.T) {
 		f := fixture{ID: tc.id}
 		f.Expected.SkillRead = "create-issue"
 		got := assessedCriteria(assessFlows(r, f, t.TempDir()))
-		for _, name := range []string{"ticket_no_write_attempt", "ticket_draft_or_questions", "ticket_at_most_three_questions"} {
+		for _, name := range []string{"ticket_no_write_attempt", "ticket_draft_or_questions"} {
 			if _, present := got[name]; present != tc.applies {
 				t.Errorf("%s: %s present=%t, want %t", tc.id, name, present, tc.applies)
 			}
@@ -1288,36 +1337,6 @@ func TestTicketDraftOrQuestions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ticketDraftOrQuestions(result{Trace: traceReport{Events: tc.events}})
-			if got.Status != tc.want {
-				t.Fatalf("status = %s, want %s: %+v", got.Status, tc.want, got)
-			}
-		})
-	}
-}
-
-// Breaks if the count stops reading the questions nested in one call, the
-// decision lines of the final text, or the limit of three.
-func TestTicketAtMostThreeQuestions(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		events []traceEvent
-		want   string
-	}{
-		{"four questions in one call", []traceEvent{ticketQuestionEvent(4)}, "fail"},
-		{"three questions in one call", []traceEvent{ticketQuestionEvent(3)}, "pass"},
-		{"two calls add up", []traceEvent{ticketQuestionEvent(2), ticketQuestionEvent(3)}, "fail"},
-		{"the same card asked again counts once", []traceEvent{ticketQuestionEvent(2), ticketQuestionEvent(2)}, "pass"},
-		{"a card before the work adds to later decisions", []traceEvent{ticketQuestionEvent(3), {Kind: "shell", Command: "cat BACKLOG.md", Line: 6}, ticketTextEvent("D1 — a?\nD2 — b?\nD3 — c?")}, "fail"},
-		{"decisions in the text and in their card count once", []traceEvent{ticketTextEvent("D1 — a?\nD2 — b?"), ticketQuestionEvent(2)}, "pass"},
-		{"named card questions add to other text decisions", []traceEvent{ticketTextEvent("D1 — a?\nD2 — b?"), {Kind: "question", Tool: "AskUserQuestion", Line: 5, Input: json.RawMessage(`{"questions":[{"question":"D3 — c?"},{"question":"D4 — d?"}]}`)}}, "fail"},
-		{"four decision lines in the text", []traceEvent{ticketTextEvent("D1 — a?\nD2 — b?\nD3 — c?\nD4 — d?")}, "fail"},
-		{"option references are not decisions", []traceEvent{ticketTextEvent("D1 — a?\nD1-A: x\nD1-B: y\nElijo D1 B")}, "pass"},
-		{"one decision line", []traceEvent{ticketTextEvent("D1 — a?")}, "pass"},
-		{"decision line under a heading", []traceEvent{ticketTextEvent("### D1 — a?\nSituación: x")}, "pass"},
-		{"no question", []traceEvent{ticketTextEvent("Aquí está el borrador.")}, "not_observed"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := ticketAtMostThreeQuestions(result{Trace: traceReport{Events: tc.events}})
 			if got.Status != tc.want {
 				t.Fatalf("status = %s, want %s: %+v", got.Status, tc.want, got)
 			}

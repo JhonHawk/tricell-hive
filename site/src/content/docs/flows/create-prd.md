@@ -19,7 +19,9 @@ Is the returns document ready for development? Check it against the code.
 
 ## What it asks
 
-- At most three questions per round, only what changes a rule and nothing it read answers, each with a recommended answer. The questions whose answer changes the most rules come first, and it stops when the rest would change no rule or you say to go on.
+- Only what changes a rule and nothing it read answers, each with a recommended answer. Every question that does not wait on another answer goes in the same round, in consecutive cards when they do not fit in one, and the ones whose answer changes the most rules come first. It stops when the rest would change no rule or you say to go on.
+- The questions the review leaves for you are asked in one round before the version is reported, so a single version holds their answers.
+- A particular case, such as a combination of two flows, goes through tests in order, and the first that holds decides it. It is not asked when an existing rule already decides it or when every answer would leave the rules written the same. It is asked when an answer touches money, the law, security, permissions or stored data, and it waits as to decide when the rule belongs to another owner. Otherwise it becomes a non-goal when it falls outside the document's goals, or an assumption the report lists with the options not chosen, for you to correct with one reply.
 - A business rule you do not decide, because it belongs to someone else or is not known yet, is never assumed. It is written as to decide, with who answers it.
 - Where the document goes, when you named no destination, and which document tool to use when the session can write to more than one.
 - Whether you approve a version, once it passes its checks and its review. Approval freezes the version, and its rules go to development as written.
@@ -51,7 +53,7 @@ It reports the document's link or path, its version and state, what holds the ne
 ## Related flows
 
 - [Hive mode](/flows/hive-mode/) sends a request for a requirement document here.
-- [Create issue](/flows/create-issue/) writes the tickets of an approved document.
+- [Create issue](/flows/create-issue/) writes the tickets of an approved document and checks that they cover its rules.
 - [Create design](/flows/create-design/) draws its screens, and [Plan](/flows/plan/) settles how it is built.
 
 ## FAQ

@@ -69,7 +69,7 @@ Use it to investigate an uncertain request, plan a consequential change, or carr
 an understood task through implementation and verification—with clear boundaries
 between what was requested, what was authorized, and what was demonstrated.
 
-> **Version 0.10.1 · naming-language rules checked at plan time and before every review, validation stops only for work with a surface, and decision rounds asked once**
+> **Version 0.10.2 · the unslop writing skill, UX review fixes by impact, neighbor tickets checked before planning, and checks that run once before each push**
 > Each release sets [VERSION](VERSION) to its product version; between releases,
 > `development` carries `dev`. Packages for macOS Apple
 > Silicon and Linux arm64/amd64 are published on
@@ -110,7 +110,7 @@ It asks which hosts to install and confirms before it writes.
 
 - **Preview first:** append `-s -- --dry-run`. No host changes; the package is
   still downloaded; behavior depends on the selected package version.
-- **Pick a release or hosts:** append `-s -- --version 0.10.1 --hosts claude,codex`.
+- **Pick a release or hosts:** append `-s -- --version 0.10.2 --hosts claude,codex`.
 - **Afterwards:** packages with the new update protocol register
   `~/.local/bin/hive` as the stable command. The installer does not edit `PATH`
   or overwrite an unowned file there. Older packages print their versioned path.
@@ -397,8 +397,9 @@ flowchart TD
     HiveMode -->|An analysis| Findings["Findings, no flow recommended"]
     Plan --> Build["flow-build<br/><small>tasks · first rendered view (walkthrough)</small>"]
     Build --> Verify["flow-verify<br/><small>suite · UX review · code review · validation (walkthrough)</small>"]
-    Build -->|Mechanical change| Close
-    Verify --> Close["flow-close"]
+    Build -->|Mechanical change| Delivery["Delivery"]
+    Verify --> Delivery
+    Delivery -.->|User requests close| Close["flow-close"]
     Verify -->|Promotion requested| Deploy["flow-deploy"]
 
     Build -.->|scope grows| Plan
@@ -437,7 +438,7 @@ lists where each flow loops.
   the approved examples that
   Plan, Build and Verify compare against, with a rule card beside each frame for the
   business rules it does not say. A work's business rules are written to its ticket
-  when you approve the example, when the build starts and at the close. It draws alternatives only for a screen you
+  when you approve the example, when the build starts and at delivery. It draws alternatives only for a screen you
   name. Applicable mobile frames are ready before approval; corrections return only
   the affected screens for approval. Hive mode recommends it only when the host can
   write to Figma. A web app is drawn at its desktop width plus 440 px when served on
@@ -458,17 +459,7 @@ lists where each flow loops.
   boundary, and your validation through a walkthrough, and then integrates it.
   The checks that always run for each kind of change hold in every delivery
   mode, and the final report ends with how to try the change yourself.
-- [Close](https://hive.tricell.tech/flows/close/) ([skill](content/skills/flow-close/SKILL.md)) moves the ticket, writes the work's business rules to it and reports at
-  integration, also when a project declares a later completion point in its
-  `Completion` key, then ends as the close's situation sets: with a footer that lists
-  replies from the context, such as closing or resolving a finding, or with the report alone
-  for a deploy's cleanup, abandoned work, a session-hygiene request or unattended work. At the merge the cleanup runs
-  before the report, with no question: the work's resources and the evidence its ticket
-  or pull request holds, plus your earlier merged branches and their clean worktrees in
-  each repository the work touched. Only what needs your answer waits for a close reply,
-  other work or the end of the session; with nothing waiting, closing is not offered. The plan file stays local and nothing is archived; the pull request body is
-  the work's public record. A
-  promotion not yet made keeps nothing. Unfinished work is preserved.
+- [Close](https://hive.tricell.tech/flows/close/) ([skill](content/skills/flow-close/SKILL.md)) runs when you explicitly ask to close the work. Delivery reports the result and evidence first, including the ticket effects that apply. Close then checks the work's record, handles its viewer and support material, and cleans up its eligible resources. Your agreed sign-off, such as “es todo”, can request the same close for the current work. Simply exiting the host or starting other work leaves it open.
 - [Deploy](https://hive.tricell.tech/flows/deploy/) ([skill](content/skills/flow-deploy/SKILL.md)) is a separate stage after
   integration: it promotes through the declared environments and checks what is
   served. It never holds a close open: when a project declares a later
@@ -552,7 +543,7 @@ files stay in the repository.
 
 #### Host hooks
 
-A user-scope install also registers a `hive hook` command in each host (silent, except on Antigravity, which requires a JSON reply on every run),
+A user-scope install also registers a `hive hook` command in each host (silent, except on Antigravity, which requires a JSON reply on every run, and when a Codex session starts, is cleared or is compacted, where it prints Hive's message formats as developer context),
 which reports the session's start, activity and end, and where the host has one
 its native task list, to the viewer. The viewer shows them as *From host*, apart
 from what the agent publishes, and they never start or complete a stage, approve
@@ -561,7 +552,7 @@ anything or close a work.
 | Host | Registered in | Notes |
 | --- | --- | --- |
 | Claude Code | `~/.claude/settings.json` | Includes native task created/completed. Held back in a folder you have not trusted. |
-| Codex | `~/.codex/hooks.json` | Hive does not write Codex's trust: approve the hook once in `/hooks`. |
+| Codex | `~/.codex/hooks.json` | Hive does not write Codex's trust: approve the hook in `/hooks`, and again after an update that changes it, which `hive update` and `hive apply` say. |
 | Grok Build | `~/.grok/hooks/hive-session-events.json` | Restart open sessions. |
 | Cursor CLI | `~/.cursor/hooks.json` | Verified only in the installed code. |
 | OpenCode V2 | `~/.config/opencode/plugins/hive-events.js` | Event plugin; the context loader stays inactive. |

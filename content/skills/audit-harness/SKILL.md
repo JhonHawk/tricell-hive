@@ -9,7 +9,7 @@ When the user asks to create, bootstrap, review or prune `HIVE.local.md`, or to 
 
 Audit what coding-agent hosts actually load and whether each instruction, skill or agent earns its place. Report findings with evidence, ask the decisions they need, and, after the user's answer, apply the accepted outcomes in the current project as [apply](references/apply.md) sets.
 
-A role launched read-only, such as `hive-review-harness`, or a delegated auditor edits nothing: it returns findings and decisions to its parent, which asks and applies. In the main thread, write only what [apply](references/apply.md) allows after the user's answer, the writes [local write](../hive-core/local/local-write.md) authorizes, and an approved migration manifest, whose mechanical entries run through [project-layout](../project-layout/SKILL.md), stopping at `manual` and `ask` entries. Edit no configuration outside the project and no tracker; the [personal rules](references/personal-rules.md) mode writes only the targets it names, after the user approves their text.
+A role launched read-only, such as `hive-review-harness`, or a delegated auditor edits nothing: it returns findings and decisions to its parent, in the format this skill sets and its brief names, which asks and applies. In the main thread, write only what [apply](references/apply.md) allows after the user's answer, the writes [local write](../hive-core/local/local-write.md) authorizes, and an approved migration manifest, whose mechanical entries run through [project-layout](../project-layout/SKILL.md), stopping at `manual` and `ask` entries. Edit no configuration outside the project and no tracker; the [personal rules](references/personal-rules.md) mode writes only the targets it names, after the user approves their text.
 
 ## Scope
 
@@ -32,7 +32,7 @@ Establish before reading deeply:
 6. Report in the format below: each `high` and `medium` finding in full, `low` and `info` findings grouped by rule ID with a count.
 7. Ask the decisions as [Ask](#ask) sets; after the user's answer, read [apply](references/apply.md).
 
-When the caller asks only to set up or update a repository's `## Hive` section, such as onboarding a project to Hive, limit the audit to HA-IF-17, HA-IF-19 and its [stack skills](references/stack-skills.md), and HA-PL-01 of project-layout's [migrate](../project-layout/references/migrate.md) for each repository it names and for the workspace section when sessions start there (which `hive doctor` checks only when the workspace is a repository), and to the prose those rules relocate; then continue at step 6.
+When the caller asks only to set up or update a repository's `## Hive` section, such as onboarding a project to Hive, limit the audit to HA-IF-17, HA-IF-19, HA-IF-20 and its [stack skills](references/stack-skills.md), and HA-PL-01 of project-layout's [migrate](../project-layout/references/migrate.md) for each repository it names and for the workspace section when sessions start there (which `hive doctor` checks only when the workspace is a repository), and to the prose those rules relocate; then continue at step 6.
 
 ## Outcomes
 

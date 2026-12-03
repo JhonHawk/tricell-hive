@@ -6,11 +6,11 @@ Read before writing new code in a task, before reviewing a diff, and at any othe
 - **Adding validation, error handling or a framework or transport adapter:** read [boundary discipline](boundary-discipline.md).
 - **Writing stateful logic, or adding another branch to a chain that repeats a shape assumption:** read [model the domain](model-the-domain.md).
 - **Designing a command, job, migration step or loop that can crash, restart or retry:** read [make operations idempotent](make-operations-idempotent.md).
-- **Adding an internal API while callers of the old one remain:** read [migrate callers, then delete the legacy API](migrate-callers-then-delete-legacy-apis.md).
+- **Replacing an internal API while callers remain, or planning or carrying out retirement of a public or persisted contract:** read [migrate callers, then delete the legacy API](migrate-callers-then-delete-legacy-apis.md).
 - **Shaping or reviewing code that is hard to trace, with layers that only forward or state that is hard to follow:** read [minimize reader load](minimize-reader-load.md).
 - **Two or more actors could write the same file, branch, key or object:** read [separate before serializing shared state](separate-before-serializing-shared-state.md).
 - **Before measuring, or before reporting or acting on a measured number:** read [explain the number](explain-the-number.md).
-- **Before presenting memory, a summary or a tool's behavior as current, or answering about a library, framework, SDK, API, CLI tool or cloud service:** read [verify current state](verify-current-state.md).
+- **Before reporting a completed action, presenting memory, a summary or a tool's behavior as current, or answering about a library, framework, SDK, API, CLI tool or cloud service:** read [verify current state](verify-current-state.md).
 - **Naming a new identifier, file, route, key, table or field, in code, a spec or a plan, or reviewing the names a plan or a candidate introduces:** read [naming language](naming-language.md).
 - **When editing `.ts` or `.tsx`:** read [TypeScript](../../hive-typescript/SKILL.md).
 

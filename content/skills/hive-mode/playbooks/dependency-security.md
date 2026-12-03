@@ -15,7 +15,7 @@ Requests to advisory databases, registries and search engines carry advisory IDs
 
 ## Collect the evidence
 
-3. **Inventory each repository.** Delegate to `hive-research` children side by side, one per repository or group, as [delegation](../../hive-core/delegation/delegation.md) sets. Give the inventory, yours or each child's, these instructions with the advisory facts from step 1:
+3. **Inventory each repository.** Delegate to `hive-research` children side by side, one per repository or group, as [delegation](../../hive-core/delegation/delegation.md) sets. Give the inventory, yours or each child's, these instructions with the advisory facts from step 1, as the brief's reply shape in place of the role's default:
    - Record the current branch (only the working tree is read), the version the lockfile resolves, not the manifest range, with its `path:line`, runtime pins when the advisory affects a runtime (`.nvmrc`, `engines`, Dockerfile base images, CI and hosting build settings), and whether the advisory's conditions appear.
    - Run no install, audit, networked scan, Git fetch or checkout; never print a file that may hold secrets.
    - Report what cannot be seen from the repository, such as deployed versions, images behind a digest or hosting settings.

@@ -10,6 +10,157 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-03
+
+### Changed
+
+- Codex's `/hooks` screen names Hive's `SessionStart` hook "Hive: add message
+  formats as developer context and report session start". Codex skips the
+  changed hook until you approve it again in `/hooks`.
+- Each task of a plan file now has a `Risk:` line naming the risky category it
+  touches, or `none`, and the build launches a separate task verifier only when
+  that line names one. A plan written before the line existed is judged as
+  before.
+- The agent no longer reads a rule leaf again when a later step names it, if
+  it already read that leaf whole since the last compaction. Before, only the
+  leaves inside a flow's stage packet were exempt.
+- A plan gets one reviewer, which applies the questions of each domain
+  its tasks touch and runs at high effort on the hosts that set one
+  (Claude Code, Codex, Pi), instead of one reviewer per domain; several
+  reviewers run only when the tasks change files in two or more
+  repositories, one per repository. Before a reviewer rereads a revised
+  plan, the agent checks what the revision wrote (each step, section, ID,
+  file line and size it names) and brings you any decision it took as an
+  assumption that relaxes a rule or overrides yours.
+
+- The UX review enlarges text to 200 % only when your project or the ticket declares an accessibility requirement, or you ask for that check, which the reviewer's brief then carries; the automated audit treats a viewport that blocks zoom the same way. It requires truncation with an ellipsis and the full value on hover only in an interface the user operates; in an email or a printed document a long value wraps and shows whole.
+
+- Plan prepares project checks by inspection. It asks before running a trial whose outcome would decide between designs. Build checks any unresolved prerequisite at the first task that needs it.
+
+- A token of your design system, such as HeroUI's or ReUI's, that a change uses in the role and on the surface the app's `DESIGN.md` «Token roles» or the design system's documentation gives it, and that exists before the change, carries that system's decision instead of being charged to the change: without a declared accessibility requirement, a library token's contrast is recorded as not applicable, like a library default, and a project token's is listed among the defects already there, like an earlier customization; with a declared requirement, both are listed as failing it.
+
+- The UX review fixes by impact. Only UI defects of priority P2 or higher that the change introduced enter the round of fixes and fail the verdict; a P3 is listed and fixed when you name it. An accessibility finding is P2 or higher when someone using a keyboard, a screen reader, zoom or atypical color vision cannot complete the task, when text or a control the task needs falls below 3:1, or when it fails an accessibility requirement the project declares; a text contrast between 3:1 and 4.5:1 is otherwise P3. A difference from an approved example is at least P2. Desktop is captured at 1440 px, and also at the shell floor (1280 px with the sidebar expanded unless the project names another) when the change adds a screen, changes the app shell or adds or changes a row, toolbar, grid or table; the review measures layout at one desktop width, the shell floor when captured and 1440 px otherwise, from the elements' boxes, and judges a 1440 px capture beside the floor by eye for breaks that depend on the width, such as a changed column count or a wrapped label. An icon more than 0.5 px off its text line, or cards of one grid with different widths, is at least P2, fixed in the shared token, layout primitive or component rule rather than on one instance.
+
+- Child roles end with a return sentence set by their access profile. Roles that only read or verify return a verdict or answer and one line per finding, criterion or capture, under about 400 words but never by dropping such a line; roles that build write the full report, with its commands and outputs, to a new file and reply in 15 lines or fewer with its path. Both put a secret exposure first. A brief that sets another shape or size takes precedence, and the consumers that need more than the default now say so in their briefs. The two owners and `hive-write-ledger` keep their earlier return.
+
+- A plan summary names each external service the code starts calling, with its price. An approach that calls a paid service, or one reached only after a promotion, also names how it is tested locally, preferring a container image pinned by digest or a vendor binary over a fake written in the project, and what that stand-in leaves unproven, so its defects show up before a promotion. The plan reviewer reports an approach that leaves any of this out, and the plan template's `## Design` has a slot for it.
+
+- Test audits can trace a slow CI check to the work that delays it and measure the effect of speeding up a suite.
+
+- Compatibility plans for retiring public or persisted contracts now specify the evidence required for removal and identify consumers it leaves unverified.
+
+- The full suite and the local CI jobs run once, right before each push (at
+  the end of verify under `hold`), instead of at the end of every round of
+  fixes and of the build. After each fix, only the tests of the edited
+  packages and the checks a project assigns to the changed paths run. In real
+  sessions from 2026-11-23 to 2026-11-29, the full suites run before the push
+  found no failure outside the packages their round edited and took about half
+  of all suite time.
+- `run_check.py` remembers each passing check. The same command on an
+  unchanged tree and environment is not run again: it shows the earlier log,
+  filtered by the new call's `--tail` or `--grep`, unless `--fresh` is given.
+  A copy of a check that is still running is refused with exit 75, naming its
+  process and log. Its records hold only hashes.
+- Create-design draws its frames on the Figma page that already holds the
+  screen's siblings or the app's other screens, continuing that page's section
+  numbering and direction (below the existing sections when they stack in a
+  column), instead of on a new page named after the work. A new page, named
+  after the app, appears only when the file has none for that app.
+- A writing audit of the skills and references fixes the text that contradicted
+  itself or its source. One rule now says where saved browser sign-in states
+  live, in the secret location of the checkout the session works in or, for
+  work across repositories, of the declared workspace. Three citations point
+  at a section or step that exists. The 4 px grid rule of the diagram
+  references and its examples agree. Long sentences that hid a list become
+  lists, and soft words that decided an action, such as "relevant", name what
+  they cover: the environment a reused check reads, the states a UI check
+  exercises, 1 to 100 records for a targeted data update, P3 as a cosmetic or
+  internal defect, and when the work follows no playbook. The rule against
+  offering another provider's review lives whole in delivery-ask. Saved browser
+  states have one home that names the workspace for work across repositories; a
+  close still deletes only the states a work saved in its worktree.
+
+### Added
+
+- `go run ./tooling/checks <group>` runs this repository's check groups (text,
+  skills, content, pilot, site, viewer and full) through `run_check.py`, so a
+  passing group on an unchanged tree is reused; the «Checks by path» table of
+  `AGENTS.md` names the groups instead of copying their commands.
+- Harness audit checks that a repository with CI workflows keeps a table of
+  checks by path in its `AGENTS.md` (HA-IF-20), and proposes its rows from the
+  workflows' jobs with `checks_table.py`, so a fix reruns only the checks of
+  the paths it changed.
+- The session audit reads Codex commands with interpolated text and suites
+  run through `run_check.py`, and a new criterion, `suite_output_without_helper`,
+  flags a suite whose output is saved to a file without the helper.
+- At a stop that asks you to validate an app with sign-in, the agent signs in
+  for you: the desktop pane opens signed in when the password is a documented
+  public local value, and otherwise, as in a terminal, the question offers
+  **Open signed in**, a browser window per agent session that opens only when
+  you pick it. Browser checks sign in once per account and reuse the saved
+  state; `totp.py` prints a second factor's code from its key file.
+- Codex sessions receive Hive's message formats as developer context: the
+  `SessionStart` hook prints a short entry that names each format's parts and
+  links its rule, when a main session starts, is cleared or is compacted.
+- Comment audits and reviews keep caller obligations and observable guarantees
+  beside documented public API declarations. The JavaScript and TypeScript
+  comment lint recognizes documentation on configured public symbols.
+- Before assessing, planning or building a ticket whose project, milestone,
+  parent or epic holds other open tickets, the agent lists those tickets with
+  one short query and opens only the few that match a capability the ticket
+  needs. It reports a later ticket that owns such a capability and asks you
+  whether to pull the work forward or defer it, a neighbor in progress on the
+  same resource, and a capability no ticket owns. When a decision or the
+  delivered change moves work between tickets of the project, it comments on
+  the other ticket when the build starts, in the same turn for a decision
+  taken during the build, or at the delivery point, without asking. It edits
+  another ticket's description only when the option you chose names that edit.
+- A breakdown puts a capability that several children need, such as sending
+  email, in the first child that uses it and blocks the others by it. When you
+  ask for phases, or the set has more than seven children, the phases become
+  milestones of the tracker, and in Linear a project you name takes the
+  parent's place. Milestones and labels are created only when the approved set
+  lists them, and no project, initiative or state is ever created.
+- A breakdown drafted from a requirement document whose rules carry codes is
+  checked before its approval with `check_coverage.py`. Each child names the
+  codes it covers in a `Covers:` line, and the check reports each rule no
+  child covers, each rule several children cite, each code a child cites that
+  the document lacks or cancelled, each line it cannot read, with the reason,
+  and each child without a `Covers:` line.
+
+- Infrastructure naming is a rule again. Before choosing or creating the name
+  of an infrastructure resource or a repository, or when infrastructure code
+  generates it, the agent looks for the names your project recorded, compares
+  the generated names with them and reports each mismatch. A project with no
+  recorded names is compared with the shape its existing resources share, or
+  with `<project>-<component>-<environment>` when it has none, as a
+  recommendation, and the names are recorded only if you agree. An existing
+  resource keeps its name unless you ask for the rename. The rule applies in
+  a plan, in a build without a plan and in the infrastructure and
+  architecture roles.
+- A new skill, `unslop`, edits a draft for its reader in the draft's own
+  language, keeping its facts, identifiers, evidence and required format.
+  Hive applies it to tickets, pull requests and their comments, commit
+  messages, documentation, chat replies and progress updates, and you can ask
+  for it on any draft. The writing patterns that lived in the prose rule now
+  live in this skill.
+
+### Fixed
+
+- The viewer opens portrait and landscape captures without cropping them and
+  resets the scroll position when you move to another capture.
+- `hive apply --plan` reports the host hook notes, such as Codex asking to
+  approve a new or changed hook in `/hooks`, as `hive update` does.
+- A default of your component library is no longer reported as a finding or
+  asked to you when it misses a WCAG threshold. When a change uses a library
+  component as the library publishes it, such as its error color, the UX
+  review records the checks of that value as not applicable, also when the
+  automated accessibility audit flags it, and Verify drops such a finding if
+  a reviewer still returns one. With an accessibility requirement declared
+  by your project or the ticket, it is still listed with its priority. This
+  restores the rule of 2026-10-25, whose explicit wording a later rewrite
+  lost.
+
 ## [0.10.1] - 2026-11-25
 
 ### Changed

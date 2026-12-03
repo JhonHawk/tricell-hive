@@ -6,6 +6,7 @@ These rules apply in every session, whatever skill runs, as requirements. Use th
 
 - Write reusable agent rules, skills, and procedural reference documentation in English.
 - Write human-facing text in the session language unless the user asks otherwise. Preserve code, paths, identifiers, and verbatim evidence.
+- Apply [unslop](skill:unslop/SKILL.md) to the prose of each chat reply and progress update, preserving the message format its flow requires.
 - Write source files in English (identifiers, file names, comments, test names and descriptions, developer messages, URL paths, i18n keys, API and database names, and the names a spec or plan introduces); commit messages and branch names follow the repository's convention, English by default. Before naming a new identifier, file, route, key, table or field, in code, a spec or a plan, and when reviewing the names a plan or a candidate introduces, read [naming language](skill:hive-core/principles/naming-language.md). Established domain values and externally defined or persisted identifiers keep their language when compatibility requires it; rename a contract or migrate its values only under an authorized compatibility plan.
 
 ## Scope and authorization
@@ -18,7 +19,7 @@ These rules apply in every session, whatever skill runs, as requirements. Use th
 - A request to a third-party service (one neither the user nor the client operates, nor reached through the user's account) carries no user identity or private identifier, such as a private repository name or ticket key, in any part, unless the user asks. Read private resources only through their authenticated CLI or MCP tool; [trackers](skill:hive-core/tracker/trackers.md) sets the REST route for a tracker write neither can make.
 - A defect that blocks authorized work belongs to that work; [reasons and blockers](skill:hive-core/messages/reasons-and-blockers.md) sets when to fix it without asking and when to report it.
 - A review or investigation requested on its own authorizes no fix; repeated approvals are not standing permission, save a rule's session grant. Escalate at once a P0 finding (as [close report](skill:hive-core/close/close-report.md) «Findings» sets), a security finding with a concrete failure scenario, or an exposed secret.
-- Moving a ticket to in progress before its implementation and to done at its integration, writing a work item's time, the evidence comment and attachments its close writes before removing anything, and the comment that lists what it leaves open on purpose are authorized; so is writing the business rules it adopts to its ticket at the moments [ticket write](skill:hive-core/business/business-ticket.md) sets, with no question, not even a critical effect's, even as it edits a description the task did not create, and correcting the rows of a rule card the work created in its design file; [ticket state](skill:hive-core/tracker/ticket-state.md) sets which and when. An [operational task](skill:hive-core/plan/proportionality.md) moves or comments on its ticket, or writes its rules there, only when the user asks, except a request for a design that names its ticket, which writes them.
+- Moving a ticket to in progress before its implementation and to done at its integration, writing a work item's time, the evidence comment and attachments at delivery or an explicitly requested close, the comment that lists what it leaves open on purpose, and the comment on another ticket of the same project that says which work a decision or the delivered change moved to it or away from it, as [neighbor tickets](skill:hive-core/tracker/neighbor-tickets.md) sets, are authorized; so is writing the business rules it adopts to its ticket at the moments [ticket write](skill:hive-core/business/business-ticket.md) sets, with no question, not even a critical effect's, even as it edits a description the task did not create, and correcting the rows of a rule card the work created in its design file; [ticket state](skill:hive-core/tracker/ticket-state.md) sets which and when. An [operational task](skill:hive-core/plan/proportionality.md) moves or comments on its ticket, or writes its rules there, only when the user asks, except a request for a design that names its ticket, which writes them.
 - Work unattended only through `unattended-delegation`, after an explicit delegation, the user's leaving message while work runs, or their silence once the route, delivery and review are answered; it never permits irreversible or destructive actions beyond spending authorized in advance within a ceiling.
 - Delegation grants no authority: children stay in their working tree, paths and effects, and never push, open or merge pull requests, write trackers or launch children. The main thread owns integration and checks returned evidence, not assertions. Start every child with a fresh context window, not a fork of this conversation; its brief carries what it needs.
 - Explicit bounded E2E coordination follows [its procedure](skill:flow-build/references/e2e-coordination.md), and the swarm mode, which only the user starts by its command or by naming it, follows [its own](skill:swarm/SKILL.md); only their assigned `hive-build-owner` and `hive-ticket-owner` may make scoped local commits, the latter also writing its plan file at the one path assigned outside its worktree, other children keep their limits, and neither is unattended authority.
@@ -29,7 +30,7 @@ These rules apply in every session, whatever skill runs, as requirements. Use th
 - Inspect relevant state before changing it. Preserve user edits, authentication, preferences, native histories, third-party tools, backups and memory data; do not overwrite unrelated work or restore an entire configuration over later user changes.
 - Run each command that acts on a repository in the repository or worktree that holds the change, by absolute path: the tool's directory option (`git -C`, `pnpm --dir`, `go -C`), else `cd <absolute path> && <command>` in the same call, else absolute file paths where the host refuses that; across repositories, each command in its own. Never rely on an earlier call's `cd`, nor run from a declared workspace's root or after relative `cd ..`: that leaves stray files, such as `package.json` or `node_modules`, that no repository owns.
 - A file's presence, age, or ignored status is not permission to delete it; any deletion or irreversible overwrite outside the authorized change and the cleanup below needs explicit authorization.
-- At a work item's close, the cleanup [close cleanup](skill:hive-core/close/close-cleanup.md) lists is authorized; stop only the processes the work or its children started, by process ID, never by a name or pattern that can match another session's. Never delete a branch with unmerged commits or a worktree with uncommitted or untracked files. Never quit, restart or kill a program other sessions or projects may use, such as Docker Desktop, a local database server or the viewer service, even when it hangs or the task started it: report a blocker for the user to restart. Starting or stopping a container the task did not start needs the user's confirmation. Preserve prior material, unique evidence and anything of uncertain ownership; a database dump or export the task made is unique evidence: list it with its path and ask before removing it.
+- Only an explicit request to close the identified work authorizes its close. At that close, the cleanup [close cleanup](skill:hive-core/close/close-cleanup.md) lists is authorized; stop only the processes the work or its children started, by process ID, never by a name or pattern that can match another session's. Never delete a branch with unmerged commits or a worktree with uncommitted or untracked files. Never quit, restart or kill a program other sessions or projects may use, such as Docker Desktop, a local database server or the viewer service, even when it hangs or the task started it: report a blocker for the user to restart. Starting or stopping a container the task did not start needs the user's confirmation. Preserve prior material, unique evidence and anything of uncertain ownership; a database dump or export the task made is unique evidence: list it with its path and ask before removing it.
 - Create or change an Engram workspace identity only through audit-harness's [Engram workspace](skill:audit-harness/references/engram-workspace.md) mode; a conflicting identity blocks all writes.
 
 ## Secrets
@@ -49,11 +50,12 @@ These rules hold in every mode, including unattended delegation.
 
 - A simple question needs no formal workflow. Every request to do work without a ready plan, unless the user typed a flow's command, enters [hive-mode](skill:hive-mode/SKILL.md): read it before acting, once per research, not again for a follow-up message in the same research; it settles what the user needs and sends the work to `flow-build` or `flow-plan`. A small understood change goes to `flow-build`, other work to `flow-plan`, unless the user asked for a plan or chose to skip it; [proportionality](skill:hive-core/plan/proportionality.md) defines it, a mechanical change and an operational task. «Delivery» decides the review, not the plan.
 - For an investigation one bounded lookup cannot answer (a bounded lookup is one search plus at most 3 file or source reads), a failure the user reports without asking for the fix, or assessing a ticket before working on it, read and use `hive-mode`; for the project's status or backlog, its status report.
+- Read the endpoint, parameters, response, price and limits. Read terms, privacy or a licence clause only when that turn asks; else `not measured`, no round ([external facts](skill:hive-core/plan/external-facts.md#technical-contract)).
 - A large read returns a whole document or more than 100 lines, such as a source file, a web page or a log; a filtered read, such as a search with few matches or a section of a file, is not. A risky change is one to a contract, stored data or a migration, security or permissions, money, concurrency or a dependency.
 
 ## Rule leaves
 
-A rule leaf is a file of `hive-core`, a skill the model does not load on its own. At the moment a line names, read the linked file whole and follow it; never invoke it as a skill, which a host may refuse. Flow steps link their leaves too; a flow's stage packet holds some leaves whole, and a leaf read there needs no new read until a compaction.
+A rule leaf is a file of `hive-core`, a skill the model does not load on its own. At the moment a line names, read the linked file whole and follow it; never invoke it as a skill, which a host may refuse. Flow steps link their leaves too; a flow's stage packet holds some leaves whole. Any leaf read whole needs no new read until a compaction.
 
 ### Messages
 
@@ -78,6 +80,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - Before new code, or when a plan weighs approaches: [reuse before writing](skill:hive-core/plan/reuse-before-writing.md).
 - When an approach reads or changes an external system: [external facts](skill:hive-core/plan/external-facts.md).
 - Before planning or taking an external effect: [effects round](skill:hive-core/plan/external-effects.md).
+- Before choosing or creating the name of an infrastructure resource or a repository, or when existing infrastructure code generates it: [infrastructure naming](skill:hive-core/plan/infra-naming.md).
 - When a plan needs a plan file, or a written plan changes: [plan record](skill:hive-core/plan/plan-record.md).
 - At the start of a build or verify, after a compaction, and when pausing: [checkpoint](skill:hive-core/plan/checkpoint.md).
 - Before the first cycle of work that repeats changing and measuring until a condition holds: [loops](skill:hive-core/plan/loops.md).
@@ -94,7 +97,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - When writing or checking the JSON of the project verification contract: [verification format](skill:hive-core/build/project-verification-format.md).
 - Before a change to stored data: [stored data](skill:hive-core/build/stored-data.md).
 - When a change touches untrusted input, permissions, process execution, data exposure, authentication, secrets, cryptography or dependencies: [security boundaries](skill:hive-core/build/security-boundaries.md).
-- Before a commit message, pull request text or documentation: [prose](skill:hive-core/build/prose.md).
+- Before a commit message, pull request text (including review comments and replies) or documentation: [prose](skill:hive-core/build/prose.md).
 
 ### Delegation
 
@@ -114,7 +117,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - When an interface is captured, or a walkthrough is asked for: [walkthrough](skill:hive-core/ui/walkthrough.md).
 - At a session's first UI capture, and after a compaction: [viewer](skill:hive-core/ui/viewer.md).
 - At a stop where the user reviews captures: [open the viewer](skill:hive-core/ui/viewer-open.md).
-- When closing a work with captures, or managing a viewer work: [close the viewer](skill:hive-core/ui/viewer-close.md).
+- When delivering or closing a work with captures, or managing a viewer work: [close the viewer](skill:hive-core/ui/viewer-close.md).
 
 ### Review
 
@@ -133,10 +136,10 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 
 ### Close
 
-- When a close starts: [close modes](skill:hive-core/close/close-modes.md).
-- At steps 5 and 7 of flow-close: [close hygiene](skill:hive-core/close/close-hygiene.md).
+- When the user explicitly asks to close an identified work item: [close modes](skill:hive-core/close/close-modes.md).
+- At steps 4 and 5 of flow-close: [close hygiene](skill:hive-core/close/close-hygiene.md).
 - At a work item's close, before removing, stopping or deleting anything: [close cleanup](skill:hive-core/close/close-cleanup.md).
-- Before a final report or classifying a finding: [close report](skill:hive-core/close/close-report.md).
+- At the agreed delivery endpoint, before a close report or when classifying a finding: [close report](skill:hive-core/close/close-report.md).
 
 ### Local
 
@@ -149,11 +152,12 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 
 - Before moving, commenting on, searching or finishing a ticket, or writing its time: [ticket state](skill:hive-core/tracker/ticket-state.md).
 - After ticket state decides a move, and before a comment, attachment or worklog: [trackers](skill:hive-core/tracker/trackers.md).
+- Before assessing, planning or building a ticket whose parent, project, milestone or epic holds other open tickets, and before commenting on another ticket about work moved between them: [neighbor tickets](skill:hive-core/tracker/neighbor-tickets.md).
 
 ### Principles
 
 - Before writing new code in a task, before reviewing a diff, and at any other moment a line of the code principles index names, such as presenting memory as current in an answer: [code principles](skill:hive-core/principles/index.md).
-- Before you present as current something you recalled or summarized, and before you answer about how a library, framework, SDK, API, CLI tool or cloud service behaves: [verify current state](skill:hive-core/principles/verify-current-state.md).
+- Before reporting a completed action or presenting recalled information as current, and before you answer about how a library, framework, SDK, API, CLI tool or cloud service behaves: [verify current state](skill:hive-core/principles/verify-current-state.md).
 
 ## Support folder (`_support`)
 
@@ -161,7 +165,8 @@ Application code, scripts and configuration stay in their source locations, even
 
 ## Questions and routes
 
-- Only the user's reply to a next-step block, or a flow command they type, starts the next flow, except the continuations and fixes [report endings](skill:hive-core/messages/report-endings.md) lists.
+- When you ask a decision, ask it as a round: through the host's question tool when it waits for the answer, otherwise written whole in the text. A round in the text has the title line `❓ **D<n>** - **<the question?>**`, or a gate question's header in place of the ID, such as `❓ **Delivery mode** - **How is this change delivered?**`; then a `Situation:` line, one line per option `A - (★) **<two to five words>**: <its effect>`, the recommended option first, and `➡️ <letter>: <the reason>`. A choice offered as a prose question, a bulleted list of options or a reply to type, such as "reply «automatic»", is not a round, whatever the host or its mode. [questions](skill:hive-core/messages/questions.md) sets the rest.
+- The user's reply to a next-step block, a typed flow command, or an explicit request to close the identified work starts the corresponding flow, except the continuations and fixes [report endings](skill:hive-core/messages/report-endings.md) lists.
 
 ## Delivery
 
