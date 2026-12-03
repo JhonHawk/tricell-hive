@@ -10,7 +10,28 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-03
+
 ### Changed
+
+- Codex's `/hooks` screen names Hive's `SessionStart` hook "Hive: add message
+  formats as developer context and report session start". Codex skips the
+  changed hook until you approve it again in `/hooks`.
+- Each task of a plan file now has a `Risk:` line naming the risky category it
+  touches, or `none`, and the build launches a separate task verifier only when
+  that line names one. A plan written before the line existed is judged as
+  before.
+- The agent no longer reads a rule leaf again when a later step names it, if
+  it already read that leaf whole since the last compaction. Before, only the
+  leaves inside a flow's stage packet were exempt.
+- A plan gets one reviewer, which applies the questions of each domain
+  its tasks touch and runs at high effort on the hosts that set one
+  (Claude Code, Codex, Pi), instead of one reviewer per domain; several
+  reviewers run only when the tasks change files in two or more
+  repositories, one per repository. Before a reviewer rereads a revised
+  plan, the agent checks what the revision wrote (each step, section, ID,
+  file line and size it names) and brings you any decision it took as an
+  assumption that relaxes a rule or overrides yours.
 
 - The UX review enlarges text to 200 % only when your project or the ticket declares an accessibility requirement, or you ask for that check, which the reviewer's brief then carries; the automated audit treats a viewport that blocks zoom the same way. It requires truncation with an ellipsis and the full value on hover only in an interface the user operates; in an email or a printed document a long value wraps and shows whole.
 
@@ -117,27 +138,12 @@ raise the minor or the patch version.
   resource keeps its name unless you ask for the rename. The rule applies in
   a plan, in a build without a plan and in the infrastructure and
   architecture roles.
-
-### Changed
-
-- Each task of a plan file now has a `Risk:` line naming the risky category it
-  touches, or `none`, and the build launches a separate task verifier only when
-  that line names one. A plan written before the line existed is judged as
-  before.
-- The agent no longer reads a rule leaf again when a later step names it, if
-  it already read that leaf whole since the last compaction. Before, only the
-  leaves inside a flow's stage packet were exempt.
-- Codex's `/hooks` screen names Hive's `SessionStart` hook "Hive: add message
-  formats as developer context and report session start". Codex skips the
-  changed hook until you approve it again in `/hooks`.
-- A plan gets one reviewer, which applies the questions of each domain
-  its tasks touch and runs at high effort on the hosts that set one
-  (Claude Code, Codex, Pi), instead of one reviewer per domain; several
-  reviewers run only when the tasks change files in two or more
-  repositories, one per repository. Before a reviewer rereads a revised
-  plan, the agent checks what the revision wrote (each step, section, ID,
-  file line and size it names) and brings you any decision it took as an
-  assumption that relaxes a rule or overrides yours.
+- A new skill, `unslop`, edits a draft for its reader in the draft's own
+  language, keeping its facts, identifiers, evidence and required format.
+  Hive applies it to tickets, pull requests and their comments, commit
+  messages, documentation, chat replies and progress updates, and you can ask
+  for it on any draft. The writing patterns that lived in the prose rule now
+  live in this skill.
 
 ### Fixed
 
