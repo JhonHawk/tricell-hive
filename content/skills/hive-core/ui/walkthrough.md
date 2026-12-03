@@ -10,9 +10,12 @@ For a walkthrough, serve the candidate locally, as [Show it in the host's pane](
 
 This section applies from the first stop where the user reviews a served web app until the work's close. The user's instance is the server whose URL that stop's Try it block gives.
 
-- It keeps that URL, port included, through every correction, because the browser ties to that origin what the user set up there, such as a sign-in, stored state or an API key restricted to that origin, and a new port loses it.
-- Apply each correction to that instance: let a server that reloads on edit pick it up, or rebuild into the same build directory and restart it on the same port once the process listening on that port, which the work started, has stopped. Serve it on another port only when a process the work did not start holds that port, and then say so in the stop and give the new URL.
-- It calls the real services the project's local configuration names, so what the user tries is what its users get; a call the agent itself makes to a paid service stays an effect the [effects round](../plan/external-effects.md) asks. A build against a [local stand-in](../plan/external-facts.md#local-stand-in), the base revision for comparison, or any other variant serves the agent's checks and captures on a port of its own that no Try it block names, and is stopped when those checks end.
+- It keeps that URL, port included, through every correction and into verify, because the browser ties to that origin what the user set up there, such as a sign-in, stored state or an API key restricted to that origin, and a new port loses it.
+- Apply each correction to that instance: let a server that reloads on edit pick it up, or rebuild into the same build directory and restart it on the same port once the process listening on that port, which the work started, has stopped. A command that replaces the server, such as verify's preview of the production build after a build's development server, takes that port through its port option.
+- When the host's own preview serves it, set the port in the launch configuration that preview reads, where the host reads one.
+- When the port cannot be kept, because a process the work did not start holds it or the host's preview picks another, the stop says the port changed and gives the new URL.
+- It calls the real services the project's local configuration names, so what the user tries is what its users get, except the stub data a build's first view uses while its endpoint does not exist yet, as [UI decisions](ui-plan.md) sets. A call the agent itself makes to a paid service stays an effect the [effects round](../plan/external-effects.md) asks.
+- A build against a [local stand-in](../plan/external-facts.md#local-stand-in), the base revision for comparison, or any other variant serves the agent's checks and captures on a port of its own, which the Try it start does not name. It stops when those checks end, unless the user asks to try that view, as [Sign in for the user](#sign-in-for-the-user) sets; then it stops at the work's close.
 
 ## Show it in the host's pane
 
