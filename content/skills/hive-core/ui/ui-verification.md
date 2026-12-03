@@ -20,6 +20,7 @@ For a correction, check and recapture only the affected screens and states, incl
 ## Browser tool
 
 - Use the `agent-browser` skill through the shell when it is installed (`command -v agent-browser`): its snapshots are smaller than an MCP browser's, and a stable flow chains in one command. An installed MCP browser server is not a reason to prefer it. A child uses the tool its brief assigns.
+- A browser the work launches for a check, capture, diagnosis or child, through `agent-browser`, an MCP browser server or a script such as a Playwright one, runs without a visible window wherever the tool lets the work choose; the work shows the user only the host's pane, the viewer and the window of [Sign in for the user](walkthrough.md#sign-in-for-the-user).
 - Use Chrome DevTools MCP only for Lighthouse audits, performance traces, CPU throttling and heap snapshots, or for an independent reproduction after `agent-browser` failed twice. Without `agent-browser`, use the host's browser tool. Report which tool drove each check.
 - `agent-browser` has no timeout for `open`, `eval`, `snapshot`, `screenshot` or `close`, and one stuck command blocks its session. Run each command through a 45-second limit: `timeout 45 agent-browser …`, or `gtimeout 45`, or `perl -e 'alarm shift; exec @ARGV' 45 agent-browser …` when neither exists. When the limit expires, run `agent-browser doctor`, close that session and continue in a fresh one; do not resend the command into it.
 - Sign in once per account and environment, then reuse it:
