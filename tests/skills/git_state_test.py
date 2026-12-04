@@ -75,12 +75,13 @@ class Repos:
                 (repo / ".git/index").read_bytes())
 
 
-def run(repo, *args, env=None, path=None):
+def run(repo, *args, env=None, path=None, summary=False):
     env = dict(env or os.environ)
     if path is not None:
         env["PATH"] = path
     started = time.monotonic()
-    proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(repo), *args],
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(repo), *args,
+                           *([] if summary or args[:1] == ("commit",) else ["--full"])],
                           env=env, capture_output=True, text=True, timeout=60)
     elapsed = time.monotonic() - started
     data = json.loads(proc.stdout) if proc.stdout.strip() else None
@@ -135,6 +136,75 @@ class GitStateTest(unittest.TestCase):
         r.git(r.work, "push", "-q", "origin", "feature")
         code, data, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
         self.assertIs(data["base_in_pushed_head"], True)
+
+    def test_default_output_caps_commits_and_keeps_the_fields_rules_read(self):
+        r = self.r
+        r.git(r.work, "switch", "-q", "-c", "feature")
+        for n in range(42):
+            r.commit(r.work, f"change-{n:02d}-" + "x" * 60)
+        r.git(r.work, "push", "-q", "-u", "origin", "feature")
+
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--no-pr"], env=r.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["ahead"], 42)
+        self.assertEqual(len(data["commits_ahead"]), 20)
+        self.assertIs(data["commits_ahead_truncated"], True)
+        newest = data["commits_ahead"][0]
+        self.assertEqual(newest, {"sha": r.git(r.work, "rev-parse", "HEAD")[:12],
+                                  "subject": newest["subject"], "author": "Ana"})
+        for field in ("base_in_head", "base_in_pushed_head", "branch", "dirty", "errors"):
+            self.assertIn(field, data)
+
+        code, full, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
+        self.assertEqual(len(full["commits_ahead"]), 42)
+        self.assertEqual(full["commits_ahead"][0]["author"], "Ana <ana@example.com>")
+
+    def test_default_output_drops_passing_checks_and_settled_comment_bodies(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        person = {"login": "maria", "type": "User"}
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head}},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": [
+                {"name": f"unit-{n}", "status": "completed", "conclusion": "success"} for n in range(30)]
+                + [{"name": "lint", "status": "completed", "conclusion": "failure"}]},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [],
+            f"{repo}/pulls/7/comments?per_page=100": [
+                {"id": 10, "user": person, "original_commit_id": OLD, "body": "old root",
+                 "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
+                {"id": 11, "user": bot, "original_commit_id": OLD, "in_reply_to_id": 10, "body": "fresh reply",
+                 "created_at": "2026-11-08T10:00:00Z", "updated_at": "2026-11-08T10:00:00Z"},
+                {"id": 12, "user": person, "original_commit_id": OLD, "body": "unreplied old",
+                 "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
+                {"id": 13, "user": person, "original_commit_id": OLD, "body": "replied but new",
+                 "created_at": "2026-11-08T09:30:00Z", "updated_at": "2026-11-08T09:30:00Z"},
+                {"id": 14, "user": bot, "original_commit_id": OLD, "in_reply_to_id": 13, "body": "answer",
+                 "created_at": "2026-11-08T09:40:00Z", "updated_at": "2026-11-08T09:40:00Z"}],
+            f"{repo}/issues/7/comments?per_page=100": [],
+        })
+
+        code, data, _, stderr = run(r.work, "--base", "main", "--pr", "7", "--since", "2026-11-08T09:00:00Z",
+                                    env=env, summary=True)
+        self.assertEqual(code, 0, stderr)
+        pr = data["pr"]
+        self.assertEqual([c["name"] for c in pr["checks"]], ["lint"])
+        self.assertEqual(pr["checks_count"], 31)
+        bodies = {c["id"]: c.get("body") for c in pr["review_comments"]}
+        self.assertEqual(bodies, {10: None, 11: "fresh reply", 12: "unreplied old",
+                                  13: "replied but new", 14: "answer"})
+        self.assertEqual(pr["bodies_omitted"], 1)
+        for c in pr["review_comments"]:
+            self.assertIn("user_type", c)
+            self.assertIn("on_head", c)
+            self.assertIn("after_since", c)
 
     def test_failed_fetch_reports_no_comparison(self):
         r = self.r
