@@ -170,8 +170,10 @@ class GitStateTest(unittest.TestCase):
         repo = "repos/acme/widget"
         person = {"login": "maria", "type": "User"}
         bot = {"login": "review-bot[bot]", "type": "Bot"}
+        author = {"login": "dev", "type": "User"}
         env = self.fake_gh({
-            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head}},
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head},
+                                "user": author},
             f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": [
                 {"name": f"unit-{n}", "status": "completed", "conclusion": "success"} for n in range(30)]
                 + [{"name": "lint", "status": "completed", "conclusion": "failure"}]},
@@ -180,8 +182,12 @@ class GitStateTest(unittest.TestCase):
             f"{repo}/pulls/7/comments?per_page=100": [
                 {"id": 10, "user": person, "original_commit_id": OLD, "body": "old root",
                  "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
-                {"id": 11, "user": bot, "original_commit_id": OLD, "in_reply_to_id": 10, "body": "fresh reply",
+                {"id": 11, "user": author, "original_commit_id": OLD, "in_reply_to_id": 10, "body": "fresh reply",
                  "created_at": "2026-11-08T10:00:00Z", "updated_at": "2026-11-08T10:00:00Z"},
+                {"id": 15, "user": person, "original_commit_id": OLD, "body": "open request",
+                 "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
+                {"id": 16, "user": bot, "original_commit_id": OLD, "in_reply_to_id": 15, "body": "bot follow-up",
+                 "created_at": "2026-11-08T07:10:00Z", "updated_at": "2026-11-08T07:10:00Z"},
                 {"id": 12, "user": person, "original_commit_id": OLD, "body": "unreplied old",
                  "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
                 {"id": 13, "user": person, "original_commit_id": OLD, "body": "replied but new",
@@ -199,12 +205,46 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual(pr["checks_count"], 31)
         bodies = {c["id"]: c.get("body") for c in pr["review_comments"]}
         self.assertEqual(bodies, {10: None, 11: "fresh reply", 12: "unreplied old",
-                                  13: "replied but new", 14: "answer"})
+                                  13: "replied but new", 14: "answer", 15: "open request",
+                                  16: "bot follow-up"})
         self.assertEqual(pr["bodies_omitted"], 1)
         for c in pr["review_comments"]:
             self.assertIn("user_type", c)
             self.assertIn("on_head", c)
             self.assertIn("after_since", c)
+
+    def test_default_output_cuts_long_bodies_and_stays_under_the_cap(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        long_body = "finding " * 3000
+        stamp = "2026-11-08T10:00:00Z"
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head}},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": []},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [
+                {"id": n, "user": bot, "state": "COMMENTED", "commit_id": head, "body": long_body,
+                 "submitted_at": stamp} for n in range(3)],
+            f"{repo}/pulls/7/comments?per_page=100": [
+                {"id": 20 + n, "user": bot, "original_commit_id": head, "body": "short " * 30,
+                 "created_at": stamp, "updated_at": stamp} for n in range(2)],
+            f"{repo}/issues/7/comments?per_page=100": [
+                {"id": 30, "user": bot, "body": long_body, "created_at": stamp, "updated_at": stamp}],
+        })
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--pr", "7"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        pr = json.loads(proc.stdout)["pr"]
+        self.assertIn(f"{len(long_body)} chars; --full", pr["reviews"][0]["body"])
+        self.assertEqual(pr["review_comments"][0]["body"], "short " * 30)
+
+        code, full, _, _ = run(r.work, "--base", "main", "--pr", "7", env=env)
+        self.assertEqual(full["pr"]["reviews"][0]["body"], long_body)
 
     def test_failed_fetch_reports_no_comparison(self):
         r = self.r

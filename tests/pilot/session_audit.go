@@ -2251,7 +2251,7 @@ const summaryEvidenceLines = 5
 
 func summarizeAudit(rep auditReport) auditSummary {
 	counts := map[string]int{}
-	var flagged []criterionAssessment
+	flagged := []criterionAssessment{}
 	for _, c := range rep.Criteria {
 		counts[c.Status]++
 		if c.Status == "fail" || c.Status == "review" {

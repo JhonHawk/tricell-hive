@@ -294,6 +294,17 @@ func TestAuditReportCarriesNoCommandOrMessageText(t *testing.T) {
 	}
 }
 
+func TestAuditSummaryPrintsAnEmptyCriteriaListWhenNothingIsFlagged(t *testing.T) {
+	rep := auditReport{Criteria: []criterionAssessment{{Criterion: "a", Status: "pass"}}}
+	out, err := json.Marshal(summarizeAudit(rep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"criteria":[]`) {
+		t.Fatalf("summary = %s, want an empty criteria array", out)
+	}
+}
+
 func TestAuditDefaultOutputIsASummaryWithinItsCap(t *testing.T) {
 	var transcript strings.Builder
 	transcript.WriteString(`{"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}` + "\n")

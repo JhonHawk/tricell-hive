@@ -39,6 +39,7 @@ MAX_OUTPUT = 8 * 1024 * 1024
 MAX_COMMITS = 200
 SUMMARY_COMMITS = 20
 SHA_LENGTH = 12
+BODY_LIMIT = 1200
 
 SAFE_ENV = {
     "GIT_OPTIONAL_LOCKS": "0",
@@ -281,6 +282,7 @@ class State:
 
         head = data.get("head", {}).get("sha")
         pr.update(available=True, number=data.get("number"), state=data.get("state"),
+                  author=(data.get("user") or {}).get("login"),
                   merged=bool(data.get("merged_at")), head_ref_oid=head,
                   head_matches_local=head is not None and head == git["head"],
                   head_matches_pushed=head is not None and head == git["pushed_head"])
@@ -353,6 +355,28 @@ def item_facts(item):
             "updated_at": item.get("updated_at"), "url": item.get("html_url"), "body": item.get("body")}
 
 
+def answered_roots(comments, author):
+    """Ids of the review threads whose latest reply is by the pull request
+    author and newer than the root: the agent answered them."""
+    if not isinstance(comments, list) or not author:
+        return set()
+    by_id = {c.get("id"): c for c in comments}
+    latest = {}
+    for c in comments:
+        root = c.get("in_reply_to_id")
+        if root is None or root not in by_id:
+            continue
+        stamp = parse_time(c.get("created_at")) if c.get("created_at") else None
+        if stamp and (root not in latest or stamp > latest[root][0]):
+            latest[root] = (stamp, c.get("user"))
+    answered = set()
+    for root, (stamp, user) in latest.items():
+        created = by_id[root].get("created_at")
+        if user == author and created and stamp > parse_time(created):
+            answered.add(root)
+    return answered
+
+
 def summarize(result):
     """The default output: the same fields, with the commit list, the passing
     checks and the bodies of settled comments cut down."""
@@ -371,19 +395,20 @@ def summarize(result):
     if isinstance(checks, list):
         pr["checks_count"] = len(checks)
         pr["checks"] = [c for c in checks if c.get("conclusion") != "success"]
-    quoted = set()
-    if isinstance(pr.get("review_comments"), list):
-        quoted = {c.get("in_reply_to_id") for c in pr["review_comments"]} - {None}
+    answered = answered_roots(pr.get("review_comments"), pr.get("author"))
     omitted = 0
-    for key in ("review_comments", "comments"):
+    for key in ("reviews", "review_comments", "comments"):
         items = pr.get(key)
         if not isinstance(items, list):
             continue
         kept = []
         for item in items:
-            if item.get("after_since") is not True and item.get("id") in quoted:
+            if key == "review_comments" and item.get("after_since") is not True and item.get("id") in answered:
                 item = {k: v for k, v in item.items() if k != "body"}
                 omitted += 1
+            elif isinstance(item.get("body"), str) and len(item["body"]) > BODY_LIMIT:
+                n = len(item["body"])
+                item = dict(item, body=f"{item['body'][:BODY_LIMIT]}... [cut, {n} chars; --full for all]")
             kept.append(item)
         pr[key] = kept
     if omitted:

@@ -1847,6 +1847,7 @@ class Planner:
 
 MAX_TABLE_ROWS = 40
 MAX_REVIEW_LINES = 20
+MAX_TABLE_REVIEW_LINES = 10
 
 
 def markdown(plan, max_rows=None):
@@ -1866,8 +1867,11 @@ def markdown(plan, max_rows=None):
         lines += ["", f"Reference rewrites: {len(rewrites)} in {len({r['file'] for r in rewrites})} files."]
         reviews = [r for r in plan["reviews"] if r["root"] == i]
         if reviews:
+            shown_reviews = reviews if max_rows is None else reviews[:MAX_TABLE_REVIEW_LINES]
             lines += ["", "For review:"]
-            lines += [f"- `{r['path']}` — {r['reason']}: {r['detail']}" for r in reviews]
+            lines += [f"- `{r['path']}` — {r['reason']}: {r['detail']}" for r in shown_reviews]
+            if len(shown_reviews) < len(reviews):
+                lines.append(f"- +{len(reviews) - len(shown_reviews)} more: pass --out FILE or --json for the whole plan")
         for item in plan["layout_lines"]:
             if item["root"] == i:
                 lines += ["", f"Index line to write: `{item['line']}`"]
