@@ -622,7 +622,7 @@ func TestHookDeniesAQuestionCardOutOfFormat(t *testing.T) {
 			got := reply.HookSpecificOutput
 			if got.HookEventName != "PreToolUse" || got.PermissionDecision != "deny" ||
 				!strings.HasPrefix(got.PermissionDecisionReason, "Hive card format: "+c.reason) ||
-				!strings.Contains(got.PermissionDecisionReason, "A - (★)") {
+				!strings.Contains(got.PermissionDecisionReason, "The user has not seen this card") {
 				t.Fatalf("decision %+v", got)
 			}
 			if names := hostEventQueueNames(filepath.Join(state, "hooks", "queue")); len(names) != 0 {

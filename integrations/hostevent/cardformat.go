@@ -15,6 +15,11 @@ var (
 	cardOptionMark = regexp.MustCompile(`^[A-Z] - \(★\)|(?i)\(recommended\)\s*$`)
 )
 
+// CardFormatDenialPrefix opens the reason of every question card the hook
+// denies, so the session auditor can tell those results from a card the user
+// saw.
+const CardFormatDenialPrefix = "Hive card format: "
+
 // CardOptionsOutOfFormat says why a question's option labels leave the card
 // format of content/skills/hive-core/messages/questions.md «Channel», or ""
 // when they keep it: each label opens with its own letter and a dash, and a

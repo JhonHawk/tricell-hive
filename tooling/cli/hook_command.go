@@ -136,10 +136,6 @@ func runHook(args []string, stdin io.Reader) {
 	}
 }
 
-// cardFormatReason opens every denial, so a transcript shows which tool
-// results were this hook's and not the host's.
-const cardFormatReason = "Hive card format: "
-
 // cardFormatDenial returns the PreToolUse decision that denies a question card
 // whose option labels leave the format, or "" to let the call run. A payload
 // it cannot read lets the call run: an error here must never stop a question.
@@ -153,9 +149,12 @@ func cardFormatDenial(payload map[string]any) string {
 	if problem == "" {
 		return ""
 	}
-	reason := cardFormatReason + problem + ". Ask the same card again with each option label as " +
-		"\"<letter> - <two to five words>\": \"A - (★) <words>\" on the recommended option, which goes first, " +
-		"then \"B - <words>\", \"C - <words>\"; a multi-select card needs the letters only."
+	// The reason says the user never saw the card: a model that reads the
+	// denial as the user's rejection would drop the round instead of asking it.
+	reason := hostevent.CardFormatDenialPrefix + problem + ". The user has not seen this card and gave no answer: " +
+		"this denial is the host's required response. Fix the option labels as hive-core/messages/questions.md " +
+		"«Channel» sets (each opens with its letter and a dash; a single choice marks its first option alone with " +
+		"\"(★)\") and ask the same card again now, with the same IDs."
 	out, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName":            "PreToolUse",
 		"permissionDecision":       "deny",

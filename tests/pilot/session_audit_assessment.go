@@ -282,7 +282,8 @@ func cardOptionFormat(s auditSession) criterionAssessment {
 var cardRefusedInput = regexp.MustCompile(`(?i)InputValidationError|invalid (?:input|arguments)`)
 
 // cardNeverShown reports whether the host refused the card at qi before the
-// user saw it: its result is an input validation error.
+// user saw it: its result is an input validation error, or the denial of
+// Hive's card-format hook, whatever error flag the host gives it.
 func cardNeverShown(events []traceEvent, qi int) bool {
 	if events[qi].ID == "" {
 		return false
@@ -290,6 +291,9 @@ func cardNeverShown(events []traceEvent, qi int) bool {
 	for i := qi + 1; i < len(events); i++ {
 		if events[i].Kind == "tool_result" && events[i].ID == events[qi].ID {
 			r := events[i]
+			if strings.Contains(r.Text, hostevent.CardFormatDenialPrefix) {
+				return true
+			}
 			return r.Success != nil && !*r.Success && cardRefusedInput.MatchString(r.Text)
 		}
 	}
