@@ -25,22 +25,26 @@ type viewWorkCommand struct {
 	// CandidateRoot is the repository evidence and capture read their
 	// candidate from, fixed when the command is validated so a queued command
 	// replays with it.
-	CandidateRoot                       string
-	RequestID, Confirm                  string
-	Host, NativeSessionID               string
-	Stage, State, Reason, PreviousStage string
-	DocumentKey, Status                 string
-	Documents                           []string
-	ExplicitDocuments                   bool
-	Outcome, Pending, ReconcileAction   string
-	PlanRevision                        string
-	Cursor                              string
-	Limit                               int
-	IncludeArchived                     bool
-	Block                               *viewer.TimelineBlock
-	Resolution, ReviewKind              string
-	Tasks                               []viewWorkTaskInput
-	Metadata                            *viewWorkTaskMetadata
+	CandidateRoot string
+	// CandidateBranch, CandidateBase and CandidateCommit are what evidence
+	// --candidate read from CandidateRoot when it was validated, so a queued
+	// command registers the candidate as it was then.
+	CandidateBranch, CandidateBase, CandidateCommit string
+	RequestID, Confirm                              string
+	Host, NativeSessionID                           string
+	Stage, State, Reason, PreviousStage             string
+	DocumentKey, Status                             string
+	Documents                                       []string
+	ExplicitDocuments                               bool
+	Outcome, Pending, ReconcileAction               string
+	PlanRevision                                    string
+	Cursor                                          string
+	Limit                                           int
+	IncludeArchived                                 bool
+	Block                                           *viewer.TimelineBlock
+	Resolution, ReviewKind                          string
+	Tasks                                           []viewWorkTaskInput
+	Metadata                                        *viewWorkTaskMetadata
 	// sync: the declared tasks and the outcome that closes the work.
 	SyncTasks    []viewWorkSyncTask
 	CloseOutcome string
@@ -473,6 +477,9 @@ func validateViewWorkCommand(c *viewWorkCommand, seen map[string]bool) error {
 		}
 		if p, err := defaultViewWorkProject(); err == nil {
 			c.CandidateRoot = p
+			if c.Candidate != "" {
+				readEvidenceCandidate(c)
+			}
 		}
 		return validateViewWorkEvidence(c)
 	case "tasks register":

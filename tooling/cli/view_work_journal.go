@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -85,8 +86,47 @@ func (j *viewWorkJournal) rootConfirmed(workID string, source viewer.TimelineSou
 	return false
 }
 
+// pruneRoots forgets a work the viewer no longer has: the roots confirmed for
+// it, and its confirmed history, whose create responses those roots vouch
+// for and which compaction drops in time anyway. Rejected evidence stays, and
+// nothing goes while an intent of the work is pending. It reports whether it
+// dropped anything.
+func (j *viewWorkJournal) pruneRoots(workID string) bool {
+	for _, i := range j.Pending {
+		if i.WorkID == workID {
+			return false
+		}
+	}
+	history := []*viewWorkIntent{}
+	needed := map[viewer.TimelineSource]bool{}
+	for _, i := range j.History {
+		if i.WorkID != workID || i.State != "confirmed" {
+			history = append(history, i)
+			needed[i.Source] = needed[i.Source] || i.WorkID == workID
+		}
+	}
+	var roots []viewWorkRoot
+	for _, r := range j.Roots {
+		if r.WorkID != workID || needed[r.Source] {
+			roots = append(roots, r)
+		}
+	}
+	pruned := len(roots) != len(j.Roots) || len(history) != len(j.History)
+	j.Roots, j.History = roots, history
+	return pruned
+}
+
+func (j *viewWorkJournal) closedHere(workID string) bool {
+	for _, i := range j.History {
+		if i.WorkID == workID && i.Action == "close" && i.State == "confirmed" {
+			return true
+		}
+	}
+	return false
+}
+
 func newWorkJournal() *viewWorkJournal {
-	return &viewWorkJournal{SchemaVersion: 1, Bindings: []viewWorkBinding{}, Pending: []*viewWorkIntent{}, History: []*viewWorkIntent{}}
+	return &viewWorkJournal{SchemaVersion: workJournalVersion, Bindings: []viewWorkBinding{}, Pending: []*viewWorkIntent{}, History: []*viewWorkIntent{}}
 }
 func workID(prefix string) string {
 	b := make([]byte, 16)
@@ -95,6 +135,11 @@ func workID(prefix string) string {
 	}
 	return prefix + hex.EncodeToString(b)
 }
+
+// workJournalVersion is the journal format this binary writes; it reads every
+// earlier one, since each version only adds fields.
+const workJournalVersion = 2
+
 func workStateError(code string) error {
 	return &viewWorkError{Code: code, Next: "preserve publisher state and resolve the reported condition before retrying"}
 }
@@ -197,10 +242,16 @@ func readWorkJournalChecked(dir string, validate bool) (*viewWorkJournal, error)
 	if err != nil {
 		return nil, err
 	}
+	var head struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	if json.Unmarshal(raw, &head) == nil && head.SchemaVersion > workJournalVersion {
+		return nil, &viewWorkError{Code: "journal_newer", Field: fmt.Sprintf("journal %d, binary %d", head.SchemaVersion, workJournalVersion), Next: "update hive to the version that wrote this journal; it is left unchanged"}
+	}
 	j := &viewWorkJournal{}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(j) != nil || dec.Decode(new(any)) != io.EOF || j.SchemaVersion != 1 || j.Bindings == nil || j.Pending == nil || j.History == nil {
+	if dec.Decode(j) != nil || dec.Decode(new(any)) != io.EOF || j.SchemaVersion < 1 || j.Bindings == nil || j.Pending == nil || j.History == nil {
 		return nil, workStateError("invalid_journal")
 	}
 	for n, i := range j.History {
@@ -234,6 +285,7 @@ func writeWorkJournal(dir string, j *viewWorkJournal) error {
 	// is the sole active/archive classification commit; an orphan file from an
 	// interrupted archive is never treated as archived without that index entry.
 	disk := *j
+	disk.SchemaVersion = workJournalVersion
 	disk.History = append([]*viewWorkIntent{}, j.History...)
 	for n, i := range disk.History {
 		if i.State != "archived_rejected" {
@@ -305,7 +357,7 @@ func writePrivateWorkFile(dir, path string, raw []byte) error {
 }
 func definitiveWorkRejection(code string) bool {
 	switch code {
-	case "version_conflict", "session_version_conflict", "event_version_conflict", "current_predecessor_required", "predecessor_conflict", "work_closed", "session_closed", "session_deleted", "not_found", "forbidden", "producer_required", "lead_required":
+	case "project_mismatch", "version_conflict", "session_version_conflict", "event_version_conflict", "current_predecessor_required", "predecessor_conflict", "work_closed", "session_closed", "session_deleted", "not_found", "forbidden", "producer_required", "lead_required":
 		return true
 	// Explicit v3 validation/authority/precondition responses reject the write
 	// before a receipt is committed. Keep this finite: transport failures,
@@ -430,12 +482,19 @@ const workConfirmedHistoryLimit = 256
 const workConfirmedHistoryBytes = 1 << 20
 
 func (j *viewWorkJournal) compactConfirmedHistory() {
-	count, size := 0, 0
+	count, size, closes := 0, 0, 0
 	keep := make([]bool, len(j.History))
 	for n := len(j.History) - 1; n >= 0; n-- {
 		i := j.History[n]
 		if i.State != "confirmed" {
 			keep[n] = true
+			continue
+		}
+		// An offline reopen reads a work's confirmed close to keep it from
+		// becoming current, so closes are kept apart from other confirmations.
+		if i.Action == "close" {
+			keep[n] = closes < workConfirmedHistoryLimit
+			closes++
 			continue
 		}
 		raw, _ := json.Marshal(i)

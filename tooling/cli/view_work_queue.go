@@ -127,17 +127,32 @@ func workScopeOf(j *viewWorkJournal, id string) string {
 func (e *viewWorkEngine) queueSource(c viewWorkCommand) (viewer.TimelineSource, error) {
 	source := viewer.TimelineSource{Host: viewer.TimelineHost(c.Host), NativeSessionID: c.NativeSessionID}
 	scope := e.scopeOf(c.WorkID)
+	var queued, bound []string
 	for _, q := range e.journal.Queue {
 		if e.scopeOf(q.WorkID) == scope && q.Source.ProjectRoot != "" {
-			source.ProjectRoot = q.Source.ProjectRoot
+			queued = append(queued, q.Source.ProjectRoot)
 		}
 	}
-	if source.ProjectRoot == "" {
-		for _, b := range e.journal.Bindings {
-			if b.WorkID == c.WorkID || b.WorkID == e.realID(c.WorkID) {
-				source.ProjectRoot = b.Project
+	for _, b := range e.journal.Bindings {
+		if b.WorkID == c.WorkID || b.WorkID == e.realID(c.WorkID) {
+			bound = append(bound, b.Project)
+		}
+	}
+	roots := append(append([]string{}, queued...), bound...)
+	// The root the command runs in, when it is one of the work's: the deepest
+	// that holds it, since a worktree can sit inside its checkout.
+	if here, err := queueCommandRoot(c); err == nil {
+		for _, root := range roots {
+			if workPathWithin(root, here) && len(root) > len(source.ProjectRoot) {
+				source.ProjectRoot = root
 			}
 		}
+	}
+	if source.ProjectRoot == "" && len(queued) > 0 {
+		source.ProjectRoot = queued[len(queued)-1]
+	}
+	if source.ProjectRoot == "" && len(bound) > 0 {
+		source.ProjectRoot = bound[len(bound)-1]
 	}
 	if source.ProjectRoot == "" {
 		p, err := defaultViewWorkProject()
@@ -150,6 +165,17 @@ func (e *viewWorkEngine) queueSource(c viewWorkCommand) (viewer.TimelineSource, 
 		return source, workInput("project")
 	}
 	return source, nil
+}
+
+func queueCommandRoot(c viewWorkCommand) (string, error) {
+	if c.Project != "" {
+		return canonicalWorkDir(c.Project)
+	}
+	here, err := defaultViewWorkProject()
+	if err != nil {
+		return "", err
+	}
+	return canonicalWorkDir(here)
 }
 
 // queue records a declaration the viewer cannot take now.
@@ -354,8 +380,12 @@ func (e *viewWorkEngine) reopenKnown(c viewWorkCommand, project, handle string, 
 	if real == "" {
 		return false, nil
 	}
-	if err := addCurrentWork(e.state, c.Host, c.NativeSessionID, real); err != nil {
-		return true, err
+	// The viewer cannot say whether the work is closed; the journal can, while
+	// it still holds the confirmed close.
+	if !e.journal.closedHere(real) {
+		if err := addCurrentWork(e.state, c.Host, c.NativeSessionID, real); err != nil {
+			return true, err
+		}
 	}
 	return true, writeViewWorkBoundedJSON(w, viewWorkResult{WorkID: real, Result: "opened"})
 }
@@ -671,7 +701,7 @@ func (e *viewWorkEngine) flushEntry(q *viewWorkQueued, flusher viewWorkCommand) 
 				return err
 			}
 		}
-		if err = addCurrentWork(e.state, c.Host, c.NativeSessionID, s.ViewerSessionID); err != nil {
+		if err = makeWorkCurrent(e.state, c.Host, c.NativeSessionID, s); err != nil {
 			return err
 		}
 		if q.WorkID != s.ViewerSessionID {
