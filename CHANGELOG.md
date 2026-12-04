@@ -58,8 +58,9 @@ raise the minor or the patch version.
   even if it touches a contract; it goes to a plan only when something in how
   to fix it is still for you to decide. A fix that changes stored data still
   goes through the plan. During the fix, a contract change asks you to choose
-  between the cause and a workaround only when code outside the files the
-  work changes relies on that contract.
+  between the cause and a workaround only when something outside the files
+  the work changes relies on that contract, such as other code or the
+  clients of a public API.
 - The session audit reports `route_scope_line`: whether the route from
   research into a plan, a build or a design said its estimated scope before
   you chose it. A next-step block you answered with a reply that started the
