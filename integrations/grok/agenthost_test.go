@@ -199,6 +199,36 @@ func TestToolResults(t *testing.T) {
 		t.Fatalf("results: %+v", results)
 	}
 
+	t.Run("closed WAL database", func(t *testing.T) {
+		// Grok's database is in WAL mode; once its session closes, no -wal or
+		// -shm file is left, and a -readonly open then fails (SQLITE_CANTOPEN).
+		if out, err := exec.Command(bin, db, "PRAGMA journal_mode=WAL;").CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3 wal: %v %s", err, out)
+		}
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, err := os.Lstat(db + suffix); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s left behind: %v", suffix, err)
+			}
+		}
+		got, err := ToolResults(context.Background(), p.SessionDir())
+		if err != nil || len(got) != 2 {
+			t.Fatalf("got %d results, %v", len(got), err)
+		}
+		// The immutable open names the file as a URI: a folder name with URI
+		// characters still reaches the same file.
+		odd := filepath.Join(home, "a?b%3F#c")
+		if err := os.Mkdir(odd, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(odd, "session.sqlite"), string(data))
+		if got, err := ToolResults(context.Background(), odd); err != nil || len(got) != 2 {
+			t.Fatalf("folder with URI characters: got %d results, %v", len(got), err)
+		}
+	})
 	t.Run("without sqlite3", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		if _, err := ToolResults(context.Background(), p.SessionDir()); !errors.Is(err, ErrResultsUnavailable) {

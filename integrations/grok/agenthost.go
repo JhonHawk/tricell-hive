@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -388,6 +389,7 @@ func ToolResults(ctx context.Context, dir string) (map[string]ToolResult, error)
 	// sqlite3 opens the database and its -wal and -shm files itself: each one
 	// present must be a regular file of the current user, and -nofollow refuses
 	// a database swapped for a symlink after this check.
+	walFiles := 0
 	for _, name := range []string{db, db + "-wal", db + "-shm"} {
 		f, _, err := OpenOwned(name)
 		if err != nil {
@@ -400,6 +402,17 @@ func ToolResults(ctx context.Context, dir string) (map[string]ToolResult, error)
 			return nil, fmt.Errorf("%w: %s is not a regular file of the current user", ErrResultsUnavailable, filepath.Base(name))
 		}
 		f.Close()
+		if name != db {
+			walFiles++
+		}
+	}
+	// Grok keeps the database in WAL mode. A closed session leaves no -wal or
+	// -shm file, and a read-only open of a WAL database then fails because it
+	// cannot create -shm; with no WAL to read, an immutable open reads the file
+	// as it is (observed with sqlite3 3.54 on a Grok 2.0.7 session, 2026-12-04).
+	target := db
+	if walFiles == 0 {
+		target = (&url.URL{Scheme: "file", Path: db, RawQuery: "immutable=1"}).String()
 	}
 	bin, err := exec.LookPath("sqlite3")
 	if err != nil {
@@ -407,7 +420,7 @@ func ToolResults(ctx context.Context, dir string) (map[string]ToolResult, error)
 	}
 	ctx, cancel := context.WithTimeout(ctx, resultsTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-batch", "-init", os.DevNull, "-safe", "-nofollow", "-readonly", "-json", db, resultsQuery)
+	cmd := exec.CommandContext(ctx, bin, "-batch", "-init", os.DevNull, "-safe", "-nofollow", "-readonly", "-json", target, resultsQuery)
 	var out limitedBuffer
 	out.limit = resultsLimit
 	cmd.Stdout = &out
