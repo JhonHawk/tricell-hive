@@ -65,7 +65,7 @@ class CleanupBranchesTests(unittest.TestCase):
 
     def cleanup(self, *args, selection=None):
         result = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), "--repo", str(self.main_repo), "--base", "development", *args],
+            [sys.executable, "-I", str(SCRIPT), "--repo", str(self.main_repo), "--base", "development", "--json", *args],
             input=json.dumps(selection) if selection is not None else "",
             env=self.env, capture_output=True, text=True,
         )
@@ -696,6 +696,28 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(len(calls.read_text().splitlines()), 7)
         self.assertEqual(fallback["hygiene"], output["hygiene"])
 
+    def test_default_output_is_a_summary_and_absent_merged_branches_are_dropped(self):
+        branch, ref, oid, _ = self.remote_only_topic()
+        rows = [{"branch": branch, "oid": oid}] + [{"branch": f"old/gone-{n}", "oid": oid} for n in range(40)]
+        rows_file = self.tmp / "merged.json"
+        rows_file.write_text(json.dumps(rows))
+        out = self.tmp / "plan.json"
+        result = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--repo", str(self.main_repo), "--base", "development",
+             "--merged-prs-file", str(rows_file), "--out", str(out)],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], "plan: 1 branches to delete, 0 worktrees to remove, 0 kept, 40 already gone")
+        self.assertIn(f"- delete {branch} (origin)", lines)
+        self.assertEqual(lines[-1], f"full: {out}")
+        self.assertLess(len(result.stdout), 400)
+        plan = json.loads(out.read_text())
+        self.assertEqual(plan["swept_absent"], 40)
+        self.assertEqual([b["branch"] for b in plan["branches"]], [branch])
+        self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+
     def test_missing_or_hidden_remote_ref_is_not_verified_absent(self):
         branch, ref, oid, _ = self.remote_only_topic()
         scope = ("--candidate", branch)
@@ -917,7 +939,7 @@ class StrayClonesTests(unittest.TestCase):
         mod = load_module()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = mod.main(["--repo", str(self.main_repo), "--base", "development", *args])
+            code = mod.main(["--repo", str(self.main_repo), "--base", "development", "--json", *args])
         return code, json.loads(out.getvalue())
 
     def test_clones_of_the_same_origin_are_listed_and_kept(self):
@@ -987,7 +1009,7 @@ class BaseFastForwardTests(unittest.TestCase):
         mod = load_module()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = mod.main(["--repo", str(self.main_repo), "--base", "development", *args])
+            code = mod.main(["--repo", str(self.main_repo), "--base", "development", "--json", *args])
         return code, json.loads(out.getvalue())
 
     def head(self):
@@ -1085,7 +1107,7 @@ class BaseFastForwardTests(unittest.TestCase):
         mod = load_module()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            mod.main(["--repo", str(wt), "--base", "development", "--apply"])
+            mod.main(["--repo", str(wt), "--base", "development", "--json", "--apply"])
         plan = json.loads(out.getvalue())
         self.assertEqual(plan["base_update"]["action"], "fast_forward", plan["base_update"])
         self.assertEqual(self.head(), tip)
@@ -1110,7 +1132,7 @@ class BaseFastForwardTests(unittest.TestCase):
         mod = load_module()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = mod.main(["--repo", str(self.main_repo), "--base", "trunk", "--apply"])
+            code = mod.main(["--repo", str(self.main_repo), "--base", "trunk", "--json", "--apply"])
         plan = json.loads(out.getvalue())
         self.assertEqual(code, 0, plan)
         self.assertEqual(plan["base_update"]["action"], "keep", plan["base_update"])
@@ -1155,7 +1177,7 @@ class BaseFastForwardTests(unittest.TestCase):
         mod = load_module()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = mod.main(["--repo", str(self.main_repo), "--base", "trunk", "--apply"])
+            code = mod.main(["--repo", str(self.main_repo), "--base", "trunk", "--json", "--apply"])
         plan = json.loads(out.getvalue())
         self.assertEqual(code, 0, plan)
         self.assertIn("no origin/trunk", plan["base_update"]["reason"])
