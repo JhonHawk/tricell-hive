@@ -147,7 +147,7 @@ Substantive publication SHALL use only the compatible v3 API and confirmed readb
 - **THEN** no viewer work exists for it and the stop offers no open-viewer option
 
 ### Requirement: Fixed session toolbar
-The selected v3 work title and management actions SHALL stay visible outside its scrolling timeline/document canvas. The header SHALL show the title with its edit action on its first row, and the work summary, clamped to two lines with an expand control, beside a right-aligned toolbar on its second row; it SHALL NOT show the project name or the creation date. The toolbar SHALL hold the state, the validation count and the ticket, delivery and participant counters, and the archive and more actions. Deep-linked stage/event headings SHALL remain visible below the toolbar. Keyboard actions, unbroken long names through bounded local scrolling, narrow layouts without page overflow (the toolbar wrapping below the summary) and print omission of management controls SHALL remain supported.
+The selected v3 work title and management actions SHALL stay visible outside its scrolling timeline/document canvas. On desktop, the header SHALL identify the selected work’s project and expose Archive or Restore and an Actions menu containing title editing, pinning and deletion. Deletion SHALL open a separate confirmation describing what is preserved. The work summary SHALL be clamped to two lines with an expand control. The toolbar SHALL retain the state, validation count and ticket, delivery and participant counters. Deep-linked stage/event headings SHALL remain visible below the toolbar. Keyboard actions, unbroken long names through bounded local scrolling, narrow layouts without page overflow (the toolbar wrapping below the summary) and print omission of management controls SHALL remain supported.
 
 #### Scenario: Narrow long title
 - WHEN a valid unbroken title exceeds a narrow viewport
@@ -214,7 +214,7 @@ Stage-associated events SHALL receive server-owned stage_event_id from a validat
 - THEN publication fails without content or state mutation.
 
 ### Requirement: Compact session content timeline
-The content pane SHALL preserve project, inline-editable title, date, compact status/archive/overflow controls and honest agent-reported chat approvals without presenting them as browser-authenticated approval or integrated work. It SHALL omit redundant session cards, index, checks, environment and provenance presentation sections while retaining required build/review verification.
+The content pane SHALL preserve project, editable title, evidence dates, status, archive and management controls and honest agent-reported chat approvals without presenting them as browser-authenticated approval or integrated work. It SHALL omit redundant session cards, index, checks, environment and provenance presentation sections while retaining required build/review verification.
 
 The content pane SHALL show compact icon-and-count ticket/delivery controls with full accessible labels and hover help, hide zero validation count, clamp expandable summaries and render Markdown lists. It SHALL show pre-stage events first, stages by ascending start sequence, only explicitly assigned task-segment projections in declared plan order and ascending activity within each task or the stage general-activity section, and closure last. Content associated with a task SHALL NOT be duplicated as a sibling stage event. Current, paused, review and validation stages and stages with in-progress/review/blocked tasks SHALL stay expanded; finished/failed stages SHALL initially collapse but remain expandable. Withdrawn stages SHALL retain their content under a withdrawn label.
 
@@ -230,6 +230,18 @@ Resumed old occurrences SHALL retain their original group position; timestamps S
 
 ### Requirement: Ticket-scoped evidence views
 Each validation/iteration SHALL associate evidence with explicit views and related tickets. Shared views SHALL not duplicate their image collection for each ticket; distinct screens SHALL remain separately labeled within one timeline. Each view SHALL open its event/evidence-ID-bound instructions in a Dialog and its image collection in a carousel. Later iterations SHALL identify only affected views and link superseded evidence without changing images in an already-open historical dialog.
+
+On desktop, the focused stage SHALL show capture thumbnails and the visible set total before supporting documents. Each complete, unambiguous view chain in that stage SHALL have its own current revision and accessible history. View lineage SHALL use explicit predecessor references, not titles or session version. Withdrawn views SHALL NOT be presented as current. Incomplete or ambiguous chains SHALL NOT be marked current by inference; their available nonwithdrawn evidence remains accessible in the timeline. A successor in another stage SHALL mark its predecessor superseded rather than current in the earlier stage. When no stage is in progress, the last available stage SHALL be labeled as such; an empty stage SHALL offer a route to the timeline.
+
+Opening a thumbnail SHALL open that image. Selecting a revision SHALL change only that view's gallery snapshot, opening its first available capture when no stable image link exists. A newer revision of the same chain SHALL signal an update without replacing an open image; a publication in another chain SHALL NOT signal a replacement. Documents SHALL retain their separate revision chains and an open document snapshot until an explicit change.
+
+#### Scenario: Independent current views
+- WHEN Inbox v2 supersedes Inbox v1 and Assignment v1 has no predecessor
+- THEN the focused stage shows Inbox v2 and Assignment v1 as current in separate rows, with Inbox v1 in its history.
+
+#### Scenario: Open gallery and later publications
+- WHEN Inbox v2 is open and Assignment v2 is published, followed by Inbox v3
+- THEN only Inbox v3 signals an update and the open image remains unchanged until the reader selects another revision.
 
 #### Scenario: Two tickets, one view
 - WHEN PRJ-1 and PRJ-2 are verified by the same Chat screen
