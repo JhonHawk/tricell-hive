@@ -247,66 +247,14 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				like := comparable + fresh - extra
 				t.Logf("plan/build union at %s (its declared list): %d B; candidate with every selected leaf: %d B (%+d B, %+.2f%%), of which new sources %d B", base, declared.bytes, comparable+fresh, comparable+fresh-declared.bytes, 100*float64(comparable+fresh-declared.bytes)/float64(declared.bytes), fresh)
 				t.Logf("moments the baseline list did not read (git-commit, merge-gate): %d B; candidate without them: %d B (%+d B, %+.2f%%)", extra, like, like-declared.bytes, 100*float64(like-declared.bytes)/float64(declared.bytes))
-				// The change conditional-plan-reviewers grew the union by 182 B after its
-				// cuts (the domain condition and counting rules of flow-plan step 5 and the
-				// plan reviewers' reread in reviewer-brief); the user accepted that growth
-				// on 2026-11-21.
-				const planReviewAllowance = 182
-				// The change reporting-family-leaves moved the text of next-step-block and
-				// close-footer, which this list did not read, into report-endings and
-				// close-report, which it reads whole at each stage's end; the user accepted
-				// that growth on 2026-11-21 (D12 A), measured again after the fixes of
-				// its review findings.
-				const reportingFamilyAllowance = 9230
-				// The change reuse-sound-base grew rung 2 of reuse-before-writing and the
-				// code reviewer's check of what new code reuses; the user accepted that
-				// growth on 2026-11-21 (D1 A); measured again after decision D2 A, on
-				// development at 01efd12c.
-				const reuseSoundBaseAllowance = 1111
-				// The change project-skill-registry-mobile added the brief's copy of a
-				// project's ## Skills lines to child-brief and reviewer-brief; the user
-				// accepted that growth on 2026-11-21 (D6 A), on development at 867f5463.
-				const skillRegistryAllowance = 353
-				// The change close-on-demand added the Close pending row to close-modes
-				// and close-report and pointed report-endings and flow-close at it;
-				// the user accepted that growth on 2026-11-28
-				// (D12 A), on feat/close-on-demand from development at 0daa08be,
-				// measured again after the fixes of its review findings.
-				const closeOnDemandAllowance = 1204
-				// The writing audit split dense list-sentences into lists and rewrote
-				// soft criteria in leaves the plan/build cycle reads; the user accepted
-				// that growth on 2026-11-28 (D18 B), on fix/guidance-writing-audit from
-				// development at 8a8fabde.
-				const writingAuditAllowance = 720
-				// The change child-report-shape split the roles' closing return sentence
-				// by access profile, which grew hive-review-plan, hive-build-backend,
-				// hive-verify-task and hive-review-code; the user accepted that growth on
-				// 2026-12-01 (D11 A), on feat/child-report-shape from development at 1e4bd43e.
-				const childReportShapeAllowance = 1182
-				// The change deterministify added the global line that lets that skill,
-				// started only by the user, skip hive-mode, the plan file and the
-				// delivery round and commit on its own branch; the user accepted that
-				// growth on 2026-12-03 (D10 A), on feat/deterministify from development
-				// at 3c21160c.
-				const deterministifyAllowance = 352
-				// The change close-sweep-remote-batch added to the close footer of
-				// report-endings the rule that it offers nothing an earlier message of
-				// the work offered; the user accepted that growth on 2026-12-04 (D4 A),
-				// on fix/close-sweep-remote-batch from development at ca31b2db.
-				const closeNoRepeatAllowance = 225
-				// The change form-field-validation added the form validation leaf's
-				// line to the global index and its pointers in flow-plan step 2 and
-				// hive-build-backend; the user accepted that growth on 2026-12-04
-				// (D4 A), on feat/form-field-validation from development at 15ee6597.
-				const formValidationAllowance = 463
-				// The change form-validation-role-pointers had hive-review-code check
-				// the server side of a form field against the form validation leaf; the
-				// user chose that fix with its allowance on 2026-12-04 (D5 B), on
-				// fix/form-validation-role-pointers from development at 7222360b.
-				const formValidationReviewAllowance = 174
-				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance + closeNoRepeatAllowance + formValidationAllowance + formValidationReviewAllowance
-				if like >= declared.bytes+allowance {
-					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the baseline %d B plus the %d B allowance", like, declared.bytes, allowance)
+				// The ceiling is the union without git-commit and merge-gate on
+				// development at 15ee6597 (199044 B) plus 4000 B of headroom, about 2 %,
+				// so that growth below it needs no question; the user set it on
+				// 2026-12-04 (D1 A).
+				const planBuildReadingCeiling = 203044
+				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
+				if like >= planBuildReadingCeiling {
+					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; ask the user for a new ceiling instead of raising it for this change", like, planBuildReadingCeiling)
 				}
 			}
 		})
@@ -322,7 +270,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		t.Logf("leaves the packets bring that the route did not read: %d B %v", packetReads.newBytes, packetReads.newLeaves)
 		t.Logf("bytes with repetitions (each packet counts its members again): %d B", packetReads.repeated)
 	})
-	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. Executable resources are measured separately, not presumed read by a model. No aggregate quota; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
+	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. Executable resources are measured separately, not presumed read by a model. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
 }
 
 // planBuildPacketReadLimit is the most file reads the plan/build route may
