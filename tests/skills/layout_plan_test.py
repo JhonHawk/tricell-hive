@@ -184,6 +184,53 @@ class PlanLayoutTest(Fixture, unittest.TestCase):
             )
         self.assertEqual(shape(one, first), shape(self.plan(second).stdout, second))
 
+    def test_printed_plan_is_a_summary_with_out_and_a_capped_table_without(self):
+        repo = self.tmp() / "shop"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        for n in range(60):
+            write(repo, f"_support/scripts/job-{n:02d}.sh", "echo job\n", 0o755)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "fixture")
+        out = repo.parent / "plan.json"
+        base = ["python3", "-I", str(SCRIPT), "plan", "--root", str(repo)]
+
+        whole = subprocess.run([*base, "--json"], text=True, capture_output=True, check=True).stdout
+        summary = subprocess.run([*base, "--out", str(out)], text=True, capture_output=True, check=True).stdout
+        self.assertLessEqual(len(summary.encode()), 2048)
+        self.assertIn(f"full: {out}", summary)
+        self.assertIn("60 rows", summary)
+        self.assertNotIn("job-00.sh", summary)
+        self.assertEqual(out.read_text(), whole, "the file holds the same plan --json prints")
+
+        table = subprocess.run(base, text=True, capture_output=True, check=True).stdout
+        self.assertEqual(table.count("| `_support/scripts/job-"), 40)
+        self.assertIn("+20 more rows", table)
+
+        both = subprocess.run([*base, "--json", "--out", str(out)], text=True, capture_output=True, check=True).stdout
+        self.assertEqual(both, whole, "--json prints the plan whether or not --out is given")
+
+    def test_table_mode_stays_under_the_cap_on_several_roots_with_many_reviews(self):
+        roots = []
+        for name in ("shop", "blog"):
+            repo = self.tmp() / name
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "config", "user.name", "t")
+            for n in range(60):
+                write(repo, f"_support/scripts/job-{n:02d}.sh", "echo job\n", 0o755)
+                write(repo, f"_support/plan/p-{n:02d}.md", "# plan\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", "fixture")
+            roots += ["--root", str(repo)]
+        table = subprocess.run(["python3", "-I", str(SCRIPT), "plan", *roots], text=True,
+                               capture_output=True, check=True).stdout
+        self.assertIn("more: pass --out FILE or --json", table)
+        self.assertLessEqual(len(table.encode()), 8192)
+
     def test_existing_homes_are_reused(self):
         repo = monorepo(self.tmp() / "shop")
         git(repo, "mv", "scripts", "tools")

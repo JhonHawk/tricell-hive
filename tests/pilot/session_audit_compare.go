@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -194,6 +195,10 @@ func buildRefAuditor(source, ref string, opts auditOptions) (run auditRunner, cl
 	if out, err := build.Output(); err != nil {
 		return fail(fmt.Errorf("building %s: %v: %s%s", ref, err, out, buildErr.String()))
 	}
+	return refAuditorRunner(bin, opts), cleanup, nil
+}
+
+func refAuditorRunner(bin string, opts auditOptions) auditRunner {
 	return func(path, host string) (auditReport, error) {
 		args := []string{"--audit-session", path, "--host", host}
 		if opts.Base != "" {
@@ -202,16 +207,32 @@ func buildRefAuditor(source, ref string, opts auditOptions) (run auditRunner, cl
 		if opts.Cwd != "" {
 			args = append(args, "--cwd", opts.Cwd)
 		}
-		var errb bytes.Buffer
-		cmd := exec.Command(bin, args...)
-		cmd.Stderr = &errb
-		out, err := cmd.Output()
+		out, err := runRefAuditor(bin, append(args, "--full"))
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == usageExitCode {
+			// A ref from before --full existed rejects the flag, and printed every criterion anyway.
+			out, err = runRefAuditor(bin, args)
+		}
 		if err != nil {
-			return auditReport{}, fmt.Errorf("%v: %s", err, strings.TrimSpace(errb.String()))
+			return auditReport{}, err
 		}
 		var rep auditReport
 		return rep, json.Unmarshal(out, &rep)
-	}, cleanup, nil
+	}
+}
+
+// usageExitCode is the status Go's flag package exits with on an unknown flag.
+const usageExitCode = 2
+
+func runRefAuditor(bin string, args []string) ([]byte, error) {
+	var errb bytes.Buffer
+	cmd := exec.Command(bin, args...)
+	cmd.Stderr = &errb
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(errb.String()))
+	}
+	return out, nil
 }
 
 // auditCompareMain implements `--audit-compare --auditor-ref <ref> <sessions…>`.
