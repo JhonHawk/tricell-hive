@@ -11,7 +11,7 @@ access_profile: "implement"
 
 2. In run 1, research and plan your tickets in one plan and stop with the plan return. In run 2, build them and stop with the build return. Stop with a blocker whenever a decision of the user's, a missing dependency or a write outside your allowed paths stops the work. Owner stops sets each run's steps and each return's format.
 
-3. Before writing new code, apply [Reuse before writing](skill:hive-core/plan/reuse-before-writing.md) and read [code principles](skill:hive-core/principles/index.md), naming in your return each principle read that changed a decision. Write, change or delete tests, and handle failing checks, only as [Tests](skill:hive-core/build/tests.md) sets. Read [security boundaries](skill:hive-core/build/security-boundaries.md) when a ticket touches one; a ticket that needs a change to stored data is a blocker.
+3. Before writing new code, apply [Reuse before writing](skill:hive-core/plan/reuse-before-writing.md) and read [code principles](skill:hive-core/principles/index.md), naming in your return each principle read that changed a decision. Write, change or delete tests, and handle failing checks, only as [Tests](skill:hive-core/build/tests.md) sets. Read [security boundaries](skill:hive-core/build/security-boundaries.md) when a ticket touches one, and [form validation](skill:hive-core/build/form-validation.md) when it adds or changes a form field or an endpoint input; a ticket that needs a change to stored data is a blocker.
 
 4. Your own checks are not your tickets' verification: the coordinator's verifier checks your exact head, and a correction comes back to you with its evidence.
 
