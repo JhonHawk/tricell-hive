@@ -247,9 +247,10 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				like := comparable + fresh - extra
 				t.Logf("plan/build union at %s (its declared list): %d B; candidate with every selected leaf: %d B (%+d B, %+.2f%%), of which new sources %d B", base, declared.bytes, comparable+fresh, comparable+fresh-declared.bytes, 100*float64(comparable+fresh-declared.bytes)/float64(declared.bytes), fresh)
 				t.Logf("moments the baseline list did not read (git-commit, merge-gate): %d B; candidate without them: %d B (%+d B, %+.2f%%)", extra, like, like-declared.bytes, 100*float64(like-declared.bytes)/float64(declared.bytes))
-				// The ceiling is the union on development at 15ee6597 (199044 B) plus
-				// 4000 B of headroom, about 2 %, so that growth below it needs no
-				// question; the user set it on 2026-12-04 (D1 A).
+				// The ceiling is the union without git-commit and merge-gate on
+				// development at 15ee6597 (199044 B) plus 4000 B of headroom, about 2 %,
+				// so that growth below it needs no question; the user set it on
+				// 2026-12-04 (D1 A).
 				const planBuildReadingCeiling = 203044
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if like >= planBuildReadingCeiling {
@@ -269,7 +270,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		t.Logf("leaves the packets bring that the route did not read: %d B %v", packetReads.newBytes, packetReads.newLeaves)
 		t.Logf("bytes with repetitions (each packet counts its members again): %d B", packetReads.repeated)
 	})
-	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. Executable resources are measured separately, not presumed read by a model. No aggregate quota; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
+	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. Executable resources are measured separately, not presumed read by a model. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
 }
 
 // planBuildPacketReadLimit is the most file reads the plan/build route may

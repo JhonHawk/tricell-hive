@@ -119,7 +119,7 @@ These comparisons use baseline `2bb96478` (the baseline of AC12 of change `skill
 both sides with the same list, and new sources are reported separately. Prose,
 references and executable code have separate totals. Moving text into a required
 reference is not a reduction in the required union. Missing required files fail;
-there is no aggregate byte quota. `skill_size_test.go` keeps the 16,000-byte
+the one aggregate limit is the plan/build ceiling below. `skill_size_test.go` keeps the 16,000-byte
 limit for each skill entrypoint and the 24,000-byte whole-read limit for each
 reference, leaf and playbook (change `size-limits`, 2026-11-22).
 
@@ -175,8 +175,10 @@ flow skills and the references that the rules have since left. With every select
 the union is 2,479 B above that baseline, not below it. The two leaves that explain it,
 `git-commit` and `merge-gate` (6,423 B together), select moments the baseline list never
 read, since it held no `git-workflow`; without them the union is 3,944 B below. The
-test fails when the union without those two leaves is not below the baseline, and
-reports the full union beside it. This is a declared reading union, not observed
+test fails when the union without those two leaves reaches a ceiling the user sets,
+203,044 B since 2026-12-04 (that union on development at `15ee6597`, 199,044 B, plus
+4,000 B of headroom, decision D1 A), and reports the full union beside it. Growth below
+the ceiling passes; a change that reaches it asks the user for a new one. This is a declared reading union, not observed
 reading: a session that does not reach a moment does not read its leaf. The 82,412 B of
 leaves are reported apart so that a new source is never counted as a saving.
 
