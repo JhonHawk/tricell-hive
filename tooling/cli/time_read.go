@@ -710,6 +710,10 @@ func readGrokAgentHostTime(p grok.AgentHostPath, path string) timeFacts {
 			events = append(events, turnEvent{at: t.Ended, end: true})
 		}
 	}
+	// Grok rotates logs/unified.jsonl while usage.json keeps every turn.
+	if len(starts) > 0 && len(starts) < len(events) {
+		f.markPartial("logs/unified.jsonl no longer holds every turn start of this session, so some user waits are not measured")
+	}
 	for _, s := range starts {
 		events = append(events, turnEvent{at: s.At, person: !s.Wake})
 	}

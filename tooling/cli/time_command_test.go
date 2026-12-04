@@ -393,3 +393,31 @@ func TestTimeGrokAgentHostWithoutLoggedTurnsMeasuresNoWait(t *testing.T) {
 		t.Fatalf("result %q note %q user %d", r.Result, r.Note, r.UserWaitSeconds)
 	}
 }
+
+// Grok rotates logs/unified.jsonl, so an older session's first turn starts
+// may be gone while usage.json still holds every turn end: the result says
+// that some user waits are not measured.
+func TestTimeGrokAgentHostWithRotatedLogSaysWaitsAreMissing(t *testing.T) {
+	lines := strings.SplitAfter(grokAgentHostUnified, "\n")
+	_, transcript := writeGrokAgentHostHome(t, lines[3])
+	r := runTimeJSON(t, "--session-file", transcript, "--host", "grok")
+	if r.Result != "partial" || !strings.Contains(r.Note, "no longer holds every turn start") {
+		t.Fatalf("result %q note %q", r.Result, r.Note)
+	}
+}
+
+// A subagent's transcript in the flat layout sits in a folder named
+// subagents: the session is the child's ID, not the folder's name.
+func TestTimeGrokAgentHostChildIsNamedByItsID(t *testing.T) {
+	_, transcript := writeGrokAgentHostHome(t, grokAgentHostUnified)
+	child := filepath.Join(filepath.Dir(transcript), "subagents", "01a00000-0000-7000-8000-00000000cccc.jsonl")
+	if err := os.MkdirAll(filepath.Dir(child), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(child, []byte(`{"role":"assistant","message":{"content":[{"type":"text","text":"done"}]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runTimeJSON(t, "--session-file", child, "--host", "grok"); r.Session != "01a00000-0000-7000-8000-00000000cccc" {
+		t.Fatalf("session %q", r.Session)
+	}
+}
