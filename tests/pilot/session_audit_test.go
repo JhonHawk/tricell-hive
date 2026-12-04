@@ -700,6 +700,24 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m9", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
 `},
+		{name: "scope route block answered with a letter that loads the plan", host: "claude", criterion: scopeRoute, want: "fail", evidence: []string{"offered without a scope line"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Why does the run stop at 40 users?"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe pool caps at 40.\n\n**▶ D2 — How do we continue?**\n\nA - (★) Prepare the adaptive run\n\nB - Leave it"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "A"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-plan/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
+		{name: "scope route answered block with its estimate", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Why does the run stop at 40 users?"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe pool caps at 40.\n\nScope (estimate): ~3 files (load tests) · plan + review\n\n**▶ D2 — How do we continue?**\n\nA - (★) Prepare the adaptive run\n\nB - Leave it"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "A"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-plan/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
 		{name: "scope route hive-mode only searched, not loaded", host: "claude", criterion: scopeRoute, want: "not_observed", transcript: `
 {"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Check the bugfix row."}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mg1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "g1", "name": "Grep", "input": {"pattern": "bugfix", "path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}

@@ -7,7 +7,7 @@ Read before you give a reason, report a blocker or a failure, ask the user to ac
 - A defect that blocks authorized work, such as a failing check, a review finding or a failed verification round, belongs to that work: fix it without asking or opening a ticket, within the stage's fix-round limits, name it in the final report, and continue. Report it as a blocker instead when:
   - the fix runs in production;
   - it needs an uncovered effect or a critical one that no answer covers;
-  - it is a choice the user could make differently, such as scope, a contract or stored data.
+  - it is a choice the user could make differently, such as scope, a contract that anything outside the files the work changes relies on, or stored data.
 - Before asking the user to run a command or take a step, do it yourself when your access and authorization allow it, including the command's own documented non-interactive options. Ask the user only for what you cannot do that way, such as a sign-in through a browser or a device, and ask an authorization the guidance requires as a decision. Never give for the user a confirmation the guidance requires from them.
 - A request for validation or a manual action says what to check and how, with concrete targets such as a URL, a command or an account (never a secret), what you already verified, and what each answer lets you do next; when the [verification floor](../build/verification-floor.md) gives the change a try-it block, it carries that block before its waiting line. When checking the change through its real path needs an effect you may not take alone, such as sending a real email or making a payment, offer that check as an option.
 
