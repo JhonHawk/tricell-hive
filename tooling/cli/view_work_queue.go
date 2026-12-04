@@ -894,15 +894,32 @@ func keepPendingWorkRoots(out, disk *viewWorkJournal) {
 			restored[r.WorkID] = true
 		}
 	}
-	history := map[string]bool{}
-	for _, i := range out.History {
-		history[i.ID] = true
+	if len(restored) == 0 {
+		return
 	}
+	// Compaction reads the end of the history as newest, so a restored entry
+	// goes back to its place on disk rather than to the end.
+	current := map[string]*viewWorkIntent{}
+	for _, i := range out.History {
+		current[i.ID] = i
+	}
+	history := make([]*viewWorkIntent, 0, len(out.History))
+	placed := map[string]bool{}
 	for _, i := range disk.History {
-		if restored[i.WorkID] && !history[i.ID] {
-			out.History = append(out.History, i)
+		if v, ok := current[i.ID]; ok {
+			history = append(history, v)
+			placed[i.ID] = true
+		} else if restored[i.WorkID] {
+			history = append(history, i)
+			placed[i.ID] = true
 		}
 	}
+	for _, i := range out.History {
+		if !placed[i.ID] {
+			history = append(history, i)
+		}
+	}
+	out.History = history
 }
 
 func validateWorkQueue(j *viewWorkJournal) error {

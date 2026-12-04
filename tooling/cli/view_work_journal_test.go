@@ -602,3 +602,30 @@ func TestWorkJournalMergeKeepsRootsOfAPendingWork(t *testing.T) {
 		t.Fatal("the merge kept the root of a work with no pending intent")
 	}
 }
+
+// Restored history keeps its place, since compaction reads the end as newest.
+func TestWorkJournalMergeRestoresHistoryInPlace(t *testing.T) {
+	work, other := strings.Repeat("a", 64), strings.Repeat("c", 64)
+	root := viewer.TimelineSource{ProjectRoot: "/fixture/worktree", Host: "codex", NativeSessionID: "fixture"}
+	read := newWorkJournal()
+	read.confirmRoot(work, root)
+	read.History = []*viewWorkIntent{
+		{ID: "pending-old", WorkID: work, Source: root, Action: "stage", State: "confirmed", Steps: []viewWorkStep{}},
+		{ID: "pending-new", WorkID: other, Source: root, Action: "stage", State: "confirmed", Steps: []viewWorkStep{}},
+	}
+	base := workJournalElements(read)
+	disk := newWorkJournal()
+	disk.confirmRoot(work, root)
+	disk.History = append([]*viewWorkIntent{}, read.History...)
+	disk.Pending = []*viewWorkIntent{{ID: "pending-" + strings.Repeat("b", 32), WorkID: work, Source: root, Action: "publish", State: "needs_reconciliation", Steps: []viewWorkStep{}}}
+	mem := newWorkJournal()
+	mem.History = []*viewWorkIntent{read.History[1]}
+	merged := mergeWorkJournal(disk, mem, base)
+	var order []string
+	for _, i := range merged.History {
+		order = append(order, i.ID)
+	}
+	if strings.Join(order, ",") != "pending-old,pending-new" {
+		t.Fatalf("merged history order %v", order)
+	}
+}
