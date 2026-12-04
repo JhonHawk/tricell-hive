@@ -232,9 +232,6 @@ func (e *viewWorkEngine) actor(s viewer.TimelineSession, c viewWorkCommand) (vie
 	return viewer.TimelineActor{}, workStateError("accepted_producer_required")
 }
 
-// reachesWork reports whether a create from source reaches the indexed work:
-// the work was created from source, or the viewer already resolved a create
-// from source to it.
 func (e *viewWorkEngine) reachesWork(entry viewer.TimelineAPIIndexEntry, source viewer.TimelineSource) bool {
 	return entry.Source == source || entry.Source.Host == source.Host && entry.Source.NativeSessionID == source.NativeSessionID && e.journal.rootConfirmed(entry.ViewerSessionID, source)
 }

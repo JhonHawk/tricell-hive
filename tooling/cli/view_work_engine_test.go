@@ -150,7 +150,6 @@ func TestWorkEngineRejectsForeignCreateReceipt(t *testing.T) {
 	if _, err = e.executeStep(i, 0); err == nil {
 		t.Fatal("accepted unrelated successful response as original create")
 	}
-	// The same native session from another root, naming another work key.
 	sameSession := viewer.TimelineSource{ProjectRoot: "/different", Host: "codex", NativeSessionID: c.NativeSessionID}
 	other := "another-key"
 	i, err = e.prepareIntent("open", "", sameSession, nil)
