@@ -347,7 +347,7 @@ func (e *viewWorkEngine) evidenceCandidate(s viewer.TimelineSession, actor viewe
 		}
 		return s.Candidates[len(s.Candidates)-1].CandidateID, nil
 	}
-	commit := evidenceCommit(s, actor, c)
+	commit := e.evidenceCommit(s, actor, c)
 	for _, candidate := range slices.Backward(s.Candidates) {
 		if candidate.Commit == commit {
 			return candidate.CandidateID, nil
@@ -356,10 +356,23 @@ func (e *viewWorkEngine) evidenceCandidate(s viewer.TimelineSession, actor viewe
 	return "", nil
 }
 
+// evidenceRoot is the repository a candidate is read from: the root the
+// command ran for, when it is the producer's own root or one the viewer
+// confirmed for the work, such as a worktree; otherwise the producer's root.
+func (e *viewWorkEngine) evidenceRoot(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) string {
+	producer := workLifecycleSource(s, actor)
+	if c.CandidateRoot != "" && producer.ProjectRoot != "" && e.producerRoot(s.ViewerSessionID, producer, c.CandidateRoot) {
+		if root, err := canonicalWorkDir(c.CandidateRoot); err == nil {
+			return root
+		}
+	}
+	return producer.ProjectRoot
+}
+
 // evidenceCommit resolves --candidate to a full commit when the project is a
 // repository that knows it, and otherwise keeps the text given.
-func evidenceCommit(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) string {
-	root := workLifecycleSource(s, actor).ProjectRoot
+func (e *viewWorkEngine) evidenceCommit(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) string {
+	root := e.evidenceRoot(s, actor, c)
 	if root != "" {
 		if out, err := newGitRunner()(root, "rev-parse", "--verify", "--quiet", c.Candidate+"^{commit}"); err == nil && strings.TrimSpace(out) != "" {
 			return strings.TrimSpace(out)
@@ -369,7 +382,7 @@ func evidenceCommit(s viewer.TimelineSession, actor viewer.TimelineActor, c view
 }
 
 func (e *viewWorkEngine) evidenceCreateCandidate(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) (viewer.TimelineOperationResult, error) {
-	root := workLifecycleSource(s, actor).ProjectRoot
+	root := e.evidenceRoot(s, actor, c)
 	branch, base := c.Branch, c.Base
 	git := newGitRunner()
 	if branch == "" && root != "" {
@@ -385,7 +398,7 @@ func (e *viewWorkEngine) evidenceCreateCandidate(s viewer.TimelineSession, actor
 	if branch == "" || branch == "HEAD" || base == "" {
 		return viewer.TimelineOperationResult{}, &viewWorkError{Code: "candidate_branch_required", Next: "pass --branch and --base for --candidate"}
 	}
-	r := &viewer.TimelineCandidateCreateRequest{TimelineNativeOperation: workLifecycleBase(s, actor, "Register the candidate of the evidence"), TimelineCandidate: viewer.TimelineCandidate{Branch: branch, Commit: evidenceCommit(s, actor, c), Base: base}}
+	r := &viewer.TimelineCandidateCreateRequest{TimelineNativeOperation: workLifecycleBase(s, actor, "Register the candidate of the evidence"), TimelineCandidate: viewer.TimelineCandidate{Branch: branch, Commit: e.evidenceCommit(s, actor, c), Base: base}}
 	method, path, body, err := e.lifecycleRequest(s, "candidate_create", "", "POST", "/api/timeline/sessions/"+s.ViewerSessionID+"/candidates", r)
 	if err != nil {
 		return viewer.TimelineOperationResult{}, err
