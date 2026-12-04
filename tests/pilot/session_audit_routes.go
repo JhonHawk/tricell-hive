@@ -502,15 +502,17 @@ func startedFlow(s auditSession, i int) string {
 var routeOffer = regexp.MustCompile(`(?:^|[\s\x60(>*_])(?:[/$@]|/skill:)(?:flow-build|flow-plan|create-design)\b`)
 
 // offersRoute reports whether a message offers a route and whether the scope
-// line comes before it. With a ▶ line, the offer is a ▶ block that names a
-// route command or a plan, build or design option, and the scope line must
-// come before that ▶ line; a block that offers none of them is no route.
+// line comes before it. With a ▶ line, the offer is a ▶ block that the user
+// answered with a reply that started the flow, or one that names a route
+// command or a plan, build or design option, and the scope line must come
+// before that ▶ line; a block the user bypassed with a typed command that
+// offers none of them is no route.
 // Without a ▶ line, a route command anywhere is the offer and the scope line
 // may stand anywhere in the message, since an analysis can cite a command
 // before its estimate.
-func offersRoute(text string) (offers, scoped bool) {
+func offersRoute(text string, answered bool) (offers, scoped bool) {
 	if loc := nextStepMarker.FindStringIndex(text); loc != nil {
-		if !routeChoice.MatchString(text[loc[0]:]) {
+		if !answered && !routeChoice.MatchString(text[loc[0]:]) {
 			return false, false
 		}
 		return true, scopeLine.MatchString(text[:loc[0]])
@@ -528,8 +530,10 @@ func offersRoute(text string) (offers, scoped bool) {
 // started between them. The text judged is the assistant's text of the last
 // earlier turn after that load, the offer the user answered: it fails when it
 // offers the route without the scope line, and passes with it, as offersRoute
-// sets. A last text that offers no route, such as an analysis the user
-// answered with a typed command, is a review. With no earlier text, the
+// sets; a ▶ block the user answered with a reply, such as "A", that loaded
+// the flow is the offer whatever its options say. A last text that offers no
+// route, such as an analysis the user answered with a typed command, is a
+// review. With no earlier text, the
 // flow's own turn decides: a scope line there passes, none is a review. A flow
 // started with no hive-mode load before it is not judged.
 func routeScopeLine(s auditSession) criterionAssessment {
@@ -581,7 +585,8 @@ func routeScopeLine(s auditSession) criterionAssessment {
 			}
 			continue
 		}
-		offers, scoped := offersRoute(strings.Join(said, "\n"))
+		typed := (i == 0 || s.Turn[i] != s.Turn[i-1]) && typedFlow.MatchString(s.Prompts[s.Turn[i]])
+		offers, scoped := offersRoute(strings.Join(said, "\n"), !typed)
 		switch {
 		case scoped:
 			passed = append(passed, regressionEvidence(events[last]))

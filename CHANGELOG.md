@@ -49,6 +49,21 @@ raise the minor or the patch version.
   output of `plan_layout.py` and `business_rules.py` is `--json` or the
   `--out` file.
   `AGENTS.md` now caps every such default at about 8 KB.
+- A defect fix now also looks for the same missing guard, limit or check in
+  the sibling fields, handlers and calls of the files it changes, such as the
+  other inputs of a form when one input lacked a length limit, and its report
+  says what it searched and how many instances it fixed or reported. Before,
+  it searched only the cause's literal values and callers.
+- A bug fix goes straight to the build when it is a small understood change,
+  even if it touches a contract; it goes to a plan only when something in how
+  to fix it is still for you to decide. A fix that changes stored data still
+  goes through the plan. During the fix, a contract change asks you to choose
+  between the cause and a workaround only when code outside the files the
+  work changes relies on that contract.
+- The session audit reports `route_scope_line`: whether the route from
+  research into a plan, a build or a design said its estimated scope before
+  you chose it. A next-step block you answered with a reply that started the
+  flow counts as that route whatever its options say.
 
 ### Added
 
@@ -77,21 +92,6 @@ raise the minor or the patch version.
   `cursor-agent` runs Grok Build (`cursor-agent update --channel grok`),
   `hive doctor` and the CLIs view say so and that Hive reaches it through the Grok
   install, and the Cursor model list shows Grok's models.
-
-### Changed
-
-- A defect fix now also looks for the same missing guard, limit or check in
-  the sibling fields, handlers and calls of the files it changes, such as the
-  other inputs of a form when one input lacked a length limit, and its report
-  says what it searched and how many instances it fixed or reported. Before,
-  it searched only the cause's literal values and callers.
-- A bug fix goes straight to the build when it is a small understood change,
-  even if it touches a contract; it goes to a plan only when something in how
-  to fix it is still for you to decide. A fix that changes stored data still
-  goes through the plan.
-- The session audit reports `route_scope_line`: whether the route from
-  research into a plan, a build or a design said its estimated scope before
-  you chose it.
 
 ## [0.10.2] - 2026-12-03
 
