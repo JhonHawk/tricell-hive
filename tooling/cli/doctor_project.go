@@ -182,7 +182,7 @@ func newGitRunner() gitRunner {
 		ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, gitPath, append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(append([]string(nil), env...), "GIT_OPTIONAL_LOCKS=0")
+		cmd.Env = append(append([]string(nil), env...), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
 		cmd.WaitDelay = gitWaitDelay
 		out := &cappedBuffer{limit: gitMaxOutput}
 		cmd.Stdout = out

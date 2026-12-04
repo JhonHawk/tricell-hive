@@ -583,7 +583,7 @@ func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, expli
 			// A command that names the work and the folder is told which root
 			// holds it; an open by key reaches the work and keeps that binding.
 			if explicit || c.Action == "open" && c.WorkID != "" {
-				return &viewWorkError{Code: "directory_already_bound", Field: "root " + other.Project, Next: "run the command from that root, or name a folder of this root"}
+				return &viewWorkError{Code: "directory_already_bound", Field: "change", Next: "the root " + other.Project + " binds it; run the command from that root, or name a folder of this root"}
 			}
 			return nil
 		}

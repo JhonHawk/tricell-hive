@@ -237,7 +237,8 @@ Events never start or complete a stage, change authority, record approvals or
 close a work; a session end only updates activity. The hook prints nothing,
 except Antigravity's required reply and, when a Codex main session starts, is
 cleared or is compacted (not resumed or forked), the developer-context entry `hive-core/assets/codex-developer-context.md` with its
-`skill:` links rewritten; it finishes within 2 s and exits 0 on any error. Which host events exist and what
+`skill:` links rewritten, and, on `PreToolUse` for the question tool, the deny
+decision for a card out of format (see the event list below); it finishes within 2 s and exits 0 on any error. Which host events exist and what
 each hook payload carries is in [host session events](host-session-events.md).
 
 Registration records project roots in `viewer/registry.json`. Resolution uses
@@ -600,7 +601,8 @@ User-scope installs also let each host report its session to the viewer through
 `hive hook <host> <event>` (see [Walkthrough viewer](#walkthrough-viewer) for the
 endpoint and queue, and [host session events](host-session-events.md) for the
 verified facts per host and version). Every hook is silent except Antigravity's
-required reply and the Codex developer context described above, bounded to 2 s,
+required reply, the Codex developer context described above and the denial of a
+question card out of format, bounded to 2 s,
 exits 0 on any error, and carries an explicit 5 s timeout where the file has one. They
 call the `hive` binary that planned the install, so they share the stable
 executable rule of the Grok read-whole hook above.
@@ -626,7 +628,15 @@ as it was, and it recognizes as Hive's only a command of the exact form
 `'<hive>' hook <host> <event>`. The files and events:
 
 - Claude Code `<ClaudeHome>/settings.json`: `SessionStart`, `UserPromptSubmit`,
-  `SubagentStart`, `SubagentStop`, `TaskCreated`, `TaskCompleted`, `SessionEnd`.
+  `SubagentStart`, `SubagentStop`, `TaskCreated`, `TaskCompleted`, `SessionEnd`,
+  and `PreToolUse` in a group with the matcher `AskUserQuestion|ask_user_question`
+  (Claude Code's and Grok's question tools; Grok runs these entries too). For a
+  card whose option labels leave the format of the questions leaf, `hive hook`
+  prints a `deny` decision whose reason, prefixed `Hive card format:`, tells the
+  model how to fix it; it prints nothing for any other card, for a payload it
+  cannot read and for any other tool, and `PreToolUse` sends no viewer event. To
+  turn it off, remove that group from the settings by hand; the next `hive
+  update` adds it again.
 - Codex `<CodexHome>/hooks.json`: `SessionStart`, `UserPromptSubmit`,
   `SubagentStart`, `SessionEnd`. `Stop` and `SubagentStop` are never registered
   because Codex expects JSON on their stdout.
