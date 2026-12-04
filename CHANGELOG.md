@@ -90,6 +90,10 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- The `project-layout` planner no longer rewrites a path written after a git
+  ref (`archive/<tag>:<path>` or `<commit>:<path>`). Replanning after a
+  citation was repointed to the archive tag turned it into a path the tag does
+  not hold; `verify` still reads those paths to report a ref that holds nothing.
 - Grok Build 2.x (the unified channel) keeps its sessions under
   `~/.grok/agent-host/`, which Hive did not read. The harness audit and
   `hive time` now read those sessions next to the 1.0.x ones; `hive time` reports

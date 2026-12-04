@@ -552,6 +552,22 @@ class ReviewFindingsTest(Fixture, unittest.TestCase):
         commit(repo)
         self.assertIn(("src/sessions/start.sh", "_support/scripts/deploy.sh", "scripts/deploy.sh"), self.rewrites(self.plan_json(repo)))
 
+    def test_a_path_after_a_git_ref_is_never_rewritten(self):
+        repo = small_repo(self.tmp() / "r")
+        write(repo, "src/start.sh", "bash _support/scripts/deploy.sh\n")
+        write(repo, "_support/scripts/deploy.sh", "echo\n")
+        write(repo, "docs/guide.md", "see archive/2026-11-24-cleanup:_support/scripts/deploy.sh\n")
+        write(repo, "docs/accented.md", "see archive/2026-11-24-revisión:_support/scripts/deploy.sh\n")
+        write(repo, "docs/hash.md", "see abc1234def:_support/scripts/deploy.sh\n")
+        write(repo, "docs/stamp.md", "at 1700000000:_support/scripts/deploy.sh\n")
+        write(repo, "docs/env.md", "PYTHONPATH=_support/archive/lib:_support/scripts/deploy.sh\n")
+        commit(repo)
+        pairs = self.rewrites(self.plan_json(repo))
+        self.assertIn(("src/start.sh", "_support/scripts/deploy.sh", "scripts/deploy.sh"), pairs)
+        self.assertIn(("docs/env.md", "_support/scripts/deploy.sh", "scripts/deploy.sh"), pairs, "only a whole tag or hash is a ref")
+        self.assertIn(("docs/stamp.md", "_support/scripts/deploy.sh", "scripts/deploy.sh"), pairs, "a bare number is no commit hash")
+        self.assertEqual([p for p in pairs if p[0] in ("docs/guide.md", "docs/accented.md", "docs/hash.md")], [], pairs)
+
     def test_a_failed_apply_leaves_an_undo_record(self):
         repo = small_repo(self.tmp() / "r")
         write(repo, ".github/workflows/deploy.yml", "steps:\n  - run: _support/scripts/deploy.sh\n")
