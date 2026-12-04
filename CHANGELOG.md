@@ -18,6 +18,12 @@ raise the minor or the patch version.
   shrinks. It works on a branch of its own and makes one local commit per
   convention without asking the delivery question, even under `hold`; it
   pushes nothing.
+- Claude Code question cards keep Hive's option labels. A user-scope install
+  registers a `PreToolUse` hook for the question tool: when an option lacks its
+  `A - ` letter, or a single choice does not mark its first option alone with
+  `(★)`, the card is sent back to the agent with how to fix it before you see it.
+  Run `hive update` and restart open sessions. Grok runs the same entry for its
+  `ask_user_question`; that it denies there is not measured yet.
 
 ### Fixed
 
