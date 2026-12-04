@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"tricell-hive/integrations/grok"
 )
 
 // Real-session audit: reads a transcript a host already wrote and runs the
@@ -55,6 +57,9 @@ type auditSession struct {
 	First, Last string
 	Trace       traceReport
 	Turn        []int
+	// ResultsUnavailable says why the tool results of a Grok 2.x session could
+	// not be read; every criterion then reports not_observed.
+	ResultsUnavailable string
 	// Cost is the informational main-thread cost block; no criterion reads it.
 	Cost mainThreadCost
 }
@@ -123,6 +128,11 @@ func loadAuditSession(path, host string, opts auditOptions) (auditSession, error
 		s, err = loadCodexSession(data)
 		cost = codexCost(data)
 	default:
+		if p, ok := grok.ParseAgentHostPath(path); ok {
+			s, err = loadGrokAgentHostSession(data, p)
+			cost = grokAgentHostCost(data, p)
+			break
+		}
 		s, err = loadGrokSession(data, path)
 		cost = grokCost(data, path, opts.GrokSessionsRoot)
 	}
@@ -2201,6 +2211,12 @@ func auditSessionFile(path, host string, opts auditOptions) (auditReport, error)
 	}
 	base := resolveAuditBase(s.Cwd, opts.Base)
 	criteria := auditCriteria(s, base)
+	if s.ResultsUnavailable != "" {
+		for i := range criteria {
+			criteria[i].Status = "not_observed"
+			criteria[i].Evidence = []string{s.ResultsUnavailable}
+		}
+	}
 	prefix := filepath.Base(path) + ":"
 	for i := range criteria {
 		ev := make([]string, 0, len(criteria[i].Evidence))

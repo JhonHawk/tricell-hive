@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -1988,4 +1989,134 @@ func TestSuiteCriteriaReadHelperRunsAndTemplates(t *testing.T) {
 			}
 		})
 	}
+}
+
+// grokAgentHostFiles is a Grok 2.x session as Grok 2.0.7 writes it, under a
+// GROK_HOME that is the root writeFiles returns.
+var grokAgentHostFiles = map[string]string{
+	"agent-host/projects/Users-me-project-a/agent-transcripts/s1/s1.jsonl": `
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Dec 3, 2026, 1:08 PM (UTC-6)</timestamp>\n<user_query>\nfix the login\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Checking."},{"type":"tool_use","id":"c1","name":"Shell","input":{"command":"go test ./...","description":"tests"}},{"type":"tool_use","id":"c2","name":"Shell","input":{"command":"go vet ./..."}},{"type":"tool_use","id":"c3","name":"Shell","input":{"command":"pnpm dev"}}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","id":"c4","name":"CallDynamicTool","input":{"namespace":"engram","toolName":"mem_search","arguments":{"query":"login"}}},{"type":"tool_use","id":"c5","name":"CallDynamicTool","input":{"namespace":"cursor","toolName":"Task","arguments":{"prompt":"look"}}},{"type":"tool_use","id":"c6","name":"StrReplace","input":{"path":"/Users/me/project-a/a.go","old_string":"a","new_string":"b"}},{"type":"tool_use","id":"c7","name":"Glob","input":{"glob_pattern":"*.go","target_directory":"/Users/me/project-a"}},{"type":"tool_use","id":"c8","name":"Read","input":{"path":"/Users/me/project-a/missing.go"}}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"<available_subagent_types>\nexplore\n</available_subagent_types>"}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","id":"c9","name":"AskQuestion","input":{"title":"Delivery","questions":[{"id":"d1","prompt":"How?","options":[{"id":"a","label":"A - (★) Keep"},{"id":"b","label":"B - Drop"}]}]}}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Dec 3, 2026, 1:30 PM (UTC-6)</timestamp>\n<user_query>\nthanks\n</user_query>"}]}}
+`,
+	"agent-host/projects/Users-me-project-a/agent-transcripts/s1/subagents/k1.jsonl": `
+{"role":"user","message":{"content":[{"type":"text","text":"look"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Found it."}]}}
+`,
+	"agent-host/sessions/s1/meta.json":          `{"createdAtMs":1796324903824,"updatedAtMs":1796326000000,"workspacePaths":["/Users/me/project-a"]}`,
+	"agent-host/sessions/s1/grok-session-model": "grok-example-2\n",
+	"agent-host/sessions/s1/usage.json": `{"session":{"inputTokens":160},"turns":[` +
+		`{"turnId":"t1","endedAt":"2026-12-03T19:25:00.5+00:00","inputTokens":100,"cachedReadTokens":80,"modelCalls":4},` +
+		`{"turnId":"usage:k1:10:0:1","endedAt":"2026-12-03T19:20:00+00:00","inputTokens":50,"cachedReadTokens":40,"modelCalls":2},` +
+		`{"turnId":"t2","endedAt":"2026-12-03T19:31:00+00:00","inputTokens":10,"cachedReadTokens":5,"modelCalls":1}]}`,
+	"agent-host/sessions/k1/meta.json": `{"createdAtMs":1796325000000,"updatedAtMs":1796325600000,"workspacePaths":["/Users/me/project-a"]}`,
+}
+
+// grokAgentHostResults are the session.sqlite rows of grokAgentHostFiles.
+const grokAgentHostResults = `CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+INSERT INTO cursorDiskKV VALUES ('agentKv:blob:1', CAST('{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"Shell","result":"exit: 0\nok"},{"type":"tool-result","toolCallId":"c2","toolName":"Shell","result":"exit: 1 [truncated: showing last 1 KB]\nFAIL"},{"type":"tool-result","toolCallId":"c3","toolName":"Shell","result":"Background command started successfully.\n<task-id>7</task-id>"}]}' AS BLOB));
+INSERT INTO cursorDiskKV VALUES ('agentKv:blob:2', CAST('{"role":"tool","content":[{"type":"tool-result","toolCallId":"c4","toolName":"CallDynamicTool","result":"{\"results\":[]}"},{"type":"tool-result","toolCallId":"c8","toolName":"Read","result":"Error: /Users/me/project-a/missing.go does not exist"},{"type":"tool-result","toolCallId":"c9","toolName":"AskQuestion","result":"User questions responses:\nQuestion d1: Selected option(s) a"}]}' AS BLOB));`
+
+func writeGrokAgentHost(t *testing.T, withResults bool) (string, string) {
+	t.Helper()
+	root := writeFiles(t, grokAgentHostFiles)
+	if withResults {
+		bin, err := exec.LookPath("sqlite3")
+		if err != nil {
+			t.Skip("sqlite3 is not on PATH")
+		}
+		if out, err := exec.Command(bin, filepath.Join(root, "agent-host/sessions/s1/session.sqlite"), grokAgentHostResults).CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3: %v %s", err, out)
+		}
+	}
+	return root, filepath.Join(root, "agent-host/projects/Users-me-project-a/agent-transcripts/s1/s1.jsonl")
+}
+
+func TestAuditGrokAgentHostSession(t *testing.T) {
+	root, path := writeGrokAgentHost(t, true)
+	s, err := loadAuditSession(path, "grok", auditOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Cwd != "/Users/me/project-a" || s.Model != "grok-example-2" || !s.ModelConfigured || s.Subagent || s.ResultsUnavailable != "" {
+		t.Fatalf("session = cwd %q model %q configured %v subagent %v unavailable %q", s.Cwd, s.Model, s.ModelConfigured, s.Subagent, s.ResultsUnavailable)
+	}
+	if s.First != "2026-12-03T19:08:00.000Z" || s.Last != "2026-12-03T19:31:00.000Z" {
+		t.Fatalf("times = %s .. %s", s.First, s.Last)
+	}
+	if len(s.Prompts) != 2 || s.Prompts[1] != "fix the login" || s.Prompts[2] != "thanks" {
+		t.Fatalf("prompts = %v (the injected block opens no turn)", s.Prompts)
+	}
+	shells := eventsOf(s, "shell")
+	if len(shells) != 3 || shells[0].Command != "go test ./..." || shells[0].Success == nil || !*shells[0].Success ||
+		shells[1].Success == nil || *shells[1].Success || shells[2].Success != nil {
+		t.Fatalf("shell events = %+v", shells)
+	}
+	byTool := map[string]traceEvent{}
+	for _, e := range s.Trace.Events {
+		if e.Kind != "tool_result" && e.Kind != "text" {
+			byTool[e.Tool] = e
+		}
+	}
+	if e := byTool["mem_search"]; e.Kind != "tool" || !e.Memory || string(e.Input) != `{"query":"login"}` {
+		t.Fatalf("engram call = %+v", e)
+	}
+	if e := byTool["Task"]; e.Memory {
+		t.Fatalf("cursor/Task is not memory: %+v", e)
+	}
+	if byTool["StrReplace"].Kind != "write" || byTool["StrReplace"].Path != "/Users/me/project-a/a.go" || byTool["Glob"].Kind != "search" {
+		t.Fatalf("write and search kinds = %+v %+v", byTool["StrReplace"], byTool["Glob"])
+	}
+	if e := byTool["Read"]; e.Kind != "read" || e.Success == nil || *e.Success {
+		t.Fatalf("failed read = %+v", e)
+	}
+	questions := eventsOf(s, "question")
+	if len(questions) != 1 || questions[0].Success == nil || !*questions[0].Success {
+		t.Fatalf("question = %+v", questions)
+	}
+	if text, ok := cardResult(s.Trace.Events, indexOf(s, questions[0].ID)); !ok || !strings.HasPrefix(text, "User questions responses:") {
+		t.Fatalf("card result = %q %v", text, ok)
+	}
+	if s.Cost.UsageSource != "per_turn" || s.Cost.InputTokens != 110 || s.Cost.CachedTokens != 85 || s.Cost.ModelCalls != 5 || s.Cost.ToolCalls != 9 {
+		t.Fatalf("cost = %+v (the child's folded turn is left out)", s.Cost)
+	}
+	if turnOf(t, s, indexOf(s, "c9")) != 1 {
+		t.Fatalf("the question is in turn %d", turnOf(t, s, indexOf(s, "c9")))
+	}
+
+	child, err := loadAuditSession(filepath.Join(root, "agent-host/projects/Users-me-project-a/agent-transcripts/s1/subagents/k1.jsonl"), "grok", auditOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !child.Subagent || child.Cwd != "/Users/me/project-a" || child.First != "2026-12-03T19:10:00.000Z" || child.Last != "2026-12-03T19:20:00.000Z" || child.Cost.UsageSource != "none" {
+		t.Fatalf("child = subagent %v cwd %q times %s..%s usage %s", child.Subagent, child.Cwd, child.First, child.Last, child.Cost.UsageSource)
+	}
+}
+
+func TestAuditGrokAgentHostWithoutResults(t *testing.T) {
+	_, path := writeGrokAgentHost(t, false)
+	rep, err := auditSessionFile(path, "grok", auditOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Cwd != "/Users/me/project-a" || rep.Model != "grok-example-2" || rep.FirstTimestamp != "2026-12-03T19:08:00.000Z" {
+		t.Fatalf("report = %+v", rep)
+	}
+	for _, c := range rep.Criteria {
+		if c.Status != "not_observed" || len(c.Evidence) != 1 || !strings.Contains(c.Evidence[0], "tool results unavailable") {
+			t.Fatalf("criterion %s = %s %v", c.Criterion, c.Status, c.Evidence)
+		}
+	}
+}
+
+func indexOf(s auditSession, id string) int {
+	for i, e := range s.Trace.Events {
+		if e.ID == id && e.Kind != "tool_result" {
+			return i
+		}
+	}
+	return -1
 }
