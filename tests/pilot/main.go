@@ -383,6 +383,7 @@ func main() {
 	auditCwd := flag.String("cwd", "", "working directory for --audit-session when the session's repository has moved; default: the cwd the transcript records")
 	auditCompare := flag.Bool("audit-compare", false, "compare the auditor of --auditor-ref with the working tree's on the session paths given as arguments and print only the changed statuses; runs no model")
 	auditorRef := flag.String("auditor-ref", "", "git ref of the old auditor for --audit-compare")
+	auditFull := flag.Bool("full", false, "print every criterion with --audit-session instead of the counts and the fail and review ones")
 	flag.Parse()
 	if *auditCompare {
 		src, err := filepath.Abs(*source)
@@ -391,7 +392,7 @@ func main() {
 		return
 	}
 	if *auditSession != "" {
-		must(auditSessionMain(*auditSession, *host, auditOptions{Base: *auditBase, Cwd: *auditCwd}, os.Stdout))
+		must(auditSessionMain(*auditSession, *host, auditOptions{Base: *auditBase, Cwd: *auditCwd, Full: *auditFull}, os.Stdout))
 		return
 	}
 	_, containerErr := os.Stat("/.dockerenv")
