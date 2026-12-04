@@ -823,14 +823,34 @@ type timelineRemote struct {
 }
 
 func (s *Store) timelineRemoteOf(root string) timelineRemote {
-	if s.remote == nil {
+	return timelineRemoteAt(s.remote, root)
+}
+
+func timelineRemoteAt(read GitRemoteReader, root string) timelineRemote {
+	if read == nil {
 		return timelineRemote{}
 	}
 	if _, gitErr := os.Lstat(filepath.Join(root, ".git")); gitErr != nil {
 		return timelineRemote{}
 	}
-	raw, err := s.remote(root)
+	raw, err := read(root)
 	return timelineRemote{asked: true, raw: raw, err: err}
+}
+
+// ProjectMatches reports whether dir resolves to the project whose key is
+// key, by the rule the store derives a work's project from: its normalized
+// origin remote, or its path when it has none. It fails when dir's identity
+// cannot be read, such as an unreadable Git configuration.
+func ProjectMatches(dir, key string, read GitRemoteReader) (bool, error) {
+	root, err := canonicalDir(dir)
+	if err != nil {
+		return false, err
+	}
+	identity, err := timelineProjectKey(root, "", timelineRemoteAt(read, root))
+	if err != nil {
+		return false, err
+	}
+	return identity == key || timelinePathKeyGainedRemote(key, identity, root), nil
 }
 
 // timelinePathKeyGainedRemote reports whether stored is the path key a root's
@@ -872,6 +892,30 @@ func timelineProjectKey(root, bound string, remote timelineRemote) (string, erro
 	return key, nil
 }
 
+// timelineReplayUnresolved returns the stored result of a create this exact
+// request already applied, for a root that no longer resolves, such as a
+// removed worktree: the receipt's digest covers the whole request, its root
+// included, so no other request can reuse the operation ID. A work deleted
+// since is reported as timelineReplay reports it for a resolvable root.
+func (s *Store) timelineReplayUnresolved(request TimelineCreateSessionRequest) (TimelineSessionResponse, bool, error) {
+	for _, r := range s.timeline {
+		digest := timelineDigest("create_session", r.ID, "", request, nil)
+		for _, receipt := range r.Receipts {
+			if receipt.OperationID != request.OperationID || receipt.RequestSHA256 != digest || receipt.Result.Created == nil {
+				continue
+			}
+			switch {
+			case r.DeletePending:
+				return TimelineSessionResponse{}, true, timelineFailure("delete_pending", 409)
+			case r.Session == nil:
+				return TimelineSessionResponse{}, true, timelineFailure("session_deleted", 410)
+			}
+			return timelineResponse(*timelineClone(r).Session, *receipt.Result.Created), true, nil
+		}
+	}
+	return TimelineSessionResponse{}, false, nil
+}
+
 // TimelineCreate gets or creates exactly one registered native tuple.
 func (s *Store) TimelineCreate(request TimelineCreateSessionRequest) (TimelineSessionResponse, error) {
 	if err := request.Validate(); err != nil {
@@ -884,6 +928,12 @@ func (s *Store) TimelineCreate(request TimelineCreateSessionRequest) (TimelineSe
 	}
 	root, key, name, err := s.timelineProject(request.Source)
 	if err != nil {
+		var failure *TimelineError
+		if errors.As(err, &failure) && failure.Code == "project_unavailable" {
+			if replay, ok, err := s.timelineReplayUnresolved(request); ok {
+				return replay, err
+			}
+		}
 		return TimelineSessionResponse{}, err
 	}
 	effective := timelineEffectiveWorkKey(request)

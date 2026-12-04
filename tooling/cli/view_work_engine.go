@@ -212,6 +212,12 @@ func (e *viewWorkEngine) session(id string) (viewer.TimelineSession, error) {
 	}
 	raw, err := viewTimelineHTTP(e.info, "GET", "/api/timeline/sessions/"+id, "", nil, viewer.TimelineMaxBody)
 	if err != nil {
+		var status *viewHTTPStatusError
+		if errors.As(err, &status) && status.Code == "session_deleted" && e.scope != noWorkScope && e.journal.pruneRoots(id) {
+			if err := e.save(); err != nil {
+				return viewer.TimelineSession{}, err
+			}
+		}
 		return viewer.TimelineSession{}, workStateError("work_unavailable")
 	}
 	r, err := viewer.DecodeTimelineSessionResponse(raw)
@@ -223,7 +229,7 @@ func (e *viewWorkEngine) session(id string) (viewer.TimelineSession, error) {
 func (e *viewWorkEngine) actor(s viewer.TimelineSession, c viewWorkCommand) (viewer.TimelineActor, error) {
 	for _, p := range s.Producers {
 		if string(p.Source.Host) == c.Host && p.Source.NativeSessionID == c.NativeSessionID {
-			if c.Project != "" && !e.producerRoot(s.ViewerSessionID, p.Source, c.Project) {
+			if c.Project != "" && !e.producerRoot(s.ViewerSessionID, s.ProjectKey, p.Source, c.Project) {
 				continue
 			}
 			return viewer.TimelineActor{Kind: "native_producer", ProducerID: p.ProducerID}, nil
@@ -241,14 +247,38 @@ func (e *viewWorkEngine) reachesWork(entry viewer.TimelineAPIIndexEntry, source 
 // longer resolves, such as a removed worktree, is compared as written; one
 // that resolves is compared resolved, so a path replaced by a link to another
 // repository does not match.
-func (e *viewWorkEngine) producerRoot(workID string, producer viewer.TimelineSource, project string) bool {
+func (e *viewWorkEngine) producerRoot(workID, projectKey string, producer viewer.TimelineSource, project string) bool {
+	stored := func(root string) bool {
+		other := producer
+		other.ProjectRoot = root
+		return root == producer.ProjectRoot || e.journal.rootConfirmed(workID, other)
+	}
 	root, err := canonicalWorkDir(project)
 	if err != nil {
-		root = project
+		return stored(project)
 	}
-	other := producer
-	other.ProjectRoot = root
-	return root == producer.ProjectRoot || e.journal.rootConfirmed(workID, other)
+	if stored(root) {
+		return true
+	}
+	// A stored root now a link, such as a repository moved with a link at its
+	// old path, is the same producer only while it is the same project.
+	written, err := filepath.Abs(project)
+	if err != nil || !stored(filepath.Clean(written)) {
+		return false
+	}
+	same, err := viewer.ProjectMatches(root, projectKey, viewGitRemote(newGitRunner()))
+	return err == nil && same
+}
+
+// createFromProjectRoot reports whether a create from root can be the work of
+// the project projectKey names. A root that no longer resolves, such as a
+// removed worktree, gets its answer only as the viewer's replay of the exact
+// request that already reached that work.
+func createFromProjectRoot(root, projectKey string) (bool, error) {
+	if _, err := canonicalWorkDir(root); err != nil {
+		return true, nil
+	}
+	return viewer.ProjectMatches(root, projectKey, viewGitRemote(newGitRunner()))
 }
 
 // bindRoot is the root a command that names no project binds change within:
@@ -370,6 +400,23 @@ func (e *viewWorkEngine) executeStep(i *viewWorkIntent, index int) ([]byte, erro
 		if err != nil || json.Unmarshal(s.Body, &request) != nil || !createReachedWork(r, request) {
 			return nil, &viewWorkError{Code: "outcome_unknown", Pending: i.ID, Next: workIntentNext(i, e.caller, "resume the unchanged request")}
 		}
+		same := r.Session.Source == request.Source
+		if !same {
+			if same, err = createFromProjectRoot(request.Source.ProjectRoot, r.Session.ProjectKey); err != nil {
+				return nil, &viewWorkError{Code: "outcome_unknown", Pending: i.ID, Next: workIntentNext(i, e.caller, "the project of the root could not be read; resume the unchanged request")}
+			}
+		}
+		if !same {
+			s.Rejection = "project_mismatch"
+			i.State = "rejected_conflict"
+			if err := e.journal.archiveRejected(i.ID, "the viewer answered with a work of another project"); err != nil {
+				return nil, err
+			}
+			if err := e.save(); err != nil {
+				return nil, err
+			}
+			return nil, &viewWorkError{Code: "project_mismatch", Next: "the viewer answered with a work of another project; the root was not confirmed"}
+		}
 		r.ArtifactURLs = nil
 		r.DocumentURLs = nil
 		raw, _ = json.Marshal(r)
@@ -462,6 +509,36 @@ func (e *viewWorkEngine) binding(id, host, native, dir string) *viewWorkBinding 
 	return found
 }
 
+func (e *viewWorkEngine) shownBinding(c viewWorkCommand) *viewWorkBinding {
+	var first, found *viewWorkBinding
+	here, err := queueCommandRoot(c)
+	for n := range e.journal.Bindings {
+		b := &e.journal.Bindings[n]
+		if b.WorkID != c.WorkID || c.Host != "" && (string(b.Source.Host) != c.Host || b.Source.NativeSessionID != c.NativeSessionID) {
+			continue
+		}
+		if first == nil {
+			first = b
+		}
+		if err == nil && workPathWithin(b.Project, here) && (found == nil || len(b.Project) > len(found.Project)) {
+			found = b
+		}
+	}
+	if found != nil {
+		return found
+	}
+	return first
+}
+
+// makeWorkCurrent records an opened work as the session's current work,
+// unless it is closed: every later capture would land on it.
+func makeWorkCurrent(state, host, native string, s viewer.TimelineSession) error {
+	if s.State == viewer.TimelineClosed || s.State == viewer.TimelineFailed {
+		return nil
+	}
+	return addCurrentWork(state, host, native, s.ViewerSessionID)
+}
+
 func workPathWithin(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -503,8 +580,10 @@ func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, expli
 		if other.Project != project {
 			// Another root of this work already binds the folder, such as the
 			// checkout holding a worktree's folder: one folder has one binding.
-			if explicit {
-				return workStateError("directory_already_bound")
+			// A command that names the work and the folder is told which root
+			// holds it; an open by key reaches the work and keeps that binding.
+			if explicit || c.Action == "open" && c.WorkID != "" {
+				return &viewWorkError{Code: "directory_already_bound", Field: "change", Next: "the root " + other.Project + " binds it; run the command from that root, or name a folder of this root"}
 			}
 			return nil
 		}
@@ -792,7 +871,11 @@ func (e *viewWorkEngine) dispatch(c viewWorkCommand, w io.Writer) error {
 		}
 		var r viewWorkResult
 		if json.Unmarshal(out.Bytes(), &r) == nil && r.WorkID != "" {
-			if err := addCurrentWork(e.state, c.Host, c.NativeSessionID, r.WorkID); err != nil {
+			s, err := e.session(r.WorkID)
+			if err != nil {
+				s = viewer.TimelineSession{ViewerSessionID: r.WorkID}
+			}
+			if err := makeWorkCurrent(e.state, c.Host, c.NativeSessionID, s); err != nil {
 				return err
 			}
 		}
@@ -850,7 +933,7 @@ func (e *viewWorkEngine) dispatch(c viewWorkCommand, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err = addCurrentWork(e.state, c.Host, c.NativeSessionID, s.ViewerSessionID); err != nil {
+		if err = makeWorkCurrent(e.state, c.Host, c.NativeSessionID, s); err != nil {
 			return err
 		}
 		if err = e.noteHandle(c, s.ViewerSessionID); err != nil {
@@ -864,13 +947,7 @@ func (e *viewWorkEngine) dispatch(c viewWorkCommand, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		var b *viewWorkBinding
-		for n := range e.journal.Bindings {
-			if e.journal.Bindings[n].WorkID == c.WorkID {
-				b = &e.journal.Bindings[n]
-				break
-			}
-		}
+		b := e.shownBinding(c)
 		var pending *viewWorkIntent
 		for _, i := range e.journal.Pending {
 			if i.WorkID == c.WorkID {
@@ -1009,6 +1086,9 @@ func (e *viewWorkEngine) list(c viewWorkCommand, w io.Writer) error {
 			return err
 		}
 		matches := s.Source.ProjectRoot == project
+		for _, r := range e.journal.Roots {
+			matches = matches || r.WorkID == s.ViewerSessionID && r.Source.ProjectRoot == project
+		}
 		var b *viewWorkBinding
 		for n := range e.journal.Bindings {
 			v := &e.journal.Bindings[n]

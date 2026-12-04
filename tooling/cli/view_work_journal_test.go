@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,6 +31,43 @@ func TestWorkJournalPreservesCorruptionAndUnknownVersion(t *testing.T) {
 		if string(got) != raw {
 			t.Fatal("changed corrupt journal")
 		}
+	}
+}
+
+// A newer binary's journal names both versions, whatever fields it adds, and
+// stays unchanged; this binary writes version 2 and still reads version 1.
+func TestWorkJournalVersions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.json")
+	newer := `{"schema_version":3,"bindings":[],"pending":[],"history":[],"added_later":true}`
+	if err := os.WriteFile(path, []byte(newer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readWorkJournal(dir)
+	var failure *viewWorkError
+	if !errors.As(err, &failure) || failure.Code != "journal_newer" || failure.Field != "journal 3, binary 2" {
+		t.Fatalf("newer journal: %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != newer {
+		t.Fatal("changed newer journal")
+	}
+	old := `{"schema_version":1,"bindings":[],"pending":[],"history":[]}`
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := readWorkJournal(dir)
+	if err != nil {
+		t.Fatal("version 1 journal:", err)
+	}
+	if err := writeWorkJournal(dir, j); err != nil {
+		t.Fatal(err)
+	}
+	var written struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	raw, _ := os.ReadFile(path)
+	if json.Unmarshal(raw, &written) != nil || written.SchemaVersion != 2 {
+		t.Fatalf("wrote %s", raw)
 	}
 }
 func TestWorkJournalIndependentNonblockingLock(t *testing.T) {
@@ -492,5 +530,102 @@ func TestWorkJournalLegacyCreateResponsesSurviveLoadAndExplicitResume(t *testing
 		if !bytes.Equal(retained.Steps[0].Response, legacy) {
 			t.Fatal("resume rewrote retained response")
 		}
+	}
+}
+
+// Pruning a deleted work keeps the roots its retained rejected evidence needs,
+// and compaction keeps the closes an offline reopen reads.
+func TestWorkJournalKeepsWhatRetainedIntentsNeed(t *testing.T) {
+	work := strings.Repeat("a", 64)
+	worktree := viewer.TimelineSource{ProjectRoot: "/fixture/worktree", Host: "codex", NativeSessionID: "fixture"}
+	j := newWorkJournal()
+	j.confirmRoot(work, worktree)
+	j.History = append(j.History, &viewWorkIntent{ID: "pending-" + strings.Repeat("b", 32), WorkID: work, Source: worktree, Action: "publish", State: "archived_rejected"})
+	j.pruneRoots(work)
+	if !j.rootConfirmed(work, worktree) {
+		t.Fatal("pruning dropped the root that archived evidence needs")
+	}
+	j = newWorkJournal()
+	j.History = append(j.History, &viewWorkIntent{ID: "pending-close", WorkID: work, Source: worktree, Action: "close", State: "confirmed"})
+	for n := 0; n < workConfirmedHistoryLimit+1; n++ {
+		j.History = append(j.History, &viewWorkIntent{ID: fmt.Sprintf("pending-%d", n), WorkID: strings.Repeat("c", 64), Source: worktree, Action: "stage", State: "confirmed"})
+	}
+	j.compactConfirmedHistory()
+	if !j.closedHere(work) {
+		t.Fatal("compaction dropped the confirmed close")
+	}
+}
+
+// Closes kept past the confirmed-history byte budget keep only what an offline
+// reopen reads, so large closes cannot fill the journal.
+func TestWorkJournalKeepsClosesWithinTheirBudget(t *testing.T) {
+	source := viewer.TimelineSource{ProjectRoot: "/fixture/checkout", Host: "codex", NativeSessionID: "fixture"}
+	context, _ := json.Marshal(map[string]string{"tasks": strings.Repeat("t", 12<<10)})
+	j := newWorkJournal()
+	for n := 0; n < workConfirmedHistoryLimit; n++ {
+		work := fmt.Sprintf("%064x", n)
+		j.History = append(j.History, &viewWorkIntent{ID: fmt.Sprintf("pending-%d", n), WorkID: work, Source: source, Action: "close", State: "confirmed", Context: context, Steps: []viewWorkStep{}})
+	}
+	j.compactConfirmedHistory()
+	raw, _ := json.Marshal(j.History)
+	if len(raw) > workConfirmedHistoryBytes+workConfirmedHistoryLimit<<10 {
+		t.Fatalf("kept closes take %d bytes", len(raw))
+	}
+	for n := 0; n < workConfirmedHistoryLimit; n++ {
+		if !j.closedHere(fmt.Sprintf("%064x", n)) {
+			t.Fatalf("close %d was dropped", n)
+		}
+	}
+	if err := validateWorkJournal(j); err != nil {
+		t.Fatal("compacted closes do not validate:", err)
+	}
+}
+
+// A process that pruned a deleted work keeps, at its save, the roots and
+// history another process gave a pending intent of that work meanwhile.
+func TestWorkJournalMergeKeepsRootsOfAPendingWork(t *testing.T) {
+	work := strings.Repeat("a", 64)
+	root := viewer.TimelineSource{ProjectRoot: "/fixture/worktree", Host: "codex", NativeSessionID: "fixture"}
+	read := newWorkJournal()
+	read.confirmRoot(work, root)
+	base := workJournalElements(read)
+	disk := newWorkJournal()
+	disk.confirmRoot(work, root)
+	disk.Pending = append(disk.Pending, &viewWorkIntent{ID: "pending-" + strings.Repeat("b", 32), WorkID: work, Source: root, Action: "publish", State: "needs_reconciliation", Steps: []viewWorkStep{}})
+	mem := newWorkJournal()
+	merged := mergeWorkJournal(disk, mem, base)
+	if !merged.rootConfirmed(work, root) {
+		t.Fatal("the merge dropped the root of a work with a pending intent")
+	}
+	merged = mergeWorkJournal(read, mem, base)
+	if merged.rootConfirmed(work, root) {
+		t.Fatal("the merge kept the root of a work with no pending intent")
+	}
+}
+
+// Restored history keeps its place, since compaction reads the end as newest.
+func TestWorkJournalMergeRestoresHistoryInPlace(t *testing.T) {
+	work, other := strings.Repeat("a", 64), strings.Repeat("c", 64)
+	root := viewer.TimelineSource{ProjectRoot: "/fixture/worktree", Host: "codex", NativeSessionID: "fixture"}
+	read := newWorkJournal()
+	read.confirmRoot(work, root)
+	read.History = []*viewWorkIntent{
+		{ID: "pending-old", WorkID: work, Source: root, Action: "stage", State: "confirmed", Steps: []viewWorkStep{}},
+		{ID: "pending-new", WorkID: other, Source: root, Action: "stage", State: "confirmed", Steps: []viewWorkStep{}},
+	}
+	base := workJournalElements(read)
+	disk := newWorkJournal()
+	disk.confirmRoot(work, root)
+	disk.History = append([]*viewWorkIntent{}, read.History...)
+	disk.Pending = []*viewWorkIntent{{ID: "pending-" + strings.Repeat("b", 32), WorkID: work, Source: root, Action: "publish", State: "needs_reconciliation", Steps: []viewWorkStep{}}}
+	mem := newWorkJournal()
+	mem.History = []*viewWorkIntent{read.History[1]}
+	merged := mergeWorkJournal(disk, mem, base)
+	var order []string
+	for _, i := range merged.History {
+		order = append(order, i.ID)
+	}
+	if strings.Join(order, ",") != "pending-old,pending-new" {
+		t.Fatalf("merged history order %v", order)
 	}
 }

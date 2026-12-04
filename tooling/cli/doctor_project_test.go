@@ -846,3 +846,19 @@ func TestDoctorProjectWorkspaceCoordinatorRepository(t *testing.T) {
 	}
 	mustContain(t, text, "Delivery: direct-base")
 }
+
+// Reads never fetch: a partial clone missing an object fails instead of running
+// the remote settings of the repository it reads.
+func TestGitRunnerDisablesLazyFetch(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in *--local-env-vars*) exit 0;; esac\nprintf '%s' \"$GIT_NO_LAZY_FETCH\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("GIT_NO_LAZY_FETCH", "")
+	out, err := newGitRunner()(t.TempDir(), "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(out) != "1" {
+		t.Fatalf("GIT_NO_LAZY_FETCH = %q, %v", out, err)
+	}
+}

@@ -451,6 +451,26 @@ func TestWorkOpenFixesCurrentWorkAndCloseReleasesIt(t *testing.T) {
 	if ids, _ = readCurrentWorks(f.stateDir, c.Host, c.NativeSessionID); len(ids) != 0 {
 		t.Fatalf("close must release the current work: %v", ids)
 	}
+	// Opening the closed work again, directly or from the queue, reaches it
+	// without making it current.
+	engineWorkOpen(t, c)
+	if ids, _ = readCurrentWorks(f.stateDir, c.Host, c.NativeSessionID); len(ids) != 0 {
+		t.Fatalf("reopening a closed work made it current: %v", ids)
+	}
+	f.mustView("stop")
+	if err = executeViewWork(c, &bytes.Buffer{}); err != nil {
+		t.Fatal("queued reopen:", err)
+	}
+	f.mustView("start")
+	next := c
+	next.Key, next.Change = "B", filepath.Join(c.Project, "B")
+	if err = os.Mkdir(next.Change, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := engineWorkOpen(t, next)
+	if ids, _ = readCurrentWorks(f.stateDir, c.Host, c.NativeSessionID); len(ids) != 1 || ids[0] != other.WorkID {
+		t.Fatalf("current works after the queued reopen of the closed work %s: %v, want only %s", opened.WorkID, ids, other.WorkID)
+	}
 }
 
 func TestWorkOpenRegistersTheProjectRoot(t *testing.T) {
