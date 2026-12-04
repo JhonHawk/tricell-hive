@@ -652,6 +652,54 @@ func TestWorkEngineFolderBoundByAnotherRootKeepsOneBinding(t *testing.T) {
 	}
 }
 
+// list, open --work-id and show act on the root the command names or runs in.
+func TestWorkEngineWorktreeListOpenAndShowUseTheirRoot(t *testing.T) {
+	_, c, worktree, opened := workWorktreeFixture(t)
+	checkout := c.Project
+	c.Project = worktree
+	engineWorkOpen(t, c)
+	list := c
+	list.Action = "list"
+	var out bytes.Buffer
+	if err := executeViewWork(list, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), opened.WorkID) {
+		t.Fatal("list --project <worktree> omitted the work confirmed there")
+	}
+	nested := filepath.Join(worktree, "A")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fromCheckout := c
+	fromCheckout.Project, fromCheckout.Change = checkout, nested
+	engineWorkOpen(t, fromCheckout)
+	named := c
+	named.WorkID, named.Key, named.Title, named.Summary, named.Change = opened.WorkID, "", "", "", nested
+	if err := executeViewWork(named, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "directory_already_bound") || !strings.Contains(err.Error(), checkout) {
+		t.Fatalf("open --work-id with a folder the checkout binds: %v", err)
+	}
+	own := filepath.Join(worktree, "B")
+	if err := os.Mkdir(own, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c.Change = own
+	engineWorkOpen(t, c)
+	t.Chdir(worktree)
+	show := c
+	show.Action, show.WorkID, show.Project, show.Change = "show", opened.WorkID, "", ""
+	out.Reset()
+	if err := executeViewWork(show, &out); err != nil {
+		t.Fatal(err)
+	}
+	var shown struct {
+		Binding *viewWorkBinding `json:"binding"`
+	}
+	if json.Unmarshal(out.Bytes(), &shown) != nil || shown.Binding == nil || shown.Binding.Change != own {
+		t.Fatalf("show inside the worktree: %s", out.String())
+	}
+}
+
 func TestWorkEngineOpenWithoutProjectBindsWithinTheWorktree(t *testing.T) {
 	f, c, worktree, opened := workWorktreeFixture(t)
 	checkout := c.Project

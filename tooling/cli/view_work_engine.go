@@ -493,6 +493,29 @@ func (e *viewWorkEngine) binding(id, host, native, dir string) *viewWorkBinding 
 	return found
 }
 
+// shownBinding is the binding `show` reports: the one of the root the command
+// runs in, the deepest that holds it, else the work's first.
+func (e *viewWorkEngine) shownBinding(c viewWorkCommand) *viewWorkBinding {
+	var first, found *viewWorkBinding
+	here, err := queueCommandRoot(c)
+	for n := range e.journal.Bindings {
+		b := &e.journal.Bindings[n]
+		if b.WorkID != c.WorkID || c.Host != "" && (string(b.Source.Host) != c.Host || b.Source.NativeSessionID != c.NativeSessionID) {
+			continue
+		}
+		if first == nil {
+			first = b
+		}
+		if err == nil && workPathWithin(b.Project, here) && (found == nil || len(b.Project) > len(found.Project)) {
+			found = b
+		}
+	}
+	if found != nil {
+		return found
+	}
+	return first
+}
+
 func workPathWithin(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -534,8 +557,10 @@ func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, expli
 		if other.Project != project {
 			// Another root of this work already binds the folder, such as the
 			// checkout holding a worktree's folder: one folder has one binding.
-			if explicit {
-				return workStateError("directory_already_bound")
+			// A command that names the work and the folder is told which root
+			// holds it; an open by key reaches the work and keeps that binding.
+			if explicit || c.Action == "open" && c.WorkID != "" {
+				return &viewWorkError{Code: "directory_already_bound", Field: "root " + other.Project, Next: "run the command from that root, or name a folder of this root"}
 			}
 			return nil
 		}
@@ -895,13 +920,7 @@ func (e *viewWorkEngine) dispatch(c viewWorkCommand, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		var b *viewWorkBinding
-		for n := range e.journal.Bindings {
-			if e.journal.Bindings[n].WorkID == c.WorkID {
-				b = &e.journal.Bindings[n]
-				break
-			}
-		}
+		b := e.shownBinding(c)
 		var pending *viewWorkIntent
 		for _, i := range e.journal.Pending {
 			if i.WorkID == c.WorkID {
@@ -1040,6 +1059,9 @@ func (e *viewWorkEngine) list(c viewWorkCommand, w io.Writer) error {
 			return err
 		}
 		matches := s.Source.ProjectRoot == project
+		for _, r := range e.journal.Roots {
+			matches = matches || r.WorkID == s.ViewerSessionID && r.Source.ProjectRoot == project
+		}
 		var b *viewWorkBinding
 		for n := range e.journal.Bindings {
 			v := &e.journal.Bindings[n]
