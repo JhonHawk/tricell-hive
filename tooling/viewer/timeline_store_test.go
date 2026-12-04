@@ -1037,3 +1037,26 @@ func TestTimelineCreateReplaysAnAppliedRequestAfterItsRootIsRemoved(t *testing.T
 	_, err = s.TimelineCreate(fresh)
 	requireTimelineCode(t, err, "project_unavailable")
 }
+
+// A create applied from a removed root whose work was deleted since is told so,
+// as a resolvable root's replay is, instead of project_unavailable.
+func TestTimelineCreateReplayFromARemovedRootReportsADeletedWork(t *testing.T) {
+	s, request := newTimelineFixture(t)
+	created, err := s.TimelineCreate(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletion := TimelineMutationRequest{SchemaVersion: 3, OperationID: "delete", ExpectedVersion: created.Session.Version, Actor: TimelineActor{Kind: "local_viewer"}}
+	if _, err = s.TimelineDelete(created.Session.ViewerSessionID, deletion); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(request.Source.ProjectRoot); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.TimelineCreate(request)
+	requireTimelineCode(t, err, "session_deleted")
+	fresh := request
+	fresh.OperationID = "create-2"
+	_, err = s.TimelineCreate(fresh)
+	requireTimelineCode(t, err, "project_unavailable")
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
 	"net/http"
@@ -722,7 +723,8 @@ func TestWorkEngineWorktreeListOpenAndShowUseTheirRoot(t *testing.T) {
 	engineWorkOpen(t, fromCheckout)
 	named := c
 	named.WorkID, named.Key, named.Title, named.Summary, named.Change = opened.WorkID, "", "", "", nested
-	if err := executeViewWork(named, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "directory_already_bound") || !strings.Contains(err.Error(), checkout) {
+	var bound *viewWorkError
+	if err := executeViewWork(named, &bytes.Buffer{}); !errors.As(err, &bound) || bound.Code != "directory_already_bound" || bound.Field != "change" || !strings.Contains(bound.Next, checkout) {
 		t.Fatalf("open --work-id with a folder the checkout binds: %v", err)
 	}
 	own := filepath.Join(worktree, "B")
