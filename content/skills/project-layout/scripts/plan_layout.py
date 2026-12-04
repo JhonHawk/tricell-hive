@@ -106,6 +106,12 @@ OWN_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-project-layout$")
 OWN_PATH_RE = re.compile(r"/_support/workspace/\d{4}-\d{2}-\d{2}-project-layout/")
 # A path written after a git ref names what the ref holds, not a path in the working tree.
 GIT_REF_RE = re.compile(r"(?P<ref>(?<![\w./-])archive/[\w./-]+|(?<![\w./-])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}):$")
+
+
+def preceded_by_git_ref(text, pos):
+    """Whether the token that starts at pos follows `<git ref>:`: a path after a ref reads the ref, not
+    the working tree, so a plan must not rewrite it."""
+    return bool(GIT_REF_RE.search(text[:pos]))
 PATH_END_RE = re.compile(r"[\w@+-]|\.\w")  # a character that continues a name, so the needle ended inside a longer one
 PATH_START_RE = re.compile(r"(?:\.|\)|\}|\"|'|\$\w+)/$")  # what a path may follow right after a slash
 
@@ -334,15 +340,20 @@ def oldest_mtime(path):
     return time.strftime("%Y-%m-%d", time.gmtime(min(stamps))) if stamps else "0000-00-00"
 
 
-def tokens(line, relative):
+def tokens(line, relative, include_refs=False):
     """(column, prefix, path) of each path token in a line; with relative, also the
-    relative paths that hold no support folder."""
+    relative paths that hold no support folder. A path written after a git ref is not a token
+    unless include_refs asks for it, which verify does to report a ref that holds no such path."""
     found = {}
     for match in SUPPORT_TOKEN_RE.finditer(line):
+        if not include_refs and preceded_by_git_ref(line, match.start()):
+            continue
         found[match.start()] = (match.group("pre") or "", match.group("path").rstrip("."))
     if relative:
         for match in RELATIVE_TOKEN_RE.finditer(line):
             start = match.start("path")
+            if not include_refs and preceded_by_git_ref(line, start):
+                continue
             if not any(s <= start < s + len(p) + len(pre) for s, (pre, p) in found.items()):
                 found[start] = ("", match.group("path").rstrip("."))
     return [(col, pre, path) for col, (pre, path) in sorted(found.items())]
@@ -2206,7 +2217,7 @@ def cmd_verify(args):
             for number, line in enumerate(text.splitlines(), 1):
                 if is_kept(i, rel, line):
                     continue
-                for col, pre, path in tokens(line, relative):
+                for col, pre, path in tokens(line, relative, include_refs=True):
                     targets = [t for _, t in planner.resolutions(i, rel, pre, path)]
                     if not targets or any(os.path.lexists(t) for t in targets):
                         continue
@@ -2249,7 +2260,7 @@ def cmd_verify(args):
         for number, line in enumerate(text.splitlines(), 1):
             if is_kept(owner, os.path.relpath(path, roots[owner]).replace(os.sep, "/"), line):
                 continue
-            for _, pre, link in tokens(line, True):
+            for _, pre, link in tokens(line, True, include_refs=True):
                 if pre or not link.startswith("../"):
                     continue
                 clean = link.split("*")[0].rstrip("/")
