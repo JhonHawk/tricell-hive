@@ -673,10 +673,6 @@ func TestReleaseUpdateHookNotesKeepFutureCoreOpaque(t *testing.T) {
 	}
 }
 
-// TestUpdateDryRunGroupsDestinationsAndListsOnlyChangedFiles covers the
-// default `hive update --dry-run`: with 120 unchanged destinations it stays
-// under the output cap, names the files that change (the edited skill and the hook file), and --full still
-// lists every path.
 func TestUpdateDryRunGroupsDestinationsAndListsOnlyChangedFiles(t *testing.T) {
 	requireGit(t)
 	env := newUpdateEnv(t)

@@ -913,8 +913,6 @@ func changedChangeCount(changes []management.Change) int {
 // mentionDryRunFlag governs the closing "Use --dry-run..." hint: true for
 // the commands (install's and update's own --dry-run flag really exists
 // there), false when a full-screen view calls this (it has no such flag to
-// suggest). A dry run lists the destinations grouped by installRoots plus the
-// files that change, and every path only when full is set.
 func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPreview, dry, unchanged, mentionDryRunFlag, full bool) {
 	// A --source checkout without VERSION or release.json (for example, a
 	// partial development tree) leaves p.Product nil; that identifies a
@@ -1017,9 +1015,8 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 
 const changedFilesShown = 40
 
-// contentChanged reports whether applying ch rewrites what the target holds:
-// a record that differs only by its release ID is a bookkeeping move that
-// every update makes on every record, so it does not count.
+// A record that differs only by its release ID is a bookkeeping move that every
+// update makes on every record, so it does not count.
 func contentChanged(ch management.Change) bool {
 	if ch.Gone {
 		return true
@@ -1041,8 +1038,6 @@ func sortedKeys(set map[string]bool) []string {
 	return keys
 }
 
-// listChangedFiles prints the files a dry run would write, at most
-// changedFilesShown of them, and says how many it left out.
 func listChangedFiles(out io.Writer, paths []string) {
 	if len(paths) == 0 {
 		return

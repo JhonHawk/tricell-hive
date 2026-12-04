@@ -551,9 +551,7 @@ type hiveVerdict struct {
 	Lines    []string
 	Blocking bool
 	Absent   bool
-	// Healthy marks the lines that report nothing to act on, as
-	// doctorSection.Healthy does: "Valid" and the values read.
-	Healthy []bool
+	Healthy  []bool
 }
 
 // validateHiveSection checks the section in content, the text of the AGENTS.md

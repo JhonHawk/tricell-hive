@@ -286,11 +286,6 @@ func addCatalogSkills(t *testing.T, source string, n int) {
 	}
 }
 
-// TestRunPlanInstallDefaultListsChangedTargetsUnderTheCap covers the
-// default `hive plan install --out`: a realistic number of targets stays
-// under the output cap, the changed targets keep their action line up to a
-// limit and the rest is counted, the managed text
-// stays behind --full, and the saved plan is the same either way.
 func TestRunPlanInstallDefaultListsChangedTargetsUnderTheCap(t *testing.T) {
 	f := newCharacterizationFixture(t)
 	addCatalogSkills(t, f.source, 300)
@@ -332,9 +327,6 @@ func TestRunPlanInstallDefaultListsChangedTargetsUnderTheCap(t *testing.T) {
 	}
 }
 
-// TestRunStatusDefaultSummarizesHostsAndKeepsProblemRows covers the default
-// `hive status`: per-host counts under the output cap, and every row whose
-// status is not installed, retained_shared or not_installed kept whole.
 func TestRunStatusDefaultSummarizesHostsAndKeepsProblemRows(t *testing.T) {
 	f := newCharacterizationFixture(t)
 	addCatalogSkills(t, f.source, 300)

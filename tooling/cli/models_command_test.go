@@ -527,9 +527,6 @@ func TestModelsCommandStateOnlySetDoesNotAskToOpenNewSessions(t *testing.T) {
 	}
 }
 
-// TestModelsCommandDefaultSummarizesHostsAndListsEveryOverride characterizes the
-// default text: a line per CLI with its inherited-role count, each applied
-// override and each override the release cannot apply, and no role table.
 func TestModelsCommandDefaultSummarizesHostsAndListsEveryOverride(t *testing.T) {
 	e := newModelsEnv(t)
 	if out, err := e.write("set", true, "y\n", "--host", "claude", "--role", "plain-role", "--model", "syn-claude-override", "--effort", "high"); err != nil {

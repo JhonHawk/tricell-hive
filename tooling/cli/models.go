@@ -282,13 +282,9 @@ func runModels(args []string, w io.Writer) error {
 	return nil
 }
 
-// modelsFullHint closes the default text of `hive models`.
 const modelsFullHint = "hive models --full prints the table of every role"
 
-// renderModelsSummary is the default text of `hive models`: one line per CLI
-// with how many of its roles inherit the release's model and effort, then each
-// override, applied or not. It never lists a role that has no override, so its
-// size follows the overrides and not the roles.
+// It never lists a role that has no override, so its size follows the overrides and not the roles.
 func renderModelsSummary(hosts []string, rows []management.ModelRow, unapplied map[string][]string, w io.Writer) {
 	if len(hosts) == 0 {
 		fmt.Fprintln(w, noHostsText)

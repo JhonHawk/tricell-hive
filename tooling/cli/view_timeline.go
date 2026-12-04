@@ -35,8 +35,6 @@ func isTimelineViewCommand(name string) bool {
 	return false
 }
 
-// viewTimelineContractAsk tells a producer how to ask for each part of the
-// contract that the default index leaves out.
 var viewTimelineContractAsk = map[string]string{
 	"operation": "hive view contract --operation NAME: one operation in full",
 	"for":       "hive view contract --for FLOW: one flow's brief (research, plan, build, verify, delivery, close, collab, local)",
@@ -44,8 +42,6 @@ var viewTimelineContractAsk = map[string]string{
 	"full":      "hive view contract --full: the whole contract, large",
 }
 
-// viewTimelineContractIndex is the default of `hive view contract`: the --list
-// index plus how to ask for the parts it omits.
 type viewTimelineContractIndex struct {
 	viewer.TimelineProtocolListing
 	Ask map[string]string `json:"ask"`

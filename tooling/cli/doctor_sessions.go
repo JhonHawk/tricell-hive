@@ -38,10 +38,8 @@ type openSession struct {
 
 // hostSessions is what checking one CLI (claude or grok) found.
 type hostSessions struct {
-	host  string
-	lines []string
-	// healthy[i] marks lines[i] as one the default text of hive doctor may
-	// count instead of print; see doctorSection.Healthy.
+	host    string
+	lines   []string
 	healthy []bool
 	live    int // open sessions whose process is alive
 	stale   int // of those, the ones that started before the installed release

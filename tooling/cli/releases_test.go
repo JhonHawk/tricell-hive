@@ -104,9 +104,6 @@ func TestRunReleasesPrintsEmptyArrayWhenNoReleasesDirectory(t *testing.T) {
 	}
 }
 
-// TestRunReleasesDefaultKeepsTheNewestTenAndFullKeepsAll covers the default
-// `hive releases`: the newest ten snapshots under the output cap, and --full
-// the whole retained list.
 func TestRunReleasesDefaultKeepsTheNewestTenAndFullKeepsAll(t *testing.T) {
 	f := newCharacterizationFixture(t)
 	o := management.Options{Scope: "user", Home: f.home, StateDir: f.stateDir, Source: f.source, Hosts: []string{"codex"}}

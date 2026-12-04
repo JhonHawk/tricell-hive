@@ -12,7 +12,6 @@ import (
 
 // Tests of the `hive doctor` and `hive models` commands (#46, T5).
 
-// doctorOutputCap is the most the default text of `hive doctor` may print.
 const doctorOutputCap = 4096
 
 // installCodexFixture installs the codex host over a characterization fixture
@@ -54,7 +53,6 @@ func TestDoctorCommandPrintsFindingsAndExitsZero(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	// With --full the command prints exactly what the shared renderer produces.
 	o := management.Options{Scope: "user", Home: f.home, StateDir: f.stateDir}
 	var want strings.Builder
 	project, err := os.Getwd()
@@ -273,9 +271,6 @@ func TestDoctorCommandExplicitProjectFailsWhenThePathCannotBeChecked(t *testing.
 	})
 }
 
-// TestDoctorCommandDefaultCountsHealthyEntriesAndKeepsProblems is AC9: with the
-// installation healthy the default text is the CLIs section, a count per
-// section and the project problems, under 4 KB, and a retired key still shows.
 func TestDoctorCommandDefaultCountsHealthyEntriesAndKeepsProblems(t *testing.T) {
 	f := installCodexFixture(t)
 	repo := projectRepoWithSpecs(t, strings.Replace(validHiveSection, "- Specs:", "- Review: x\n- Specs:", 1))

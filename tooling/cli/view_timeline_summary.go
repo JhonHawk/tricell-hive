@@ -2,11 +2,8 @@ package main
 
 import "tricell-hive/tooling/viewer"
 
-// timelineSummaryEvents is how many of the newest events `session get` prints
-// without --full.
 const timelineSummaryEvents = 10
 
-// timelineSummaryText bounds each free-text field a summary repeats.
 const timelineSummaryText = 240
 
 type timelineSessionHeader struct {
@@ -53,9 +50,6 @@ type timelineEventLine struct {
 	Withdrawn  bool                      `json:"withdrawn,omitempty"`
 }
 
-// timelineSessionSummary is what `hive view session get` prints without
-// --full: the header, the counts and the newest events, in the response's own
-// order, so a producer decides its next step without the whole history.
 type timelineSessionSummary struct {
 	SchemaVersion int                   `json:"schema_version"`
 	Mode          string                `json:"mode"`

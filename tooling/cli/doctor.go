@@ -183,8 +183,6 @@ type doctorSection struct {
 	Healthy []bool
 }
 
-// add appends lines the same producer judged alike: healthy ones are those the
-// default text of hive doctor counts instead of printing.
 func (s *doctorSection) add(healthy bool, lines ...string) {
 	for _, l := range lines {
 		s.Lines = append(s.Lines, l)
@@ -667,13 +665,7 @@ func renderDoctorText(report doctorReport, w io.Writer) {
 	fmt.Fprint(w, doctorSectionsText(report.CLIs, report.Installation, report.Sessions, report.Integrations, report.Project))
 }
 
-// doctorSummaryText is the default text of hive doctor: the CLIs section whole,
-// because it holds each CLI's detection, version and release; for every other
-// section a line with how many of its entries are healthy and how many need a
-// look, then only the lines of the entries with a problem. A section that could
-// not be checked, or the Project section of an explicit --project, prints as
-// doctorSectionsText does. An entry is a line that is not indented; the
-// indented lines under it are shown or left out by their own marks.
+// The CLIs section prints whole because it holds each CLI's detection, version and release.
 func doctorSummaryText(report doctorReport, wholeProject bool) string {
 	var b strings.Builder
 	b.WriteString(doctorSectionsText(report.CLIs))

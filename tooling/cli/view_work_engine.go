@@ -1076,8 +1076,6 @@ func (e *viewWorkEngine) list(c viewWorkCommand, w io.Writer) error {
 		Version int64                `json:"session_version"`
 		Binding *viewWorkBinding     `json:"binding"`
 	}
-	// Without --full an item keeps the binding's project and whether the work
-	// is bound for this caller, not its whole source, change and history.
 	type compactItem struct {
 		WorkID         string               `json:"work_id"`
 		Key            *string              `json:"key"`

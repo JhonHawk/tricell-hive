@@ -272,9 +272,6 @@ func runPlan(args []string) error {
 		}
 	}
 	// Only managed content is printed: never personal text outside the block.
-	// The default lists the targets that change, at most changedFilesShown
-	// of them, and counts the rest; --full lists every target with its
-	// managed text.
 	listed, changed := 0, 0
 	for _, ch := range p.Changes {
 		if !full {
@@ -411,9 +408,7 @@ type statusSummary struct {
 	Problems []management.StatusEntry `json:"problems"`
 }
 
-// summarizeStatus counts each host's rows by status and version and keeps
-// whole only the rows whose status is not installed, retained_shared or
-// not_installed (versioned-installation spec, hive status).
+// See the versioned-installation spec, hive status.
 func summarizeStatus(rows []management.StatusEntry) statusSummary {
 	sum := statusSummary{Hosts: []hostStatusSummary{}, Problems: []management.StatusEntry{}}
 	index := map[string]int{}
