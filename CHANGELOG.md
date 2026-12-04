@@ -32,8 +32,6 @@ raise the minor or the patch version.
   `hive doctor` and the CLIs view say so and that Hive reaches it through the Grok
   install, and the Cursor model list shows Grok's models.
 
-## [0.10.2] - 2026-12-03
-
 ### Changed
 
 - A defect fix now also looks for the same missing guard, limit or check in
@@ -48,6 +46,11 @@ raise the minor or the patch version.
 - The session audit reports `route_scope_line`: whether the route from
   research into a plan, a build or a design said its estimated scope before
   you chose it.
+
+## [0.10.2] - 2026-12-03
+
+### Changed
+
 - Codex's `/hooks` screen names Hive's `SessionStart` hook "Hive: add message
   formats as developer context and report session start". Codex skips the
   changed hook until you approve it again in `/hooks`.

@@ -610,6 +610,45 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
 `},
+		{name: "scope route command without a block, estimate after a cited command", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the profile save."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "I recommend \u0060/flow-plan\u0060 first.\n\nEstimated scope: ~4 files (auth) · plan + review\n\n\u0060/flow-plan EX-1\u0060"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m9", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route block that offers only a ticket", host: "claude", criterion: scopeRoute, want: "review", evidence: []string{"offers no route"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Why does the save fail?"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe token carries the full name.\n\n**▶ D2 — How do we continue?**\n\nA - (★) Create a ticket for the finding\n\nB - Leave it"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m9", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route hive-mode only searched, not loaded", host: "claude", criterion: scopeRoute, want: "not_observed", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Check the bugfix row."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mg1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "g1", "name": "Grep", "input": {"pattern": "bugfix", "path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "g1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**▶ D2 — Next step: flow-verify**\n\nA - Verify"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+`},
+		{name: "scope route same-turn continuation with its estimate", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Rename the label on the save button."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "Scope (estimate): 1 file · build + review · PR"}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-build/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
+		{name: "scope route same-turn continuation without an estimate", host: "claude", criterion: scopeRoute, want: "review", evidence: []string{"no earlier offer"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Rename the label on the save button."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "A small change; I start the build."}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-build/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
 		{name: "plan codex typed skill, build command without a next-step block", host: "codex", criterion: planRoute, want: "fail", evidence: []string{"rollout.jsonl:6 "}, transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
 {"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}

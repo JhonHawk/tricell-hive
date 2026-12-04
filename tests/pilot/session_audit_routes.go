@@ -473,9 +473,14 @@ func statusOf(c criterionAssessment, failed, passed []string) criterionAssessmen
 }
 
 // scopeLine is the estimate line hive-mode step 5 writes before a route, in
-// English or Spanish, with or without parentheses, such as
-// "Scope (estimate): ~6 files" or "**Alcance estimado:** ~6 archivos".
-var scopeLine = regexp.MustCompile(`(?i)\b(?:scope|alcance)\b[\s*_]*\(?\s*(?:estimated?|estimad[oa]|estimaci[oó]n)\b`)
+// English or Spanish, with the estimate word before or after the scope word,
+// such as "Scope (estimate): ~6 files", "**Alcance estimado:** ~6 archivos",
+// "Estimated scope: ~4 files" or "Scope: ~6 files (estimate)".
+var scopeLine = regexp.MustCompile(`(?im)\b(?:scope|alcance)\b[\s*_]*\(?\s*(?:estimated?|estimad[oa]|estimaci[oó]n)\b|\b(?:estimated?|estimaci[oó]n\s+del?)\s+(?:scope|alcance)\b|^[^\n]*\b(?:scope|alcance)\b[^\n]*\((?:estimated?|estimad[oa]|estimaci[oó]n)\)`)
+
+// routeChoice is a plan, build or design route a ▶ block offers, as a command
+// or as an option's words, such as "A - (★) Plan EX-1".
+var routeChoice = regexp.MustCompile(`(?i)(?:[/$@]|/skill:)(?:flow-build|flow-plan|create-design)\b|\b(?:plan(?:ear|ificar)?|build|construir|implement(?:ar)?|design|dise[nñ]ar)\b`)
 
 // typedFlow is a flow's command the user typed, as a prompt that starts with
 // its turn's prompt records it, with or without the host's command tags.
@@ -496,32 +501,37 @@ func startedFlow(s auditSession, i int) string {
 // routeOffer is a command that starts the plan, the build or the design.
 var routeOffer = regexp.MustCompile(`(?:^|[\s\x60(>*_])(?:[/$@]|/skill:)(?:flow-build|flow-plan|create-design)\b`)
 
-// offersRoute reports whether a message offers a route, with a ▶ line or,
-// without one, a route command, and whether the scope line comes before that
-// ▶ line or, without one, before the first route command: a command the
-// analysis cites before its scope line does not end the search.
+// offersRoute reports whether a message offers a route and whether the scope
+// line comes before it. With a ▶ line, the offer is a ▶ block that names a
+// route command or a plan, build or design option, and the scope line must
+// come before that ▶ line; a block that offers none of them is no route.
+// Without a ▶ line, a route command anywhere is the offer and the scope line
+// may stand anywhere in the message, since an analysis can cite a command
+// before its estimate.
 func offersRoute(text string) (offers, scoped bool) {
-	loc := nextStepMarker.FindStringIndex(text)
-	if loc == nil {
-		loc = routeOffer.FindStringIndex(text)
+	if loc := nextStepMarker.FindStringIndex(text); loc != nil {
+		if !routeChoice.MatchString(text[loc[0]:]) {
+			return false, false
+		}
+		return true, scopeLine.MatchString(text[:loc[0]])
 	}
-	if loc == nil {
+	if !routeOffer.MatchString(text) {
 		return false, false
 	}
-	return true, scopeLine.MatchString(text[:loc[0]])
+	return true, scopeLine.MatchString(text)
 }
 
 // routeScopeLine checks that the route out of hive-mode carries the scope
 // estimate of its step 5. It judges each start of flow-plan, flow-build or
 // create-design, the user's typed command or a load of its skill, that
-// follows a hive-mode load with no other flow started between them. The message judged is the last assistant message of an
-// earlier turn, the offer the user answered: it fails when it offers the
-// route without a scope line before its ▶ line (or its first route command
-// when it has none), and
-// passes with one. A last message that offers no route, such as an analysis
-// the user answered with a typed command, and a load in the same turn as the
-// hive-mode load whose messages hold no scope line, are reviews. A flow loaded
-// with no hive-mode load before it is not judged.
+// follows a load of hive-mode (a read, not a search) with no other flow
+// started between them. The text judged is the assistant's text of the last
+// earlier turn after that load, the offer the user answered: it fails when it
+// offers the route without the scope line, and passes with it, as offersRoute
+// sets. A last text that offers no route, such as an analysis the user
+// answered with a typed command, is a review. With no earlier text, the
+// flow's own turn decides: a scope line there passes, none is a review. A flow
+// started with no hive-mode load before it is not judged.
 func routeScopeLine(s auditSession) criterionAssessment {
 	c := criterionAssessment{Criterion: "route_scope_line", Status: "not_observed", Evidence: []string{}}
 	if child(s) {
@@ -531,7 +541,7 @@ func routeScopeLine(s auditSession) criterionAssessment {
 	var failed, review, passed []string
 	hive := -1
 	for i, e := range events {
-		if loadsHiveMode(e) {
+		if e.Kind != "search" && loadsHiveMode(e) {
 			hive = i
 			continue
 		}
@@ -567,7 +577,7 @@ func routeScopeLine(s auditSession) criterionAssessment {
 			if sameTurn {
 				passed = append(passed, regressionEvidence(events[i])+" scope line in the same turn")
 			} else {
-				review = append(review, regressionEvidence(events[i])+" "+flow+" loaded in the hive-mode turn with no scope line")
+				review = append(review, regressionEvidence(events[i])+" "+flow+" started with no earlier offer and no scope line in its turn")
 			}
 			continue
 		}
