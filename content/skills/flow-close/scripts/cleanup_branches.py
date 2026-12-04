@@ -8,7 +8,7 @@ Usage:
                               [--worktree BRANCH PATH]... [--destination FINGERPRINT]
                               [--apply | --verify | --resume]
 
-By default runs in dry-run mode and prints a JSON plan of `worktrees` and
+By default runs in dry-run mode and builds a JSON plan of `worktrees` and
 `branches` with their action (`remove_worktree`, `delete_branch`, or `keep`)
 and reason, and `base_update` with what would happen to the base in the main
 checkout (`fast_forward`, `current` or `keep`, judged from the refs already
@@ -20,6 +20,13 @@ ignored there; then it executes only the safe removals and deletions.
 `--verify` reports exact resource status without changing Git. `--apply` adds
 that status as read-back. `--resume` reads one authorized resource row from
 stdin and acts on that resource alone, without updating the base.
+
+Every mode writes its JSON result to `--out FILE`, or to a new file in the
+system's temporary folder, and prints a short summary that names that file;
+`--json` prints the JSON instead. `--merged-prs-file FILE` reads the rows of
+merged_prs.py (`[{"branch": ..., "oid": ...}]`) as `--merged-pr` values. A plan
+or an apply drops each merged PR branch that is neither a local branch, nor a
+worktree's branch, nor advertised by origin, and counts it in `swept_absent`.
 
 In both modes `stray_clones` lists each full clone of the same origin under the
 worktree folders of the main checkout and of its parent folder, with its
@@ -41,6 +48,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import unquote, urlsplit
 
@@ -278,6 +286,8 @@ def plan_cleanup(
     lsof_runner=None,
     destination=None,
     candidate_oid=None,
+    heads=None,
+    read_origin=False,
 ):
     env_branches = set(env_branches or []) | read_agents_env_branches(repo)
     active_branches = set(active_branches or [])
@@ -289,7 +299,7 @@ def plan_cleanup(
     worktrees = parse_worktrees(repo)
     main_checkout = worktrees[0]["path"] if worktrees and not worktrees[0].get("bare") else None
     protected = {base, "master", "main"} | env_branches
-    origin, origin_issue = single_origin(repo) if scopes else (None, None)
+    origin, origin_issue = single_origin(repo) if scopes or read_origin else (None, None)
     current_destination = fingerprint(origin) if origin else None
     if destination and destination != current_destination:
         if origin_issue in (None, "no_origin"):
@@ -300,7 +310,8 @@ def plan_cleanup(
         raise ValueError("local branch inventory unavailable")
     branches = set(out.splitlines()) | scopes.keys()
     looked_up = (branches - protected - open_pr_bases - active_branches) & scopes.keys()
-    heads = remote_heads(repo, origin) if origin and not origin_issue and looked_up else None
+    if heads is None and origin and not origin_issue and looked_up:
+        heads = remote_heads(repo, origin)
     branch_plans = {}
     for branch in sorted(branches - protected):
         if branch in open_pr_bases:
@@ -1198,6 +1209,155 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
     return finish(remaining, deleted=deleted)
 
 
+def drop_absent_merged(repo, merged_prs, sweepable, destination=None):
+    """Drop the sweepable merged PR branches the plan would report as `no_branch`.
+
+    Returns the kept rows, the dropped count, the origin heads listing and the
+    reason the sweep was skipped. A branch leaves only when it is no local
+    branch, no worktree's branch, and origin proves it absent or does not
+    advertise it, the same evidence the plan accepts for `no_branch`.
+    """
+    candidates = sweepable & merged_prs.keys()
+    if not candidates:
+        return merged_prs, 0, None, None
+    origin, issue = single_origin(repo)
+    if issue or not origin:
+        return merged_prs, 0, None, issue or "no_origin"
+    if destination and fingerprint(origin) != destination:
+        return merged_prs, 0, None, IDENTITY_CHANGED
+    heads = remote_heads(repo, origin)
+    if heads is None:
+        return merged_prs, 0, None, "remote_listing_unavailable"
+    code, out, _ = run_git(repo, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads")
+    if code != 0:
+        return merged_prs, 0, heads, "local_listing_unavailable"
+    present = set(out.splitlines()) | {wt["branch"] for wt in parse_worktrees(repo) if wt.get("branch")}
+    gone = set()
+    for branch in candidates - present:
+        status, _, reason = remote_ref(repo, origin, f"refs/heads/{branch}", heads)
+        if status == "absent" or reason == "remote_ref_not_advertised":
+            gone.add(branch)
+    kept = {branch: oid for branch, oid in merged_prs.items() if branch not in gone}
+    return kept, len(gone), heads, None
+
+
+def read_merged_prs_file(path):
+    with open(path, encoding="utf-8") as handle:
+        rows = json.load(handle)
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("branch"), str) and isinstance(row.get("oid"), str)
+        for row in rows
+    ):
+        raise ValueError("merged PR file must hold branch and oid rows")
+    return [f"{row['branch']}={row['oid']}" for row in rows]
+
+
+def capped(lines, limit=10):
+    return lines[:limit] + ([f"- +{len(lines) - limit} more in the file"] if len(lines) > limit else [])
+
+
+def listed(names, limit=10):
+    names = sorted(names)
+    more = f" (+{len(names) - limit} more)" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more
+
+
+def summarize_rows(rows, error=None):
+    if error:
+        return [f"read-back: unavailable ({error})"]
+    counts = {}
+    for row in rows:
+        counts[row.get("status")] = counts.get(row.get("status"), 0) + 1
+    lines = ["read-back: " + ", ".join(f"{status} {n}" for status, n in sorted(counts.items(), key=str))]
+    open_rows = [row for row in rows if row.get("status") in ("present", "unverified")]
+    for row in open_rows[:10]:
+        lines.append(f"- {row['kind']} {row['branch']}: {row.get('status')} ({row.get('reason')})")
+    if len(open_rows) > 10:
+        lines.append(f"- +{len(open_rows) - 10} more in the file")
+    return lines
+
+
+def summarize(result):
+    if "branches" not in result:
+        rows = result.get("hygiene", {}).get("resources", [])
+        return [f"ok: {str(result.get('ok')).lower()}", *summarize_rows(rows, result.get("hygiene", {}).get("error"))]
+    branches, worktrees = result["branches"], result["worktrees"]
+    deleting = [b for b in branches if b["action"] == "delete_branch"]
+    removing = [w for w in worktrees if w["action"] == "remove_worktree"]
+    kept = [b for b in branches if b["action"] == "keep" and b.get("reason") != "no_branch"]
+    absent = result.get("swept_absent", 0) + sum(1 for b in branches if b.get("reason") == "no_branch")
+    applied = result.get("applied")
+    if applied is None:
+        lines = [f"plan: {len(deleting)} branches to delete, {len(removing)} worktrees to remove, "
+                 f"{len(kept)} kept, {absent} already gone"]
+        rows = []
+        for b in deleting:
+            where = "+".join(p for p, on in (("local", b.get("has_local")), ("origin", b.get("delete_remote"))) if on)
+            rows.append(f"- delete {b['branch']} ({where or 'none'})")
+        rows += [f"- remove worktree of {w['branch']}" for w in removing]
+        lines += capped(rows)
+    else:
+        local, remote = set(applied.get("local_deleted", [])), set(applied.get("remote_deleted", []))
+        lines = [f"apply: {len(local | remote)} branches deleted, {len(applied.get('removed_worktrees', []))} "
+                 f"worktrees removed, {len(kept)} kept, {absent} already gone"]
+        rows = []
+        for b in deleting:
+            done = "+".join(p for p, on in (("local", b["branch"] in local), ("origin", b["branch"] in remote)) if on)
+            planned = "+".join(p for p, on in (("local", b.get("has_local")), ("origin", b.get("delete_remote"))) if on)
+            state = f"deleted {done}" if done == planned else f"planned {planned}, deleted {done or 'none'}"
+            rows.append(f"- {b['branch']}: {state}")
+        removed = applied.get("removed_worktrees", [])
+        rows += [f"- worktree of {w['branch']}: " + ("removed" if w.get("path") in removed else "not removed")
+                 for w in removing]
+        lines += capped(rows)
+    by_reason = {}
+    for b in kept:
+        by_reason.setdefault(b.get("reason"), []).append(b["branch"])
+    for reason, names in sorted(by_reason.items(), key=lambda item: str(item[0])):
+        lines.append(f"- keep {listed(names)}: {reason}")
+    for w in worktrees:
+        if w["action"] == "keep" and w.get("branch") not in {b["branch"] for b in kept}:
+            lines.append(f"- keep worktree of {w.get('branch') or 'detached HEAD'}: {w.get('reason')}")
+    base = result.get("base_update") or {}
+    lines.append(f"- base {result.get('base')}: {base.get('action')}" + (f" ({base['reason']})" if base.get("reason") else ""))
+    if result.get("sweep_skipped"):
+        lines.append(f"- sweep skipped ({result['sweep_skipped']}): every merged PR branch was looked up")
+    if result.get("stray_clones"):
+        lines.append(f"- stray clones: {len(result['stray_clones'])}")
+    if result.get("destination"):
+        lines.append(f"destination: {result['destination']}")
+    if applied is not None:
+        lines.append(f"applied: ok {str(applied.get('ok')).lower()}, errors {len(applied.get('errors', []))}")
+        lines += capped([f"- error: {error}" for error in applied.get("errors", [])])
+        hygiene = result.get("hygiene", {})
+        lines.extend(summarize_rows(hygiene.get("resources", []), hygiene.get("error")))
+    return lines
+
+
+def check_out_path(path):
+    if path and (os.path.lexists(path) or not os.path.isdir(os.path.dirname(os.path.abspath(path)))):
+        raise ValueError("--out must name a new file in an existing folder")
+
+
+def emit(result, args):
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return
+    try:
+        if args.out:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            path, fd = args.out, os.open(args.out, flags, 0o600)
+        else:
+            fd, path = tempfile.mkstemp(prefix="cleanup-branches-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(result, handle, indent=2)
+    except OSError as exc:
+        print(f"cannot write the JSON result ({exc.strerror}); it follows in full")
+        print(json.dumps(result, indent=2))
+        return
+    print("\n".join([*summarize(result), f"full: {path}"]))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Plan and execute branch and worktree cleanup.")
     parser.add_argument("--repo", default=".", help="Repository path")
@@ -1213,6 +1373,9 @@ def main(argv=None):
                         help="Independently authorized resource selector for a retry")
     parser.add_argument("--authorized-oid", help="Original non-PR retry OID (one --candidate for full cleanup)")
     parser.add_argument("--destination", help="Verified push destination fingerprint for full cleanup")
+    parser.add_argument("--merged-prs-file", help="JSON rows of merged_prs.py, read as --merged-pr values")
+    parser.add_argument("--out", help="Write the JSON result here instead of a new temporary file")
+    parser.add_argument("--json", action="store_true", help="Print the JSON result instead of the summary")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="Execute removals and branch deletions")
     mode.add_argument("--verify", action="store_true", help="Read current status for the selected resources only")
@@ -1222,7 +1385,10 @@ def main(argv=None):
     try:
         if args.resume != bool(args.resource):
             raise ValueError("retry requires an explicit resource selector")
-        merged_prs = parse_merged_pr_arg(args.merged_pr)
+        check_out_path(args.out)
+        file_rows = read_merged_prs_file(args.merged_prs_file) if args.merged_prs_file else []
+        named = set(parse_merged_pr_arg(args.merged_pr))
+        merged_prs = parse_merged_pr_arg(args.merged_pr + file_rows)
         full_retry = bool(args.authorized_oid and not args.resume)
         if args.authorized_oid is not None and (
             not OID.fullmatch(args.authorized_oid)
@@ -1254,7 +1420,7 @@ def main(argv=None):
             if not scopes:
                 raise ValueError("select the branches of this work")
             if args.verify:
-                print(json.dumps({"ok": True, "hygiene": hygiene_readback(args.repo, scopes, paths, protected)}, indent=2))
+                emit({"ok": True, "hygiene": hygiene_readback(args.repo, scopes, paths, protected)}, args)
                 return 0
             raw = sys.stdin.read(65537)
             if not raw or len(raw) > 65536:
@@ -1262,10 +1428,16 @@ def main(argv=None):
             ok, row = resume_resource(
                 args.repo, scopes, protected, args.resource, paths, args.authorized_oid, json.loads(raw)
             )
-            print(json.dumps({"ok": ok, "hygiene": {"resources": [row]}}, indent=2))
+            emit({"ok": ok, "hygiene": {"resources": [row]}}, args)
             return 0 if ok else 1
+        sweepable = set(parse_merged_pr_arg(file_rows)) - named - set(args.candidate) - {b for b, _ in args.worktree}
+        merged_prs, swept_absent, heads, sweep_skipped = drop_absent_merged(
+            args.repo, merged_prs, sweepable, args.destination if args.apply else None
+        )
+        scopes = dict.fromkeys(args.candidate, args.authorized_oid if full_retry else None)
+        scopes.update(merged_prs)
         if args.apply:
-            origin, issue = single_origin(args.repo) if scopes else (None, None)
+            origin, issue = single_origin(args.repo) if scopes or swept_absent else (None, None)
             if args.destination and (issue or not origin or fingerprint(origin) != args.destination):
                 base_update, base_error = {"action": "keep", "reason": issue or IDENTITY_CHANGED}, None
             else:
@@ -1282,6 +1454,8 @@ def main(argv=None):
             candidates=args.candidate,
             destination=args.destination,
             candidate_oid=args.authorized_oid if full_retry else None,
+            heads=heads,
+            read_origin=bool(swept_absent),
         )
     except (ValueError, RuntimeError, OSError) as exc:
         error = "cannot verify the selected resources" if args.verify or args.resume else str(exc)
@@ -1289,6 +1463,8 @@ def main(argv=None):
         return 2
 
     plan["base_update"] = base_update
+    plan["swept_absent"] = swept_absent
+    plan["sweep_skipped"] = sweep_skipped
     plan["stray_clones"] = plan_stray_clones(main_checkout_of(args.repo))
     if args.apply:
         applied = apply_cleanup(args.repo, plan)
@@ -1306,10 +1482,10 @@ def main(argv=None):
             )
         except (ValueError, RuntimeError, OSError):
             plan["hygiene"] = {"resources": [], "error": "resource_readback_unavailable"}
-        print(json.dumps(plan, indent=2))
+        emit(plan, args)
         return 0 if applied["ok"] else 1
 
-    print(json.dumps(plan, indent=2))
+    emit(plan, args)
     return 0
 
 
