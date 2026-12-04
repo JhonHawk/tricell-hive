@@ -223,16 +223,30 @@ func (e *viewWorkEngine) session(id string) (viewer.TimelineSession, error) {
 func (e *viewWorkEngine) actor(s viewer.TimelineSession, c viewWorkCommand) (viewer.TimelineActor, error) {
 	for _, p := range s.Producers {
 		if string(p.Source.Host) == c.Host && p.Source.NativeSessionID == c.NativeSessionID {
-			if c.Project != "" {
-				root, err := canonicalWorkDir(c.Project)
-				if err != nil || root != p.Source.ProjectRoot {
-					continue
-				}
+			if c.Project != "" && !e.producerRoot(s.ViewerSessionID, p.Source, c.Project) {
+				continue
 			}
 			return viewer.TimelineActor{Kind: "native_producer", ProducerID: p.ProducerID}, nil
 		}
 	}
 	return viewer.TimelineActor{}, workStateError("accepted_producer_required")
+}
+
+// producerRoot reports whether project is the producer's own root or a root
+// from which the viewer resolved its create to this work. A stored root is
+// compared as written first, so one removed since, such as a closed worktree,
+// still matches.
+func (e *viewWorkEngine) producerRoot(workID string, producer viewer.TimelineSource, project string) bool {
+	matches := func(root string) bool {
+		other := producer
+		other.ProjectRoot = root
+		return root == producer.ProjectRoot || e.journal.rootConfirmed(workID, other)
+	}
+	if matches(project) {
+		return true
+	}
+	root, err := canonicalWorkDir(project)
+	return err == nil && matches(root)
 }
 func (e *viewWorkEngine) prepareIntent(action, id string, source viewer.TimelineSource, context any) (*viewWorkIntent, error) {
 	for _, i := range e.journal.Pending {
@@ -320,13 +334,16 @@ func (e *viewWorkEngine) executeStep(i *viewWorkIntent, index int) ([]byte, erro
 	if s.Method == "POST" && s.Path == "/api/timeline/sessions" {
 		r, err := viewer.DecodeTimelineSessionResponse(raw)
 		var request viewer.TimelineCreateSessionRequest
-		if err != nil || json.Unmarshal(s.Body, &request) != nil || r.Session.Source != request.Source || !sameWorkKey(r.Session.WorkKey, request.WorkKey) {
+		if err != nil || json.Unmarshal(s.Body, &request) != nil || !createReachedWork(r, request) {
 			return nil, &viewWorkError{Code: "outcome_unknown", Pending: i.ID, Next: workIntentNext(i, e.caller, "resume the unchanged request")}
 		}
 		r.ArtifactURLs = nil
 		r.DocumentURLs = nil
 		raw, _ = json.Marshal(r)
 		i.WorkID = r.Session.ViewerSessionID
+		if r.Session.Source != request.Source {
+			e.journal.confirmRoot(i.WorkID, request.Source)
+		}
 	} else {
 		if r, err := viewer.DecodeTimelineOperationResult(raw); err != nil || r.ViewerSessionID != i.WorkID || r.OperationID != workStepOperationID(*s) {
 			return nil, &viewWorkError{Code: "outcome_unknown", Pending: i.ID, Next: workIntentNext(i, e.caller, "resume the unchanged request")}

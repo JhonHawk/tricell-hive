@@ -59,6 +59,30 @@ type viewWorkJournal struct {
 	// was unavailable; a journal written before them has neither.
 	Queue   []*viewWorkQueued `json:"queue,omitempty"`
 	Aliases []viewWorkAlias   `json:"aliases,omitempty"`
+	// Roots holds each source from which the viewer resolved a native
+	// session's create to a work it had created from another root of the same
+	// project; a journal written before them has none.
+	Roots []viewWorkRoot `json:"roots,omitempty"`
+}
+
+type viewWorkRoot struct {
+	WorkID string                `json:"work_id"`
+	Source viewer.TimelineSource `json:"source"`
+}
+
+func (j *viewWorkJournal) confirmRoot(workID string, source viewer.TimelineSource) {
+	if !j.rootConfirmed(workID, source) {
+		j.Roots = append(j.Roots, viewWorkRoot{WorkID: workID, Source: source})
+	}
+}
+
+func (j *viewWorkJournal) rootConfirmed(workID string, source viewer.TimelineSource) bool {
+	for _, r := range j.Roots {
+		if r.WorkID == workID && r.Source == source {
+			return true
+		}
+	}
+	return false
 }
 
 func newWorkJournal() *viewWorkJournal {
@@ -475,6 +499,13 @@ func validateWorkJournal(j *viewWorkJournal) error {
 	if err := validateWorkQueue(j); err != nil {
 		return err
 	}
+	roots := map[viewWorkRoot]bool{}
+	for _, r := range j.Roots {
+		if !viewTimelineSessionID.MatchString(r.WorkID) || !validateWorkSource(r.Source) || roots[r] {
+			return bad()
+		}
+		roots[r] = true
+	}
 	ids := map[string]bool{}
 	for setIndex, set := range [][]*viewWorkIntent{j.Pending, j.History} {
 		for _, i := range set {
@@ -498,7 +529,7 @@ func validateWorkJournal(j *viewWorkJournal) error {
 				}
 			}
 			for _, step := range i.Steps {
-				if err := validateWorkStoredStep(i, step); err != nil {
+				if err := validateWorkStoredStep(i, step, j); err != nil {
 					return err
 				}
 			}
@@ -556,7 +587,7 @@ func workStoredCreateResponse(raw []byte) ([]byte, error) {
 	return normalized, nil
 }
 
-func validateWorkStoredStep(i *viewWorkIntent, s viewWorkStep) error {
+func validateWorkStoredStep(i *viewWorkIntent, s viewWorkStep, j *viewWorkJournal) error {
 	bad := func() error { return workStateError("invalid_journal") }
 	operation := ""
 	path := s.Path
@@ -610,7 +641,7 @@ func validateWorkStoredStep(i *viewWorkIntent, s viewWorkStep) error {
 				return bad()
 			}
 			r, err := viewer.DecodeTimelineSessionResponse(normalized)
-			if err != nil || r.Session.ViewerSessionID != i.WorkID || r.Session.Source != i.Source {
+			if err != nil || r.Session.ViewerSessionID != i.WorkID || r.Session.Source != i.Source && !(r.Session.Source.Host == i.Source.Host && r.Session.Source.NativeSessionID == i.Source.NativeSessionID && j.rootConfirmed(i.WorkID, i.Source)) {
 				return bad()
 			}
 		} else {
@@ -764,7 +795,7 @@ func validateWorkIntentContext(i *viewWorkIntent) error {
 		}
 		command = c.Command
 		if c.FirstStep != nil {
-			if err := validateWorkStoredStep(i, *c.FirstStep); err != nil {
+			if err := validateWorkStoredStep(i, *c.FirstStep, &viewWorkJournal{}); err != nil {
 				return err
 			}
 		}

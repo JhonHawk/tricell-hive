@@ -149,6 +149,21 @@ func TestWorkEngineRejectsForeignCreateReceipt(t *testing.T) {
 	if _, err = e.executeStep(i, 0); err == nil {
 		t.Fatal("accepted unrelated successful response as original create")
 	}
+	// The same native session from another root, naming another work key.
+	sameSession := viewer.TimelineSource{ProjectRoot: "/different", Host: "codex", NativeSessionID: c.NativeSessionID}
+	other := "another-key"
+	i, err = e.prepareIntent("open", "", sameSession, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(viewer.TimelineCreateSessionRequest{Source: sameSession, OperationID: "another-key", WorkKey: &other})
+	e.appendStep(i, "POST", "/api/timeline/sessions", "application/json", body)
+	if _, err = e.executeStep(i, 0); err == nil {
+		t.Fatal("accepted a response for another work key of the same session")
+	}
+	if len(e.journal.Roots) != 0 {
+		t.Fatalf("a rejected response confirmed roots: %+v", e.journal.Roots)
+	}
 }
 
 func TestWorkEngineReconcileAuthenticatesBeforeReplay(t *testing.T) {
@@ -329,5 +344,77 @@ func TestWorkFailedKeepsTheContinuationCommandOnItsOwnLine(t *testing.T) {
 	lines := strings.Split(err.Error(), "\n")
 	if len(lines) != 3 || lines[1] != "  hive view work resume --work-id w" || !strings.HasPrefix(lines[2], "queued declarations rejected: sync stage_terminal q-1") {
 		t.Fatalf("message lines %q", lines)
+	}
+}
+
+// workWorktreeFixture is a repository with a remote, opened as work "A" from
+// its main checkout, and a linked worktree of it. The viewer resolves both
+// roots to the same project, so the same native session reaches the same work
+// from either.
+func workWorktreeFixture(t *testing.T) (*viewFixture, viewWorkCommand, string, viewWorkResult) {
+	t.Helper()
+	f, c := workEngineFixture(t)
+	captureGit(t, c.Project, "remote", "add", "origin", "https://example.com/org-a/project-a.git")
+	captureGit(t, c.Project, "commit", "-q", "--allow-empty", "-m", "base")
+	worktree := filepath.Join(t.TempDir(), "worktree")
+	captureGit(t, c.Project, "worktree", "add", "-q", "-b", "feature", worktree)
+	worktree, err := canonicalWorkDir(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Change = ""
+	return f, c, worktree, engineWorkOpen(t, c)
+}
+
+func TestWorkEngineOpenFromAnotherRootOfTheProjectReachesItsWork(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	c.Project = worktree
+	again := engineWorkOpen(t, c)
+	if again.WorkID != opened.WorkID {
+		t.Fatalf("worktree open reached %s, want %s", again.WorkID, opened.WorkID)
+	}
+	j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Pending) != 0 {
+		t.Fatalf("worktree open left %d pending intents", len(j.Pending))
+	}
+}
+
+func TestWorkEngineLostAcknowledgmentFromAnotherRootResumes(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	f.mustView("register", "--dir", worktree)
+	e, err := openViewWorkEngine(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := viewer.TimelineSource{ProjectRoot: worktree, Host: "codex", NativeSessionID: c.NativeSessionID}
+	req := viewer.TimelineCreateSessionRequest{SchemaVersion: 3, OperationID: "worktree-create", Source: source, Title: c.Title, Summary: c.Summary, Tickets: []viewer.TimelineTicketInput{}, WorkKey: &c.Key}
+	raw, _ := json.Marshal(req)
+	i, err := e.prepareIntent("open", "", source, viewWorkOpenContext{Binding: viewWorkBinding{Project: worktree, Key: c.Key, Source: source}, Request: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.appendStep(i, "POST", "/api/timeline/sessions", "application/json", raw); err != nil {
+		t.Fatal(err)
+	}
+	// The viewer applies the create, and the acknowledgment is lost as if the
+	// process exited.
+	if _, _, err = viewWorkHTTP(e.info, "POST", "/api/timeline/sessions", "application/json", raw); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	c.Project = worktree
+	if resumed := engineWorkOpen(t, c); resumed.WorkID != opened.WorkID {
+		t.Fatalf("resume reached %s, want %s", resumed.WorkID, opened.WorkID)
+	}
+	reloaded, err := openViewWorkEngine(c)
+	if err != nil {
+		t.Fatal("journal after a resumed open from another root:", err)
+	}
+	defer reloaded.Close()
+	if len(reloaded.journal.Pending) != 0 {
+		t.Fatalf("%d pending intents after resume", len(reloaded.journal.Pending))
 	}
 }

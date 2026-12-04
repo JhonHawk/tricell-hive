@@ -759,6 +759,10 @@ func (e *viewWorkEngine) resumeEvidenceIntent(i *viewWorkIntent) error {
 
 // ---- journal merge ----
 
+func workRootKey(r viewWorkRoot) string {
+	return "r|" + r.WorkID + "|" + string(r.Source.Host) + "|" + r.Source.NativeSessionID + "|" + r.Source.ProjectRoot
+}
+
 func workBindingKey(b viewWorkBinding) string {
 	return "b|" + b.WorkID + "|" + string(b.Source.Host) + "|" + b.Source.NativeSessionID
 }
@@ -782,6 +786,9 @@ func workJournalElements(j *viewWorkJournal) map[string][]byte {
 	}
 	for _, a := range j.Aliases {
 		put("a|"+a.Alias, a)
+	}
+	for _, r := range j.Roots {
+		put(workRootKey(r), r)
 	}
 	return m
 }
@@ -833,6 +840,7 @@ func mergeWorkJournal(disk, mem *viewWorkJournal, base map[string][]byte) *viewW
 	out.History = mergeWorkSet(disk.History, mem.History, "h|", func(i *viewWorkIntent) string { return "h|" + i.ID }, base, cur)
 	out.Queue = mergeWorkSet(disk.Queue, mem.Queue, "q|", func(q *viewWorkQueued) string { return "q|" + q.ID }, base, cur)
 	out.Aliases = mergeWorkSet(disk.Aliases, mem.Aliases, "a|", func(a viewWorkAlias) string { return "a|" + a.Alias }, base, cur)
+	out.Roots = mergeWorkSet(disk.Roots, mem.Roots, "r|", workRootKey, base, cur)
 	return &out
 }
 
