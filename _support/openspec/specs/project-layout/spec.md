@@ -68,7 +68,7 @@ Git SHALL be initialized at a declared workspace root only through `workspace-re
 
 ### Requirement: What project-layout moves gets the same destination on every run
 
-`project-layout` SHALL ship a placement planner that, without changing the tree, computes the destination of each script, code or infrastructure file and each legacy folder the check reports, from observable signals only (who cites the file and from where, its name, its extension and the folders the project already has) through rules in a fixed order with a closed vocabulary of destinations, and SHALL print the same plan for the same tree. The organize mode SHALL copy the planner's rows into its manifest instead of choosing destinations, and an item no rule places SHALL be a question for the user, never an invented destination.
+`project-layout` SHALL ship a placement planner that, without changing the tree, computes the destination of each script, code or infrastructure file and each legacy folder the check reports, from observable signals only (who cites the file and from where, its name, its extension and the folders the project already has) through rules in a fixed order with a closed vocabulary of destinations, and SHALL produce the same plan for the same tree, in full as the `--json` output and the `--out` file. Its default printed output SHALL be bounded: with `--out`, the count of rows per rule, the items for review and the path of the file; without it, a table cut at 40 rows per root that says how many rows it left out. The organize mode SHALL copy the planner's rows into its manifest instead of choosing destinations, and an item no rule places SHALL be a question for the user, never an invented destination.
 
 #### Scenario: The same evaluation twice
 

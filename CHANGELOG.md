@@ -36,6 +36,19 @@ raise the minor or the patch version.
   Migration: pass `--full` for the previous output (`view contract --full`,
   `view session get <id> --full`, `view work list --full`, `models --full`,
   `doctor --full`). Exit codes are unchanged. `session create` is unchanged.
+- Scripts the agent runs print a short default output and keep the full one
+  behind `--full`: `git_state.py` lists up to 20 commits ahead without author
+  emails and only failing checks and unanswered comment bodies, each cut at 1,200
+  characters;
+  `extract_candidates.py` prints compact JSON with 25 rows per list;
+  `plan_layout.py plan --out` prints counts and review rows instead of the
+  table; `business_rules.py splice-description --out` leaves the description
+  in the file; `go run ./tests/pilot --audit-session` prints counts and only
+  the `fail` and `review` criteria. Pass `--full` to read the previous output
+  of `git_state.py`, `extract_candidates.py` and `--audit-session`; the full
+  output of `plan_layout.py` and `business_rules.py` is `--json` or the
+  `--out` file.
+  `AGENTS.md` now caps every such default at about 8 KB.
 
 ### Added
 

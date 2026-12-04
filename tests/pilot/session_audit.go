@@ -30,7 +30,8 @@ type auditOptions struct {
 	Base string
 	// Cwd overrides the working directory read from the transcript (--cwd),
 	// for a session whose repository has moved since it ran.
-	Cwd string
+	Cwd  string
+	Full bool
 	// GrokSessionsRoot is the folder that holds Grok's project folders, where a
 	// child's usage.json is looked up (default ~/.grok/sessions).
 	GrokSessionsRoot string
@@ -2241,13 +2242,40 @@ func auditSessionFile(path, host string, opts auditOptions) (auditReport, error)
 	}, nil
 }
 
-// auditSessionMain implements `--audit-session`: one JSON report on stdout.
+type auditSummary struct {
+	auditReport
+	Counts map[string]int `json:"counts"`
+}
+
+const summaryEvidenceLines = 5
+
+func summarizeAudit(rep auditReport) auditSummary {
+	counts := map[string]int{}
+	flagged := []criterionAssessment{}
+	for _, c := range rep.Criteria {
+		counts[c.Status]++
+		if c.Status == "fail" || c.Status == "review" {
+			if len(c.Evidence) > summaryEvidenceLines {
+				more := fmt.Sprintf("+%d more evidence lines; --full lists them", len(c.Evidence)-summaryEvidenceLines)
+				c.Evidence = append(append([]string{}, c.Evidence[:summaryEvidenceLines]...), more)
+			}
+			flagged = append(flagged, c)
+		}
+	}
+	rep.Criteria = flagged
+	return auditSummary{auditReport: rep, Counts: counts}
+}
+
 func auditSessionMain(path, host string, opts auditOptions, stdout io.Writer) error {
 	rep, err := auditSessionFile(path, host, opts)
 	if err != nil {
 		return err
 	}
-	out, err := json.MarshalIndent(rep, "", "  ")
+	var shown any = rep
+	if !opts.Full {
+		shown = summarizeAudit(rep)
+	}
+	out, err := json.MarshalIndent(shown, "", "  ")
 	if err != nil {
 		return err
 	}

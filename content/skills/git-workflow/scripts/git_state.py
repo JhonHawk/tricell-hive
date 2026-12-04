@@ -3,13 +3,19 @@
 
 Usage:
   python3 -I git_state.py --base BRANCH [--repo DIR] [--remote NAME] [--fetch]
-                          [--pr N | --no-pr] [--since ISO-8601] [--timeout SECONDS]
+                          [--pr N | --no-pr] [--since ISO-8601] [--timeout SECONDS] [--full]
 
 Read-only: it changes nothing but the remote-tracking refs that --fetch
 updates. It reports facts and decides nothing: which commits belong to the
 work, which reviewer is a bot and whether a thread still applies stay with the
 git-workflow skill. Each review and comment carries `on_head` (its commit is
 the pull request's head) and `after_since` (later than --since).
+
+By default the JSON is a summary: at most 20 commits (12-character SHA, subject,
+author name), only the checks that are not `success` with `checks_count`, and the
+body of a pull-request comment only when it is later than --since or no other
+comment replies to it (`bodies_omitted` counts the rest). --full prints every
+field.
 
 Exit status: 0 when every source answered, 1 when one failed (its field holds
 `error`; the others are kept), 2 on invalid usage or when DIR is not a Git
@@ -31,6 +37,9 @@ FETCH_TIMEOUT = 60
 COMMAND_TIMEOUT = 20
 MAX_OUTPUT = 8 * 1024 * 1024
 MAX_COMMITS = 200
+SUMMARY_COMMITS = 20
+SHA_LENGTH = 12
+BODY_LIMIT = 1200
 
 SAFE_ENV = {
     "GIT_OPTIONAL_LOCKS": "0",
@@ -273,6 +282,7 @@ class State:
 
         head = data.get("head", {}).get("sha")
         pr.update(available=True, number=data.get("number"), state=data.get("state"),
+                  author=(data.get("user") or {}).get("login"),
                   merged=bool(data.get("merged_at")), head_ref_oid=head,
                   head_matches_local=head is not None and head == git["head"],
                   head_matches_pushed=head is not None and head == git["pushed_head"])
@@ -343,6 +353,68 @@ def item_facts(item):
     return {"id": item.get("id"), "user": user.get("login"), "user_type": user.get("type"),
             "created_at": item.get("created_at") or item.get("submitted_at"),
             "updated_at": item.get("updated_at"), "url": item.get("html_url"), "body": item.get("body")}
+
+
+def answered_roots(comments, author):
+    """Ids of the review threads whose latest reply is by the pull request
+    author and newer than the root: the agent answered them."""
+    if not isinstance(comments, list) or not author:
+        return set()
+    by_id = {c.get("id"): c for c in comments}
+    latest = {}
+    for c in comments:
+        root = c.get("in_reply_to_id")
+        if root is None or root not in by_id:
+            continue
+        stamp = parse_time(c.get("created_at")) if c.get("created_at") else None
+        if stamp and (root not in latest or stamp > latest[root][0]):
+            latest[root] = (stamp, c.get("user"))
+    answered = set()
+    for root, (stamp, user) in latest.items():
+        created = by_id[root].get("created_at")
+        if user == author and created and stamp > parse_time(created):
+            answered.add(root)
+    return answered
+
+
+def summarize(result):
+    """The default output: the same fields, with the commit list, the passing
+    checks and the bodies of settled comments cut down."""
+    out = dict(result)
+    commits = out.get("commits_ahead")
+    if isinstance(commits, list):
+        shown = [{"sha": c["sha"][:SHA_LENGTH], "subject": c["subject"],
+                  "author": c["author"].split(" <", 1)[0]} for c in commits[:SUMMARY_COMMITS]]
+        out["commits_ahead"] = shown
+        out["commits_ahead_truncated"] = (out.get("ahead") or 0) > len(shown)
+    pr = out.get("pr")
+    if not isinstance(pr, dict):
+        return out
+    pr = dict(pr)
+    checks = pr.get("checks")
+    if isinstance(checks, list):
+        pr["checks_count"] = len(checks)
+        pr["checks"] = [c for c in checks if c.get("conclusion") != "success"]
+    answered = answered_roots(pr.get("review_comments"), pr.get("author"))
+    omitted = 0
+    for key in ("reviews", "review_comments", "comments"):
+        items = pr.get(key)
+        if not isinstance(items, list):
+            continue
+        kept = []
+        for item in items:
+            if key == "review_comments" and item.get("after_since") is not True and item.get("id") in answered:
+                item = {k: v for k, v in item.items() if k != "body"}
+                omitted += 1
+            elif isinstance(item.get("body"), str) and len(item["body"]) > BODY_LIMIT:
+                n = len(item["body"])
+                item = dict(item, body=f"{item['body'][:BODY_LIMIT]}... [cut, {n} chars; --full for all]")
+            kept.append(item)
+        pr[key] = kept
+    if omitted:
+        pr["bodies_omitted"] = omitted
+    out["pr"] = pr
+    return out
 
 
 ZONE = re.compile(r"([zZ]|[+-]\d{2}:?\d{2})$")
@@ -608,6 +680,7 @@ def main(argv=None):
     group.add_argument("--no-pr", action="store_true", help="skip the pull-request read")
     parser.add_argument("--since", help="push time, ISO-8601; without a zone it is local time")
     parser.add_argument("--timeout", type=float, help="cap every command at this many seconds")
+    parser.add_argument("--full", action="store_true", help="print every field instead of the summary")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -642,6 +715,8 @@ def main(argv=None):
     result = dict(git)
     if not args.no_pr:
         result["pr"] = state.pr_state(git)
+    if not args.full:
+        result = summarize(result)
     print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))
     return 1 if state.failed else 0
 

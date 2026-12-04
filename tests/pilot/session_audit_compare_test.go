@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -131,5 +133,41 @@ func TestAuditCompareSkipsCompressedSessions(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "compressed") {
 		t.Fatalf("no notice for the compressed session: %q", out.String())
+	}
+}
+
+func fakeRefBinary(t *testing.T, knowsFull bool) string {
+	t.Helper()
+	reject := `for a in "$@"; do [ "$a" = --full ] && { echo "flag provided but not defined: -full" >&2; exit 2; }; done`
+	if knowsFull {
+		reject = ":"
+	}
+	bin := filepath.Join(t.TempDir(), "pilot-ref")
+	script := "#!/bin/sh\n" + reject + "\necho '{\"host\":\"claude\",\"criteria\":[{\"criterion\":\"c\",\"status\":\"fail\",\"evidence\":[]}]}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func TestAuditCompareAsksTheOldAuditorForFullAndRetriesWithoutItOnAUsageError(t *testing.T) {
+	for _, knowsFull := range []bool{true, false} {
+		rep, err := refAuditorRunner(fakeRefBinary(t, knowsFull), auditOptions{})("/s/a.jsonl", "claude")
+		if err != nil {
+			t.Fatalf("knowsFull=%v: %v", knowsFull, err)
+		}
+		if len(rep.Criteria) != 1 || rep.Criteria[0].Status != "fail" {
+			t.Fatalf("knowsFull=%v: report = %+v", knowsFull, rep)
+		}
+	}
+}
+
+func TestAuditCompareKeepsAnOldAuditorFailureThatIsNotAUsageError(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "pilot-ref")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho broken >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := refAuditorRunner(bin, auditOptions{})("/s/a.jsonl", "claude"); err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Fatalf("err = %v", err)
 	}
 }

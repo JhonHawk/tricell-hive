@@ -276,7 +276,7 @@ func TestAuditReportCarriesNoCommandOrMessageText(t *testing.T) {
 		{"grok", grokAdapterUpdates},
 	} {
 		var out bytes.Buffer
-		if err := auditSessionMain(writeSession(t, tc.host, tc.transcript), tc.host, auditOptions{Base: "development"}, &out); err != nil {
+		if err := auditSessionMain(writeSession(t, tc.host, tc.transcript), tc.host, auditOptions{Base: "development", Full: true}, &out); err != nil {
 			t.Fatalf("%s: %v", tc.host, err)
 		}
 		var rep auditReport
@@ -291,6 +291,73 @@ func TestAuditReportCarriesNoCommandOrMessageText(t *testing.T) {
 				t.Fatalf("%s: report leaks %q: %s", tc.host, secret, out.String())
 			}
 		}
+	}
+}
+
+func TestAuditSummaryPrintsAnEmptyCriteriaListWhenNothingIsFlagged(t *testing.T) {
+	rep := auditReport{Criteria: []criterionAssessment{{Criterion: "a", Status: "pass"}}}
+	out, err := json.Marshal(summarizeAudit(rep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"criteria":[]`) {
+		t.Fatalf("summary = %s, want an empty criteria array", out)
+	}
+}
+
+func TestAuditDefaultOutputIsASummaryWithinItsCap(t *testing.T) {
+	var transcript strings.Builder
+	transcript.WriteString(`{"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}` + "\n")
+	for i := 0; i < 30; i++ {
+		fmt.Fprintf(&transcript, `{"type": "assistant", "message": {"id": "msg_%[1]d", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "q%[1]d", "name": "AskUserQuestion", "input": {"questions": [{"question": "D%[1]d - Which verdict?", "header": "D%[1]d", "multiSelect": false, "options": [{"label": "Yes", "description": "x"}, {"label": "No", "description": "y"}]}]}}]}, "timestamp": "2026-01-01T11:00:02.000Z", "cwd": "/work/project", "isSidechain": false}`+"\n", i)
+		fmt.Fprintf(&transcript, `{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q%[1]d", "content": "Your questions have been answered: \"D%[1]d - Which verdict?\"=\"Yes\". You can now continue with these answers in mind.", "is_error": false}]}, "timestamp": "2026-01-01T11:00:03.000Z", "cwd": "/work/project", "isSidechain": false}`+"\n", i)
+	}
+	path := writeSession(t, "claude", transcript.String())
+	var summary, full bytes.Buffer
+	if err := auditSessionMain(path, "claude", auditOptions{}, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditSessionMain(path, "claude", auditOptions{Full: true}, &full); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Len() > 8192 {
+		t.Fatalf("default output is %d bytes, over the 8192 cap", summary.Len())
+	}
+	var got struct {
+		Counts         map[string]int        `json:"counts"`
+		Criteria       []criterionAssessment `json:"criteria"`
+		CardAnswers    cardAnswers           `json:"card_answers"`
+		MainThreadCost mainThreadCost        `json:"main_thread_cost"`
+	}
+	if err := json.Unmarshal(summary.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var all auditReport
+	if err := json.Unmarshal(full.Bytes(), &all); err != nil {
+		t.Fatal(err)
+	}
+	total, flagged := 0, 0
+	for _, c := range all.Criteria {
+		if c.Status == "fail" || c.Status == "review" {
+			flagged++
+		}
+	}
+	for _, n := range got.Counts {
+		total += n
+	}
+	if total != len(all.Criteria) || len(got.Criteria) != flagged || flagged == 0 {
+		t.Fatalf("counts %v and %d flagged criteria do not match the full report's %d criteria and %d flagged", got.Counts, len(got.Criteria), len(all.Criteria), flagged)
+	}
+	for _, c := range got.Criteria {
+		if c.Status != "fail" && c.Status != "review" {
+			t.Fatalf("default output lists a %s criterion: %+v", c.Status, c)
+		}
+		if len(c.Evidence) == 0 || len(c.Evidence) > summaryEvidenceLines+1 {
+			t.Fatalf("%s has %d evidence lines", c.Criterion, len(c.Evidence))
+		}
+	}
+	if got.CardAnswers.Answered != 30 || got.MainThreadCost.UsageSource == "" {
+		t.Fatalf("card_answers and main_thread_cost must stay: %+v %+v", got.CardAnswers, got.MainThreadCost)
 	}
 }
 
