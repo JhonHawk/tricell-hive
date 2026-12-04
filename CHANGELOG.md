@@ -10,6 +10,15 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Added
+
+- The `deterministify` skill, adapted from Codely's agent-harness (MIT):
+  only when you type its command or name it, it turns a repository's written
+  and mined conventions into lint rules and tests with a baseline that only
+  shrinks. It works on a branch of its own and makes one local commit per
+  convention without asking the delivery question, even under `hold`; it
+  pushes nothing.
+
 ## [0.10.2] - 2026-12-03
 
 ### Changed

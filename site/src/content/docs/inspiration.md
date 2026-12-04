@@ -68,6 +68,12 @@ The [DESIGN.md format](https://github.com/google-labs-code/design.md) from Googl
 Labs (Apache-2.0) is the format of the design record that the UI criteria skill
 keeps for a project.
 
+## agent-harness
+
+[agent-harness](https://github.com/CodelyTV/agent-harness) by Codely (MIT) is the
+source of Hive's `deterministify` skill: its steps, references and wording are
+adapted, and the complete notice is in the skill's `references/license-codely.md`.
+
 ## Site foundations
 
 The documentation site uses [Starlight](https://starlight.astro.build/) and the

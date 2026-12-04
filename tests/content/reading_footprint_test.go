@@ -283,7 +283,13 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// hive-verify-task and hive-review-code; the user accepted that growth on
 				// 2026-12-01 (D11 A), on feat/child-report-shape from development at 1e4bd43e.
 				const childReportShapeAllowance = 1182
-				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance
+				// The change deterministify added the global line that lets that skill,
+				// started only by the user, skip hive-mode, the plan file and the
+				// delivery round and commit on its own branch; the user accepted that
+				// growth on 2026-12-03 (D10 A), on feat/deterministify from development
+				// at 3c21160c.
+				const deterministifyAllowance = 352
+				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance
 				if like >= declared.bytes+allowance {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the baseline %d B plus the %d B allowance", like, declared.bytes, allowance)
 				}
