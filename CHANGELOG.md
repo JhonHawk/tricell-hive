@@ -15,10 +15,10 @@ raise the minor or the patch version.
 - `hive status`, `hive plan install|remove`, `hive releases` and the dry run of
   `hive update` and `hive install` print a summary by default instead of output
   that grows with the installation, so each stays under 8 KB (about 2,000
-  tokens). `status` prints a JSON object with per-host counts and the rows with a
+  tokens). `status` prints a JSON object with per-host counts (`shared` for rows without a host) and the rows with a
   problem; `plan` prints the targets whose content changes, at most 40, with the
   voice change when there is one and the `Plan <id>` line; `releases` prints the
-  newest 10 and the total on stderr; the dry run groups destinations by host root
+  newest 10 and every release in use, with the total on stderr; the dry run groups destinations by host root
   and lists the files that change. Migration: pass `--full` for the previous
   output (`hive status --full` is still a JSON array and `hive releases --full`
   lists every release; the `AGENTS.md` command that reads the deployed commit now

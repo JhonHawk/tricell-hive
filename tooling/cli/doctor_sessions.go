@@ -79,7 +79,7 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 		return sec
 	}
 	if len(st.registered) == 0 {
-		sec.Lines = []string{noHostsText}
+		sec.addAdvice(noHostsText)
 		return sec
 	}
 	home, err := deps.userHome()
@@ -112,7 +112,7 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 			healthy = append(healthy, res.healthy...)
 		case "opencode":
 			lines = append(lines, "opencode: reloads its instructions on the next message; start a new session for role or skill changes")
-			healthy = append(healthy, true)
+			healthy = append(healthy, false)
 		}
 	}
 	allChecked, stale := true, 0
@@ -130,7 +130,7 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 		}
 	}
 	if len(unseen) > 0 {
-		sec.add(true, "Hive cannot see "+listWords(unseen, "or")+" sessions; restart them after each update.")
+		sec.add(false, "Hive cannot see "+listWords(unseen, "or")+" sessions; restart them after each update.")
 	}
 	for i, l := range lines {
 		sec.add(healthy[i], l)

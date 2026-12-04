@@ -351,7 +351,7 @@ hive models    # per-host counts and overrides; --full prints every role
 it spent waiting for you and on remote CI, and that time converted for a
 ticket's worklog; the agents use it to record the time worked on Jira tickets.
 
-**Releases.** `hive releases` lists the newest 10 release snapshots Hive keeps and prints the total on stderr; `hive releases --full` lists them all.
+**Releases.** `hive releases` lists the newest 10 release snapshots Hive keeps plus every one still in use, and prints the total on stderr; `hive releases --full` lists them all.
 
 **Recover.** An interrupted operation blocks further plans until recovery runs:
 

@@ -205,8 +205,14 @@ func runReleases(args []string) error {
 		entries = []management.ReleaseEntry{}
 	}
 	if !full && len(entries) > releasesDefaultLimit {
-		fmt.Fprintf(os.Stderr, "showing %d of %d releases; use --full for all\n", releasesDefaultLimit, len(entries))
-		entries = entries[:releasesDefaultLimit]
+		kept := entries[:releasesDefaultLimit:releasesDefaultLimit]
+		for _, e := range entries[releasesDefaultLimit:] {
+			if len(e.Consumers) > 0 {
+				kept = append(kept, e)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "showing %d of %d releases (the newest %d and every release in use); use --full for all\n", len(kept), len(entries), releasesDefaultLimit)
+		entries = kept
 	}
 	return output(entries)
 }
@@ -413,11 +419,15 @@ func summarizeStatus(rows []management.StatusEntry) statusSummary {
 	sum := statusSummary{Hosts: []hostStatusSummary{}, Problems: []management.StatusEntry{}}
 	index := map[string]int{}
 	for _, r := range rows {
-		i, ok := index[r.Host]
+		host := r.Host
+		if host == "" {
+			host = "shared"
+		}
+		i, ok := index[host]
 		if !ok {
 			i = len(sum.Hosts)
-			index[r.Host] = i
-			sum.Hosts = append(sum.Hosts, hostStatusSummary{Host: r.Host, Status: map[string]int{}, VersionStatus: map[string]int{}, ProductVersion: map[string]int{}})
+			index[host] = i
+			sum.Hosts = append(sum.Hosts, hostStatusSummary{Host: host, Status: map[string]int{}, VersionStatus: map[string]int{}, ProductVersion: map[string]int{}})
 		}
 		h := &sum.Hosts[i]
 		h.Rows++

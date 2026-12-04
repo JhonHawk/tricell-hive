@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"flag"
@@ -897,22 +898,11 @@ func readProviderVersion(terminal installTerminal, offer providerOffer) (string,
 	}
 }
 
-// changedChangeCount counts only the Changes whose Before and After differ,
-// or that put back a deleted file (Gone), excluding the no-op entries
-// BuildPlan always includes for an already up-to-date resource.
-func changedChangeCount(changes []management.Change) int {
-	n := 0
-	for _, ch := range changes {
-		if ch.Gone || !reflect.DeepEqual(ch.Before, ch.After) {
-			n++
-		}
-	}
-	return n
-}
-
 // mentionDryRunFlag governs the closing "Use --dry-run..." hint: true for
 // the commands (install's and update's own --dry-run flag really exists
 // there), false when a full-screen view calls this (it has no such flag to
+// suggest). full lists every destination path of a dry run instead of the
+// files that change.
 func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPreview, dry, unchanged, mentionDryRunFlag, full bool) {
 	// A --source checkout without VERSION or release.json (for example, a
 	// partial development tree) leaves p.Product nil; that identifies a
@@ -927,7 +917,13 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 	// (Before == After) while the plan overall is not unchanged (its voice
 	// changes are real), and the header and the file count below must both
 	// reflect that distinction rather than count every no-op entry.
-	hiveChanged := changedChangeCount(p.Changes) > 0 || len(p.Legacy) > 0
+	contentCount := 0
+	for _, ch := range p.Changes {
+		if contentChanged(ch) {
+			contentCount++
+		}
+	}
+	hiveChanged := contentCount > 0 || len(p.Legacy) > 0
 	if unchanged {
 		msg := "Hive's core is already up to date."
 		if len(preview.Details) > 0 {
@@ -945,7 +941,7 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 	if !hiveChanged {
 		fmt.Fprintf(out, "Hive files checked: %d; none change.\n", len(p.Changes))
 	} else {
-		fmt.Fprintf(out, "Hive files to install or update: %d; legacy changes: %d\n", changedChangeCount(p.Changes), len(p.Legacy))
+		fmt.Fprintf(out, "Hive files to install or update: %d; legacy changes: %d\n", contentCount, len(p.Legacy))
 	}
 	if len(p.Voice) > 0 {
 		fmt.Fprintf(out, "Voice files to regenerate: %d\n", len(p.Voice))
@@ -981,12 +977,23 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 	}
 	for _, ch := range p.Legacy {
 		destinations[ch.Path] = true
-		changed[ch.Path] = true
+		if ch.Delete || !bytes.Equal(ch.Before, ch.After) {
+			changed[ch.Path] = true
+		}
 	}
-	// The shared JSON hook files are steps, not Changes: list them too.
+	// The shared JSON hook files are steps, not Changes: list them too, and
+	// count one as changing only when its step would write it.
 	for _, path := range management.HostHookPaths(p) {
 		destinations[path] = true
-		changed[path] = true
+	}
+	if hookPaths, err := management.HostHookChangedPaths(p); err == nil {
+		for _, path := range hookPaths {
+			changed[path] = true
+		}
+	} else {
+		for _, path := range management.HostHookPaths(p) {
+			changed[path] = true
+		}
 	}
 	paths := sortedKeys(destinations)
 	shown := installRoots(paths, p.Config)
@@ -1018,7 +1025,7 @@ const changedFilesShown = 40
 // A record that differs only by its release ID is a bookkeeping move that every
 // update makes on every record, so it does not count.
 func contentChanged(ch management.Change) bool {
-	if ch.Gone {
+	if ch.Gone || ch.Replaces != nil {
 		return true
 	}
 	if ch.Before == nil || ch.After == nil {

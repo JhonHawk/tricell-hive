@@ -260,7 +260,7 @@ func (v *updateView) resolve() tea.Cmd {
 			msg := updatePlannedMsg{owned: owned{v}, flow: id, err: err, flags: f, release: r}
 			if err == nil {
 				var summary bytes.Buffer
-				releaseUpdateSummary(&summary, r, true)
+				releaseUpdateSummary(&summary, r, false, true)
 				msg.summary = summary.String()
 				msg.unchanged = r.unchanged
 			}

@@ -597,7 +597,7 @@ func prepareReleaseUpdateContext(ctx context.Context, f updateFlags) (*releasePr
 	return &releasePreparation{packageFiles: files, plan: p, target: targetRelease, unchanged: unchanged}, nil
 }
 
-func releaseUpdateSummary(out io.Writer, r *releasePreparation, full bool) {
+func releaseUpdateSummary(out io.Writer, r *releasePreparation, dry, full bool) {
 	fmt.Fprintf(out, "Release: %s → %s\n", version.Current, r.target.ProductVersion)
 	if r.target.Downgrade {
 		fmt.Fprintln(out, "Explicit downgrade selected.")
@@ -609,7 +609,7 @@ func releaseUpdateSummary(out io.Writer, r *releasePreparation, full bool) {
 		var core management.Plan
 		if json.Unmarshal(r.plan.CorePlan, &core) == nil {
 			config = core.Config
-			showInstallSummary(out, core, onboardingPreview{}, false, r.unchanged, false, full)
+			showInstallSummary(out, core, onboardingPreview{}, dry, r.unchanged, false, full)
 		}
 	}
 	fmt.Fprintf(out, "Frozen core plan: %s (%d destinations)\n", r.plan.CorePlanID, len(r.plan.Destinations))
@@ -736,7 +736,7 @@ func updateRelease(f updateFlags, in io.Reader, out io.Writer, interactive bool)
 		return err
 	}
 	defer r.packageFiles.Cleanup()
-	releaseUpdateSummary(out, r, f.Full || !f.DryRun)
+	releaseUpdateSummary(out, r, f.DryRun, f.Full || !f.DryRun)
 	if f.DryRun {
 		fmt.Fprintln(out, "Preview: installation and package storage were not changed.")
 		return nil

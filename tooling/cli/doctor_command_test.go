@@ -48,7 +48,7 @@ func TestDoctorCommandPrintsFindingsAndExitsZero(t *testing.T) {
 	if runErr != nil {
 		t.Fatalf("doctor failed on a finding: %v\n%s", runErr, out)
 	}
-	for _, want := range []string{"CLIs\n", "Installation: 0 ok, 2 to review\n", "Sessions: ", "drift  codex", block, "If the file was edited or its permissions changed"} {
+	for _, want := range []string{"CLIs\n", "Installation: 0 ok, 1 to review\n", "Sessions: ", "drift  codex", block, "If the file was edited or its permissions changed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -283,12 +283,12 @@ func TestDoctorCommandDefaultCountsHealthyEntriesAndKeepsProblems(t *testing.T) 
 	if len(out) > doctorOutputCap {
 		t.Fatalf("default doctor prints %d bytes, cap %d:\n%s", len(out), doctorOutputCap, out)
 	}
-	for _, want := range []string{"CLIs\n", "codex  ", "Installation: 1 ok\n", "Review: retired"} {
+	for _, want := range []string{"CLIs\n", "codex  ", "Installation: 1 ok\n", "Review: retired", "Engram  ", "Next step:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("default doctor lacks %q:\n%s", want, out)
 		}
 	}
-	for _, gone := range []string{"No problems found", "Engram", "Values read:"} {
+	for _, gone := range []string{"No problems found", "Local evidence:", "Values read:"} {
 		if strings.Contains(out, gone) {
 			t.Errorf("default doctor still prints the healthy line %q:\n%s", gone, out)
 		}

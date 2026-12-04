@@ -181,6 +181,23 @@ type doctorSection struct {
 	// nothing to act on, so the default text of hive doctor may leave it out.
 	// A line past the end of Healthy, or with a false mark, is shown.
 	Healthy []bool
+	// Advice[i] marks Lines[i] as guidance or context for the rows around it,
+	// not a status row: the default text prints it but does not count it.
+	Advice []bool
+}
+
+func (s *doctorSection) addAdvice(lines ...string) {
+	for _, l := range lines {
+		s.add(false, l)
+		for len(s.Advice) < len(s.Lines)-1 {
+			s.Advice = append(s.Advice, false)
+		}
+		s.Advice = append(s.Advice, true)
+	}
+}
+
+func (s doctorSection) adviceLine(i int) bool {
+	return i < len(s.Advice) && s.Advice[i]
 }
 
 func (s *doctorSection) add(healthy bool, lines ...string) {
@@ -486,7 +503,7 @@ func installationSection(o management.Options, st doctorState) doctorSection {
 		return sec
 	}
 	if len(st.registered) == 0 {
-		sec.Lines = []string{noHostsText}
+		sec.addAdvice(noHostsText)
 	}
 	// One row per distinct status and path, in the order each first appears:
 	// hosts that share a managed file report the same problem on the same path.
@@ -549,18 +566,18 @@ func installationSection(o management.Options, st doctorState) doctorSection {
 		for i, h := range p.hosts {
 			hosts[i] = sanitizeLine(h)
 		}
-		sec.Lines = append(sec.Lines,
+		sec.add(false,
 			fmt.Sprintf("%s  %s  %s", sanitizeLine(p.status), strings.Join(hosts, ", "), phrase),
 			"  "+sanitizeLine(p.path))
 	}
 	for _, hp := range hookProblems {
-		sec.Lines = append(sec.Lines, hp.lines()...)
+		sec.add(false, hp.lines()...)
 	}
 	if drift {
-		sec.Lines = append(sec.Lines, driftRepairText)
+		sec.addAdvice(driftRepairText)
 	}
 	if st.pending != management.PendingNone {
-		sec.Lines = append(sec.Lines, "An unfinished Hive operation is pending; "+recoverCommand(o, st)+" to finish it")
+		sec.addAdvice("An unfinished Hive operation is pending; " + recoverCommand(o, st) + " to finish it")
 	}
 	sec.Lines = append(sec.Lines, st.warn...)
 	if len(sec.Lines) == 0 {
@@ -665,8 +682,25 @@ func renderDoctorText(report doctorReport, w io.Writer) {
 	fmt.Fprint(w, doctorSectionsText(report.CLIs, report.Installation, report.Sessions, report.Integrations, report.Project))
 }
 
-// The CLIs section prints whole because it holds each CLI's detection, version and release.
+// doctorSummaryCap is the most bytes the default text of hive doctor prints.
+const doctorSummaryCap = 4096
+
+const doctorCapNotice = "… output stopped at the 4096-byte default; use hive doctor --full for the rest.\n"
+
+// doctorSummaryText is the default text of hive doctor, stopped at
+// doctorSummaryCap bytes on a line boundary with a line that names --full,
+// except under an explicit --project, whose section callers read whole.
 func doctorSummaryText(report doctorReport, wholeProject bool) string {
+	text := doctorSummarySections(report, wholeProject)
+	if wholeProject || len(text) <= doctorSummaryCap {
+		return text
+	}
+	cut := strings.LastIndex(text[:doctorSummaryCap-len(doctorCapNotice)], "\n") + 1
+	return text[:cut] + doctorCapNotice
+}
+
+// The CLIs section prints whole because it holds each CLI's detection, version and release.
+func doctorSummarySections(report doctorReport, wholeProject bool) string {
 	var b strings.Builder
 	b.WriteString(doctorSectionsText(report.CLIs))
 	prevSummaryOnly := false
@@ -682,7 +716,7 @@ func doctorSummaryText(report doctorReport, wholeProject bool) string {
 		healthy, problems := 0, 0
 		shown := doctorSection{Err: s.Err}
 		for i, l := range s.Lines {
-			if !strings.HasPrefix(l, " ") {
+			if !strings.HasPrefix(l, " ") && !s.adviceLine(i) {
 				if s.healthyLine(i) {
 					healthy++
 				} else {

@@ -697,7 +697,7 @@ func TestUpdateDryRunGroupsDestinationsAndListsOnlyChangedFiles(t *testing.T) {
 		t.Fatalf("default dry-run summary is %d bytes, over the %d cap:\n%s", short.Len(), defaultOutputCap, short.String())
 	}
 	changed := filepath.Join(env.home, ".agents/skills/bulk-skill-042/SKILL.md")
-	if !strings.Contains(short.String(), "Files that change (2):\n") || !strings.Contains(short.String(), "\n  "+changed+"\n") {
+	if !strings.Contains(short.String(), "Files that change (1):\n") || !strings.Contains(short.String(), "\n  "+changed+"\n") {
 		t.Fatalf("expected the changed file listed, got:\n%s", short.String())
 	}
 	if strings.Contains(short.String(), "bulk-skill-043") || !strings.Contains(full.String(), "bulk-skill-043") {
