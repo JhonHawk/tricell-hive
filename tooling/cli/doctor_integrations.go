@@ -111,12 +111,24 @@ func collectIntegrations(o management.Options, deps doctorDeps) doctorSection {
 func integrationsSection(rows []integrationRow, errText string) doctorSection {
 	sec := doctorSection{Title: "Integrations", Err: errText}
 	for _, r := range rows {
-		sec.Lines = append(sec.Lines, r.summaryLine())
+		sec.add(r.healthy(), r.summaryLine())
 		for _, l := range r.detailLines() {
-			sec.Lines = append(sec.Lines, "  "+l)
+			sec.add(r.healthy(), "  "+l)
 		}
 	}
 	return sec
+}
+
+// healthyFindings are the local findings that need no action: the program or
+// skill is there, an optional one is absent, Hive could not look and says so,
+// or the setting Hive manages has its expected value.
+var healthyFindings = []string{"detected", "cli + skill", "cli", "skill", "not detected", "not checked", "eager", "set by you", "applied"}
+
+// healthy reports a row whose local finding needs no action, so the default
+// text of hive doctor counts it. Any other finding, such as a setting Hive
+// cannot edit or has not applied, is a problem.
+func (r integrationRow) healthy() bool {
+	return slices.Contains(healthyFindings, r.Found)
 }
 
 // collectIntegrationRows runs the local checks and reads the last onboarding

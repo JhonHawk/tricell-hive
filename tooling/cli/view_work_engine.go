@@ -1076,6 +1076,17 @@ func (e *viewWorkEngine) list(c viewWorkCommand, w io.Writer) error {
 		Version int64                `json:"session_version"`
 		Binding *viewWorkBinding     `json:"binding"`
 	}
+	// Without --full an item keeps the binding's project and whether the work
+	// is bound for this caller, not its whole source, change and history.
+	type compactItem struct {
+		WorkID         string               `json:"work_id"`
+		Key            *string              `json:"key"`
+		Title          string               `json:"title"`
+		State          viewer.TimelineState `json:"state"`
+		Version        int64                `json:"session_version"`
+		BindingProject string               `json:"binding_project"`
+		BindingState   string               `json:"binding_state"`
+	}
 	items := []item{}
 	for _, entry := range entries {
 		if entry.Archived && !c.IncludeArchived {
@@ -1135,7 +1146,18 @@ func (e *viewWorkEngine) list(c viewWorkCommand, w io.Writer) error {
 	if end < len(items) {
 		next = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprint(end)))
 	}
-	return json.NewEncoder(w).Encode(map[string]any{"items": items[start:end], "next_cursor": next})
+	if c.Full {
+		return json.NewEncoder(w).Encode(map[string]any{"items": items[start:end], "next_cursor": next})
+	}
+	compact := make([]compactItem, 0, end-start)
+	for _, i := range items[start:end] {
+		c := compactItem{WorkID: i.WorkID, Key: i.Key, Title: i.Title, State: i.State, Version: i.Version, BindingState: "missing"}
+		if i.Binding != nil {
+			c.BindingProject, c.BindingState = i.Binding.Project, "bound"
+		}
+		compact = append(compact, c)
+	}
+	return json.NewEncoder(w).Encode(map[string]any{"items": compact, "next_cursor": next})
 }
 
 type viewWorkOpenContext struct {

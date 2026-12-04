@@ -169,8 +169,8 @@ only the recorded lines that still have their values, then deletes the backup
 Hive created after a clean revert. Lines that changed stay and are reported; a
 backup Hive created is kept, with a note, when the revert is not clean; a backup
 Hive did not create is kept without a note. An interrupted `plan remove` does not insert the
-lines again. `hive doctor` shows a `Codex wait floor` row with the file's state
-and whether the backup exists. Limitation: an older Hive binary that rewrites
+lines again. `hive doctor --full` shows a `Codex wait floor` row with the file's state
+and whether the backup exists (`hive doctor` prints the row only when the floor is not applied or Hive cannot edit the file). Limitation: an older Hive binary that rewrites
 Hive's state drops the record, and then `plan remove` leaves the lines in place.
 
 For install and committed-source update, a further case is Pi: when the Pi host is selected in a user-scope install and Pi's

@@ -52,7 +52,7 @@ func (s *syncCLI) must(stdin string, args ...string) string {
 
 func (s *syncCLI) session(id string) viewer.TimelineSession {
 	s.t.Helper()
-	r, err := viewer.DecodeTimelineSessionResponse([]byte(s.f.mustView("session", "get", id)))
+	r, err := viewer.DecodeTimelineSessionResponse([]byte(s.f.mustView("session", "get", id, "--full")))
 	if err != nil {
 		s.t.Fatal(err)
 	}

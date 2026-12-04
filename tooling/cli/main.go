@@ -107,7 +107,7 @@ func printHelp() {
 	fmt.Println("hive plan install|remove --hosts codex,claude,grok,pi,opencode,cursor,antigravity --scope user [--out FILE] [--full]\nhive plan install|remove --hosts codex,claude --scope project --root DIR [--out FILE] [--full]  (the targets that change, one line each; --full adds the unchanged targets and the managed text before and after)\nhive apply --plan FILE\nhive status --hosts codex,claude,grok,pi,opencode,cursor,antigravity --scope user [--full]  (per-host counts and problem rows; --full lists every row)\nhive recover [--state-dir DIR]")
 	fmt.Println("hive update [--version X.Y.Z | --source DIR [--rev REV]] [--home DIR] [--state-dir DIR] [--dry-run [--full]] [--out FILE]  (update the binary and integrations from a release; explicit source updates require Git)\nhive releases [--home DIR] [--state-dir DIR] [--full]  (the newest 10 retained release snapshots; --full lists all)")
 	fmt.Println("hive voice list [--source DIR]  (print each voice's ID and description)\nhive voice set ID [--address sir|name|none] [--name NAME] [--intensity subtle|marked] [--source DIR] [--home DIR] [--state-dir DIR] [--dry-run] [--out FILE]\nhive voice off [--source DIR] [--home DIR] [--state-dir DIR] [--dry-run] [--out FILE]")
-	fmt.Println("hive doctor [--home DIR] [--state-dir DIR] [--project DIR]  (read-only diagnostics: CLIs, installation, sessions, integrations, project)\nhive models [--home DIR] [--state-dir DIR]  (read-only effective model and effort per role)")
+	fmt.Println("hive doctor [--home DIR] [--state-dir DIR] [--project DIR] [--full]  (read-only diagnostics: the CLIs, a count per other section and its problems; --project keeps the project section whole, --full prints every line)\nhive models [--home DIR] [--state-dir DIR] [--full]  (read-only: a line per host with its inherited-role count and each override; --full prints the effective model and effort of every role)")
 	fmt.Println("hive models set --host H (--role R | --group G) [--model M] [--effort E] [--home DIR] [--state-dir DIR] [--dry-run | --out FILE]\nhive models reset --host H ((--role R | --group G) [--only model|effort] | --all) [--home DIR] [--state-dir DIR] [--dry-run | --out FILE]  (override a role's or a group's model or effort; reset returns to the release's values)")
 	printViewHelp(os.Stdout)
 	fmt.Println("hive time [--since RFC3339] [--factor 1..3] [--host claude-code|codex|grok|pi (--session-file FILE | --session ID)] [--home DIR] [--state-dir DIR]  (active time of the current session read from its transcript, as JSON)")
@@ -148,6 +148,7 @@ func runDoctor(args []string, w io.Writer, deps doctorDeps) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	var project string
 	fs.StringVar(&project, "project", "", "project directory whose ## Hive section is checked (default: the current directory)")
+	full := fs.Bool("full", false, "print every line of every section, as the Diagnostics view does")
 	o, ok, err := readOnlyOptions(fs, args)
 	if !ok {
 		return err
@@ -159,7 +160,11 @@ func runDoctor(args []string, w io.Writer, deps doctorDeps) error {
 		}
 	}
 	report := collectDoctor(o, project, deps)
-	renderDoctorText(report, w)
+	if *full {
+		renderDoctorText(report, w)
+	} else {
+		io.WriteString(w, doctorSummaryText(report, explicit))
+	}
 	// Only the Project section fails the command (D6-A): a blocking finding in
 	// a section that exists, and, for an explicit --project, a missing file or
 	// section, or a path that cannot be checked (D10-A, D11-A), so audit-harness can tell that its write did not land.
@@ -503,5 +508,5 @@ func printVoiceSpan(label string, s *management.VoiceSpan) {
 }
 
 func printViewHelp(w io.Writer) {
-	fmt.Fprintln(w, "hive view start [--port N] [--home DIR] [--state-dir DIR]  (start the local viewer; manual retention, no age expiry)\nhive view stop [--home DIR] [--state-dir DIR]\nhive view open [--session-id ID [--event-id ID]] [--home DIR] [--state-dir DIR]  (open the library or an exact API target)\nhive view status [--home DIR] [--state-dir DIR]  (print protocol v3 work and repository status)\nhive view register [--dir DIR] [--home DIR] [--state-dir DIR]  (register a repository/workspace; needs no server)\nhive view serve [--port N] [--home DIR] [--state-dir DIR]  (run in the foreground)\nhive view contract [--operation NAME | --for FLOW | --list | --section rules]  (offline compact JSON protocol; --for research|plan|build|verify|delivery|close|collab prints that flow's brief)\nhive view session|producer|ticket|delivery|candidate|task|wait|event|stage|artifact|document ...  (native protocol v3; local management and recovery use the browser; read `hive view contract` for exact commands and --json FILE|-) ")
+	fmt.Fprintln(w, "hive view start [--port N] [--home DIR] [--state-dir DIR]  (start the local viewer; manual retention, no age expiry)\nhive view stop [--home DIR] [--state-dir DIR]\nhive view open [--session-id ID [--event-id ID]] [--home DIR] [--state-dir DIR]  (open the library or an exact API target)\nhive view status [--home DIR] [--state-dir DIR]  (print protocol v3 work and repository status)\nhive view register [--dir DIR] [--home DIR] [--state-dir DIR]  (register a repository/workspace; needs no server)\nhive view serve [--port N] [--home DIR] [--state-dir DIR]  (run in the foreground)\nhive view contract [--operation NAME | --for FLOW | --list | --section rules | --full]  (offline compact JSON protocol; no flag prints the --list index and how to ask for each part, --full the whole contract; --for research|plan|build|verify|delivery|close|collab prints that flow's brief)\nhive view session|producer|ticket|delivery|candidate|task|wait|event|stage|artifact|document ...  (native protocol v3; local management and recovery use the browser; read `hive view contract --list` for exact commands and --json FILE|-) ")
 }

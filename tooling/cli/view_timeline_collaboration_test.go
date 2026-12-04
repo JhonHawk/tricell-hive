@@ -91,7 +91,7 @@ func (s *timelineScenario) result(args []string, value any) viewer.TimelineOpera
 }
 func (s *timelineScenario) current() viewer.TimelineSession {
 	s.t.Helper()
-	raw := s.f.mustView("session", "get", s.id)
+	raw := s.f.mustView("session", "get", s.id, "--full")
 	v, err := viewer.DecodeTimelineSessionResponse([]byte(raw))
 	if err != nil {
 		s.t.Fatal(err)

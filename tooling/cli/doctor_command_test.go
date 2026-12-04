@@ -12,6 +12,9 @@ import (
 
 // Tests of the `hive doctor` and `hive models` commands (#46, T5).
 
+// doctorOutputCap is the most the default text of `hive doctor` may print.
+const doctorOutputCap = 4096
+
 // installCodexFixture installs the codex host over a characterization fixture
 // and returns it.
 func installCodexFixture(t *testing.T) characterizationFixture {
@@ -46,12 +49,12 @@ func TestDoctorCommandPrintsFindingsAndExitsZero(t *testing.T) {
 	if runErr != nil {
 		t.Fatalf("doctor failed on a finding: %v\n%s", runErr, out)
 	}
-	for _, want := range []string{"CLIs\n", "Installation\n", "Sessions\n", "drift  codex", block, "If the file was edited or its permissions changed"} {
+	for _, want := range []string{"CLIs\n", "Installation: 0 ok, 2 to review\n", "Sessions: ", "drift  codex", block, "If the file was edited or its permissions changed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	// The command prints exactly what the shared renderer produces.
+	// With --full the command prints exactly what the shared renderer produces.
 	o := management.Options{Scope: "user", Home: f.home, StateDir: f.stateDir}
 	var want strings.Builder
 	project, err := os.Getwd()
@@ -60,7 +63,7 @@ func TestDoctorCommandPrintsFindingsAndExitsZero(t *testing.T) {
 	}
 	renderDoctorText(collectDoctor(o, project, realDoctorDeps()), &want)
 	got := captureStdout(t, func() {
-		runErr = run([]string{"doctor", "--home", f.home, "--state-dir", f.stateDir})
+		runErr = run([]string{"doctor", "--full", "--home", f.home, "--state-dir", f.stateDir})
 	})
 	if runErr != nil || got != want.String() {
 		t.Errorf("doctor output differs from renderDoctorText (err %v):\n%s\n---\n%s", runErr, got, want.String())
@@ -197,7 +200,7 @@ func TestDoctorCommandFailsOnAStateDirThatIsAFile(t *testing.T) {
 func TestModelsCommandPrintsTheRowsAndExitsZero(t *testing.T) {
 	f := installCodexFixture(t)
 	var runErr error
-	out := captureStdout(t, func() { runErr = run([]string{"models", "--home", f.home, "--state-dir", f.stateDir}) })
+	out := captureStdout(t, func() { runErr = run([]string{"models", "--full", "--home", f.home, "--state-dir", f.stateDir}) })
 	if runErr != nil {
 		t.Fatalf("models failed: %v", runErr)
 	}
@@ -268,4 +271,41 @@ func TestDoctorCommandExplicitProjectFailsWhenThePathCannotBeChecked(t *testing.
 			t.Errorf("explicit: want %q, got %v", projectBlockingMessage, err)
 		}
 	})
+}
+
+// TestDoctorCommandDefaultCountsHealthyEntriesAndKeepsProblems is AC9: with the
+// installation healthy the default text is the CLIs section, a count per
+// section and the project problems, under 4 KB, and a retired key still shows.
+func TestDoctorCommandDefaultCountsHealthyEntriesAndKeepsProblems(t *testing.T) {
+	f := installCodexFixture(t)
+	repo := projectRepoWithSpecs(t, strings.Replace(validHiveSection, "- Specs:", "- Review: x\n- Specs:", 1))
+	t.Chdir(repo)
+	var runErr error
+	out := captureStdout(t, func() { runErr = run([]string{"doctor", "--home", f.home, "--state-dir", f.stateDir}) })
+	if runErr != nil {
+		t.Fatalf("doctor failed: %v\n%s", runErr, out)
+	}
+	if len(out) > doctorOutputCap {
+		t.Fatalf("default doctor prints %d bytes, cap %d:\n%s", len(out), doctorOutputCap, out)
+	}
+	for _, want := range []string{"CLIs\n", "codex  ", "Installation: 1 ok\n", "Review: retired"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("default doctor lacks %q:\n%s", want, out)
+		}
+	}
+	for _, gone := range []string{"No problems found", "Engram", "Values read:"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("default doctor still prints the healthy line %q:\n%s", gone, out)
+		}
+	}
+	full := captureStdout(t, func() { runErr = run([]string{"doctor", "--full", "--home", f.home, "--state-dir", f.stateDir}) })
+	if runErr != nil || !strings.Contains(full, "No problems found") || len(full) <= len(out) {
+		t.Errorf("--full does not print every line (err %v):\n%s", runErr, full)
+	}
+	explicit := captureStdout(t, func() {
+		runErr = run([]string{"doctor", "--home", f.home, "--state-dir", f.stateDir, "--project", repo})
+	})
+	if runErr != nil || !strings.Contains(explicit, "Values read:") || !strings.Contains(explicit, "Project: demo") {
+		t.Errorf("--project does not keep the Project section whole (err %v):\n%s", runErr, explicit)
+	}
 }

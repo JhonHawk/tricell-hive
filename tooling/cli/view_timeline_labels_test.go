@@ -57,7 +57,10 @@ func TestTimelineCLIStageContextRoundTrip(t *testing.T) {
 	empty := ""
 	patch.Title = &empty
 	clear := invoke([]string{"event", "update", sid, res.EventID}, patch)
-	before := f.mustView("session", "get", sid)
+	before := f.mustView("session", "get", sid, "--full")
+	if summary := f.mustView("session", "get", sid); !strings.Contains(summary, `"events_omitted"`) {
+		t.Fatalf("default session get is not the summary: %s", summary)
+	}
 	stale := patch
 	stale.OperationID = "stale-context"
 	b, _ := json.Marshal(stale)
@@ -67,7 +70,7 @@ func TestTimelineCLIStageContextRoundTrip(t *testing.T) {
 	if _, err = f.view("event", "update", sid, res.EventID, "--json", input); err == nil {
 		t.Fatal("stale patch accepted")
 	}
-	if f.mustView("session", "get", sid) != before {
+	if f.mustView("session", "get", sid, "--full") != before {
 		t.Fatal("stale patch changed state")
 	}
 	f.mustView("stop")
@@ -75,7 +78,7 @@ func TestTimelineCLIStageContextRoundTrip(t *testing.T) {
 	if got := invoke([]string{"event", "update", sid, res.EventID}, patch); got != clear {
 		t.Fatal("restart replay changed receipt")
 	}
-	restored, err := viewer.DecodeTimelineSessionResponse([]byte(f.mustView("session", "get", sid)))
+	restored, err := viewer.DecodeTimelineSessionResponse([]byte(f.mustView("session", "get", sid, "--full")))
 	if err != nil {
 		t.Fatal(err)
 	}

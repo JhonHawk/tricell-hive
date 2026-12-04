@@ -227,6 +227,7 @@ func (c projectCheck) sectionWithLocation() doctorSection {
 	sec := c.Section
 	if label, path := c.location(); path != "" {
 		sec.Lines = append([]string{label + path}, sec.Lines...)
+		sec.Healthy = append([]bool{true}, sec.Healthy...)
 	}
 	return sec
 }
@@ -324,10 +325,16 @@ func checkProject(project string, git gitRunner) projectCheck {
 	}
 	verdict := validateHiveSection(root, string(data), git)
 	lines := verdict.Lines
+	healthy := verdict.Healthy
 	if truncated {
+		if len(lines) > 0 && lines[0] == "Valid" {
+			healthy = healthy[1:]
+		}
 		lines = append([]string{"AGENTS.md: larger than 1 MiB; only the first 1 MiB was read"}, dropValid(lines)...)
+		healthy = append([]bool{false}, healthy...)
 	}
 	res.Section.Lines = lines
+	res.Section.Healthy = healthy
 	res.Section.Blocking = verdict.Blocking || truncated
 	res.Section.Absent = verdict.Absent && !truncated
 	return res
@@ -544,6 +551,9 @@ type hiveVerdict struct {
 	Lines    []string
 	Blocking bool
 	Absent   bool
+	// Healthy marks the lines that report nothing to act on, as
+	// doctorSection.Healthy does: "Valid" and the values read.
+	Healthy []bool
 }
 
 // validateHiveSection checks the section in content, the text of the AGENTS.md
@@ -574,16 +584,18 @@ func validateHiveSection(root, content string, git gitRunner) hiveVerdict {
 		findings = append(findings, "Known keys: "+strings.Join(hiveKeyNames(false), ", "))
 	}
 	lines := findings
+	healthy := make([]bool, len(lines))
 	if len(lines) == 0 {
-		lines = []string{"Valid"}
+		lines, healthy = []string{"Valid"}, []bool{true}
 	}
 	if len(items) > 0 {
-		lines = append(lines, "Values read:")
+		lines, healthy = append(lines, "Values read:"), append(healthy, true)
 		for _, it := range items {
 			lines = append(lines, "  "+truncateRunes(sanitizeLine(it.Key), 60)+": "+shown(it.Value))
+			healthy = append(healthy, true)
 		}
 	}
-	return hiveVerdict{Lines: lines, Blocking: blocking}
+	return hiveVerdict{Lines: lines, Blocking: blocking, Healthy: healthy}
 }
 
 // hiveKeyNames lists the names of hiveSettingKeys in display order: only the

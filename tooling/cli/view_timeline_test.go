@@ -20,7 +20,7 @@ import (
 
 func TestTimelineCLIContractIsOfflineAndNarrowed(t *testing.T) {
 	var out bytes.Buffer
-	if err := runView([]string{"contract"}, &out, viewDeps{}); err != nil {
+	if err := runView([]string{"contract", "--full"}, &out, viewDeps{}); err != nil {
 		t.Fatal(err)
 	}
 	var full viewer.TimelineProtocolDescription
@@ -310,7 +310,7 @@ func TestTimelineCLIPublicReadbackAtLegacyContentLimit(t *testing.T) {
 		t.Fatal("publisher rejected bounded session response", workErr)
 	}
 	var out bytes.Buffer
-	if err = viewTimelineDecodeOutput(&out, viewTimelineCommand{operation: "session_get", sessionID: session.ViewerSessionID}, nil, data); err != nil {
+	if err = viewTimelineDecodeOutput(&out, viewTimelineCommand{operation: "session_get", sessionID: session.ViewerSessionID, full: true}, nil, data); err != nil {
 		t.Fatal("valid legacy content plus response projection rejected", err)
 	}
 	oversizedResponse := append(append([]byte{}, raw...), bytes.Repeat([]byte(" "), viewer.TimelineMaxResponseBody-len(raw)+1)...)
@@ -444,7 +444,7 @@ func TestTimelineCLIRealServerDocumentsStagesReplayAndTarget(t *testing.T) {
 	if again := invoke([]string{"stage", "update", sid, stage.EventID}, complete); again != completeRaw {
 		t.Fatal("mutation replay after restart changed IDs/result")
 	}
-	readRaw := f.mustView("session", "get", sid)
+	readRaw := f.mustView("session", "get", sid, "--full")
 	read, err := viewer.DecodeTimelineSessionResponse([]byte(readRaw))
 	if err != nil || len(read.Session.Events) != 2 || len(read.Session.Documents) != 1 || read.Session.CurrentStageEventID != nil {
 		t.Fatal("restart lost stage/documents")

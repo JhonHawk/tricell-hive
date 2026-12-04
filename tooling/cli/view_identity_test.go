@@ -317,6 +317,9 @@ func TestParseViewWorkCommandListNeedsNoIdentity(t *testing.T) {
 	if err != nil || c.Host != "" || c.NativeSessionID != "" {
 		t.Fatalf("list must keep working without identity: %+v, %v", c, err)
 	}
+	if full, err := parseViewWorkCommand([]string{"list", "--state-dir", t.TempDir(), "--project", root, "--full"}, strings.NewReader("")); err != nil || !full.Full || c.Full {
+		t.Fatalf("--full must select the whole binding only when given: %+v, %v", full, err)
+	}
 }
 
 func TestParseViewWorkCommandLocalActionsTakeNoIdentity(t *testing.T) {

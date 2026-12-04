@@ -23,6 +23,19 @@ raise the minor or the patch version.
   output (`hive status --full` is still a JSON array and `hive releases --full`
   lists every release; the `AGENTS.md` command that reads the deployed commit now
   uses it). `plan --out` saves the same plan either way.
+- `hive view contract`, `hive view session get`, `hive view work list`,
+  `hive models` and `hive doctor` also print a summary by default, each under
+  8 KB (`doctor` under 4 KB). `view contract` prints the `--list` index and how
+  to ask for `--operation`, `--for`, `--section` and `--full`; `session get`
+  prints the header, the counts and the newest 10 events; `work list` items
+  keep `work_id`, `key`, `title`, `state`, `session_version`, the binding's
+  project and its state (`bound` or `missing`); `models` prints a line per host
+  with its inherited-role count and each override, applied or not; `doctor`
+  prints the CLIs section whole, a count of healthy entries per section and the
+  entries with a problem, and keeps the Project section whole with `--project`.
+  Migration: pass `--full` for the previous output (`view contract --full`,
+  `view session get <id> --full`, `view work list --full`, `models --full`,
+  `doctor --full`). Exit codes are unchanged. `session create` is unchanged.
 
 ### Added
 

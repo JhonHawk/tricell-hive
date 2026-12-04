@@ -62,7 +62,7 @@ func TimelineProtocolContract(operation string) (TimelineProtocolDescription, er
 	mutation := TimelineMutationRequest{Actor: actor, SchemaVersion: 3, OperationID: "delete-example", ExpectedVersion: 1}
 	definitions := []timelineProtocolDefinition{
 		{"create_session", "hive view session create --json <file|->", TimelineCreateSessionRequest{}, TimelineSessionResponse{}, create},
-		{"session_get", "hive view session get <session-id>", nil, TimelineSessionResponse{}, map[string]any{}},
+		{"session_get", "hive view session get <session-id> [--full] (default prints the header, counts and newest 10 events; --full prints the whole session response)", nil, TimelineSessionResponse{}, map[string]any{}},
 		{"session_patch", "hive view session update <session-id> --json <file|->", TimelineSessionPatchRequest{}, TimelineOperationResult{}, TimelineSessionPatchRequest{Actor: actor, SchemaVersion: 3, OperationID: "update-example", ExpectedVersion: 1, Summary: timelineStringPointer("Updated summary")}},
 		{"session_delete", "hive view work delete --work-id <id> --confirm <id> (local_viewer; or DELETE /api/timeline/sessions/<session-id>)", TimelineMutationRequest{}, TimelineOperationResult{}, TimelineMutationRequest{SchemaVersion: 3, OperationID: "delete-example", ExpectedVersion: 1, Actor: TimelineActor{Kind: "local_viewer"}}},
 		{"append_event", "hive view event add <session-id> --json <file|->", TimelineAppendEventRequest{}, TimelineOperationResult{}, TimelineAppendEventRequest{Actor: actor, SchemaVersion: 3, OperationID: "request-example", Kind: "request", Title: "Request", Summary: "Initial scope", TicketIDs: []string{}}},

@@ -343,8 +343,8 @@ discovered roles, and a successful model task are different kinds of evidence.
 
 ```sh
 hive status --hosts codex --scope user   # per-host counts and problem rows; --full lists every row
-hive doctor
-hive models
+hive doctor    # CLIs, then a count per section and its problems; --full prints every line
+hive models    # per-host counts and overrides; --full prints every role
 ```
 
 `hive time` prints, as JSON, the current agent session's active time, the time
@@ -533,7 +533,7 @@ it opens the work and stage when needed, links the current commit and numbers
 each later capture of the same title as `SCREEN · #N`, superseding the previous
 one. Plan and Hive mode publish nothing, and a flow without captures creates no
 work. A stable key and retained work ID keep two works separate within one
-native session; `work list` lists them. The binary still offers stage, task,
+native session; `work list` lists them with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
 evidence and Markdown publication (`work open|sync|evidence|tasks|publish`) as
 advanced operations, described by `hive view work contract`.
 Everything the browser manages also has a command: `hive view work rename`,
@@ -571,10 +571,11 @@ other tools' hooks byte-identical and removes only its own on uninstall. Hosts
 read hooks at session start, so restart open sessions after installing.
 
 The server keeps running until you stop it. The agent registers the project and
-publishes through the versioned API. `hive view contract` prints the offline
-commands, schemas, limits and examples as compact JSON; `--for FLOW` prints one
+publishes through the versioned API. `hive view contract` prints an index of the
+operations with how to ask for each part; `--full` prints the offline commands,
+schemas, limits and examples as compact JSON (about 125 KB); `--for FLOW` prints one
 flow's brief (research, plan, build, verify, delivery, close, collab or local), `--list`
-names every operation with its flows, `--section rules` prints the shared rules,
+names every operation with its flows (the default), `--section rules` prints the shared rules,
 and `--operation NAME` narrows to one operation.
 JSON inputs use `--json FILE` or `--json -`. The
 [walkthrough reference](content/skills/hive-core/ui/walkthrough.md) owns the agent's

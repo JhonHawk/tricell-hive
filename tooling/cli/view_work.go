@@ -40,7 +40,7 @@ type viewWorkCommand struct {
 	PlanRevision                                    string
 	Cursor                                          string
 	Limit                                           int
-	IncludeArchived                                 bool
+	IncludeArchived, Full                           bool
 	Block                                           *viewer.TimelineBlock
 	Resolution, ReviewKind                          string
 	Tasks                                           []viewWorkTaskInput
@@ -183,7 +183,7 @@ func parseViewWorkCommand(args []string, stdin io.Reader) (viewWorkCommand, erro
 		"capture":        "work-id project stage key title summary view-title image candidate branch base viewport theme",
 		"evidence":       "work-id stage reason view-title image step expected candidate supersedes viewport theme branch base",
 		"publish":        "project change work-id key title summary stage reason document-key status document explicit-documents",
-		"list":           "project include-archived limit cursor",
+		"list":           "project include-archived limit cursor full",
 		"show":           "work-id",
 		"stage":          "work-id stage state reason summary previous-stage",
 		"tasks register": "work-id json plan-revision reason",
@@ -232,6 +232,8 @@ func parseViewWorkCommand(args []string, stdin io.Reader) (viewWorkCommand, erro
 		switch name {
 		case "include-archived":
 			fs.BoolVar(&c.IncludeArchived, name, false, "")
+		case "full":
+			fs.BoolVar(&c.Full, name, false, "")
 		case "explicit-documents":
 			fs.BoolVar(&c.ExplicitDocuments, name, false, "")
 		case "limit":

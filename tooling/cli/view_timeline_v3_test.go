@@ -180,7 +180,7 @@ func TestViewContractPartsAreCompactAndExclusive(t *testing.T) {
 		err := runViewTimeline(append([]string{"contract"}, args...), &out, nil)
 		return out.String(), err
 	}
-	full, err := run()
+	full, err := run("--full")
 	if err != nil || strings.Contains(full, "\n  ") || strings.Count(strings.TrimSuffix(full, "\n"), "\n") != 0 {
 		t.Fatalf("full contract is not compact: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestViewContractPartsAreCompactAndExclusive(t *testing.T) {
 	if err != nil || !strings.Contains(rules, `"error_codes"`) || strings.Contains(rules, `"commands"`) {
 		t.Fatalf("invalid rules block: %v", err)
 	}
-	for _, args := range [][]string{{"--for", "build", "--list"}, {"--for", "build", "--operation", "stage_start"}, {"--list", "--section", "rules"}, {"--operation", "stage_start", "--section", "rules"}, {"--for", "nope"}, {"--section", "nope"}, {"--for="}, {"--section="}, {"--list=false"}} {
+	for _, args := range [][]string{{"--for", "build", "--list"}, {"--for", "build", "--operation", "stage_start"}, {"--list", "--section", "rules"}, {"--operation", "stage_start", "--section", "rules"}, {"--for", "nope"}, {"--section", "nope"}, {"--for="}, {"--section="}, {"--list=false"}, {"--full", "--list"}, {"--full=false"}} {
 		out, err := run(args...)
 		if err == nil || out != "" {
 			t.Fatalf("%v accepted", args)
@@ -225,6 +225,33 @@ func TestViewContractPartsAreCompactAndExclusive(t *testing.T) {
 	}
 	if _, err := run("--for", "nope"); err == nil || !strings.Contains(err.Error(), "research") {
 		t.Fatalf("unknown flow error does not list valid values: %v", err)
+	}
+}
+
+func TestViewContractDefaultIsTheIndexWithHowToAskForParts(t *testing.T) {
+	var out bytes.Buffer
+	if err := runViewTimeline([]string{"contract"}, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() > defaultOutputCap {
+		t.Fatalf("default contract prints %d bytes, cap %d", out.Len(), defaultOutputCap)
+	}
+	var index struct {
+		Operations []struct{ Operation string } `json:"operations"`
+		Ask        map[string]string            `json:"ask"`
+	}
+	var complete viewer.TimelineProtocolDescription
+	var fullOut bytes.Buffer
+	if err := runViewTimeline([]string{"contract", "--full"}, &fullOut, nil); err != nil || json.Unmarshal(fullOut.Bytes(), &complete) != nil {
+		t.Fatalf("full contract: %v", err)
+	}
+	if json.Unmarshal(out.Bytes(), &index) != nil || len(index.Operations) != len(complete.Commands) {
+		t.Fatalf("default does not list every operation: %s", out.String())
+	}
+	for _, flag := range []string{"operation", "for", "section", "full"} {
+		if !strings.Contains(index.Ask[flag], "--"+flag) {
+			t.Fatalf("default does not say how to ask with --%s: %v", flag, index.Ask)
+		}
 	}
 }
 
