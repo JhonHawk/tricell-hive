@@ -114,6 +114,7 @@ import {
 
 import {
   projectViewRevisions,
+  type ViewRevision,
   viewRevisionKey,
   viewRevisionTitle,
 } from "./timeline-view-revisions";
@@ -194,7 +195,14 @@ export function TimelineContent({
   defaultExpandedTaskIDs = [],
 }: TimelineContentProps) {
   const { session } = data;
-  const panel = useTimelinePanel({ data, lang, loadDocument, onRetry });
+  const timelineJump = useRef<HTMLButtonElement>(null);
+  const panel = useTimelinePanel({
+    data,
+    lang,
+    loadDocument,
+    onRetry,
+    fallbackFocus: timelineJump,
+  });
   const openDetail: NonNullable<TimelineContentProps["onOpenDetail"]> = (
     target,
     trigger,
@@ -209,7 +217,6 @@ export function TimelineContent({
   const returnFocus = useRef<HTMLElement | null>(null);
   const captureScroll = useRef<HTMLDivElement>(null);
   const galleryClose = useRef<HTMLButtonElement>(null);
-  const timelineJump = useRef<HTMLButtonElement>(null);
   const timelineHeading = useRef<HTMLHeadingElement>(null);
   const [imageSize, setImageSize] = useState<{ url: string; label: string }>();
   const previousCapture = useRef<HTMLButtonElement>(null);
@@ -276,6 +283,15 @@ export function TimelineContent({
       ? currentRevision
       : undefined;
   const selected = snapshot?.images[snapshot.index];
+  const switchGalleryRevision = (revision: ViewRevision) => {
+    const previousArtifact = selected?.artifact.artifact_id;
+    const retainedIndex = previousArtifact
+      ? viewCaptures(data, revision.view).findIndex(
+          ({ artifact }) => artifact.artifact_id === previousArtifact,
+        )
+      : -1;
+    open(revision.event, revision.view, "images", Math.max(retainedIndex, 0));
+  };
   const goToTimeline = (id?: string) => {
     const node = id
       ? document.getElementById(`timeline-event-${id}`)
@@ -659,7 +675,7 @@ export function TimelineContent({
           onOpen={(revision, index, trigger) =>
             open(revision.event, revision.view, "images", index, trigger)
           }
-          onOpenDocument={panel.openDocument}
+          onOpenDocument={panel.openSummaryDocument}
         />
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -980,7 +996,7 @@ export function TimelineContent({
                     size="sm"
                     onClick={() => {
                       galleryClose.current?.focus({ preventScroll: true });
-                      open(successor.event, successor.view, "images", 0);
+                      switchGalleryRevision(successor);
                     }}
                   >
                     {copy.showCurrent}
@@ -1003,8 +1019,7 @@ export function TimelineContent({
                           const revision = galleryChain.revisions.find(
                             (item) => item.key === key,
                           );
-                          if (revision)
-                            open(revision.event, revision.view, "images", 0);
+                          if (revision) switchGalleryRevision(revision);
                         }}
                       >
                         {[...galleryChain.revisions]
@@ -1013,6 +1028,7 @@ export function TimelineContent({
                             <DropdownMenuRadioItem
                               key={revision.key}
                               value={revision.key}
+                              closeOnClick
                             >
                               {revision.key === galleryChain.current.key
                                 ? copy.current
@@ -1110,7 +1126,11 @@ export function TimelineContent({
             <p className="text-sm text-muted-foreground">{t.unavailable}</p>
           )}
           <DialogFooter>
-            {snapshot?.mode === "images" && snapshot.images.length > 0 ? (
+            {desktopGallery && snapshot.images.length === 1 ? (
+              <span aria-live="polite" className="text-xs tabular-nums">
+                {snapshot.index + 1} / {snapshot.images.length}
+              </span>
+            ) : snapshot?.mode === "images" && snapshot.images.length > 0 ? (
               <div className="flex items-center gap-2">
                 <Button
                   ref={previousCapture}

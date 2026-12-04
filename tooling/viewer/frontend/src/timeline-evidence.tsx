@@ -196,7 +196,7 @@ function EvidenceRow({
             </div>
             <p className="text-xs text-muted-foreground">
               {revision.number === 1 && `${copy.first} · `}
-              {copy.count(revision.view.image_refs.length)} ·{" "}
+              {copy.count(captures.length)} ·{" "}
               {timelineDate(revision.event.created_at, lang)}
             </p>
           </div>
@@ -303,15 +303,17 @@ export function EvidenceSummary({
   const copy = evidenceCopy(lang);
   const reports = stage
     ? documentChains(data.session).flatMap((chain) => {
-        const revisions = chain.revisions.filter(
-          ({ event, revision }) =>
-            !event.withdrawn &&
-            !revision.task_id &&
-            (event.event_id === stage.event_id ||
-              event.stage_event_id === stage.event_id),
-        );
-        const current = revisions.at(-1);
-        return current ? [{ ...current, number: revisions.length }] : [];
+        const current = chain.revisions
+          .filter(({ revision }) => !revision.task_id)
+          .map((item, index) => ({ ...item, number: index + 1 }))
+          .filter(
+            ({ event }) =>
+              !event.withdrawn &&
+              (event.event_id === stage.event_id ||
+                event.stage_event_id === stage.event_id),
+          )
+          .at(-1);
+        return current ? [current] : [];
       })
     : [];
   const galleries = stage
@@ -330,7 +332,12 @@ export function EvidenceSummary({
       variant="inverse"
     >
       <FrameHeader className="flex-row flex-wrap items-center justify-between gap-2">
-        <FrameTitle id={titleID} className="flex flex-wrap items-center gap-2">
+        <FrameTitle
+          id={titleID}
+          role="heading"
+          aria-level={2}
+          className="flex flex-wrap items-center gap-2"
+        >
           {stage ? (
             <>
               <span className="text-xs font-normal text-muted-foreground">

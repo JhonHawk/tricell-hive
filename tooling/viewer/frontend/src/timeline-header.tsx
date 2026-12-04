@@ -161,7 +161,8 @@ export function TimelineHeader({
   const titleRow = useRef<HTMLDivElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const titleEditor = useRef<HTMLInputElement>(null);
-  const focusEditorAfterMenu = useRef(false);
+  const menuDestination = useRef<"title" | "delete" | null>(null);
+  const cancelDelete = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
   const startEdit = () => {
     setDraft(session.title);
@@ -456,34 +457,19 @@ export function TimelineHeader({
               onRecover={onRecover}
             />
             <ButtonGroup aria-label={actionsLabel}>
-              {desktop ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pending}
-                  onClick={() => void update({ archived: !session.archived })}
-                >
-                  {session.archived ? (
-                    <ArchiveRestore aria-hidden />
-                  ) : (
-                    <Archive aria-hidden />
-                  )}
-                  {archiveLabel}
-                </Button>
-              ) : (
-                <IconAction
-                  label={archiveLabel}
-                  disabled={pending}
-                  onClick={() => void update({ archived: !session.archived })}
-                >
-                  {session.archived ? (
-                    <ArchiveRestore aria-hidden />
-                  ) : (
-                    <Archive aria-hidden />
-                  )}
-                </IconAction>
-              )}
+              <IconAction
+                label={archiveLabel}
+                size={desktop ? "sm" : "icon-sm"}
+                disabled={pending}
+                onClick={() => void update({ archived: !session.archived })}
+              >
+                {session.archived ? (
+                  <ArchiveRestore aria-hidden />
+                ) : (
+                  <Archive aria-hidden />
+                )}
+                {desktop && archiveLabel}
+              </IconAction>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -506,9 +492,12 @@ export function TimelineHeader({
                   finalFocus={
                     desktop
                       ? () => {
-                          if (!focusEditorAfterMenu.current) return true;
-                          focusEditorAfterMenu.current = false;
-                          return titleEditor.current ?? true;
+                          const destination = menuDestination.current;
+                          menuDestination.current = null;
+                          if (destination === "delete") return false;
+                          return destination === "title"
+                            ? (titleEditor.current ?? true)
+                            : true;
                         }
                       : undefined
                   }
@@ -521,7 +510,7 @@ export function TimelineHeader({
                           className="whitespace-nowrap"
                           disabled={editing || pending}
                           onClick={() => {
-                            focusEditorAfterMenu.current = true;
+                            menuDestination.current = "title";
                             startEdit();
                           }}
                         >
@@ -542,6 +531,7 @@ export function TimelineHeader({
                       className="whitespace-nowrap"
                       variant="destructive"
                       onClick={() => {
+                        if (desktop) menuDestination.current = "delete";
                         deleteVersion.current = session.version;
                         setDeleting(true);
                         setError(null);
@@ -618,10 +608,20 @@ export function TimelineHeader({
           if (!pending) setDeleting(open);
         }}
       >
-        <AlertDialogContent finalFocus={desktop ? actionsTrigger : undefined}>
+        <AlertDialogContent
+          initialFocus={desktop ? cancelDelete : undefined}
+          finalFocus={desktop ? actionsTrigger : undefined}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{deleteLabel}</AlertDialogTitle>
-            <AlertDialogDescription>{t.removeBody}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {desktop && (
+                <span className="block break-words font-medium text-foreground">
+                  {session.title}
+                </span>
+              )}
+              {t.removeBody}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           {error && (
             <Alert variant="destructive">
@@ -639,7 +639,9 @@ export function TimelineHeader({
             </Alert>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>{t.cancel}</AlertDialogCancel>
+            <AlertDialogCancel ref={cancelDelete} disabled={pending}>
+              {t.cancel}
+            </AlertDialogCancel>
             <Button
               type="button"
               variant="destructive"

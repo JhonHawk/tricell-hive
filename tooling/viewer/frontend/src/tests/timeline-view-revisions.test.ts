@@ -87,4 +87,28 @@ test("withdrawal hides a publication without turning its linked successor into a
     [1, 3],
   );
   assert.equal(chain.current.event.event_id, "next");
+  const recaptured = publication(
+    "recaptured",
+    "one",
+    "Inbox · #2",
+    "verify",
+    root,
+  );
+  const [replacement] = projectViewRevisions([
+    root,
+    removed,
+    recaptured,
+  ]).chains;
+  assert.ok(replacement);
+  assert.deepEqual(
+    replacement.revisions.map((r) => [r.event.event_id, r.number]),
+    [
+      ["root", 1],
+      ["recaptured", 2],
+    ],
+  );
+  assert.deepEqual(
+    projectViewRevisions([root, removed, next, recaptured]).chains,
+    [],
+  );
 });

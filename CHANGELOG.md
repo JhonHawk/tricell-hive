@@ -69,6 +69,9 @@ raise the minor or the patch version.
 
 ### Added
 
+- The desktop viewer puts capture previews first and marks the current
+  revision for each view or flow. Reviewers can keep an older capture open
+  during updates and manage archived work from labeled controls.
 - Form validation: a plan now settles each form field's limits (required,
   type, maximum length of every text, range and order between related fields),
   the server enforces the same values and names the field in its validation

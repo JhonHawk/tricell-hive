@@ -409,9 +409,9 @@ test("desktop stage evidence opens the selected image and changes only through i
   );
   const replacement = structuredClone(unrelatedUpdate);
   replacement.session.version++;
-  replacement.session.events.push(
-    publication(now, "view-chat-v3", "Chat", 5, "image-one"),
-  );
+  const newerChat = publication(now, "view-chat-v3", "Chat", 5, "image-one");
+  newerChat.views[0].image_refs = view.image_refs;
+  replacement.session.events.push(newerChat);
   await render(replacement);
   assert.equal(dialog.querySelector("img"), openedImage);
   assert.match(dialog.textContent ?? "", /Viewing v2 · Superseded/);
@@ -419,7 +419,7 @@ test("desktop stage evidence opens the selected image and changes only through i
   await click("Show current");
   assert.match(dialog.textContent ?? "", /Current v3/);
   assert.ok(
-    dialog.querySelector("img")?.getAttribute("src")?.endsWith("/one.png"),
+    dialog.querySelector("img")?.getAttribute("src")?.endsWith("/two.png"),
   );
   assert.equal(document.activeElement, button("Close"));
   await click("Close");
@@ -462,6 +462,17 @@ test("desktop stage evidence opens the selected image and changes only through i
   );
   await click("Close");
   assert.equal(document.activeElement, historyRevision);
+  const limited = structuredClone(replacement);
+  delete limited.artifact_urls?.["image-one"];
+  await render(limited);
+  assert.match(chat.textContent ?? "", /1 capture ·/);
+  assert.match(chat.textContent ?? "", /Capture unavailable/);
+  await click("Open gallery: Chat");
+  assert.match(
+    document.querySelector('[role="dialog"]')?.textContent ?? "",
+    /1 \/ 1/,
+  );
+  await click("Close");
 });
 
 test("the summary opens the stage document in the existing Sheet and keeps the opened revision", async (t) => {
@@ -482,7 +493,9 @@ test("the summary opens the stage document in the existing Sheet and keeps the o
   };
   await render(data);
   const summary = container.querySelector('[data-slot="frame"][role="region"]');
-  assert.ok(summary?.textContent?.includes("Current stage"));
+  assert.match(summary?.textContent ?? "", /Current stage.+Current v3/s);
+  const reportTrigger = button("Open report");
+  reportTrigger.focus();
   await click("Open report");
   await click("Diseño");
   const sheet = document.querySelector('[data-slot="sheet-content"]');
@@ -510,7 +523,28 @@ test("the summary opens the stage document in the existing Sheet and keeps the o
   assert.ok(sheet.textContent?.includes("Native composition and sketches"));
   await click("Show latest");
   assert.ok(sheet.textContent?.includes("Plan · revisión R2"));
+  const followingStage = structuredClone(newer);
+  followingStage.session.version++;
+  followingStage.session.current_stage_event_id = "event_following_stage";
+  followingStage.session.events.push({
+    ...followingStage.session.events[0],
+    event_id: "event_following_stage",
+    sequence:
+      Math.max(
+        ...followingStage.session.events.map((event) => event.sequence),
+      ) + 1,
+    kind: "stage",
+    stage: "verify",
+    stage_state: "in_progress",
+  });
+  await render(followingStage);
+  assert.equal(reportTrigger.isConnected, false);
+  assert.ok(sheet.textContent?.includes("Plan · revisión R2"));
   await click("Close");
+  assert.ok(
+    document.activeElement === button("Go to current"),
+    "focus falls back to the timeline control",
+  );
 });
 
 test("header saves title against its opened version and keeps input on failure", async () => {

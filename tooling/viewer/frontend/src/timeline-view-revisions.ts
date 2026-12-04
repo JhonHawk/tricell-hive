@@ -47,6 +47,17 @@ export function projectViewRevisions(events: readonly TimelineEvent[]) {
       }
     }
   }
+  const survivingPaths = new Set<string>();
+  for (const [start, publication] of publications) {
+    if (publication.event.withdrawn) continue;
+    let key: string | undefined = start;
+    while (key && !survivingPaths.has(key)) {
+      survivingPaths.add(key);
+      const predecessor: TimelineSupersedes | undefined =
+        publications.get(key)?.view.supersedes;
+      key = predecessor ? referenceKey(predecessor) : undefined;
+    }
+  }
   const chains: ViewChain[] = [];
   const chainByKey = new Map<string, ViewChain>();
   const revisionByKey = new Map<string, ViewRevision>();
@@ -59,20 +70,17 @@ export function projectViewRevisions(events: readonly TimelineEvent[]) {
     let valid = true;
     while (key) {
       const item = publications.get(key);
-      const next = successors.get(key);
-      if (
-        !item ||
-        visited.has(key) ||
-        ambiguous.has(key) ||
-        (next?.length ?? 0) > 1
-      ) {
+      const next: string[] = (successors.get(key) ?? []).filter((child) =>
+        survivingPaths.has(child),
+      );
+      if (!item || visited.has(key) || ambiguous.has(key) || next.length > 1) {
         valid = false;
         break;
       }
       visited.add(key);
       number += 1;
       if (!item.event.withdrawn) revisions.push({ ...item, key, number });
-      key = next?.[0];
+      key = next[0];
     }
     const current = revisions.at(-1);
     if (!valid || !current) continue;
