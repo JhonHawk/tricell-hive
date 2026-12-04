@@ -135,7 +135,10 @@ func TestWorkEngineRejectsForeignCreateReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(raw) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(viewer.TimelineRevisionHeader, viewer.TimelineRevisionValue)
+		w.Write(raw)
+	}))
 	defer server.Close()
 	dir := t.TempDir()
 	e := &viewWorkEngine{dir: dir, journal: newWorkJournal(), info: timelineCLIInfo(t, server)}
@@ -147,8 +150,8 @@ func TestWorkEngineRejectsForeignCreateReceipt(t *testing.T) {
 	request := viewer.TimelineCreateSessionRequest{Source: source, OperationID: "different"}
 	body, _ := json.Marshal(request)
 	e.appendStep(i, "POST", "/api/timeline/sessions", "application/json", body)
-	if _, err = e.executeStep(i, 0); err == nil {
-		t.Fatal("accepted unrelated successful response as original create")
+	if _, err = e.executeStep(i, 0); err == nil || !strings.Contains(err.Error(), "outcome_unknown") {
+		t.Fatalf("accepted unrelated successful response as original create: %v", err)
 	}
 	sameSession := viewer.TimelineSource{ProjectRoot: "/different", Host: "codex", NativeSessionID: c.NativeSessionID}
 	other := "another-key"
@@ -158,11 +161,33 @@ func TestWorkEngineRejectsForeignCreateReceipt(t *testing.T) {
 	}
 	body, _ = json.Marshal(viewer.TimelineCreateSessionRequest{Source: sameSession, OperationID: "another-key", WorkKey: &other})
 	e.appendStep(i, "POST", "/api/timeline/sessions", "application/json", body)
-	if _, err = e.executeStep(i, 0); err == nil {
-		t.Fatal("accepted a response for another work key of the same session")
+	if _, err = e.executeStep(i, 0); err == nil || !strings.Contains(err.Error(), "outcome_unknown") {
+		t.Fatalf("accepted a response for another work key of the same session: %v", err)
 	}
 	if len(e.journal.Roots) != 0 {
 		t.Fatalf("a rejected response confirmed roots: %+v", e.journal.Roots)
+	}
+	// Same session and key from a repository of another project: the response
+	// cannot be this request's work, so nothing is confirmed and the intent
+	// does not hold the journal.
+	foreign, err := canonicalWorkDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureGit(t, foreign, "init", "-q")
+	elsewhere := viewer.TimelineSource{ProjectRoot: foreign, Host: "codex", NativeSessionID: c.NativeSessionID}
+	e = &viewWorkEngine{dir: t.TempDir(), journal: newWorkJournal(), info: e.info}
+	i, err = e.prepareIntent("open", "", elsewhere, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(viewer.TimelineCreateSessionRequest{Source: elsewhere, OperationID: "elsewhere", WorkKey: &c.Key})
+	e.appendStep(i, "POST", "/api/timeline/sessions", "application/json", body)
+	if _, err = e.executeStep(i, 0); err == nil || !strings.Contains(err.Error(), "project_mismatch") {
+		t.Fatalf("accepted another project's work as this create's: %v", err)
+	}
+	if len(e.journal.Roots) != 0 || len(e.journal.Pending) != 0 {
+		t.Fatalf("another project's response left roots %+v and %d pending", e.journal.Roots, len(e.journal.Pending))
 	}
 }
 
@@ -420,6 +445,43 @@ func TestWorkEngineLostAcknowledgmentFromAnotherRootResumes(t *testing.T) {
 	}
 }
 
+// The create from the worktree applied, its acknowledgment was lost and the
+// worktree was then removed: resuming the open still reaches the work.
+func TestWorkEngineLostAcknowledgmentFromARemovedRootResumes(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	f.mustView("register", "--dir", worktree)
+	e, err := openViewWorkEngine(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := viewer.TimelineSource{ProjectRoot: worktree, Host: "codex", NativeSessionID: c.NativeSessionID}
+	req := viewer.TimelineCreateSessionRequest{SchemaVersion: 3, OperationID: "removed-create", Source: source, Title: c.Title, Summary: c.Summary, Tickets: []viewer.TimelineTicketInput{}, WorkKey: &c.Key}
+	raw, _ := json.Marshal(req)
+	i, err := e.prepareIntent("open", "", source, viewWorkOpenContext{Binding: viewWorkBinding{Project: worktree, Key: c.Key, Source: source}, Request: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.appendStep(i, "POST", "/api/timeline/sessions", "application/json", raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = viewWorkHTTP(e.info, "POST", "/api/timeline/sessions", "application/json", raw); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	captureGit(t, c.Project, "worktree", "remove", "--force", worktree)
+	c.Project = worktree
+	if resumed := engineWorkOpen(t, c); resumed.WorkID != opened.WorkID {
+		t.Fatalf("resume reached %s, want %s", resumed.WorkID, opened.WorkID)
+	}
+	j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Pending) != 0 {
+		t.Fatalf("%d pending intents after resuming from a removed root", len(j.Pending))
+	}
+}
+
 func TestWorkEngineConfirmedRootActsAsTheSameProducer(t *testing.T) {
 	f, c, worktree, opened := workWorktreeFixture(t)
 	run := func(args ...string) (string, error) {
@@ -585,6 +647,43 @@ func TestWorkEngineOpenWithoutProjectBindsWithinTheWorktree(t *testing.T) {
 	}
 	if got[checkout] != filepath.Join(checkout, "A") || got[worktree] != filepath.Join(worktree, "A") {
 		t.Fatalf("bindings %v: each root binds its own folder", got)
+	}
+}
+
+// A repository moved with a link at its old path is still the project the
+// producer created the work from; a clone of it at a path the work never
+// used is not.
+func TestWorkEngineMovedRootLinkedAtItsPathIsAccepted(t *testing.T) {
+	_, c, worktree, opened := workWorktreeFixture(t)
+	c.Project = worktree
+	engineWorkOpen(t, c)
+	if err := os.Rename(worktree, worktree+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(worktree+".moved", worktree); err != nil {
+		t.Fatal(err)
+	}
+	moved := c
+	moved.WorkID, moved.Key, moved.Title, moved.Summary, moved.Change = opened.WorkID, "", "", "", filepath.Join(worktree, "A")
+	if err := os.Mkdir(moved.Change, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeViewWork(moved, &bytes.Buffer{}); err != nil {
+		t.Fatal("moved repository linked at its old path:", err)
+	}
+	clone, err := canonicalWorkDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureGit(t, clone, "init", "-q")
+	captureGit(t, clone, "remote", "add", "origin", "https://example.com/org-a/project-a.git")
+	copied := moved
+	copied.Project, copied.Change = clone, filepath.Join(clone, "A")
+	if err := os.Mkdir(copied.Change, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeViewWork(copied, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "accepted_producer_required") {
+		t.Fatalf("a clone at a path the work never used was accepted: %v", err)
 	}
 }
 

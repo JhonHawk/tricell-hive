@@ -823,14 +823,30 @@ type timelineRemote struct {
 }
 
 func (s *Store) timelineRemoteOf(root string) timelineRemote {
-	if s.remote == nil {
+	return timelineRemoteAt(s.remote, root)
+}
+
+func timelineRemoteAt(read GitRemoteReader, root string) timelineRemote {
+	if read == nil {
 		return timelineRemote{}
 	}
 	if _, gitErr := os.Lstat(filepath.Join(root, ".git")); gitErr != nil {
 		return timelineRemote{}
 	}
-	raw, err := s.remote(root)
+	raw, err := read(root)
 	return timelineRemote{asked: true, raw: raw, err: err}
+}
+
+// ProjectMatches reports whether dir resolves to the project whose key is
+// key, by the rule the store derives a work's project from: its normalized
+// origin remote, or its path when it has none.
+func ProjectMatches(dir, key string, read GitRemoteReader) bool {
+	root, err := canonicalDir(dir)
+	if err != nil {
+		return false
+	}
+	identity, err := timelineProjectKey(root, "", timelineRemoteAt(read, root))
+	return err == nil && (identity == key || timelinePathKeyGainedRemote(key, identity, root))
 }
 
 // timelinePathKeyGainedRemote reports whether stored is the path key a root's

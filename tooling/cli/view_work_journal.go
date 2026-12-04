@@ -318,7 +318,7 @@ func writePrivateWorkFile(dir, path string, raw []byte) error {
 }
 func definitiveWorkRejection(code string) bool {
 	switch code {
-	case "version_conflict", "session_version_conflict", "event_version_conflict", "current_predecessor_required", "predecessor_conflict", "work_closed", "session_closed", "session_deleted", "not_found", "forbidden", "producer_required", "lead_required":
+	case "project_mismatch", "version_conflict", "session_version_conflict", "event_version_conflict", "current_predecessor_required", "predecessor_conflict", "work_closed", "session_closed", "session_deleted", "not_found", "forbidden", "producer_required", "lead_required":
 		return true
 	// Explicit v3 validation/authority/precondition responses reject the write
 	// before a receipt is committed. Keep this finite: transport failures,

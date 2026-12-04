@@ -361,7 +361,7 @@ func (e *viewWorkEngine) evidenceCandidate(s viewer.TimelineSession, actor viewe
 // confirmed for the work, such as a worktree; otherwise the producer's root.
 func (e *viewWorkEngine) evidenceRoot(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) string {
 	producer := workLifecycleSource(s, actor)
-	if c.CandidateRoot != "" && producer.ProjectRoot != "" && e.producerRoot(s.ViewerSessionID, producer, c.CandidateRoot) {
+	if c.CandidateRoot != "" && producer.ProjectRoot != "" && e.producerRoot(s.ViewerSessionID, s.ProjectKey, producer, c.CandidateRoot) {
 		if root, err := canonicalWorkDir(c.CandidateRoot); err == nil {
 			return root
 		}

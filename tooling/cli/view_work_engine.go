@@ -223,7 +223,7 @@ func (e *viewWorkEngine) session(id string) (viewer.TimelineSession, error) {
 func (e *viewWorkEngine) actor(s viewer.TimelineSession, c viewWorkCommand) (viewer.TimelineActor, error) {
 	for _, p := range s.Producers {
 		if string(p.Source.Host) == c.Host && p.Source.NativeSessionID == c.NativeSessionID {
-			if c.Project != "" && !e.producerRoot(s.ViewerSessionID, p.Source, c.Project) {
+			if c.Project != "" && !e.producerRoot(s.ViewerSessionID, s.ProjectKey, p.Source, c.Project) {
 				continue
 			}
 			return viewer.TimelineActor{Kind: "native_producer", ProducerID: p.ProducerID}, nil
@@ -241,14 +241,34 @@ func (e *viewWorkEngine) reachesWork(entry viewer.TimelineAPIIndexEntry, source 
 // longer resolves, such as a removed worktree, is compared as written; one
 // that resolves is compared resolved, so a path replaced by a link to another
 // repository does not match.
-func (e *viewWorkEngine) producerRoot(workID string, producer viewer.TimelineSource, project string) bool {
+func (e *viewWorkEngine) producerRoot(workID, projectKey string, producer viewer.TimelineSource, project string) bool {
+	stored := func(root string) bool {
+		other := producer
+		other.ProjectRoot = root
+		return root == producer.ProjectRoot || e.journal.rootConfirmed(workID, other)
+	}
 	root, err := canonicalWorkDir(project)
 	if err != nil {
-		root = project
+		return stored(project)
 	}
-	other := producer
-	other.ProjectRoot = root
-	return root == producer.ProjectRoot || e.journal.rootConfirmed(workID, other)
+	if stored(root) {
+		return true
+	}
+	// A stored root now a link, such as a repository moved with a link at its
+	// old path, is the same producer only while it is the same project.
+	written, err := filepath.Abs(project)
+	return err == nil && stored(filepath.Clean(written)) && viewer.ProjectMatches(root, projectKey, viewGitRemote(newGitRunner()))
+}
+
+// createFromProjectRoot reports whether a create from root can be the work of
+// the project projectKey names. A root that no longer resolves, such as a
+// removed worktree, gets its answer only as the viewer's replay of the exact
+// request that already reached that work.
+func createFromProjectRoot(root, projectKey string) bool {
+	if _, err := canonicalWorkDir(root); err != nil {
+		return true
+	}
+	return viewer.ProjectMatches(root, projectKey, viewGitRemote(newGitRunner()))
 }
 
 // bindRoot is the root a command that names no project binds change within:
@@ -369,6 +389,17 @@ func (e *viewWorkEngine) executeStep(i *viewWorkIntent, index int) ([]byte, erro
 		var request viewer.TimelineCreateSessionRequest
 		if err != nil || json.Unmarshal(s.Body, &request) != nil || !createReachedWork(r, request) {
 			return nil, &viewWorkError{Code: "outcome_unknown", Pending: i.ID, Next: workIntentNext(i, e.caller, "resume the unchanged request")}
+		}
+		if r.Session.Source != request.Source && !createFromProjectRoot(request.Source.ProjectRoot, r.Session.ProjectKey) {
+			s.Rejection = "project_mismatch"
+			i.State = "rejected_conflict"
+			if err := e.journal.archiveRejected(i.ID, "the viewer answered with a work of another project"); err != nil {
+				return nil, err
+			}
+			if err := e.save(); err != nil {
+				return nil, err
+			}
+			return nil, &viewWorkError{Code: "project_mismatch", Next: "the viewer answered with a work of another project; nothing was recorded"}
 		}
 		r.ArtifactURLs = nil
 		r.DocumentURLs = nil
