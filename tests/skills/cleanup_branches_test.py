@@ -654,6 +654,48 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(self.git(self.main_repo, "rev-parse", ref), oid)
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
 
+    def test_sweep_lists_origin_once_per_pass_whatever_the_branch_count(self):
+        oid = self.git(self.main_repo, "rev-parse", "HEAD")
+        scope = []
+        for n in range(6):
+            branch = f"feat/merged-{n}"
+            if n < 2:
+                self.git(self.origin, "update-ref", f"refs/heads/{branch}", oid)
+            scope += ["--merged-pr", f"{branch}={oid}"]
+        calls = self.tmp / "ls-remote.log"
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'for arg do\n'
+            '  if [ "$arg" = ls-remote ]; then echo call >> "$FIXTURE_CALLS"; break; fi\n'
+            'done\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_CALLS=str(calls))
+        for mode in ((), ("--verify",)):
+            calls.write_text("")
+            code, output = self.cleanup(*scope, *mode)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(len(calls.read_text().splitlines()), 1, mode)
+        rows = {(row["branch"], row["kind"]): row for row in output["hygiene"]["resources"]}
+        self.assertEqual(rows[("feat/merged-0", "remote_branch")]["status"], "present")
+        self.assertEqual(rows[("feat/merged-5", "remote_branch")]["status"], "absent")
+
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'for arg do\n'
+            '  if [ "$arg" = ls-remote ]; then echo call >> "$FIXTURE_CALLS"; fi\n'
+            '  if [ "$arg" = --heads ]; then exit 128; fi\n'
+            'done\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        calls.write_text("")
+        code, fallback = self.cleanup(*scope, "--verify")
+        self.assertEqual(code, 0, fallback)
+        self.assertEqual(len(calls.read_text().splitlines()), 7)
+        self.assertEqual(fallback["hygiene"], output["hygiene"])
+
     def test_missing_or_hidden_remote_ref_is_not_verified_absent(self):
         branch, ref, oid, _ = self.remote_only_topic()
         scope = ("--candidate", branch)
