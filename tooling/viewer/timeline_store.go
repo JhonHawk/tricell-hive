@@ -872,6 +872,25 @@ func timelineProjectKey(root, bound string, remote timelineRemote) (string, erro
 	return key, nil
 }
 
+// timelineReplayUnresolved returns the stored result of a create this exact
+// request already applied, for a root that no longer resolves, such as a
+// removed worktree: the receipt's digest covers the whole request, its root
+// included, so no other request can reuse the operation ID.
+func (s *Store) timelineReplayUnresolved(request TimelineCreateSessionRequest) (TimelineSessionResponse, bool) {
+	for _, r := range s.timeline {
+		if r.Session == nil || r.DeletePending {
+			continue
+		}
+		digest := timelineDigest("create_session", r.ID, "", request, nil)
+		for _, receipt := range r.Receipts {
+			if receipt.OperationID == request.OperationID && receipt.RequestSHA256 == digest && receipt.Result.Created != nil {
+				return timelineResponse(*timelineClone(r).Session, *receipt.Result.Created), true
+			}
+		}
+	}
+	return TimelineSessionResponse{}, false
+}
+
 // TimelineCreate gets or creates exactly one registered native tuple.
 func (s *Store) TimelineCreate(request TimelineCreateSessionRequest) (TimelineSessionResponse, error) {
 	if err := request.Validate(); err != nil {
@@ -884,6 +903,12 @@ func (s *Store) TimelineCreate(request TimelineCreateSessionRequest) (TimelineSe
 	}
 	root, key, name, err := s.timelineProject(request.Source)
 	if err != nil {
+		var failure *TimelineError
+		if errors.As(err, &failure) && failure.Code == "project_unavailable" {
+			if replay, ok := s.timelineReplayUnresolved(request); ok {
+				return replay, nil
+			}
+		}
 		return TimelineSessionResponse{}, err
 	}
 	effective := timelineEffectiveWorkKey(request)

@@ -1011,3 +1011,29 @@ func timelineTestActor(s *Store, id string) TimelineActor {
 	v, _ := s.TimelineGet(id)
 	return TimelineActor{Kind: "native_producer", ProducerID: v.ForegroundProducerID}
 }
+
+func TestTimelineCreateReplaysAnAppliedRequestAfterItsRootIsRemoved(t *testing.T) {
+	s, request := newTimelineFixture(t)
+	first, err := s.TimelineCreate(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(request.Source.ProjectRoot); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.TimelineCreate(request)
+	if err != nil {
+		t.Fatal("replay of the applied create:", err)
+	}
+	if again.Session.ViewerSessionID != first.Session.ViewerSessionID || again.Created == nil || *again.Created != *first.Created {
+		t.Fatalf("replay %s created=%v, want %s", again.Session.ViewerSessionID, again.Created, first.Session.ViewerSessionID)
+	}
+	changed := request
+	changed.Title = "Another title"
+	_, err = s.TimelineCreate(changed)
+	requireTimelineCode(t, err, "project_unavailable")
+	fresh := request
+	fresh.OperationID = "create-2"
+	_, err = s.TimelineCreate(fresh)
+	requireTimelineCode(t, err, "project_unavailable")
+}
