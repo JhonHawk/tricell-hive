@@ -24,6 +24,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"tricell-hive/integrations/grok"
 	"tricell-hive/integrations/hostevent"
 	"tricell-hive/tooling/management"
 	"tricell-hive/tooling/viewer"
@@ -193,7 +194,10 @@ func locateHostSessionFile(opts management.Options, host, session string) (strin
 	case "codex":
 		patterns = []string{filepath.Join(cfg.CodexHome, "sessions", "*", "*", "*", "rollout-*-"+session+".jsonl")}
 	case "grok":
-		patterns = []string{filepath.Join(cfg.GrokHome, "sessions", "*", session, "updates.jsonl")}
+		patterns = []string{
+			filepath.Join(cfg.GrokHome, "sessions", "*", session, "updates.jsonl"),
+			filepath.Join(cfg.GrokHome, "agent-host", "projects", "*", "agent-transcripts", session, session+".jsonl"),
+		}
 	case "pi":
 		patterns = []string{filepath.Join(cfg.PiHome, "sessions", "*", "*_"+session+".jsonl")}
 	default:
@@ -265,6 +269,12 @@ func readHostSessionFile(host, path string, limit int64) (reconcileFacts, error)
 			if t := hostevent.When(m, "timestamp"); t.After(facts.LastActivity) {
 				facts.LastActivity = t
 			}
+		}
+	}
+	if p, ok := grok.ParseAgentHostPath(path); ok && host == "grok" {
+		// A Grok 2.x transcript has no times: meta.json keeps the last update.
+		if meta, merr := grok.ReadMeta(p.SessionDir()); merr == nil && meta.Updated.After(facts.LastActivity) {
+			facts.LastActivity = meta.Updated
 		}
 	}
 	if host == "claude-code" {

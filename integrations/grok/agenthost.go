@@ -96,26 +96,6 @@ func ParseAgentHostPath(path string) (AgentHostPath, bool) {
 	return p, true
 }
 
-// FindAgentHostTranscript returns the main transcript of session id under
-// home, or "" when there is none.
-func FindAgentHostTranscript(home, id string) string {
-	if !ValidSessionID(id) {
-		return ""
-	}
-	projects := filepath.Join(home, "agent-host", "projects")
-	entries, err := os.ReadDir(projects)
-	if err != nil {
-		return ""
-	}
-	for _, e := range entries {
-		path := filepath.Join(projects, e.Name(), "agent-transcripts", id, id+".jsonl")
-		if st, err := os.Lstat(path); err == nil && st.Mode().IsRegular() {
-			return path
-		}
-	}
-	return ""
-}
-
 // OpenOwned opens path for reading without following a symlink, and only when
 // it is a regular file owned by the current user.
 func OpenOwned(path string) (*os.File, os.FileInfo, error) {

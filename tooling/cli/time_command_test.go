@@ -322,3 +322,74 @@ func TestConvertTimeRoundsUpToTheMinute(t *testing.T) {
 		}
 	}
 }
+
+// writeGrokAgentHostHome writes a Grok 2.x session under <home>/.grok. Turn 1
+// runs 10:00:00 to 10:05:00; a wake turn 10:08:00 to 10:09:00 (its
+// subagent's work, not the person's); the person writes at 10:20:00 and the
+// turn ends at 10:25:00. The usage turn folded in from a subagent ends at
+// 10:07:00 and is no turn end of the session.
+func writeGrokAgentHostHome(t *testing.T, unified string) (home, transcript string) {
+	t.Helper()
+	home = t.TempDir()
+	grokHome := filepath.Join(home, ".grok")
+	id := "01a00000-0000-7000-8000-00000000aaaa"
+	transcript = filepath.Join(grokHome, "agent-host", "projects", "Users-me-project-a", "agent-transcripts", id, id+".jsonl")
+	files := map[string]string{
+		transcript: `{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Jan 1, 2026, 4:00 AM (UTC-6)</timestamp>\n<user_query>\nfix it\n</user_query>"}]}}` + "\n" +
+			`{"role":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"Shell","input":{"command":"gh pr checks 1 --watch"}}]}}` + "\n" +
+			`{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Jan 1, 2026, 4:08 AM (UTC-6)</timestamp>\n<user_query>\nPerform any necessary follow-up actions in response to the subagent.\n</user_query>"}]}}` + "\n" +
+			`{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Jan 1, 2026, 4:20 AM (UTC-6)</timestamp>\n<user_query>\nand now?\n</user_query>"}]}}` + "\n",
+		filepath.Join(grokHome, "agent-host", "sessions", id, "usage.json"): `{"turns":[` +
+			`{"turnId":"t1","endedAt":"2026-01-01T10:05:00+00:00"},` +
+			`{"turnId":"usage:k1:1:0:1","endedAt":"2026-01-01T10:07:00+00:00"},` +
+			`{"turnId":"t2","endedAt":"2026-01-01T10:09:00+00:00"},` +
+			`{"turnId":"t3","endedAt":"2026-01-01T10:25:00+00:00"}]}`,
+		filepath.Join(grokHome, "logs", "unified.jsonl"): unified,
+	}
+	for path, body := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home, transcript
+}
+
+const grokAgentHostUnified = `{"ts":"2026-01-01T10:00:00.000Z","sid":"01a00000-0000-7000-8000-00000000aaaa","msg":"agent-host live turn started","ctx":{"turn_id":"t1","is_wake":false}}
+{"ts":"2026-01-01T10:06:00.000Z","sid":"01a00000-0000-7000-8000-00000000bbbb","msg":"agent-host live turn started","ctx":{"turn_id":"x","is_wake":false}}
+{"ts":"2026-01-01T10:08:00.000Z","sid":"01a00000-0000-7000-8000-00000000aaaa","msg":"agent-host live turn started","ctx":{"turn_id":"t2","is_wake":true}}
+{"ts":"2026-01-01T10:20:00.000Z","sid":"01a00000-0000-7000-8000-00000000aaaa","msg":"agent-host live turn started","ctx":{"turn_id":"t3","is_wake":false}}
+`
+
+func TestTimeGrokAgentHostSession(t *testing.T) {
+	// Window 10:00:00 to 10:25:00 = 1500 s. The span 10:05 to 10:08 before the
+	// wake turn is the agent's: no wait. The wait runs from the wake turn's end
+	// at 10:09:00 to the person's turn at 10:20:00: 660 s. Another session's
+	// turn at 10:06 counts for nothing. Active 840 s; no CI is measured.
+	home, transcript := writeGrokAgentHostHome(t, grokAgentHostUnified)
+	for _, args := range [][]string{
+		{"--session-file", transcript, "--host", "grok"},
+		{"--session", "01a00000-0000-7000-8000-00000000aaaa", "--host", "grok", "--home", home, "--state-dir", t.TempDir()},
+	} {
+		r := runTimeJSON(t, args...)
+		if r.Result != "partial" || !strings.Contains(r.Note, "CI waits and question-card waits are not measured") {
+			t.Fatalf("%v: result %q note %q", args, r.Result, r.Note)
+		}
+		if r.Session != "01a00000-0000-7000-8000-00000000aaaa" || r.Since != "2026-01-01T10:00:00Z" || r.Until != "2026-01-01T10:25:00Z" {
+			t.Fatalf("%v: session %q window %s..%s", args, r.Session, r.Since, r.Until)
+		}
+		if r.UserWaitSeconds != 660 || r.ActiveSeconds != 840 || r.CIWaitSeconds != 0 {
+			t.Fatalf("%v: user %d active %d ci %d, want 660 840 0", args, r.UserWaitSeconds, r.ActiveSeconds, r.CIWaitSeconds)
+		}
+	}
+}
+
+func TestTimeGrokAgentHostWithoutLoggedTurnsMeasuresNoWait(t *testing.T) {
+	_, transcript := writeGrokAgentHostHome(t, `{"ts":"2026-01-01T10:06:00.000Z","sid":"other","msg":"agent-host live turn started","ctx":{"turn_id":"x","is_wake":false}}`+"\n")
+	r := runTimeJSON(t, "--session-file", transcript, "--host", "grok")
+	if r.Result != "partial" || !strings.Contains(r.Note, "user waits are not measured") || r.UserWaitSeconds != 0 {
+		t.Fatalf("result %q note %q user %d", r.Result, r.Note, r.UserWaitSeconds)
+	}
+}

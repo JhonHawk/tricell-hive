@@ -91,22 +91,6 @@ func TestReadAgentHostSession(t *testing.T) {
 	if !ok || p.Home != home {
 		t.Fatalf("path %+v %v", p, ok)
 	}
-	if got := FindAgentHostTranscript(home, testSession); got != transcript {
-		t.Fatalf("find: %q", got)
-	}
-	glob := filepath.Join(t.TempDir(), "home[1]*")
-	if err := os.Rename(home, glob); err != nil {
-		t.Fatal(err)
-	}
-	if got := FindAgentHostTranscript(glob, testSession); !strings.HasPrefix(got, glob) {
-		t.Fatalf("find under a home with glob characters: %q", got)
-	}
-	if err := os.Rename(glob, home); err != nil {
-		t.Fatal(err)
-	}
-	if got := FindAgentHostTranscript(home, "../"+testSession); got != "" {
-		t.Fatalf("find with a traversal ID: %q", got)
-	}
 	b, err := os.ReadFile(transcript)
 	if err != nil {
 		t.Fatal(err)
