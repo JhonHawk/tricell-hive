@@ -185,7 +185,7 @@ var planIDSavedSuffix = regexp.MustCompile(`^Plan [0-9a-f]{64}\n$`)
 func TestRunPlanInstallPreviewOnlyPrintsChangesWithoutSaving(t *testing.T) {
 	f := newCharacterizationFixture(t)
 	out := captureStdout(t, func() {
-		if err := run([]string{"plan", "install", "--scope", "user", "--home", f.home, "--source", f.source, "--hosts", "codex", "--state-dir", f.stateDir}); err != nil {
+		if err := run([]string{"plan", "install", "--scope", "user", "--home", f.home, "--source", f.source, "--hosts", "codex", "--state-dir", f.stateDir, "--full"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -206,7 +206,7 @@ func TestRunPlanWithOutThenApplySavesAndApplies(t *testing.T) {
 	f := newCharacterizationFixture(t)
 	planFile := filepath.Join(filepath.Dir(f.stateDir), "plan.json")
 	planOut := captureStdout(t, func() {
-		if err := run([]string{"plan", "install", "--scope", "user", "--home", f.home, "--source", f.source, "--hosts", "codex", "--state-dir", f.stateDir, "--out", planFile}); err != nil {
+		if err := run([]string{"plan", "install", "--scope", "user", "--home", f.home, "--source", f.source, "--hosts", "codex", "--state-dir", f.stateDir, "--out", planFile, "--full"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -245,7 +245,7 @@ func TestRunPlanWithOutThenApplySavesAndApplies(t *testing.T) {
 func TestRunStatusReportsNotInstalledOnFreshHome(t *testing.T) {
 	f := newCharacterizationFixture(t)
 	out := captureStdout(t, func() {
-		if err := run([]string{"status", "--scope", "user", "--home", f.home, "--hosts", "codex", "--state-dir", f.stateDir}); err != nil {
+		if err := run([]string{"status", "--scope", "user", "--home", f.home, "--hosts", "codex", "--state-dir", f.stateDir, "--full"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -273,6 +273,108 @@ func TestRunStatusReportsNotInstalledOnFreshHome(t *testing.T) {
 		"]\n"
 	if out != want {
 		t.Fatalf("unexpected status output:\ngot:  %q\nwant: %q", out, want)
+	}
+}
+
+const defaultOutputCap = 8192
+
+func addCatalogSkills(t *testing.T, source string, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("bulk-skill-%03d", i)
+		putCharacterization(t, filepath.Join(source, "content/skills", name, "SKILL.md"), fmt.Sprintf("---\nname: %s\ndescription: Bulk fixture.\n---\n%s\n", name, strings.Repeat("Preserve evidence. ", 200)))
+	}
+}
+
+func TestRunPlanInstallDefaultListsChangedTargetsUnderTheCap(t *testing.T) {
+	f := newCharacterizationFixture(t)
+	addCatalogSkills(t, f.source, 300)
+	args := []string{"plan", "install", "--scope", "user", "--home", f.home, "--source", f.source, "--hosts", "codex", "--state-dir", f.stateDir}
+	defaultPlan := filepath.Join(filepath.Dir(f.stateDir), "default.json")
+	fullPlan := filepath.Join(filepath.Dir(f.stateDir), "full.json")
+	out := captureStdout(t, func() {
+		if err := run(append(args, "--out", defaultPlan)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	full := captureStdout(t, func() {
+		if err := run(append(args, "--out", fullPlan, "--full")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(full) <= defaultOutputCap {
+		t.Fatalf("fixture too small to exercise the cap: --full printed %d bytes", len(full))
+	}
+	if len(out) > defaultOutputCap {
+		t.Fatalf("default plan output is %d bytes, over the %d cap", len(out), defaultOutputCap)
+	}
+	if got := strings.Count(out, "install "); got != changedFilesShown {
+		t.Fatalf("expected %d target lines, counted %d:\n%s", changedFilesShown, got, out[:min(len(out), 600)])
+	}
+	if !strings.Contains(out, "more changed targets; use --full") || !strings.Contains(out, "302 of 302 targets change") {
+		t.Fatalf("default output lost its remainder lines:\n%s", out[len(out)-400:])
+	}
+	if strings.Contains(out, "managed after") || strings.Contains(out, "Preserve evidence.") {
+		t.Fatalf("default output must not print managed text:\n%s", out[:min(len(out), 600)])
+	}
+	if !strings.Contains(out, "\nPlan ") {
+		t.Fatalf("default output lost its Plan line:\n%s", out[len(out)-200:])
+	}
+	a, errA := os.ReadFile(defaultPlan)
+	b, errB := os.ReadFile(fullPlan)
+	if errA != nil || errB != nil || !bytes.Equal(a, b) {
+		t.Fatalf("--full must not change the saved plan (%v, %v)", errA, errB)
+	}
+}
+
+func TestRunStatusDefaultSummarizesHostsAndKeepsProblemRows(t *testing.T) {
+	f := newCharacterizationFixture(t)
+	addCatalogSkills(t, f.source, 300)
+	o := management.Options{Scope: "user", Home: f.home, StateDir: f.stateDir, Source: f.source, Hosts: []string{"codex"}}
+	p, err := management.BuildPlan("install", o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (management.Engine{}).Apply(p); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(f.home, ".agents/skills/bulk-skill-007/SKILL.md")
+	if err := os.WriteFile(broken, []byte("edited by hand\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"status", "--scope", "user", "--home", f.home, "--hosts", "codex", "--state-dir", f.stateDir}
+	out := captureStdout(t, func() {
+		if err := run(args); err != nil {
+			t.Fatal(err)
+		}
+	})
+	full := captureStdout(t, func() {
+		if err := run(append(args, "--full")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(full) <= defaultOutputCap {
+		t.Fatalf("fixture too small to exercise the cap: --full printed %d bytes", len(full))
+	}
+	if len(out) > defaultOutputCap {
+		t.Fatalf("default status output is %d bytes, over the %d cap", len(out), defaultOutputCap)
+	}
+	var summary statusSummary
+	if err := json.Unmarshal([]byte(out), &summary); err != nil {
+		t.Fatalf("default status is not the summary object: %v\n%s", err, out)
+	}
+	var rows []management.StatusEntry
+	if err := json.Unmarshal([]byte(full), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(summary.Hosts) != 1 || summary.Hosts[0].Host != "codex" || summary.Hosts[0].Rows != len(rows) {
+		t.Fatalf("expected one codex summary counting all %d rows, got %+v", len(rows), summary.Hosts)
+	}
+	if len(summary.Problems) != 1 || summary.Problems[0].Path != broken {
+		t.Fatalf("expected only the edited file as a problem row, got %+v", summary.Problems)
+	}
+	if summary.Hosts[0].Status[summary.Problems[0].Status] != 1 {
+		t.Fatalf("the problem status is not counted for its host: %+v", summary.Hosts[0])
 	}
 }
 

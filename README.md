@@ -169,7 +169,7 @@ From the checkout root, with **Go 1.27.4 or later** as declared in [go.mod](go.m
 # manager refuses it.
 go build -o ~/bin/hive ./tooling/cli
 # Preview the destinations, then install with terminal confirmation.
-~/bin/hive install --hosts codex --dry-run
+~/bin/hive install --hosts codex --dry-run   # destinations and files that change; add --full for every path
 ~/bin/hive install --hosts codex
 ```
 
@@ -251,6 +251,7 @@ Project scope writes inside one repository:
 
 ```sh
 ./bin/hive plan install --hosts codex,claude --scope project --root /absolute/project --out /absolute/plan.json
+# prints the targets that change; add --full for the managed text before and after
 ./bin/hive apply --plan /absolute/plan.json
 ```
 
@@ -303,7 +304,7 @@ already occupies the stable path, the installer stops: preserve it and resolve
 the collision before retrying. Thereafter:
 
 ```sh
-hive update --dry-run
+hive update --dry-run          # destinations and files that change; add --full for every path
 hive update
 hive update --version X.Y.Z   # exact compatible version, including an explicit downgrade
 hive update --out /absolute/update-plan.json
@@ -325,7 +326,7 @@ content only and does not replace the manager; rebuild it separately when needed
 A `dev` binary refuses a bare `hive update`.
 
 ```sh
-hive update --source . --dry-run
+hive update --source . --dry-run   # add --full to list every path
 hive update --source .
 hive update --rev <commit>  # uses the current checkout
 ```
@@ -341,16 +342,16 @@ diagnostics, and `models` reports effective role configuration. Installed files,
 discovered roles, and a successful model task are different kinds of evidence.
 
 ```sh
-hive status --hosts codex --scope user
-hive doctor
-hive models
+hive status --hosts codex --scope user   # per-host counts and problem rows; --full lists every row
+hive doctor    # CLIs, then a count per section and its problems; --full prints every line
+hive models    # per-host counts and overrides; --full prints every role
 ```
 
 `hive time` prints, as JSON, the current agent session's active time, the time
 it spent waiting for you and on remote CI, and that time converted for a
 ticket's worklog; the agents use it to record the time worked on Jira tickets.
 
-**Releases.** `hive releases` lists the release snapshots Hive keeps.
+**Releases.** `hive releases` lists the newest 10 release snapshots Hive keeps plus every one still in use, and prints the total on stderr; `hive releases --full` lists them all.
 
 **Recover.** An interrupted operation blocks further plans until recovery runs:
 
@@ -532,7 +533,7 @@ it opens the work and stage when needed, links the current commit and numbers
 each later capture of the same title as `SCREEN · #N`, superseding the previous
 one. Plan and Hive mode publish nothing, and a flow without captures creates no
 work. A stable key and retained work ID keep two works separate within one
-native session; `work list` lists them. The binary still offers stage, task,
+native session; `work list` lists them with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
 evidence and Markdown publication (`work open|sync|evidence|tasks|publish`) as
 advanced operations, described by `hive view work contract`.
 Everything the browser manages also has a command: `hive view work rename`,
@@ -570,10 +571,11 @@ other tools' hooks byte-identical and removes only its own on uninstall. Hosts
 read hooks at session start, so restart open sessions after installing.
 
 The server keeps running until you stop it. The agent registers the project and
-publishes through the versioned API. `hive view contract` prints the offline
-commands, schemas, limits and examples as compact JSON; `--for FLOW` prints one
+publishes through the versioned API. `hive view contract` prints an index of the
+operations with how to ask for each part; `--full` prints the offline commands,
+schemas, limits and examples as compact JSON (about 125 KB); `--for FLOW` prints one
 flow's brief (research, plan, build, verify, delivery, close, collab or local), `--list`
-names every operation with its flows, `--section rules` prints the shared rules,
+names every operation with its flows (the default), `--section rules` prints the shared rules,
 and `--operation NAME` narrows to one operation.
 JSON inputs use `--json FILE` or `--json -`. The
 [walkthrough reference](content/skills/hive-core/ui/walkthrough.md) owns the agent's

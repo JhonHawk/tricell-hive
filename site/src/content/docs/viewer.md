@@ -17,7 +17,7 @@ Protocol 3 requires a fresh state directory when coming from an earlier storage 
 
 The agent publishes each batch of captures of one screen with one command, `hive view work capture`. It opens the work and its stage when needed, links the commit the capture was taken at and numbers the iteration in the view's title: a later capture of the same screen supersedes the earlier view as `SCREEN · #2`, and the earlier one stays in the timeline. After a correction, only the screens it changed are captured again. The agent passes no host or session identity: the `hive` binary resolves the real native session from the host's session variable or from the map the session hook wrote, and rejects the command, writing nothing, when it cannot tell. At delivery, the agent keeps the work available for review, syncing its state when needed. When you explicitly request the close, the agent finishes the work with `hive view work close`, or leaves it in review, paused or awaiting validation with `hive view work sync` as its actual state requires. The exact options and the rules the agent follows are in the [viewer publication procedure](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/ui/viewer.md); `hive view work capture --help` lists the options.
 
-Each work has a stable key and returned ID. Revising ticket 10 reuses its ID; starting ticket 11 creates a separate work, even in the same native session. `hive view work list --project ROOT` finds works, and `hive view work show --work-id ID` shows their observed state.
+Each work has a stable key and returned ID. Revising ticket 10 reuses its ID; starting ticket 11 creates a separate work, even in the same native session. `hive view work list --project ROOT` finds works (each item gives its key, title, state and the binding project and state; `--full` adds the whole binding), and `hive view work show --work-id ID` shows their observed state.
 
 The viewer still renders other published records, such as stages, tasks and Markdown documents, but agents no longer declare them. They remain available as advanced operations of the binary (`work open`, `sync`, `evidence`, `tasks`, `publish` and `contract`), for a person who wants them; `hive view work contract` is their reference.
 
@@ -72,7 +72,7 @@ describes.
 
 System labels use English by default and Spanish when the browser's primary language is Spanish (es or es-*). Other or unavailable languages fall back to English. The same rule applies to controls, accessible names, status labels and dates; the work does not store a language preference.
 
-Stage names appear once in the browser's language. Task descriptions, custom activity titles, view titles, captions and published documents stay exactly as authored, so Spanish content can legitimately appear inside an English interface. The offline `hive view contract` catalog exposes the supported languages and reserved label keys.
+Stage names appear once in the browser's language. Task descriptions, custom activity titles, view titles, captions and published documents stay exactly as authored, so Spanish content can legitimately appear inside an English interface. The offline `hive view contract --full` catalog exposes the supported languages and reserved label keys.
 
 ## Follow a work
 

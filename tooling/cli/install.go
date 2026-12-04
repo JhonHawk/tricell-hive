@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"flag"
@@ -183,12 +184,13 @@ func installWithDependencies(args []string, in io.Reader, out io.Writer, interac
 	fs.SetOutput(out)
 	o := management.Options{Scope: "user"}
 	var hosts string
-	var dry bool
+	var dry, full bool
 	fs.StringVar(&hosts, "hosts", "", "selected CLIs, comma-separated; detected by default")
 	fs.StringVar(&o.Home, "home", "", "synthetic home; ignores user paths and executables")
 	fs.StringVar(&o.StateDir, "state-dir", "", "private state directory")
 	fs.StringVar(&o.Source, "source", ".", "this distribution content")
 	fs.BoolVar(&dry, "dry-run", false, "preview changes without applying them")
+	fs.BoolVar(&full, "full", false, "with --dry-run, list every destination path instead of the files that change")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -203,14 +205,14 @@ func installWithDependencies(args []string, in io.Reader, out io.Writer, interac
 			o.Hosts = append(o.Hosts, strings.TrimSpace(h))
 		}
 	}
-	return runInstallFlow(o, dry, in, out, interactive, dependencies)
+	return runInstallFlow(o, dry, full, in, out, interactive, dependencies)
 }
 
 // runInstallFlow is the interactive core of a local offline install. It
 // receives an Options value (hosts, home, state directory, and a source
 // distribution tree), then runs package verification, options normalization,
 // the pending-operation check and the onboarding wizard.
-func runInstallFlow(o management.Options, dry bool, in io.Reader, out io.Writer, interactive bool, dependencies installDependencies) error {
+func runInstallFlow(o management.Options, dry, full bool, in io.Reader, out io.Writer, interactive bool, dependencies installDependencies) error {
 	p := installTerminal{reader: bufio.NewReader(in), out: out, interactive: interactive}
 	if err := validateInstallDependencies(dependencies); err != nil {
 		return err
@@ -239,7 +241,7 @@ func runInstallFlow(o management.Options, dry bool, in io.Reader, out io.Writer,
 	if handled, err := handlePendingInstallOperation(o, dry, p, out, recoveryText, dependencies); handled {
 		return err
 	}
-	return runOnboardingWizard(o, dry, p, out, explicitStateDir, dependencies)
+	return runOnboardingWizard(o, dry, full, p, out, explicitStateDir, dependencies)
 }
 
 func validateInstallDependencies(dependencies installDependencies) error {
@@ -324,7 +326,7 @@ func handlePendingInstallOperation(o management.Options, dry bool, terminal inst
 
 // runOnboardingWizard walks the host-selection/summary/consent/apply loop
 // once no pending operation blocks it.
-func runOnboardingWizard(o management.Options, dry bool, terminal installTerminal, out io.Writer, explicitStateDir bool, dependencies installDependencies) error {
+func runOnboardingWizard(o management.Options, dry, full bool, terminal installTerminal, out io.Writer, explicitStateDir bool, dependencies installDependencies) error {
 	stateDir := o.StateDir
 	explicitHosts := len(o.Hosts) > 0
 
@@ -424,7 +426,7 @@ func runOnboardingWizard(o management.Options, dry bool, terminal installTermina
 			return nil
 		}
 		p, unchanged, preview := chosen.plan, chosen.unchanged, chosen.preview
-		showInstallSummary(out, p, preview, dry, unchanged, true)
+		showInstallSummary(out, p, preview, dry, unchanged, true, full)
 		if imported != nil {
 			fmt.Fprintf(out, "Stable Hive command: %s -> %s\n", command.Path, imported.Binding.TargetExecutable.Path)
 			fmt.Fprintf(out, "PATH is unchanged. Add %s to PATH if needed, or run %s directly.\n", filepath.Dir(command.Path), command.Path)
@@ -896,24 +898,12 @@ func readProviderVersion(terminal installTerminal, offer providerOffer) (string,
 	}
 }
 
-// changedChangeCount counts only the Changes whose Before and After differ,
-// or that put back a deleted file (Gone), excluding the no-op entries
-// BuildPlan always includes for an already up-to-date resource.
-func changedChangeCount(changes []management.Change) int {
-	n := 0
-	for _, ch := range changes {
-		if ch.Gone || !reflect.DeepEqual(ch.Before, ch.After) {
-			n++
-		}
-	}
-	return n
-}
-
 // mentionDryRunFlag governs the closing "Use --dry-run..." hint: true for
 // the commands (install's and update's own --dry-run flag really exists
 // there), false when a full-screen view calls this (it has no such flag to
-// suggest).
-func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPreview, dry, unchanged, mentionDryRunFlag bool) {
+// suggest). full lists every destination path of a dry run instead of the
+// files that change.
+func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPreview, dry, unchanged, mentionDryRunFlag, full bool) {
 	// A --source checkout without VERSION or release.json (for example, a
 	// partial development tree) leaves p.Product nil; that identifies a
 	// development build rather than a defect, and must never be dereferenced.
@@ -927,7 +917,13 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 	// (Before == After) while the plan overall is not unchanged (its voice
 	// changes are real), and the header and the file count below must both
 	// reflect that distinction rather than count every no-op entry.
-	hiveChanged := changedChangeCount(p.Changes) > 0 || len(p.Legacy) > 0
+	contentCount := 0
+	for _, ch := range p.Changes {
+		if contentChanged(ch) {
+			contentCount++
+		}
+	}
+	hiveChanged := contentCount > 0 || len(p.Legacy) > 0
 	if unchanged {
 		msg := "Hive's core is already up to date."
 		if len(preview.Details) > 0 {
@@ -945,7 +941,7 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 	if !hiveChanged {
 		fmt.Fprintf(out, "Hive files checked: %d; none change.\n", len(p.Changes))
 	} else {
-		fmt.Fprintf(out, "Hive files to install or update: %d; legacy changes: %d\n", changedChangeCount(p.Changes), len(p.Legacy))
+		fmt.Fprintf(out, "Hive files to install or update: %d; legacy changes: %d\n", contentCount, len(p.Legacy))
 	}
 	if len(p.Voice) > 0 {
 		fmt.Fprintf(out, "Voice files to regenerate: %d\n", len(p.Voice))
@@ -972,27 +968,43 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 		}
 	}
 	destinations := map[string]bool{}
+	changed := map[string]bool{}
 	for _, ch := range p.Changes {
 		destinations[ch.Target.Path] = true
+		if contentChanged(ch) {
+			changed[ch.Target.Path] = true
+		}
 	}
 	for _, ch := range p.Legacy {
 		destinations[ch.Path] = true
+		if ch.Delete || !bytes.Equal(ch.Before, ch.After) {
+			changed[ch.Path] = true
+		}
 	}
-	// The shared JSON hook files are steps, not Changes: list them too.
+	// The shared JSON hook files are steps, not Changes: list them too, and
+	// count one as changing only when its step would write it.
 	for _, path := range management.HostHookPaths(p) {
 		destinations[path] = true
 	}
-	var paths []string
-	for path := range destinations {
-		paths = append(paths, path)
+	if hookPaths, err := management.HostHookChangedPaths(p); err == nil {
+		for _, path := range hookPaths {
+			changed[path] = true
+		}
+	} else {
+		for _, path := range management.HostHookPaths(p) {
+			changed[path] = true
+		}
 	}
-	sort.Strings(paths)
-	shown := paths
-	if !dry {
-		shown = installRoots(paths, p.Config)
+	paths := sortedKeys(destinations)
+	shown := installRoots(paths, p.Config)
+	if dry && full {
+		shown = paths
 	}
 	for _, path := range shown {
 		fmt.Fprintf(out, "  %s\n", path)
+	}
+	if dry && !full {
+		listChangedFiles(out, sortedKeys(changed))
 	}
 	for _, st := range p.HostHooks {
 		if st.Skipped != "" {
@@ -1003,9 +1015,48 @@ func showInstallSummary(out io.Writer, p management.Plan, preview onboardingPrev
 		fmt.Fprintln(out, line)
 	}
 	if !dry && mentionDryRunFlag {
-		fmt.Fprintln(out, "Use --dry-run to see the full file list before applying.")
+		fmt.Fprintln(out, "Use --dry-run to preview changed files; --dry-run --full lists every path.")
 	}
 	fmt.Fprintln(out, "Close these CLI sessions before continuing.")
+}
+
+const changedFilesShown = 40
+
+// A record that differs only by its release ID is a bookkeeping move that every
+// update makes on every record, so it does not count.
+func contentChanged(ch management.Change) bool {
+	if ch.Gone || ch.Replaces != nil {
+		return true
+	}
+	if ch.Before == nil || ch.After == nil {
+		return ch.Before != ch.After
+	}
+	before, after := *ch.Before, *ch.After
+	before.Release, after.Release = "", ""
+	return !reflect.DeepEqual(before, after)
+}
+
+func sortedKeys(set map[string]bool) []string {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func listChangedFiles(out io.Writer, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "Files that change (%d):\n", len(paths))
+	for i, path := range paths {
+		if i == changedFilesShown {
+			fmt.Fprintf(out, "  … %d more; use --full to list every path\n", len(paths)-i)
+			break
+		}
+		fmt.Fprintf(out, "  %s\n", path)
+	}
 }
 
 // showPartialOnboardingDetail lists every provider step's terminal status so a

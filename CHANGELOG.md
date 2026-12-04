@@ -12,6 +12,30 @@ raise the minor or the patch version.
 
 ### Changed
 
+- `hive status`, `hive plan install|remove`, `hive releases` and the dry run of
+  `hive update` and `hive install` print a summary by default instead of output
+  that grows with the installation, so each stays under 8 KB (about 2,000
+  tokens). `status` prints a JSON object with per-host counts (`shared` for rows without a host) and the rows with a
+  problem; `plan` prints the targets whose content changes, at most 40, with the
+  voice change when there is one and the `Plan <id>` line; `releases` prints the
+  newest 10 and every release in use, with the total on stderr; the dry run groups destinations by host root
+  and lists the files that change. Migration: pass `--full` for the previous
+  output (`hive status --full` is still a JSON array and `hive releases --full`
+  lists every release; the `AGENTS.md` command that reads the deployed commit now
+  uses it). `plan --out` saves the same plan either way.
+- `hive view contract`, `hive view session get`, `hive view work list`,
+  `hive models` and `hive doctor` also print a summary by default, each under
+  8 KB (`doctor` under 4 KB). `view contract` prints the `--list` index and how
+  to ask for `--operation`, `--for`, `--section` and `--full`; `session get`
+  prints the header, the counts and the newest 10 events; `work list` items
+  keep `work_id`, `key`, `title`, `state`, `session_version`, the binding's
+  project and its state (`bound` or `missing`); `models` prints a line per host
+  with its inherited-role count and each override, applied or not; `doctor`
+  prints the CLIs section whole, a count of healthy entries per section and the
+  entries with a problem, and keeps the Project section whole with `--project`.
+  Migration: pass `--full` for the previous output (`view contract --full`,
+  `view session get <id> --full`, `view work list --full`, `models --full`,
+  `doctor --full`). Exit codes are unchanged. `session create` is unchanged.
 - Scripts the agent runs print a short default output and keep the full one
   behind `--full`: `git_state.py` lists up to 20 commits ahead without author
   emails and only failing checks and unanswered comment bodies, each cut at 1,200

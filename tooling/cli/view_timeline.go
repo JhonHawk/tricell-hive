@@ -24,6 +24,7 @@ type viewTimelineCommand struct {
 	operation, method, path string
 	sessionID, objectID     string
 	jsonFile, uploadFile    string
+	full                    bool
 }
 
 func isTimelineViewCommand(name string) bool {
@@ -34,11 +35,23 @@ func isTimelineViewCommand(name string) bool {
 	return false
 }
 
+var viewTimelineContractAsk = map[string]string{
+	"operation": "hive view contract --operation NAME: one operation in full",
+	"for":       "hive view contract --for FLOW: one flow's brief (research, plan, build, verify, delivery, close, collab, local)",
+	"section":   "hive view contract --section rules: the shared rules",
+	"full":      "hive view contract --full: the whole contract, large",
+}
+
+type viewTimelineContractIndex struct {
+	viewer.TimelineProtocolListing
+	Ask map[string]string `json:"ask"`
+}
+
 // runViewTimeline owns the machine interface; it never launches a viewer or
 // opens a browser. Input operation IDs belong to the producer, including retries.
 func runViewTimeline(args []string, w io.Writer, stdin io.Reader) error {
 	if len(args) == 0 {
-		return errors.New("use `hive view contract` for timeline usage")
+		return errors.New("use `hive view contract --list` for timeline usage")
 	}
 	if args[0] == "contract" {
 		fs := flag.NewFlagSet("view contract", flag.ContinueOnError)
@@ -47,16 +60,23 @@ func runViewTimeline(args []string, w io.Writer, stdin io.Reader) error {
 		flow := fs.String("for", "", "brief of one flow's operations")
 		list := fs.Bool("list", false, "list every operation with its flows")
 		section := fs.String("section", "", "one shared part of the contract: rules")
-		usage := errors.New("use `hive view contract [--operation NAME | --for FLOW | --list | --section rules]`; options are mutually exclusive; flows: " + strings.Join(viewer.TimelineProtocolFlows(), ", "))
+		full := fs.Bool("full", false, "the whole contract")
+		usage := errors.New("use `hive view contract [--operation NAME | --for FLOW | --list | --section rules | --full]`; options are mutually exclusive; flows: " + strings.Join(viewer.TimelineProtocolFlows(), ", "))
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 			return usage
 		}
 		visited := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
-		if len(visited) > 1 || visited["list"] && !*list {
+		if len(visited) > 1 || visited["list"] && !*list || visited["full"] && !*full {
 			return usage
 		}
 		switch {
+		case len(visited) == 0:
+			listing, err := viewer.TimelineProtocolList()
+			if err != nil {
+				return err
+			}
+			return viewTimelineOutput(w, viewTimelineContractIndex{TimelineProtocolListing: listing, Ask: viewTimelineContractAsk})
 		case visited["list"]:
 			list, err := viewer.TimelineProtocolList()
 			if err != nil {
@@ -102,12 +122,15 @@ func runViewTimeline(args []string, w io.Writer, stdin io.Reader) error {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&command.jsonFile, "json", "", "request JSON file, or - for stdin")
 	fs.StringVar(&command.uploadFile, "file", "", "local image or Markdown file")
+	if command.operation == "session_get" {
+		fs.BoolVar(&command.full, "full", false, "print the whole session instead of its header, counts and newest events")
+	}
 	options, ok, err := readOnlyOptions(fs, rest)
 	if err != nil || !ok {
 		if err == nil {
-			return errors.New("run `hive view contract` for operation usage")
+			return errors.New("run `hive view contract --list` for operation usage; `--operation NAME` narrows to one")
 		}
-		return errors.New("invalid timeline flags; run `hive view contract`")
+		return errors.New("invalid timeline flags; run `hive view contract --list`")
 	}
 	if command.method == http.MethodGet {
 		if command.jsonFile != "" || command.uploadFile != "" {
@@ -227,7 +250,7 @@ func viewTimelineRunningHealth(paths viewPaths) (serverInfo, viewTimelineHealth,
 
 func parseViewTimelineCommand(args []string) (viewTimelineCommand, []string, error) {
 	var c viewTimelineCommand
-	bad := errors.New("invalid timeline command; run `hive view contract`")
+	bad := errors.New("invalid timeline command; run `hive view contract --list`")
 	if len(args) < 2 {
 		return c, nil, bad
 	}
@@ -558,6 +581,9 @@ func viewTimelineDecodeOutput(w io.Writer, command viewTimelineCommand, input, r
 		}
 		// Browser image capabilities are credentials, not durable CLI receipts.
 		response.ArtifactURLs = nil
+		if command.operation == "session_get" && !command.full {
+			return viewTimelineOutput(w, summarizeTimelineSession(response))
+		}
 		return viewTimelineOutput(w, response)
 	case "document_get":
 		response, err := viewer.DecodeTimelineDocumentResponse(raw)

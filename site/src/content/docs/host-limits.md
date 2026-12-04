@@ -93,7 +93,7 @@ verified.
   60 seconds hidden, then a 60-second visible countdown. Pressing a key in the
   card stops that. Esc interrupts the turn. The feature
   `default_mode_request_user_input` enables the tool in Default mode, and
-  `hive doctor` reports its state. A card that closes by itself brings the
+  `hive doctor --full` reports its state. A card that closes by itself brings the
   round back in the chat with its full format.
 - Hive does not send the same pending question through both an asynchronous
   tool and a waiting card. An acceptance receipt is not your answer.
@@ -105,7 +105,8 @@ verified.
 - Codex lets an agent give up waiting for helper roles quickly. An optional Hive
   capability writes longer minimum waits (5 and 10 minutes) into your Codex
   `config.toml`; a wait still ends early when a helper finishes or you write.
-  `hive doctor` reports whether those keys are set.
+  `hive doctor --full` reports whether those keys are set (`hive doctor` lists the row only when
+  Hive cannot edit the file).
 
 ## Grok Build
 

@@ -83,7 +83,7 @@ func (q *queueCLI) journal() *viewWorkJournal {
 
 func (q *queueCLI) session(id string) viewer.TimelineSession {
 	q.t.Helper()
-	r, err := viewer.DecodeTimelineSessionResponse([]byte(q.f.mustView("session", "get", id)))
+	r, err := viewer.DecodeTimelineSessionResponse([]byte(q.f.mustView("session", "get", id, "--full")))
 	if err != nil {
 		q.t.Fatal(err)
 	}

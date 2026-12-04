@@ -227,6 +227,10 @@ func (c projectCheck) sectionWithLocation() doctorSection {
 	sec := c.Section
 	if label, path := c.location(); path != "" {
 		sec.Lines = append([]string{label + path}, sec.Lines...)
+		sec.Healthy = append([]bool{true}, sec.Healthy...)
+		if len(sec.Advice) > 0 {
+			sec.Advice = append([]bool{false}, sec.Advice...)
+		}
 	}
 	return sec
 }
@@ -324,10 +328,19 @@ func checkProject(project string, git gitRunner) projectCheck {
 	}
 	verdict := validateHiveSection(root, string(data), git)
 	lines := verdict.Lines
+	healthy, advice := verdict.Healthy, verdict.Advice
 	if truncated {
+		if len(lines) > 0 && lines[0] == "Valid" {
+			healthy = healthy[1:]
+			advice = advice[1:]
+		}
 		lines = append([]string{"AGENTS.md: larger than 1 MiB; only the first 1 MiB was read"}, dropValid(lines)...)
+		healthy = append([]bool{false}, healthy...)
+		advice = append([]bool{false}, advice...)
 	}
 	res.Section.Lines = lines
+	res.Section.Healthy = healthy
+	res.Section.Advice = advice
 	res.Section.Blocking = verdict.Blocking || truncated
 	res.Section.Absent = verdict.Absent && !truncated
 	return res
@@ -544,6 +557,8 @@ type hiveVerdict struct {
 	Lines    []string
 	Blocking bool
 	Absent   bool
+	Healthy  []bool
+	Advice   []bool
 }
 
 // validateHiveSection checks the section in content, the text of the AGENTS.md
@@ -570,20 +585,23 @@ func validateHiveSection(root, content string, git gitRunner) hiveVerdict {
 	for _, it := range items {
 		unknown = unknown || (!knownHiveKey(it.Key) && !retiredHiveKey(it.Key))
 	}
-	if unknown {
-		findings = append(findings, "Known keys: "+strings.Join(hiveKeyNames(false), ", "))
-	}
 	lines := findings
+	healthy := make([]bool, len(lines))
+	advice := make([]bool, len(lines))
+	if unknown {
+		lines, healthy, advice = append(lines, "Known keys: "+strings.Join(hiveKeyNames(false), ", ")), append(healthy, false), append(advice, true)
+	}
 	if len(lines) == 0 {
-		lines = []string{"Valid"}
+		lines, healthy, advice = []string{"Valid"}, []bool{true}, []bool{false}
 	}
 	if len(items) > 0 {
-		lines = append(lines, "Values read:")
+		lines, healthy, advice = append(lines, "Values read:"), append(healthy, true), append(advice, false)
 		for _, it := range items {
 			lines = append(lines, "  "+truncateRunes(sanitizeLine(it.Key), 60)+": "+shown(it.Value))
+			healthy, advice = append(healthy, true), append(advice, false)
 		}
 	}
-	return hiveVerdict{Lines: lines, Blocking: blocking}
+	return hiveVerdict{Lines: lines, Blocking: blocking, Healthy: healthy, Advice: advice}
 }
 
 // hiveKeyNames lists the names of hiveSettingKeys in display order: only the

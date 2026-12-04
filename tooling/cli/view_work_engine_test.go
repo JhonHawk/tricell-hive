@@ -859,3 +859,62 @@ func TestWorkEngineConfirmedRootReplacedByALinkIsRejected(t *testing.T) {
 		t.Fatalf("a confirmed root's path now linked to another repository was accepted: %v", err)
 	}
 }
+
+func TestWorkListDefaultKeepsBindingStateUnderTheCap(t *testing.T) {
+	f, c := workEngineFixture(t)
+	deep := filepath.Join(c.Project, strings.Repeat("long-directory-name-", 6))
+	os.Mkdir(deep, 0700)
+	for i := 0; i < 19; i++ {
+		w := c
+		w.Change = filepath.Join(deep, fmt.Sprintf("change-%02d-%s", i, strings.Repeat("x", 40)))
+		os.Mkdir(w.Change, 0700)
+		w.Key, w.Title = fmt.Sprintf("K-%02d", i), fmt.Sprintf("Work %02d %s", i, strings.Repeat("title ", 6))
+		engineWorkOpen(t, w)
+	}
+	raw, _ := json.Marshal(viewer.TimelineCreateSessionRequest{SchemaVersion: 3, OperationID: "create-unbound", Source: viewer.TimelineSource{ProjectRoot: c.Project, Host: "codex", NativeSessionID: "unbound-native"}, Title: "Unbound work", Summary: "No binding", Tickets: []viewer.TimelineTicketInput{}})
+	input := filepath.Join(t.TempDir(), "create.json")
+	if err := os.WriteFile(input, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.mustView("session", "create", "--json", input)
+
+	list := c
+	list.Action, list.Host, list.NativeSessionID = "list", "", ""
+	run := func(full bool) []map[string]any {
+		list.Full = full
+		var out bytes.Buffer
+		if err := executeViewWork(list, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !full && out.Len() > defaultOutputCap {
+			t.Fatalf("default work list prints %d bytes, cap %d", out.Len(), defaultOutputCap)
+		}
+		var page struct{ Items []map[string]any }
+		if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Items) != 20 {
+			t.Fatalf("page: %v, %d items", err, len(page.Items))
+		}
+		return page.Items
+	}
+	states := map[string]int{}
+	for _, item := range run(false) {
+		states[item["binding_state"].(string)]++
+		if item["binding_state"] == "bound" && item["binding_project"] != c.Project {
+			t.Fatalf("bound item lost its project: %v", item)
+		}
+		if _, ok := item["binding"]; ok {
+			t.Fatalf("default item carries the whole binding: %v", item)
+		}
+	}
+	if states["bound"] != 19 || states["missing"] != 1 {
+		t.Fatalf("binding states = %v", states)
+	}
+	missing := 0
+	for _, item := range run(true) {
+		if item["binding"] == nil {
+			missing++
+		}
+	}
+	if missing != 1 {
+		t.Fatalf("--full lost the missing binding: %d", missing)
+	}
+}

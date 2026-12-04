@@ -247,7 +247,9 @@ func runModels(args []string, w io.Writer) error {
 	if len(args) > 0 && (args[0] == "set" || args[0] == "reset") {
 		return modelsWrite(args[0], args[1:], os.Stdin, w, terminalInput(os.Stdin))
 	}
-	o, ok, err := readOnlyOptions(flag.NewFlagSet("models", flag.ContinueOnError), args)
+	fs := flag.NewFlagSet("models", flag.ContinueOnError)
+	full := fs.Bool("full", false, "print the table of every role, as the Models view does")
+	o, ok, err := readOnlyOptions(fs, args)
 	if !ok {
 		return err
 	}
@@ -272,8 +274,52 @@ func runModels(args []string, w io.Writer) error {
 		}
 		sort.Strings(unapplied[host])
 	}
-	renderModelsTextWith(hosts, rows, unapplied, w)
+	if *full {
+		renderModelsTextWith(hosts, rows, unapplied, w)
+	} else {
+		renderModelsSummary(hosts, rows, unapplied, w)
+	}
 	return nil
+}
+
+const modelsFullHint = "hive models --full prints the table of every role"
+
+// It never lists a role that has no override, so its size follows the overrides and not the roles.
+func renderModelsSummary(hosts []string, rows []management.ModelRow, unapplied map[string][]string, w io.Writer) {
+	if len(hosts) == 0 {
+		fmt.Fprintln(w, noHostsText)
+		return
+	}
+	byHost := map[string][]management.ModelRow{}
+	for _, r := range rows {
+		byHost[r.Host] = append(byHost[r.Host], r)
+	}
+	hosts = append([]string(nil), hosts...)
+	sort.Strings(hosts)
+	for _, host := range hosts {
+		hostRows := sortedByGroup(byHost[host])
+		if len(hostRows) == 0 {
+			fmt.Fprintln(w, host+"  No agents installed for "+host)
+		} else {
+			overridden := 0
+			for _, r := range hostRows {
+				if r.Override {
+					overridden++
+				}
+			}
+			fmt.Fprintf(w, "%s  %d roles: %d inherit from the release, %d overridden\n", host, len(hostRows), len(hostRows)-overridden, overridden)
+		}
+		for _, r := range hostRows {
+			if r.Override {
+				cells := modelCellsFor(r)
+				fmt.Fprintf(w, "  %s  model %s  effort %s\n", r.Role, cells.model, cells.effort)
+			}
+		}
+		for _, role := range unapplied[host] {
+			fmt.Fprintf(w, "  %s: %s\n", role, modelNotApplied)
+		}
+	}
+	fmt.Fprintln(w, modelsFullHint)
 }
 
 // modelsChange is one role's change: the parts to set and the parts to drop.

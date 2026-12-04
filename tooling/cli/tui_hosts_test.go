@@ -352,7 +352,7 @@ func TestInstallCommandKeepsDryRunHint(t *testing.T) {
 	if err := installWithDependencies(args, strings.NewReader("y\n"), &out, true, dependencies); err != nil {
 		t.Fatalf("installWithDependencies: %v\noutput:\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "Use --dry-run to see the full file list before applying.") {
+	if !strings.Contains(out.String(), "Use --dry-run to preview changed files; --dry-run --full lists every path.") {
 		t.Fatalf("hive install lost its --dry-run hint: %s", out.String())
 	}
 }

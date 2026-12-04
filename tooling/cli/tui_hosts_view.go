@@ -739,7 +739,7 @@ func (v *hostsView) previewInstall(planned installPlannedMsg, requests []provide
 		}
 		msg.preview = preview
 		var summary bytes.Buffer
-		showInstallSummary(&summary, planned.plan, preview, false, planned.unchanged, false)
+		showInstallSummary(&summary, planned.plan, preview, false, planned.unchanged, false, false)
 		msg.summary = summary.String()
 		return msg
 	}
