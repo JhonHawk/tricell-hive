@@ -69,6 +69,12 @@ raise the minor or the patch version.
 
 ### Added
 
+- Form validation: a plan now settles each form field's limits (required,
+  type, maximum length of every text, range and order between related fields),
+  the server enforces the same values and names the field in its validation
+  error, and the UX review judges five new measured checks of a form, such as
+  an error shown at its field and a connection message only when no response
+  arrived.
 - The `deterministify` skill, adapted from Codely's agent-harness (MIT):
   only when you type its command or name it, it turns a repository's written
   and mined conventions into lint rules and tests with a baseline that only
