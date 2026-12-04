@@ -129,6 +129,7 @@ def main(argv=None):
         res = splice_description(desc, args.heading, body)
         if res.get("ok") and args.out:
             pathlib.Path(args.out).write_text(res["description"], encoding="utf-8")
+            res = {k: v for k, v in res.items() if k != "description"}
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
     return 2
