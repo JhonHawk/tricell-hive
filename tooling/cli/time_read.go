@@ -103,7 +103,10 @@ func readTimeFile(host, path string) timeFacts {
 	}
 	br := bufio.NewReaderSize(file, 1<<20)
 	for n := 1; ; n++ {
-		line, rerr := br.ReadBytes('\n')
+		line, long, rerr := grok.ReadLine(br, timeLineLimit)
+		if long {
+			f.markPartial(fmt.Sprintf("line %d of the session file is over %d MiB and was skipped", n, timeLineLimit>>20))
+		}
 		complete := rerr == nil
 		if len(line) > 0 {
 			trimmed := trimLine(line)
@@ -657,6 +660,9 @@ func newPiTimeReader(f *timeFacts) func([]byte) error {
 
 // --- Grok 2.x (agent-host) ---
 
+// timeLineLimit bounds one line of a session file that hive time reads.
+var timeLineLimit = grok.MaxLineBytes
+
 // readGrokAgentHostTime measures a Grok 2.x session. Its transcript has no
 // time per record, so the window and the user waits come from the turns:
 // each turn's start and wake flag in logs/unified.jsonl and its end in the
@@ -674,7 +680,10 @@ func readGrokAgentHostTime(p grok.AgentHostPath, path string) timeFacts {
 	}
 	br := bufio.NewReaderSize(file, 1<<20)
 	for {
-		line, rerr := br.ReadBytes('\n')
+		line, long, rerr := grok.ReadLine(br, timeLineLimit)
+		if long {
+			f.markPartial(fmt.Sprintf("a line of the session file is over %d MiB and was skipped", timeLineLimit>>20))
+		}
 		if trimmed := trimLine(line); len(trimmed) > 0 {
 			r, derr := grok.DecodeRecord(trimmed)
 			if derr != nil {

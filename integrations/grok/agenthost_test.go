@@ -1,8 +1,10 @@
 package grok
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -292,5 +294,51 @@ func TestTurnStartsRejectsInvalidID(t *testing.T) {
 	home, _ := agentHostFixture(t)
 	if _, err := TurnStarts(home, "../x"); err == nil {
 		t.Fatal("an invalid session ID was accepted")
+	}
+}
+
+func TestReadLineDropsALongLine(t *testing.T) {
+	br := bufio.NewReaderSize(strings.NewReader("short\n"+strings.Repeat("x", 100)+"\nnext"), 16)
+	var got []string
+	var longs []bool
+	for {
+		line, long, err := ReadLine(br, 32)
+		got, longs = append(got, string(line)), append(longs, long)
+		if err != nil {
+			if err != io.EOF {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if strings.Join(got, "|") != "short\n||next" || longs[0] || !longs[1] || longs[2] {
+		t.Fatalf("lines %q long %v", got, longs)
+	}
+}
+
+// TestToolResultsStreamsAndCapsTheOutput: a result larger than a pipe buffer
+// still decodes, and an output over the limit reports results unavailable.
+func TestToolResultsStreamsAndCapsTheOutput(t *testing.T) {
+	bin, err := exec.LookPath("sqlite3")
+	if err != nil {
+		t.Skip("sqlite3 is not on PATH")
+	}
+	_, transcript := agentHostFixture(t)
+	p, _ := ParseAgentHostPath(transcript)
+	db := filepath.Join(p.SessionDir(), "session.sqlite")
+	big := strings.Repeat("y", 300_000)
+	setup := `CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);` +
+		`INSERT INTO cursorDiskKV VALUES ('agentKv:blob:a', CAST('{"role":"tool","content":[{"type":"tool-result","toolCallId":"call-1","toolName":"Read","result":"` + big + `"}]}' AS BLOB));`
+	if out, err := exec.Command(bin, db, setup).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 setup: %v %s", err, out)
+	}
+	got, err := ToolResults(context.Background(), p.SessionDir())
+	if err != nil || got["call-1"].Text != big {
+		t.Fatalf("large result: %d results, %v", len(got), err)
+	}
+	defer func(limit int64) { resultsLimit = limit }(resultsLimit)
+	resultsLimit = 100_000
+	if _, err := ToolResults(context.Background(), p.SessionDir()); !errors.Is(err, ErrResultsUnavailable) || !strings.Contains(err.Error(), "over") {
+		t.Fatalf("got %v, want unavailable over the limit", err)
 	}
 }
