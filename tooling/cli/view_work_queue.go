@@ -871,7 +871,38 @@ func mergeWorkJournal(disk, mem *viewWorkJournal, base map[string][]byte) *viewW
 	out.Queue = mergeWorkSet(disk.Queue, mem.Queue, "q|", func(q *viewWorkQueued) string { return "q|" + q.ID }, base, cur)
 	out.Aliases = mergeWorkSet(disk.Aliases, mem.Aliases, "a|", func(a viewWorkAlias) string { return "a|" + a.Alias }, base, cur)
 	out.Roots = mergeWorkSet(disk.Roots, mem.Roots, "r|", workRootKey, base, cur)
+	keepPendingWorkRoots(&out, disk)
 	return &out
+}
+
+// keepPendingWorkRoots restores the roots this process pruned for a work that
+// another process gave a pending intent meanwhile, with the history of that
+// work, as pruneRoots keeps them while an intent of the work is pending.
+func keepPendingWorkRoots(out, disk *viewWorkJournal) {
+	pending := map[string]bool{}
+	for _, i := range out.Pending {
+		pending[i.WorkID] = true
+	}
+	roots := map[string]bool{}
+	for _, r := range out.Roots {
+		roots[workRootKey(r)] = true
+	}
+	restored := map[string]bool{}
+	for _, r := range disk.Roots {
+		if pending[r.WorkID] && !roots[workRootKey(r)] {
+			out.Roots = append(out.Roots, r)
+			restored[r.WorkID] = true
+		}
+	}
+	history := map[string]bool{}
+	for _, i := range out.History {
+		history[i.ID] = true
+	}
+	for _, i := range disk.History {
+		if restored[i.WorkID] && !history[i.ID] {
+			out.History = append(out.History, i)
+		}
+	}
 }
 
 func validateWorkQueue(j *viewWorkJournal) error {
