@@ -22,21 +22,25 @@ type viewWorkCommand struct {
 	Action                                       string
 	Options                                      management.Options
 	Project, Change, WorkID, Key, Title, Summary string
-	RequestID, Confirm                           string
-	Host, NativeSessionID                        string
-	Stage, State, Reason, PreviousStage          string
-	DocumentKey, Status                          string
-	Documents                                    []string
-	ExplicitDocuments                            bool
-	Outcome, Pending, ReconcileAction            string
-	PlanRevision                                 string
-	Cursor                                       string
-	Limit                                        int
-	IncludeArchived                              bool
-	Block                                        *viewer.TimelineBlock
-	Resolution, ReviewKind                       string
-	Tasks                                        []viewWorkTaskInput
-	Metadata                                     *viewWorkTaskMetadata
+	// CandidateRoot is the repository evidence and capture read their
+	// candidate from, fixed when the command is validated so a queued command
+	// replays with it.
+	CandidateRoot                       string
+	RequestID, Confirm                  string
+	Host, NativeSessionID               string
+	Stage, State, Reason, PreviousStage string
+	DocumentKey, Status                 string
+	Documents                           []string
+	ExplicitDocuments                   bool
+	Outcome, Pending, ReconcileAction   string
+	PlanRevision                        string
+	Cursor                              string
+	Limit                               int
+	IncludeArchived                     bool
+	Block                               *viewer.TimelineBlock
+	Resolution, ReviewKind              string
+	Tasks                               []viewWorkTaskInput
+	Metadata                            *viewWorkTaskMetadata
 	// sync: the declared tasks and the outcome that closes the work.
 	SyncTasks    []viewWorkSyncTask
 	CloseOutcome string
@@ -455,13 +459,20 @@ func validateViewWorkCommand(c *viewWorkCommand, seen map[string]bool) error {
 			return workInput("close outcome must be completed or abandoned")
 		}
 	case "capture":
-		return validateViewWorkCapture(c)
+		if err := validateViewWorkCapture(c); err != nil {
+			return err
+		}
+		c.CandidateRoot = c.Project
+		return nil
 	case "evidence":
 		if err := required(c.Stage, c.ViewTitle); err != nil {
 			return err
 		}
 		if !validWorkStage(c.Stage) {
 			return workInput("invalid stage")
+		}
+		if p, err := defaultViewWorkProject(); err == nil {
+			c.CandidateRoot = p
 		}
 		return validateViewWorkEvidence(c)
 	case "tasks register":

@@ -504,3 +504,111 @@ func TestWorkEngineEachConfirmedRootBindsItsOwnChangeFolder(t *testing.T) {
 		t.Fatalf("an unconfirmed root bound a folder to the work: %v", err)
 	}
 }
+
+func TestWorkEngineQueuedEvidenceKeepsTheRootItRanIn(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	checkout := c.Project
+	c.Project = worktree
+	engineWorkOpen(t, c)
+	run := func(args ...string) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := runViewWork(append(args, "--work-id", opened.WorkID, "--host", c.Host, "--native-session-id", c.NativeSessionID, "--state-dir", f.stateDir), &out, strings.NewReader("")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("sync", "--stage", "build", "--state", "in_progress", "--reason", "Build")
+	commit := captureGit(t, worktree, "rev-parse", "HEAD")
+	image := testPNG(t, t.TempDir(), "screen.png", color.RGBA{R: 200, A: 255})
+	t.Chdir(worktree)
+	f.mustView("stop")
+	run("evidence", "--stage", "build", "--view-title", "Screen", "--image", image, "--candidate", commit, "--base", "development")
+	// A later command from the checkout sends the queue.
+	t.Chdir(checkout)
+	f.mustView("start")
+	run("sync", "--stage", "build", "--state", "in_progress", "--reason", "Build")
+	s := (&queueCLI{t: t, f: f}).session(opened.WorkID)
+	if len(s.Candidates) != 1 || s.Candidates[0].Branch != "feature" {
+		t.Fatalf("candidate %+v, want the worktree's branch feature", s.Candidates)
+	}
+}
+
+func TestWorkEngineFolderBoundByAnotherRootKeepsOneBinding(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	nested := filepath.Join(worktree, "A")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c.Change = nested
+	engineWorkOpen(t, c)
+	c.Project = worktree
+	if again := engineWorkOpen(t, c); again.WorkID != opened.WorkID {
+		t.Fatal("the worktree open reached another work")
+	}
+	j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+	if err != nil {
+		t.Fatal("journal after binding one folder from two roots:", err)
+	}
+	n := 0
+	for _, b := range j.Bindings {
+		if b.Change == nested {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d bindings of %s, want 1", n, nested)
+	}
+}
+
+func TestWorkEngineOpenWithoutProjectBindsWithinTheWorktree(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	checkout := c.Project
+	c.Change = filepath.Join(checkout, "A")
+	engineWorkOpen(t, c)
+	// The worktree is confirmed without a folder of its own yet.
+	c.Project, c.Change = worktree, ""
+	engineWorkOpen(t, c)
+	if err := os.Mkdir(filepath.Join(worktree, "A"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	open := viewWorkCommand{Action: "open", Options: c.Options, Host: c.Host, NativeSessionID: c.NativeSessionID, WorkID: opened.WorkID, Change: filepath.Join(worktree, "A")}
+	if err := executeViewWork(open, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, b := range j.Bindings {
+		got[b.Project] = b.Change
+	}
+	if got[checkout] != filepath.Join(checkout, "A") || got[worktree] != filepath.Join(worktree, "A") {
+		t.Fatalf("bindings %v: each root binds its own folder", got)
+	}
+}
+
+func TestWorkEngineConfirmedRootReplacedByALinkIsRejected(t *testing.T) {
+	_, c, worktree, opened := workWorktreeFixture(t)
+	c.Project = worktree
+	engineWorkOpen(t, c)
+	other, err := canonicalWorkDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureGit(t, other, "init", "-q")
+	if err := os.Rename(worktree, worktree+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, worktree); err != nil {
+		t.Fatal(err)
+	}
+	foreign := c
+	foreign.WorkID, foreign.Key, foreign.Title, foreign.Summary, foreign.Change = opened.WorkID, "", "", "", filepath.Join(worktree, "A")
+	if err := os.Mkdir(foreign.Change, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeViewWork(foreign, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "accepted_producer_required") {
+		t.Fatalf("a confirmed root's path now linked to another repository was accepted: %v", err)
+	}
+}

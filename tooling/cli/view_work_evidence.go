@@ -357,17 +357,12 @@ func (e *viewWorkEngine) evidenceCandidate(s viewer.TimelineSession, actor viewe
 }
 
 // evidenceRoot is the repository a candidate is read from: the root the
-// command names, or else the repository it runs in, when that is the
-// producer's own root or one the viewer confirmed for the work, such as a
-// worktree; otherwise the producer's own root.
+// command ran for, when it is the producer's own root or one the viewer
+// confirmed for the work, such as a worktree; otherwise the producer's root.
 func (e *viewWorkEngine) evidenceRoot(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) string {
 	producer := workLifecycleSource(s, actor)
-	project := c.Project
-	if project == "" {
-		project, _ = defaultViewWorkProject()
-	}
-	if project != "" && producer.ProjectRoot != "" && e.producerRoot(s.ViewerSessionID, producer, project) {
-		if root, err := canonicalWorkDir(project); err == nil {
+	if c.CandidateRoot != "" && producer.ProjectRoot != "" && e.producerRoot(s.ViewerSessionID, producer, c.CandidateRoot) {
+		if root, err := canonicalWorkDir(c.CandidateRoot); err == nil {
 			return root
 		}
 	}

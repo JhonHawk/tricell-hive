@@ -626,7 +626,7 @@ The manager SHALL resolve the producer identity of a semantic command, when no e
 
 #### Scenario: Open from a worktree of the same project
 - WHEN a native session that opened a work from the main checkout opens the same work key from a worktree of that repository
-- THEN the open completes with the same work ID and no pending operation, a later open from the worktree sends no new create, a change folder inside the worktree binds alongside the checkout's, and a root of another repository named for that work is rejected.
+- THEN the open completes with the same work ID and no pending operation, a later open from the worktree sends no new create, a change folder inside the worktree binds alongside the checkout's, and a root the viewer resolves to another project, such as a repository with another remote, is rejected for that work.
 
 ### Requirement: Declarative stage publication without a change folder
 The manager SHALL open a work without a change folder or plan revision and SHALL apply, in one command, a stage state with its reason, the registration of missing tasks with their stage segments bound to that stage, task state changes and an optional close that first completes the active stage and then reads the committed work back. Repeating the same declaration SHALL return `unchanged`. Its compact receipt SHALL include task and segment IDs. One evidence command SHALL upload captures, register the candidate when needed and append the event with its view, including a view that supersedes an earlier one. Low-level operations SHALL remain available and unchanged.

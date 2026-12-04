@@ -237,20 +237,49 @@ func (e *viewWorkEngine) reachesWork(entry viewer.TimelineAPIIndexEntry, source 
 }
 
 // producerRoot reports whether project is the producer's own root or a root
-// from which the viewer resolved its create to this work. A stored root is
-// compared as written first, so one removed since, such as a closed worktree,
-// still matches.
+// from which the viewer resolved its create to this work. A path that no
+// longer resolves, such as a removed worktree, is compared as written; one
+// that resolves is compared resolved, so a path replaced by a link to another
+// repository does not match.
 func (e *viewWorkEngine) producerRoot(workID string, producer viewer.TimelineSource, project string) bool {
-	matches := func(root string) bool {
-		other := producer
-		other.ProjectRoot = root
-		return root == producer.ProjectRoot || e.journal.rootConfirmed(workID, other)
-	}
-	if matches(project) {
-		return true
-	}
 	root, err := canonicalWorkDir(project)
-	return err == nil && matches(root)
+	if err != nil {
+		root = project
+	}
+	other := producer
+	other.ProjectRoot = root
+	return root == producer.ProjectRoot || e.journal.rootConfirmed(workID, other)
+}
+
+// bindRoot is the root a command that names no project binds change within:
+// the deepest of the producer's root, the roots the viewer confirmed for the
+// work and the roots already bound that holds it, so a folder of a worktree
+// nested in the checkout binds within the worktree.
+func (e *viewWorkEngine) bindRoot(s viewer.TimelineSession, c viewWorkCommand, change string) string {
+	var roots []string
+	for _, p := range s.Producers {
+		if string(p.Source.Host) == c.Host && p.Source.NativeSessionID == c.NativeSessionID {
+			roots = append(roots, p.Source.ProjectRoot)
+		}
+	}
+	for _, r := range e.journal.Roots {
+		if r.WorkID == s.ViewerSessionID && string(r.Source.Host) == c.Host && r.Source.NativeSessionID == c.NativeSessionID {
+			roots = append(roots, r.Source.ProjectRoot)
+		}
+	}
+	if b := e.binding(s.ViewerSessionID, c.Host, c.NativeSessionID, change); b != nil {
+		roots = append(roots, b.Project)
+	}
+	found := ""
+	for _, root := range roots {
+		if workPathWithin(root, change) && len(root) > len(found) {
+			found = root
+		}
+	}
+	if found == "" && len(roots) > 0 {
+		found = roots[0]
+	}
+	return found
 }
 func (e *viewWorkEngine) prepareIntent(action, id string, source viewer.TimelineSource, context any) (*viewWorkIntent, error) {
 	for _, i := range e.journal.Pending {
@@ -451,18 +480,7 @@ func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, expli
 	}
 	project := c.Project
 	if project == "" {
-		// A command that names no project binds within the root that already
-		// holds a folder of this work, else within the producer's own root.
-		if b := e.binding(s.ViewerSessionID, c.Host, c.NativeSessionID, change); b != nil {
-			project = b.Project
-		} else {
-			for _, p := range s.Producers {
-				if string(p.Source.Host) == c.Host && p.Source.NativeSessionID == c.NativeSessionID {
-					project = p.Source.ProjectRoot
-					break
-				}
-			}
-		}
+		project = e.bindRoot(s, c, change)
 	}
 	project, err = canonicalWorkDir(project)
 	if err != nil {
@@ -476,8 +494,19 @@ func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, expli
 		b = nil
 	}
 	for _, other := range e.journal.Bindings {
-		if other.Change == change && other.Source.Host == viewer.TimelineHost(c.Host) && other.Source.NativeSessionID == c.NativeSessionID && other.WorkID != s.ViewerSessionID {
+		if other.Change != change || other.Source.Host != viewer.TimelineHost(c.Host) || other.Source.NativeSessionID != c.NativeSessionID {
+			continue
+		}
+		if other.WorkID != s.ViewerSessionID {
 			return workStateError("directory_already_bound")
+		}
+		if other.Project != project {
+			// Another root of this work already binds the folder, such as the
+			// checkout holding a worktree's folder: one folder has one binding.
+			if explicit {
+				return workStateError("directory_already_bound")
+			}
+			return nil
 		}
 	}
 	if explicit {
