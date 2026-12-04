@@ -5,7 +5,8 @@ package main
 // machine's, and the commands that wait for CI. It does not reuse the tail read
 // of readHostSessionFile: a total needs every line. The formats are observed
 // on the maintainer's machine (Claude Code 2.1.x, Codex rollouts of
-// 2026-11, Grok updates.jsonl, Pi version 3), not documented.
+// 2026-11, Grok updates.jsonl and Grok 2.0.7 agent-host sessions, Pi version
+// 3), not documented.
 //
 // A user wait is the span from the end of the agent's turn to the next message
 // a person wrote, and the span of a question card from its call to its answer.
@@ -17,8 +18,11 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
+
+	"tricell-hive/integrations/grok"
 )
 
 type timeFacts struct {
@@ -70,6 +74,11 @@ func (i *idleTracker) human(f *timeFacts, t time.Time) {
 // readTimeFile reads the whole file; what it cannot read whole makes the
 // result partial, never a smaller total passed off as complete.
 func readTimeFile(host, path string) timeFacts {
+	if host == "grok" {
+		if p, ok := grok.ParseAgentHostPath(path); ok {
+			return readGrokAgentHostTime(p, path)
+		}
+	}
 	var f timeFacts
 	file, _, err := openSessionFile(path)
 	if err != nil {
@@ -644,4 +653,88 @@ func newPiTimeReader(f *timeFacts) func([]byte) error {
 		}
 		return nil
 	}
+}
+
+// --- Grok 2.x (agent-host) ---
+
+// readGrokAgentHostTime measures a Grok 2.x session. Its transcript has no
+// time per record, so the window and the user waits come from the turns:
+// each turn's start and wake flag in logs/unified.jsonl and its end in the
+// session's usage.json. A user wait runs from the latest turn end to the
+// next turn a person started; a wake turn, which Grok starts when its own
+// subagent or background task ends, closes no wait, as Grok 1.0.x's synthetic
+// prompts do not. No time per tool call exists, so CI waits and question
+// cards are not measured and the result is always partial.
+func readGrokAgentHostTime(p grok.AgentHostPath, path string) timeFacts {
+	var f timeFacts
+	file, _, err := openSessionFile(path)
+	if err != nil {
+		f.markPartial("the session file could not be opened")
+		return f
+	}
+	br := bufio.NewReaderSize(file, 1<<20)
+	for {
+		line, rerr := br.ReadBytes('\n')
+		if trimmed := trimLine(line); len(trimmed) > 0 {
+			r, derr := grok.DecodeRecord(trimmed)
+			if derr != nil {
+				f.markPartial("a line of the session file is unreadable")
+			} else if pr, ok := grok.UserPrompt(r); ok {
+				f.see(pr.Time)
+			}
+		}
+		if rerr != nil {
+			if rerr != io.EOF {
+				f.markPartial("the session file could not be read to its end")
+			}
+			break
+		}
+	}
+	file.Close()
+	usage, err := grok.ReadUsage(p.SessionDir())
+	if err != nil {
+		f.markPartial("the session has no readable usage.json, so its turn ends are unknown")
+		return f
+	}
+	starts, err := grok.TurnStarts(p.Home, p.ID())
+	if err != nil || len(starts) == 0 {
+		f.markPartial("logs/unified.jsonl holds no turn of this session, so user waits are not measured")
+	}
+	type turnEvent struct {
+		at          time.Time
+		end, person bool
+	}
+	var events []turnEvent
+	for _, t := range usage.Turns {
+		if t.Child == "" && !t.Ended.IsZero() {
+			events = append(events, turnEvent{at: t.Ended, end: true})
+		}
+	}
+	// Grok rotates logs/unified.jsonl while usage.json keeps every turn.
+	if len(starts) > 0 && len(starts) < len(events) {
+		f.markPartial("logs/unified.jsonl no longer holds every turn start of this session, so some user waits are not measured")
+	}
+	for _, s := range starts {
+		events = append(events, turnEvent{at: s.At, person: !s.Wake})
+	}
+	sort.SliceStable(events, func(i, j int) bool {
+		if events[i].at.Equal(events[j].at) {
+			return events[i].end && !events[j].end
+		}
+		return events[i].at.Before(events[j].at)
+	})
+	var idle idleTracker
+	for _, e := range events {
+		f.see(e.at)
+		switch {
+		case e.end:
+			idle.end(e.at)
+		case e.person:
+			idle.human(&f, e.at)
+		default:
+			idle.busy()
+		}
+	}
+	f.markPartial("Grok 2.x records no time per tool call: CI waits and question-card waits are not measured")
+	return f
 }

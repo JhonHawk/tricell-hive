@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"tricell-hive/integrations/grok"
 	"tricell-hive/tooling/management"
 )
 
@@ -164,6 +165,9 @@ func timeSessionName(host, path string) string {
 			return base[len(base)-36:]
 		}
 	case "grok":
+		if p, ok := grok.ParseAgentHostPath(path); ok {
+			return p.ID()
+		}
 		return filepath.Base(filepath.Dir(path))
 	case "pi":
 		if i := strings.LastIndex(base, "_"); i >= 0 {

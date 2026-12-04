@@ -46,10 +46,13 @@ func TestAuditCompareShowsOnlyChangedStatusesWithoutSessionText(t *testing.T) {
 
 func TestAuditCompareDeducesHostFromPathAndHostFlagOverrides(t *testing.T) {
 	for path, want := range map[string]string{
-		"/h/.claude/projects/-p/abc.jsonl":                                  "claude",
-		"/h/.codex/sessions/2026/11/23/r.jsonl":                             "codex",
-		"/h/.codex/archived_sessions/rollout-2026-11-23T10-00-00-abc.jsonl": "codex",
-		"/h/.grok/sessions/proj/id/updates.jsonl":                           "grok",
+		"/h/.claude/projects/-p/abc.jsonl":                                          "claude",
+		"/h/.codex/sessions/2026/11/23/r.jsonl":                                     "codex",
+		"/h/.codex/archived_sessions/rollout-2026-11-23T10-00-00-abc.jsonl":         "codex",
+		"/h/.grok/sessions/proj/id/updates.jsonl":                                   "grok",
+		"/h/.grok/agent-host/projects/slug/agent-transcripts/s1/s1.jsonl":           "grok",
+		"/h/.grok/agent-host/projects/slug/agent-transcripts/s1/subagents/c1.jsonl": "grok",
+		"/h/.grok/agent-host/projects/slug/agent-transcripts/s1/other.jsonl":        "",
 	} {
 		var got string
 		run := func(p, host string) (auditReport, error) { got = host; return auditReport{}, nil }
@@ -77,6 +80,23 @@ func TestAuditCompareNamesGrokSessionsByFolder(t *testing.T) {
 	}
 	if want := "session-one · c · pass → fail · 7\n"; out.String() != want {
 		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}
+
+func TestAuditCompareNamesGrokAgentHostSessionsByID(t *testing.T) {
+	for path, want := range map[string]string{
+		"/h/.grok/agent-host/projects/slug/agent-transcripts/session-one/session-one.jsonl":                   "session-one",
+		"/h/.grok/agent-host/projects/slug/agent-transcripts/session-one/subagents/child-two/child-two.jsonl": "child-two",
+	} {
+		oldRun := fakeAuditor(map[string][]criterionAssessment{path: {{Criterion: "c", Status: "pass"}}})
+		newRun := fakeAuditor(map[string][]criterionAssessment{path: {{Criterion: "c", Status: "fail", Evidence: []string{"x.jsonl:7 x"}}}})
+		var out bytes.Buffer
+		if err := compareAudit(&out, []string{path}, "", oldRun, newRun); err != nil {
+			t.Fatal(err)
+		}
+		if line := want + " · c · pass → fail · 7\n"; out.String() != line {
+			t.Errorf("%s: got %q, want %q", path, out.String(), line)
+		}
 	}
 }
 

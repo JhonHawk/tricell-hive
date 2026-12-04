@@ -226,7 +226,11 @@ func collectHostSections(o management.Options, deps doctorDeps) (clis, installat
 		o.Scope = "user"
 	}
 	st := loadDoctorState(o)
-	return cliSection(deps, st), installationSection(o, st), sessionsSection(deps, st)
+	cursorHome := ""
+	if cfg, _, err := management.NormalizeOptions(o); err == nil {
+		cursorHome = cfg.CursorHome
+	}
+	return cliSection(deps, st, cursorHome), installationSection(o, st), sessionsSection(deps, st)
 }
 
 // doctorState is what the three sections share: the registered CLIs, their
@@ -343,7 +347,7 @@ func editorOnly(lookPath func(string) (string, error), host string, detected boo
 	return err != nil
 }
 
-func cliSection(deps doctorDeps, st doctorState) doctorSection {
+func cliSection(deps doctorDeps, st doctorState, cursorHome string) doctorSection {
 	sec := doctorSection{Title: "CLIs"}
 	versions := make([]string, len(installerHosts))
 	detected := make([]bool, len(installerHosts))
@@ -394,6 +398,13 @@ func cliSection(deps doctorDeps, st doctorState) doctorSection {
 			parts = append(parts, versions[i])
 		}
 		sec.Lines = append(sec.Lines, strings.Join(parts, "  "))
+	}
+	for i, host := range installerHosts {
+		if host == "cursor" && detected[i] && !editorOnly(deps.lookPath, host, true) && cursorSwitchedToGrok(cursorHome, strings.TrimPrefix(versions[i], "CLI ")) {
+			sec.Lines = append(sec.Lines,
+				"cursor-agent runs Grok Build (cursor-agent update --channel grok): Hive",
+				"reaches it through the grok install; --channel cursor switches back.")
+		}
 	}
 	if st.err != nil {
 		sec.Err = unreadableStateText(st.stateDir, st.err)

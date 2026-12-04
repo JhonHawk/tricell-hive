@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"tricell-hive/integrations/grok"
 )
 
 // --audit-compare: run the auditor of a git ref and the working tree's auditor
@@ -33,14 +35,21 @@ func auditHostFromPath(path string) string {
 	case strings.Contains(p, "/.grok/sessions/") && filepath.Base(path) == "updates.jsonl":
 		return "grok"
 	}
+	if _, ok := grok.ParseAgentHostPath(path); ok {
+		return "grok"
+	}
 	return ""
 }
 
-// sessionLabel names a session in the output: its file name, or for Grok,
-// whose transcripts are all called updates.jsonl, its folder name (the session id).
+// sessionLabel names a session in the output: its file name, or for Grok its
+// session ID: a 1.0.x transcript is always updates.jsonl in the session's
+// folder, and a 2.x child's may sit in a folder named after it.
 func sessionLabel(path string) string {
 	if filepath.Base(path) == "updates.jsonl" {
 		return filepath.Base(filepath.Dir(path))
+	}
+	if p, ok := grok.ParseAgentHostPath(path); ok {
+		return p.ID()
 	}
 	return filepath.Base(path)
 }
