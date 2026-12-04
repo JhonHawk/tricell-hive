@@ -81,7 +81,7 @@ None: the tasks take no effect on an external system.
 
 **Decisions.** <Each design decision with its options, the one chosen and why. Contracts, data shapes, components and how they connect.>
 
-**UI.** <Only for a change to a screen: the pattern, where each action goes and its weight, the states (loading, empty, error, permissions) and an ASCII sketch of the region, or the record of its approved example.>
+**UI.** <Only for a change to a screen: the pattern, where each action goes and its weight, the states (loading, empty, error, permissions, invalid input), each field's limits and an ASCII sketch of the region, or the record of its approved example.>
 
 **Copy.** <Only when the change adds or changes text people read: each text, in every language the product ships.>
 

@@ -39,6 +39,16 @@ Applies to lists, tables and card grids.
 - **[measured]** Returning from a detail view restores the page, scroll position and focus.
 - Guide: choose a table to compare, cards or a list to scan.
 
+## Forms
+
+Applies to each field the change adds or changes, with the limits set as [form validation](../../hive-core/build/form-validation.md) sets. Reach a server's validation error by stubbing the response or sending the request with the client check bypassed, and a missing response by blocking the request in the browser.
+
+- **[measured]** An invalid field shows its error next to the field, saying what to change, and the error is the field's accessible description.
+- **[measured]** Submitting with an invalid field sends no request, keeps every typed value and moves focus to the first invalid field.
+- **[measured]** A text one character past its maximum is not accepted: either typing stops at the maximum while a hint or counter shows it, or the value is rejected with a message that states the maximum.
+- **[measured]** Two related values in the wrong order, such as an end before its start, show the error at the field that breaks the order.
+- **[measured]** A validation error the server returns shows at its field, as the first check sets; a message about the connection appears only when no response arrived.
+
 ## Copy
 
 - **[measured]** A button label names the action or its result.

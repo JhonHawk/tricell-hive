@@ -294,7 +294,12 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// the work offered; the user accepted that growth on 2026-12-04 (D4 A),
 				// on fix/close-sweep-remote-batch from development at ca31b2db.
 				const closeNoRepeatAllowance = 225
-				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance + closeNoRepeatAllowance
+				// The change form-field-validation added the form validation leaf's
+				// line to the global index and its pointers in flow-plan step 2 and
+				// hive-build-backend; the user accepted that growth on 2026-12-04
+				// (D4 A), on feat/form-field-validation from development at 15ee6597.
+				const formValidationAllowance = 463
+				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance + closeNoRepeatAllowance + formValidationAllowance
 				if like >= declared.bytes+allowance {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the baseline %d B plus the %d B allowance", like, declared.bytes, allowance)
 				}
