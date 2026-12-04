@@ -47,7 +47,7 @@ Applies to each field the change adds or changes, with the limits set as [form v
 - **[measured]** Submitting with an invalid field sends no request, keeps every typed value and moves focus to the first invalid field.
 - **[measured]** A text one character past its maximum is not accepted: either typing stops at the maximum while a hint or counter shows it, or the value is rejected with a message that states the maximum.
 - **[measured]** Two related values in the wrong order, such as an end before its start, show the error at the field that breaks the order.
-- **[measured]** A validation error the server returns shows at its field, as the first check sets; a message about the connection appears only when no response arrived.
+- **[measured]** A validation error the server returns shows at its field, as the first check sets; any other error response shows at the form, saying what failed and keeping every typed value; a message about the connection appears only when no response arrived.
 
 ## Copy
 
