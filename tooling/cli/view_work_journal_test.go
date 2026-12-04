@@ -532,3 +532,26 @@ func TestWorkJournalLegacyCreateResponsesSurviveLoadAndExplicitResume(t *testing
 		}
 	}
 }
+
+// Pruning a deleted work keeps the roots its retained rejected evidence needs,
+// and compaction keeps the closes an offline reopen reads.
+func TestWorkJournalKeepsWhatRetainedIntentsNeed(t *testing.T) {
+	work := strings.Repeat("a", 64)
+	worktree := viewer.TimelineSource{ProjectRoot: "/fixture/worktree", Host: "codex", NativeSessionID: "fixture"}
+	j := newWorkJournal()
+	j.confirmRoot(work, worktree)
+	j.History = append(j.History, &viewWorkIntent{ID: "pending-" + strings.Repeat("b", 32), WorkID: work, Source: worktree, Action: "publish", State: "archived_rejected"})
+	j.pruneRoots(work)
+	if !j.rootConfirmed(work, worktree) {
+		t.Fatal("pruning dropped the root that archived evidence needs")
+	}
+	j = newWorkJournal()
+	j.History = append(j.History, &viewWorkIntent{ID: "pending-close", WorkID: work, Source: worktree, Action: "close", State: "confirmed"})
+	for n := 0; n < workConfirmedHistoryLimit+1; n++ {
+		j.History = append(j.History, &viewWorkIntent{ID: fmt.Sprintf("pending-%d", n), WorkID: strings.Repeat("c", 64), Source: worktree, Action: "stage", State: "confirmed"})
+	}
+	j.compactConfirmedHistory()
+	if !j.closedHere(work) {
+		t.Fatal("compaction dropped the confirmed close")
+	}
+}

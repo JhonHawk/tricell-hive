@@ -839,14 +839,18 @@ func timelineRemoteAt(read GitRemoteReader, root string) timelineRemote {
 
 // ProjectMatches reports whether dir resolves to the project whose key is
 // key, by the rule the store derives a work's project from: its normalized
-// origin remote, or its path when it has none.
-func ProjectMatches(dir, key string, read GitRemoteReader) bool {
+// origin remote, or its path when it has none. It fails when dir's identity
+// cannot be read, such as an unreadable Git configuration.
+func ProjectMatches(dir, key string, read GitRemoteReader) (bool, error) {
 	root, err := canonicalDir(dir)
 	if err != nil {
-		return false
+		return false, err
 	}
 	identity, err := timelineProjectKey(root, "", timelineRemoteAt(read, root))
-	return err == nil && (identity == key || timelinePathKeyGainedRemote(key, identity, root))
+	if err != nil {
+		return false, err
+	}
+	return identity == key || timelinePathKeyGainedRemote(key, identity, root), nil
 }
 
 // timelinePathKeyGainedRemote reports whether stored is the path key a root's

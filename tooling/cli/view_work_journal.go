@@ -97,16 +97,18 @@ func (j *viewWorkJournal) pruneRoots(workID string) bool {
 			return false
 		}
 	}
-	var roots []viewWorkRoot
-	for _, r := range j.Roots {
-		if r.WorkID != workID {
-			roots = append(roots, r)
-		}
-	}
 	history := []*viewWorkIntent{}
+	needed := map[viewer.TimelineSource]bool{}
 	for _, i := range j.History {
 		if i.WorkID != workID || i.State != "confirmed" {
 			history = append(history, i)
+			needed[i.Source] = needed[i.Source] || i.WorkID == workID
+		}
+	}
+	var roots []viewWorkRoot
+	for _, r := range j.Roots {
+		if r.WorkID != workID || needed[r.Source] {
+			roots = append(roots, r)
 		}
 	}
 	pruned := len(roots) != len(j.Roots) || len(history) != len(j.History)
@@ -480,12 +482,19 @@ const workConfirmedHistoryLimit = 256
 const workConfirmedHistoryBytes = 1 << 20
 
 func (j *viewWorkJournal) compactConfirmedHistory() {
-	count, size := 0, 0
+	count, size, closes := 0, 0, 0
 	keep := make([]bool, len(j.History))
 	for n := len(j.History) - 1; n >= 0; n-- {
 		i := j.History[n]
 		if i.State != "confirmed" {
 			keep[n] = true
+			continue
+		}
+		// An offline reopen reads a work's confirmed close to keep it from
+		// becoming current, so closes are kept apart from other confirmations.
+		if i.Action == "close" {
+			keep[n] = closes < workConfirmedHistoryLimit
+			closes++
 			continue
 		}
 		raw, _ := json.Marshal(i)

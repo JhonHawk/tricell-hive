@@ -189,6 +189,54 @@ func TestWorkEngineRejectsForeignCreateReceipt(t *testing.T) {
 	if len(e.journal.Roots) != 0 || len(e.journal.Pending) != 0 {
 		t.Fatalf("another project's response left roots %+v and %d pending", e.journal.Roots, len(e.journal.Pending))
 	}
+	// A root whose identity cannot be read leaves the outcome unknown, so
+	// the open stays pending instead of being archived as another project's.
+	unreadable, err := canonicalWorkDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureGit(t, unreadable, "init", "-q")
+	config := filepath.Join(unreadable, ".git", "config")
+	if err := os.Chmod(config, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(config, 0600) })
+	unknown := viewer.TimelineSource{ProjectRoot: unreadable, Host: "codex", NativeSessionID: c.NativeSessionID}
+	e = &viewWorkEngine{dir: t.TempDir(), journal: newWorkJournal(), info: e.info}
+	i, err = e.prepareIntent("open", "", unknown, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(viewer.TimelineCreateSessionRequest{Source: unknown, OperationID: "unknown", WorkKey: &c.Key})
+	e.appendStep(i, "POST", "/api/timeline/sessions", "application/json", body)
+	if _, err = e.executeStep(i, 0); err == nil || !strings.Contains(err.Error(), "outcome_unknown") {
+		t.Fatalf("a root whose identity cannot be read: %v", err)
+	}
+	if len(e.journal.Roots) != 0 || len(e.journal.Pending) != 1 {
+		t.Fatalf("an unreadable root left roots %+v and %d pending", e.journal.Roots, len(e.journal.Pending))
+	}
+}
+
+// Only a work the viewer reports deleted is forgotten: an unknown ID, such as
+// one a reset viewer never stored, keeps its roots.
+func TestWorkEngineForgetsOnlyADeletedWork(t *testing.T) {
+	work := strings.Repeat("a", 64)
+	root := viewer.TimelineSource{ProjectRoot: "/fixture/worktree", Host: "codex", NativeSessionID: "fixture"}
+	for code, status := range map[string]int{"not_found": 404, "session_deleted": 410} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(viewer.TimelineRevisionHeader, viewer.TimelineRevisionValue)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			fmt.Fprintf(w, `{"code":%q}`, code)
+		}))
+		e := &viewWorkEngine{dir: t.TempDir(), journal: newWorkJournal(), info: timelineCLIInfo(t, server), scope: work}
+		e.journal.confirmRoot(work, root)
+		e.session(work)
+		server.Close()
+		if kept := e.journal.rootConfirmed(work, root); kept != (code == "not_found") {
+			t.Fatalf("after %s the root is kept: %v", code, kept)
+		}
+	}
 }
 
 func TestWorkEngineReconcileAuthenticatesBeforeReplay(t *testing.T) {

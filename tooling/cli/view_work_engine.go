@@ -213,7 +213,7 @@ func (e *viewWorkEngine) session(id string) (viewer.TimelineSession, error) {
 	raw, err := viewTimelineHTTP(e.info, "GET", "/api/timeline/sessions/"+id, "", nil, viewer.TimelineMaxBody)
 	if err != nil {
 		var status *viewHTTPStatusError
-		if errors.As(err, &status) && (status.Code == "session_deleted" || status.Code == "not_found") && e.scope != noWorkScope && e.journal.pruneRoots(id) {
+		if errors.As(err, &status) && status.Code == "session_deleted" && e.scope != noWorkScope && e.journal.pruneRoots(id) {
 			if err := e.save(); err != nil {
 				return viewer.TimelineSession{}, err
 			}
@@ -263,16 +263,20 @@ func (e *viewWorkEngine) producerRoot(workID, projectKey string, producer viewer
 	// A stored root now a link, such as a repository moved with a link at its
 	// old path, is the same producer only while it is the same project.
 	written, err := filepath.Abs(project)
-	return err == nil && stored(filepath.Clean(written)) && viewer.ProjectMatches(root, projectKey, viewGitRemote(newGitRunner()))
+	if err != nil || !stored(filepath.Clean(written)) {
+		return false
+	}
+	same, err := viewer.ProjectMatches(root, projectKey, viewGitRemote(newGitRunner()))
+	return err == nil && same
 }
 
 // createFromProjectRoot reports whether a create from root can be the work of
 // the project projectKey names. A root that no longer resolves, such as a
 // removed worktree, gets its answer only as the viewer's replay of the exact
 // request that already reached that work.
-func createFromProjectRoot(root, projectKey string) bool {
+func createFromProjectRoot(root, projectKey string) (bool, error) {
 	if _, err := canonicalWorkDir(root); err != nil {
-		return true
+		return true, nil
 	}
 	return viewer.ProjectMatches(root, projectKey, viewGitRemote(newGitRunner()))
 }
@@ -396,7 +400,13 @@ func (e *viewWorkEngine) executeStep(i *viewWorkIntent, index int) ([]byte, erro
 		if err != nil || json.Unmarshal(s.Body, &request) != nil || !createReachedWork(r, request) {
 			return nil, &viewWorkError{Code: "outcome_unknown", Pending: i.ID, Next: workIntentNext(i, e.caller, "resume the unchanged request")}
 		}
-		if r.Session.Source != request.Source && !createFromProjectRoot(request.Source.ProjectRoot, r.Session.ProjectKey) {
+		same := r.Session.Source == request.Source
+		if !same {
+			if same, err = createFromProjectRoot(request.Source.ProjectRoot, r.Session.ProjectKey); err != nil {
+				return nil, &viewWorkError{Code: "outcome_unknown", Pending: i.ID, Next: workIntentNext(i, e.caller, "the project of the root could not be read; resume the unchanged request")}
+			}
+		}
+		if !same {
 			s.Rejection = "project_mismatch"
 			i.State = "rejected_conflict"
 			if err := e.journal.archiveRejected(i.ID, "the viewer answered with a work of another project"); err != nil {
@@ -405,7 +415,7 @@ func (e *viewWorkEngine) executeStep(i *viewWorkIntent, index int) ([]byte, erro
 			if err := e.save(); err != nil {
 				return nil, err
 			}
-			return nil, &viewWorkError{Code: "project_mismatch", Next: "the viewer answered with a work of another project; nothing was recorded"}
+			return nil, &viewWorkError{Code: "project_mismatch", Next: "the viewer answered with a work of another project; the root was not confirmed"}
 		}
 		r.ArtifactURLs = nil
 		r.DocumentURLs = nil
