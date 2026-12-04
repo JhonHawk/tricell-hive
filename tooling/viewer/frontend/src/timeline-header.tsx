@@ -29,7 +29,10 @@ import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -79,6 +82,8 @@ export type TimelineHeaderProps = {
   lang?: TimelineLanguage;
 };
 
+const desktopQuery = "(min-width: 64rem)";
+
 function IconAction({
   label,
   children,
@@ -117,6 +122,16 @@ export function TimelineHeader({
   lang = "en",
 }: TimelineHeaderProps) {
   const { session } = data;
+  const [desktop, setDesktop] = useState(
+    () => window.matchMedia(desktopQuery).matches,
+  );
+  useEffect(() => {
+    const query = window.matchMedia(desktopQuery);
+    const sync = () => setDesktop(query.matches);
+    query.addEventListener("change", sync);
+    sync();
+    return () => query.removeEventListener("change", sync);
+  }, []);
   const titleHintID = useId();
   const t = timelineCopy(lang);
   const hostActivityAt = session.host_activity_at;
@@ -126,11 +141,12 @@ export function TimelineHeader({
     (session.state === "active" ||
       session.state === "in_review" ||
       session.state === "awaiting_validation");
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     if (!hostActive) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 60000);
+    const readClock = Date.now;
+    setNow(readClock());
+    const timer = setInterval(() => setNow(readClock()), 60000);
     return () => clearInterval(timer);
   }, [hostActive]);
   const [editing, setEditing] = useState(false);
@@ -142,10 +158,19 @@ export function TimelineHeader({
   const editVersion = useRef(session.version);
   const editSession = useRef(session.viewer_session_id);
   const deleteVersion = useRef(session.version);
-  // Leaving title edit returns focus to the edit button, so keyboard users
-  // keep their place instead of landing on the page body.
   const titleRow = useRef<HTMLDivElement>(null);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const titleEditor = useRef<HTMLInputElement>(null);
+  const menuDestination = useRef<"title" | "delete" | null>(null);
+  const cancelDelete = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
+  const startEdit = () => {
+    setDraft(session.title);
+    editVersion.current = session.version;
+    editSession.current = session.viewer_session_id;
+    setEditing(true);
+    setError(null);
+  };
   const closeEdit = () => {
     returnFocus.current = true;
     setEditing(false);
@@ -156,6 +181,10 @@ export function TimelineHeader({
       // Only when focus was lost with the input, never taken from where the
       // user moved it while a save was pending.
       const active = document.activeElement;
+      if (desktop) {
+        if (active === document.body) actionsTrigger.current?.focus();
+        return;
+      }
       const header = titleRow.current?.closest('[data-slot="timeline-header"]');
       if (active === document.body || header?.contains(active)) {
         titleRow.current
@@ -163,12 +192,19 @@ export function TimelineHeader({
           ?.focus();
       }
     }
-  }, [editing, t.edit]);
+  }, [desktop, editing, t.edit]);
   const titleWraps = /\s/u.test(session.title);
   const deliveries = session.deliveries;
   const validations =
     t.validations.charAt(0).toUpperCase() + t.validations.slice(1);
   const statusVariant = timelineStateVariant[session.state];
+  const archiveLabel = session.archived
+    ? desktop
+      ? t.restore
+      : t.unarchive
+    : t.archive;
+  const actionsLabel = desktop ? t.workActions : t.more;
+  const deleteLabel = desktop ? t.deleteFromViewer : t.remove;
   const update = async (
     patch: TimelineHeaderPatch,
     version = session.version,
@@ -220,6 +256,7 @@ export function TimelineHeader({
         {editing ? (
           <div className="flex min-w-0 items-center gap-1">
             <Input
+              ref={titleEditor}
               autoFocus
               aria-label={t.title}
               aria-invalid={Boolean(error)}
@@ -258,14 +295,14 @@ export function TimelineHeader({
               // A title with spaces wraps, long tokens included, and is clamped
               // to two lines; screen readers still read the whole text.
               <h1
-                className="line-clamp-2 min-w-0 whitespace-normal text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
+                className="line-clamp-2 min-w-0 whitespace-normal text-lg font-semibold tracking-tight [overflow-wrap:anywhere] lg:text-3xl"
                 title={session.title}
               >
                 {session.title}
               </h1>
             ) : (
               <h1
-                className="min-w-0 overflow-x-auto whitespace-nowrap break-normal text-lg font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="min-w-0 overflow-x-auto whitespace-nowrap break-normal text-lg font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:text-3xl"
                 aria-describedby={titleHintID}
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: An unbroken title is a deliberate keyboard-accessible horizontal reading region.
                 tabIndex={0}
@@ -281,19 +318,11 @@ export function TimelineHeader({
                   : "If the name does not fit, use the left and right arrow keys to read it in full."}
               </span>
             )}
-            <IconAction
-              label={t.edit}
-              disabled={pending}
-              onClick={() => {
-                setDraft(session.title);
-                editVersion.current = session.version;
-                editSession.current = session.viewer_session_id;
-                setEditing(true);
-                setError(null);
-              }}
-            >
-              <Pencil aria-hidden />
-            </IconAction>
+            {!desktop && (
+              <IconAction label={t.edit} disabled={pending} onClick={startEdit}>
+                <Pencil aria-hidden />
+              </IconAction>
+            )}
           </div>
         )}
       </div>
@@ -427,9 +456,10 @@ export function TimelineHeader({
               onRetry={onRetry}
               onRecover={onRecover}
             />
-            <ButtonGroup aria-label={t.more}>
+            <ButtonGroup aria-label={actionsLabel}>
               <IconAction
-                label={session.archived ? t.unarchive : t.archive}
+                label={archiveLabel}
+                size={desktop ? "sm" : "icon-sm"}
                 disabled={pending}
                 onClick={() => void update({ archived: !session.archived })}
               >
@@ -438,41 +468,79 @@ export function TimelineHeader({
                 ) : (
                   <Archive aria-hidden />
                 )}
+                {desktop && archiveLabel}
               </IconAction>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
                     <Button
+                      ref={actionsTrigger}
                       type="button"
                       variant="outline"
-                      size="icon-sm"
-                      aria-label={t.more}
+                      size={desktop ? "sm" : "icon-sm"}
+                      aria-label={desktop ? undefined : actionsLabel}
                       disabled={pending}
                     />
                   }
                 >
                   <MoreHorizontal aria-hidden />
+                  {desktop && actionsLabel}
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-max">
-                  <DropdownMenuItem
-                    className="whitespace-nowrap"
-                    onClick={() => void update({ pinned: !session.pinned })}
-                  >
-                    <Pin aria-hidden />
-                    {session.pinned ? t.unpin : t.pin}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="whitespace-nowrap"
-                    variant="destructive"
-                    onClick={() => {
-                      deleteVersion.current = session.version;
-                      setDeleting(true);
-                      setError(null);
-                    }}
-                  >
-                    <Trash2 aria-hidden />
-                    {t.remove}
-                  </DropdownMenuItem>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-max"
+                  finalFocus={
+                    desktop
+                      ? () => {
+                          const destination = menuDestination.current;
+                          menuDestination.current = null;
+                          if (destination === "delete") return false;
+                          return destination === "title"
+                            ? (titleEditor.current ?? true)
+                            : true;
+                        }
+                      : undefined
+                  }
+                >
+                  <DropdownMenuGroup>
+                    {desktop && (
+                      <>
+                        <DropdownMenuLabel>{t.actions}</DropdownMenuLabel>
+                        <DropdownMenuItem
+                          className="whitespace-nowrap"
+                          disabled={editing || pending}
+                          onClick={() => {
+                            menuDestination.current = "title";
+                            startEdit();
+                          }}
+                        >
+                          <Pencil aria-hidden />
+                          {t.editWorkTitle}
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                    <DropdownMenuItem
+                      className="whitespace-nowrap"
+                      onClick={() => void update({ pinned: !session.pinned })}
+                    >
+                      <Pin aria-hidden />
+                      {session.pinned ? t.unpin : t.pin}
+                    </DropdownMenuItem>
+                    {desktop && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      className="whitespace-nowrap"
+                      variant="destructive"
+                      onClick={() => {
+                        if (desktop) menuDestination.current = "delete";
+                        deleteVersion.current = session.version;
+                        setDeleting(true);
+                        setError(null);
+                      }}
+                    >
+                      <Trash2 aria-hidden />
+                      {desktop ? `${deleteLabel}…` : deleteLabel}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             </ButtonGroup>
@@ -482,7 +550,7 @@ export function TimelineHeader({
               </span>
             )}
           </div>
-          {hostActive && (
+          {hostActive && now !== null && (
             <span
               className="text-xs text-muted-foreground"
               data-slot="last-activity"
@@ -499,17 +567,19 @@ export function TimelineHeader({
               ? t.autoarchived
               : t.archivedExplanation}
           </AlertDescription>
-          <AlertAction>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => void update({ archived: false })}
-            >
-              {t.restore}
-            </Button>
-          </AlertAction>
+          {!desktop && (
+            <AlertAction>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() => void update({ archived: false })}
+              >
+                {t.restore}
+              </Button>
+            </AlertAction>
+          )}
         </Alert>
       )}
       {session.reason && <p className="text-sm">{session.reason}</p>}
@@ -538,10 +608,20 @@ export function TimelineHeader({
           if (!pending) setDeleting(open);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          initialFocus={desktop ? cancelDelete : undefined}
+          finalFocus={desktop ? actionsTrigger : undefined}
+        >
           <AlertDialogHeader>
-            <AlertDialogTitle>{t.remove}</AlertDialogTitle>
-            <AlertDialogDescription>{t.removeBody}</AlertDialogDescription>
+            <AlertDialogTitle>{deleteLabel}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {desktop && (
+                <span className="block break-words font-medium text-foreground">
+                  {session.title}
+                </span>
+              )}
+              {t.removeBody}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           {error && (
             <Alert variant="destructive">
@@ -559,7 +639,9 @@ export function TimelineHeader({
             </Alert>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>{t.cancel}</AlertDialogCancel>
+            <AlertDialogCancel ref={cancelDelete} disabled={pending}>
+              {t.cancel}
+            </AlertDialogCancel>
             <Button
               type="button"
               variant="destructive"

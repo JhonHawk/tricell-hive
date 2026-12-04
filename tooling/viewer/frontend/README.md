@@ -32,7 +32,7 @@ Verification is read-only. It rejects stale source digests, altered asset hashes
 
 The access client, controller and polling loop validate protocol3 `timeline_sessions` directly; API records are never converted into legacy manifests or file bases. Explicit `session_id` and optional `event_id` URL targets take precedence over remembered selection, and invalid or unavailable targets remain visible errors. An archived target is temporarily accessible without changing the archive preference.
 
-API metadata mutations use operation IDs and conditional versions. Documents load through the authenticated client and verify immutable UTF-8 bytes, size and SHA-256 before rendering read-only Markdown/GFM. HTML and embedded images are disabled, and links use the existing strict HTTPS validator. The stage feed uses the installed ReUI components and a centered fluid `max-w-2xl` container. The development timeline preview remains synthetic; it does not establish API persistence or production authentication.
+API metadata mutations use operation IDs and conditional versions. Documents load through the authenticated client and verify immutable UTF-8 bytes, size and SHA-256 before rendering read-only Markdown/GFM. HTML and embedded images are disabled, and links use the existing strict HTTPS validator. The desktop evidence summary precedes the stage feed and uses the installed ReUI components; narrower layouts retain the existing composition. The development timeline preview remains synthetic; it does not establish API persistence or production authentication.
 
 
 ## Navigation lifecycle preview

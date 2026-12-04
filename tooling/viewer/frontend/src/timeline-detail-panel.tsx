@@ -86,6 +86,7 @@ type DocumentPanel = BasePanel & {
   keys: string[];
   revisionID: string;
   label: string;
+  presentation?: "evidence-summary";
   announcement?: string;
 };
 type TaskPanel = BasePanel & {
@@ -250,11 +251,13 @@ export function useTimelinePanel({
   lang,
   loadDocument,
   onRetry,
+  fallbackFocus,
 }: {
   data: TimelineSessionResponse;
   lang: TimelineLanguage;
   loadDocument?: TimelineDocumentLoader;
   onRetry: () => void;
+  fallbackFocus?: React.RefObject<HTMLButtonElement | null>;
 }) {
   const t = timelineCopy(lang);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -333,17 +336,18 @@ export function useTimelinePanel({
       back,
     };
   };
-  const openDocument: TimelineDocumentOpener = (
-    eventID,
-    trigger,
-    key,
-    revisionID,
-  ) => {
-    returnFocus.current = trigger;
-    setPanel(
-      documentPanel(captured(live.current), eventID, key, revisionID) ?? null,
-    );
-  };
+  const documentOpener =
+    (presentation?: DocumentPanel["presentation"]): TimelineDocumentOpener =>
+    (eventID, trigger, key, revisionID) => {
+      returnFocus.current = trigger;
+      const next = documentPanel(
+        captured(live.current),
+        eventID,
+        key,
+        revisionID,
+      );
+      setPanel(next ? { ...next, presentation } : null);
+    };
   const attachedDocument = (
     eventID: string,
     key: string,
@@ -422,6 +426,7 @@ export function useTimelinePanel({
         );
         setPanel({
           ...next,
+          presentation: panel.presentation,
           keys: panel.keys,
           label: retained ? panel.label : next.label,
           announcement: retained ? undefined : t.tabGone,
@@ -893,7 +898,12 @@ export function useTimelinePanel({
                   undefined,
                   panel.back,
                 );
-                if (next) setPanel({ ...next, keys: panel.keys });
+                if (next)
+                  setPanel({
+                    ...next,
+                    presentation: panel.presentation,
+                    keys: panel.keys,
+                  });
               }}
             />
           )}
@@ -1100,11 +1110,20 @@ export function useTimelinePanel({
       {panel && (
         <SheetContent
           showCloseButton={false}
-          finalFocus={returnFocus}
+          finalFocus={() =>
+            returnFocus.current?.isConnected
+              ? returnFocus.current
+              : (fallbackFocus?.current ?? true)
+          }
           initialFocus={
             panel.kind === "task" && panel.unblock ? unblockHeading : undefined
           }
-          className="min-h-0 min-w-0 data-[side=right]:w-full data-[side=right]:sm:w-2/3 data-[side=right]:sm:max-w-none"
+          className={
+            panel.kind === "document" &&
+            panel.presentation === "evidence-summary"
+              ? "min-h-0 min-w-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none data-[side=right]:sm:w-2/3 data-[side=right]:lg:w-[33rem]"
+              : "min-h-0 min-w-0 data-[side=right]:w-full data-[side=right]:sm:w-2/3 data-[side=right]:sm:max-w-none"
+          }
           onKeyDown={(event) => {
             if (panel.kind !== "images") return;
             if (event.key === "ArrowRight") {
@@ -1267,5 +1286,10 @@ export function useTimelinePanel({
       )}
     </Sheet>
   );
-  return { openDetail, openDocument, sheet };
+  return {
+    openDetail,
+    openDocument: documentOpener(),
+    openSummaryDocument: documentOpener("evidence-summary"),
+    sheet,
+  };
 }
