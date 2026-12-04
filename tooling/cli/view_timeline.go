@@ -534,6 +534,14 @@ func sameWorkKey(got, sent *string) bool {
 	return *got == *sent
 }
 
+// createReachedWork reports whether a create_session response is the work its
+// request names. The viewer derives a work from the project, the native session
+// and the work key, so a create from another root of the same project, such as
+// a worktree, answers with the existing work and the source that created it.
+func createReachedWork(r viewer.TimelineSessionResponse, request viewer.TimelineCreateSessionRequest) bool {
+	return r.Session.Source.Host == request.Source.Host && r.Session.Source.NativeSessionID == request.Source.NativeSessionID && sameWorkKey(r.Session.WorkKey, request.WorkKey)
+}
+
 func viewTimelineDecodeOutput(w io.Writer, command viewTimelineCommand, input, raw []byte) error {
 	invalid := errors.New("invalid or mismatched viewer response; preserve inputs and reconcile the unchanged operation ID")
 	switch command.operation {
@@ -544,7 +552,7 @@ func viewTimelineDecodeOutput(w io.Writer, command viewTimelineCommand, input, r
 		}
 		if command.operation == "create_session" {
 			request, err := viewer.DecodeTimelineCreateSession(input)
-			if err != nil || response.Session.Source.Host != request.Source.Host || response.Session.Source.NativeSessionID != request.Source.NativeSessionID || !sameWorkKey(response.Session.WorkKey, request.WorkKey) {
+			if err != nil || !createReachedWork(response, request) {
 				return invalid
 			}
 		}
