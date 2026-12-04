@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"tricell-hive/integrations/grok/readhook"
 	"tricell-hive/tooling/management"
@@ -101,10 +102,10 @@ func run(args []string) error {
 
 func printHelp() {
 	fmt.Println("hive tui [--home DIR] [--state-dir DIR] [--source DIR]  (full-screen interface; bare `hive` in a terminal opens it too; without a terminal use the text commands below)")
-	fmt.Println("hive install [--hosts codex,claude,grok,pi,opencode,cursor,antigravity] [--dry-run]  (interactive installer)")
+	fmt.Println("hive install [--hosts codex,claude,grok,pi,opencode,cursor,antigravity] [--dry-run [--full]]  (interactive installer; --dry-run lists the files that change, --full every path)")
 	fmt.Println("hive setup [--home DIR]  (read-only optional Context7 guidance)")
-	fmt.Println("hive plan install|remove --hosts codex,claude,grok,pi,opencode,cursor,antigravity --scope user [--out FILE]\nhive plan install|remove --hosts codex,claude --scope project --root DIR [--out FILE]\nhive apply --plan FILE\nhive status --hosts codex,claude,grok,pi,opencode,cursor,antigravity --scope user\nhive recover [--state-dir DIR]")
-	fmt.Println("hive update [--version X.Y.Z | --source DIR [--rev REV]] [--home DIR] [--state-dir DIR] [--dry-run] [--out FILE]  (update the binary and integrations from a release; explicit source updates require Git)\nhive releases [--home DIR] [--state-dir DIR]  (list retained release snapshots)")
+	fmt.Println("hive plan install|remove --hosts codex,claude,grok,pi,opencode,cursor,antigravity --scope user [--out FILE] [--full]\nhive plan install|remove --hosts codex,claude --scope project --root DIR [--out FILE] [--full]  (the targets that change, one line each; --full adds the unchanged targets and the managed text before and after)\nhive apply --plan FILE\nhive status --hosts codex,claude,grok,pi,opencode,cursor,antigravity --scope user [--full]  (per-host counts and problem rows; --full lists every row)\nhive recover [--state-dir DIR]")
+	fmt.Println("hive update [--version X.Y.Z | --source DIR [--rev REV]] [--home DIR] [--state-dir DIR] [--dry-run [--full]] [--out FILE]  (update the binary and integrations from a release; explicit source updates require Git)\nhive releases [--home DIR] [--state-dir DIR] [--full]  (the newest 10 retained release snapshots; --full lists all)")
 	fmt.Println("hive voice list [--source DIR]  (print each voice's ID and description)\nhive voice set ID [--address sir|name|none] [--name NAME] [--intensity subtle|marked] [--source DIR] [--home DIR] [--state-dir DIR] [--dry-run] [--out FILE]\nhive voice off [--source DIR] [--home DIR] [--state-dir DIR] [--dry-run] [--out FILE]")
 	fmt.Println("hive doctor [--home DIR] [--state-dir DIR] [--project DIR]  (read-only diagnostics: CLIs, installation, sessions, integrations, project)\nhive models [--home DIR] [--state-dir DIR]  (read-only effective model and effort per role)")
 	fmt.Println("hive models set --host H (--role R | --group G) [--model M] [--effort E] [--home DIR] [--state-dir DIR] [--dry-run | --out FILE]\nhive models reset --host H ((--role R | --group G) [--only model|effort] | --all) [--home DIR] [--state-dir DIR] [--dry-run | --out FILE]  (override a role's or a group's model or effort; reset returns to the release's values)")
@@ -172,11 +173,15 @@ func runUpdate(args []string) error {
 	return update(args, os.Stdin, os.Stdout, terminalInput(os.Stdin))
 }
 
+const releasesDefaultLimit = 10
+
 func runReleases(args []string) error {
 	var o management.Options
 	fs := flag.NewFlagSet("releases", flag.ContinueOnError)
 	fs.StringVar(&o.Home, "home", "", "explicit synthetic home; ignores host environment paths")
 	fs.StringVar(&o.StateDir, "state-dir", "", "state directory (default: user Application Support/tricell-hive)")
+	var full bool
+	fs.BoolVar(&full, "full", false, "print every retained release instead of the newest "+strconv.Itoa(releasesDefaultLimit))
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -193,6 +198,10 @@ func runReleases(args []string) error {
 	}
 	if entries == nil {
 		entries = []management.ReleaseEntry{}
+	}
+	if !full && len(entries) > releasesDefaultLimit {
+		fmt.Fprintf(os.Stderr, "showing %d of %d releases; use --full for all\n", releasesDefaultLimit, len(entries))
+		entries = entries[:releasesDefaultLimit]
 	}
 	return output(entries)
 }
@@ -225,7 +234,9 @@ func runPlan(args []string) error {
 	args = args[1:]
 	var o management.Options
 	var hosts, out string
+	var full bool
 	fs := planFlagSet("plan", &o, &hosts)
+	fs.BoolVar(&full, "full", false, "also print each target's managed text before and after")
 	fs.StringVar(&o.Source, "source", ".", "source checkout")
 	fs.StringVar(&o.ReleaseID, "release", "", "previously installed release hash")
 	fs.StringVar(&out, "out", "", "new plan output file")
@@ -256,14 +267,37 @@ func runPlan(args []string) error {
 		}
 	}
 	// Only managed content is printed: never personal text outside the block.
+	// The default lists the targets that change, at most changedFilesShown
+	// of them, and counts the rest; --full lists every target with its
+	// managed text.
+	listed, changed := 0, 0
 	for _, ch := range p.Changes {
+		if !full {
+			if !contentChanged(ch) {
+				continue
+			}
+			changed++
+			if listed == changedFilesShown {
+				continue
+			}
+			listed++
+		}
 		fmt.Printf("%s %s [%s]\n", action, ch.Target.Path, ch.Target.Kind)
+		if !full {
+			continue
+		}
 		if ch.Before != nil {
 			printRecord("--- managed before", ch.Before)
 		}
 		if ch.After != nil {
 			printRecord("+++ managed after", ch.After)
 		}
+	}
+	if !full {
+		if changed > listed {
+			fmt.Printf("… %d more changed targets; use --full to list every target with its managed text\n", changed-listed)
+		}
+		fmt.Printf("%d of %d targets change\n", changed, len(p.Changes))
 	}
 	for _, vc := range p.Voice {
 		fmt.Printf("%s voice %s\n", action, vc.Path)
@@ -334,7 +368,9 @@ func runApply(args []string) error {
 func runStatus(args []string) error {
 	var o management.Options
 	var hosts string
+	var full bool
 	fs := planFlagSet("status", &o, &hosts)
+	fs.BoolVar(&full, "full", false, "print every status row instead of the per-host summary and the problem rows")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -351,7 +387,54 @@ func runStatus(args []string) error {
 	if err != nil {
 		return err
 	}
-	return output(s)
+	if full {
+		return output(s)
+	}
+	return output(summarizeStatus(s))
+}
+
+type hostStatusSummary struct {
+	Host           string         `json:"host"`
+	Rows           int            `json:"rows"`
+	Status         map[string]int `json:"status"`
+	VersionStatus  map[string]int `json:"version_status,omitempty"`
+	ProductVersion map[string]int `json:"product_version,omitempty"`
+}
+
+type statusSummary struct {
+	Hosts    []hostStatusSummary      `json:"hosts"`
+	Problems []management.StatusEntry `json:"problems"`
+}
+
+// summarizeStatus counts each host's rows by status and version and keeps
+// whole only the rows whose status is not installed, retained_shared or
+// not_installed (versioned-installation spec, hive status).
+func summarizeStatus(rows []management.StatusEntry) statusSummary {
+	sum := statusSummary{Hosts: []hostStatusSummary{}, Problems: []management.StatusEntry{}}
+	index := map[string]int{}
+	for _, r := range rows {
+		i, ok := index[r.Host]
+		if !ok {
+			i = len(sum.Hosts)
+			index[r.Host] = i
+			sum.Hosts = append(sum.Hosts, hostStatusSummary{Host: r.Host, Status: map[string]int{}, VersionStatus: map[string]int{}, ProductVersion: map[string]int{}})
+		}
+		h := &sum.Hosts[i]
+		h.Rows++
+		h.Status[r.Status]++
+		if r.VersionStatus != "" {
+			h.VersionStatus[r.VersionStatus]++
+		}
+		if r.ProductVersion != "" {
+			h.ProductVersion[r.ProductVersion]++
+		}
+		switch r.Status {
+		case "installed", "retained_shared", "not_installed":
+		default:
+			sum.Problems = append(sum.Problems, r)
+		}
+	}
+	return sum
 }
 
 func runRecover(args []string) error {

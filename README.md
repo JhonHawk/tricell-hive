@@ -169,7 +169,7 @@ From the checkout root, with **Go 1.27.4 or later** as declared in [go.mod](go.m
 # manager refuses it.
 go build -o ~/bin/hive ./tooling/cli
 # Preview the destinations, then install with terminal confirmation.
-~/bin/hive install --hosts codex --dry-run
+~/bin/hive install --hosts codex --dry-run   # destinations and files that change; add --full for every path
 ~/bin/hive install --hosts codex
 ```
 
@@ -251,6 +251,7 @@ Project scope writes inside one repository:
 
 ```sh
 ./bin/hive plan install --hosts codex,claude --scope project --root /absolute/project --out /absolute/plan.json
+# prints the targets that change; add --full for the managed text before and after
 ./bin/hive apply --plan /absolute/plan.json
 ```
 
@@ -303,7 +304,7 @@ already occupies the stable path, the installer stops: preserve it and resolve
 the collision before retrying. Thereafter:
 
 ```sh
-hive update --dry-run
+hive update --dry-run          # destinations and files that change; add --full for every path
 hive update
 hive update --version X.Y.Z   # exact compatible version, including an explicit downgrade
 hive update --out /absolute/update-plan.json
@@ -325,7 +326,7 @@ content only and does not replace the manager; rebuild it separately when needed
 A `dev` binary refuses a bare `hive update`.
 
 ```sh
-hive update --source . --dry-run
+hive update --source . --dry-run   # add --full to list every path
 hive update --source .
 hive update --rev <commit>  # uses the current checkout
 ```
@@ -341,7 +342,7 @@ diagnostics, and `models` reports effective role configuration. Installed files,
 discovered roles, and a successful model task are different kinds of evidence.
 
 ```sh
-hive status --hosts codex --scope user
+hive status --hosts codex --scope user   # per-host counts and problem rows; --full lists every row
 hive doctor
 hive models
 ```
@@ -350,7 +351,7 @@ hive models
 it spent waiting for you and on remote CI, and that time converted for a
 ticket's worklog; the agents use it to record the time worked on Jira tickets.
 
-**Releases.** `hive releases` lists the release snapshots Hive keeps.
+**Releases.** `hive releases` lists the newest 10 release snapshots Hive keeps and prints the total on stderr; `hive releases --full` lists them all.
 
 **Recover.** An interrupted operation blocks further plans until recovery runs:
 

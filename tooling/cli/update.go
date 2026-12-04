@@ -30,6 +30,7 @@ type updateFlags struct {
 	Rev, Source, Home, StateDir, Out, Version string
 	SourceMode                                bool
 	DryRun                                    bool
+	Full                                      bool
 	// WaitFloor asks the plan to set the Codex wait floor. It is not a command
 	// flag: update sets it after the operator accepts the offer.
 	WaitFloor bool
@@ -53,6 +54,7 @@ func parseUpdateFlags(args []string) (updateFlags, error) {
 	fs.StringVar(&f.StateDir, "state-dir", "", "state directory (default: user Application Support/tricell-hive)")
 	fs.BoolVar(&f.DryRun, "dry-run", false, "preview only; do not change anything")
 	fs.StringVar(&f.Out, "out", "", "save the plan to FILE instead of applying")
+	fs.BoolVar(&f.Full, "full", false, "with --dry-run, list every destination path instead of the files that change")
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -122,7 +124,7 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 	}
 
 	// 6. Summarize, reusing the install summary with the chosen capabilities.
-	showInstallSummary(out, p, preview, f.DryRun, unchanged, true)
+	showInstallSummary(out, p, preview, f.DryRun, unchanged, true, f.Full)
 	fmt.Fprintln(out, sourceLine)
 
 	// 7. Apply or save.
@@ -595,22 +597,31 @@ func prepareReleaseUpdateContext(ctx context.Context, f updateFlags) (*releasePr
 	return &releasePreparation{packageFiles: files, plan: p, target: targetRelease, unchanged: unchanged}, nil
 }
 
-func releaseUpdateSummary(out io.Writer, r *releasePreparation) {
+func releaseUpdateSummary(out io.Writer, r *releasePreparation, full bool) {
 	fmt.Fprintf(out, "Release: %s → %s\n", version.Current, r.target.ProductVersion)
 	if r.target.Downgrade {
 		fmt.Fprintln(out, "Explicit downgrade selected.")
 	}
 	fmt.Fprintf(out, "Hosts: %s\nPackage: %s\nCommand: %s → %s\n", strings.Join(r.plan.Hosts, ", "), r.plan.Package.PackageDirectory, r.plan.Command.Path, r.plan.Package.TargetExecutable.Path)
 	_, schema := management.UpdateStateVersions()
+	var config target.Config
 	if r.plan.CoreStateVersion == schema {
 		var core management.Plan
 		if json.Unmarshal(r.plan.CorePlan, &core) == nil {
-			showInstallSummary(out, core, onboardingPreview{}, false, r.unchanged, false)
+			config = core.Config
+			showInstallSummary(out, core, onboardingPreview{}, false, r.unchanged, false, full)
 		}
 	}
 	fmt.Fprintf(out, "Frozen core plan: %s (%d destinations)\n", r.plan.CorePlanID, len(r.plan.Destinations))
+	paths := make([]string, 0, len(r.plan.Destinations))
 	for _, d := range r.plan.Destinations {
-		fmt.Fprintln(out, "  "+d.Path)
+		paths = append(paths, d.Path)
+	}
+	if !full {
+		paths = installRoots(paths, config)
+	}
+	for _, path := range paths {
+		fmt.Fprintln(out, "  "+path)
 	}
 }
 
@@ -725,7 +736,7 @@ func updateRelease(f updateFlags, in io.Reader, out io.Writer, interactive bool)
 		return err
 	}
 	defer r.packageFiles.Cleanup()
-	releaseUpdateSummary(out, r)
+	releaseUpdateSummary(out, r, f.Full || !f.DryRun)
 	if f.DryRun {
 		fmt.Fprintln(out, "Preview: installation and package storage were not changed.")
 		return nil

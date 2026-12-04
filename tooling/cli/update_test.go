@@ -672,3 +672,39 @@ func TestReleaseUpdateHookNotesKeepFutureCoreOpaque(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateDryRunGroupsDestinationsAndListsOnlyChangedFiles covers the
+// default `hive update --dry-run`: with 120 unchanged destinations it stays
+// under the output cap, names the files that change (the edited skill and the hook file), and --full still
+// lists every path.
+func TestUpdateDryRunGroupsDestinationsAndListsOnlyChangedFiles(t *testing.T) {
+	requireGit(t)
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	addCatalogSkills(t, env.repo, 120)
+	gitInitLocal(t, env.repo)
+	commit1 := gitCommitAll(t, env.repo, "init")
+	installFromCommit(t, env.home, env.stateDir, env.repo, commit1, []string{"codex"})
+	putCharacterization(t, filepath.Join(env.repo, "content/skills/bulk-skill-042/SKILL.md"), "---\nname: bulk-skill-042\ndescription: Bulk fixture.\n---\nChanged.\n")
+	gitCommitAll(t, env.repo, "change one skill")
+	var short, full bytes.Buffer
+	if err := update(env.args("--dry-run"), strings.NewReader(""), &short, false); err != nil {
+		t.Fatalf("update --dry-run: %v\n%s", err, short.String())
+	}
+	if err := update(env.args("--dry-run", "--full"), strings.NewReader(""), &full, false); err != nil {
+		t.Fatalf("update --dry-run --full: %v\n%s", err, full.String())
+	}
+	if full.Len() <= defaultOutputCap {
+		t.Fatalf("fixture too small to exercise the cap: --full printed %d bytes", full.Len())
+	}
+	if short.Len() > defaultOutputCap {
+		t.Fatalf("default dry-run summary is %d bytes, over the %d cap:\n%s", short.Len(), defaultOutputCap, short.String())
+	}
+	changed := filepath.Join(env.home, ".agents/skills/bulk-skill-042/SKILL.md")
+	if !strings.Contains(short.String(), "Files that change (2):\n") || !strings.Contains(short.String(), "\n  "+changed+"\n") {
+		t.Fatalf("expected the changed file listed, got:\n%s", short.String())
+	}
+	if strings.Contains(short.String(), "bulk-skill-043") || !strings.Contains(full.String(), "bulk-skill-043") {
+		t.Fatalf("only --full lists unchanged destinations:\n%s", short.String())
+	}
+}

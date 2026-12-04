@@ -956,7 +956,7 @@ func TestInstallSummaryDescribesThePiSubagentActivationStep(t *testing.T) {
 		t.Run(c.step.Status, func(t *testing.T) {
 			step := c.step
 			var out bytes.Buffer
-			showInstallSummary(&out, management.Plan{PiSubagentConfig: &step}, onboardingPreview{}, true, false, false)
+			showInstallSummary(&out, management.Plan{PiSubagentConfig: &step}, onboardingPreview{}, true, false, false, true)
 			got := out.String()
 			for _, w := range c.want {
 				if !strings.Contains(got, w) {

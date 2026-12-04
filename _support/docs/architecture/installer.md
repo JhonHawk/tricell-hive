@@ -94,7 +94,7 @@ An interrupted installation is finished with `./install.sh` or `hive recover`.
 resources. It displays selected hosts, destinations and recovery journal location,
 then asks for one affirmative terminal confirmation. Cancellation, EOF and piped
 input cannot apply changes. `--dry-run` is read-only and works without a terminal
-when `--hosts` selects the hosts; choosing hosts interactively needs one.
+when `--hosts` selects the hosts; choosing hosts interactively needs one. It lists the destinations grouped by host root and the files whose content changes (at most 40); `--dry-run --full` lists every destination path.
 An already current installation exits without rewriting files or asking again.
 Hive installs no CLI executable except `agent-browser`, and only with consent (below); with consent it runs a host's own command that writes a host configuration file (`pi install`, `codex features enable`), and with consent it writes two keys of Codex's `config.toml` itself (the Codex wait floor, below), as [optional tool dependencies](tool-dependencies.md#boundaries) states. `--hosts` selects configuration consumers;
 shared legacy resources can require selecting additional consumers together.

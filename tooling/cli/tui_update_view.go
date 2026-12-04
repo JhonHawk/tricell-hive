@@ -260,7 +260,7 @@ func (v *updateView) resolve() tea.Cmd {
 			msg := updatePlannedMsg{owned: owned{v}, flow: id, err: err, flags: f, release: r}
 			if err == nil {
 				var summary bytes.Buffer
-				releaseUpdateSummary(&summary, r)
+				releaseUpdateSummary(&summary, r, true)
 				msg.summary = summary.String()
 				msg.unchanged = r.unchanged
 			}
@@ -291,7 +291,7 @@ func (v *updateView) resolve() tea.Cmd {
 			return msg
 		}
 		var summary bytes.Buffer
-		showInstallSummary(&summary, plan, onboardingPreview{}, false, unchanged, false)
+		showInstallSummary(&summary, plan, onboardingPreview{}, false, unchanged, false, false)
 		summary.WriteString(line + "\n")
 		msg.plan, msg.summary, msg.unchanged, msg.sourceLine = plan, summary.String(), unchanged, line
 		msg.flags = f
@@ -313,7 +313,7 @@ func (v *updateView) choose(planned updatePlannedMsg, requests []providerRequest
 			return msg
 		}
 		var summary bytes.Buffer
-		showInstallSummary(&summary, plan, preview, false, unchanged, false)
+		showInstallSummary(&summary, plan, preview, false, unchanged, false, false)
 		summary.WriteString(planned.sourceLine + "\n")
 		msg.plan, msg.summary, msg.unchanged = plan, summary.String(), unchanged
 		return msg

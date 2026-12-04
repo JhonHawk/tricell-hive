@@ -22,7 +22,7 @@ go run ./tooling/cli plan remove --hosts codex --scope user --out /absolute/remo
 go run ./tooling/cli recover --state-dir /absolute/state-directory
 ```
 
-These are interface examples, not authorization to deploy into the user's real configuration. Every user-scope install registers a hook, plugin or extension that calls the `hive` binary by absolute path ([Grok read-whole hook](#grok-read-whole-hook), [host session hooks](#host-session-hooks)), so a `plan install --scope user` or `install` from a `go run` binary, which is deleted when the command ends, is refused for every host: build one with `go build -o <path> ./tooling/cli` and run that instead. Project-scope plans, `plan remove` and `status` need no stable binary, so the examples above that use them still run with `go run`. `plan` without `--out` is a read-only preview. With `--out`, it writes a new private plan file, never the destination files. A symlink ancestor of that file, such as macOS `/var`, is resolved before the write, and `hive apply --plan` resolves the same path; a symlink that remains after resolution is still rejected. `apply` consumes that plan and rejects stale target fingerprints or ownership state. It prints the host hook notes `update` prints for the files the plan changes, such as Codex asking to approve a new or changed hook in `/hooks`, but on stderr, so its stdout stays the result; when a hook file changed since the plan was saved, it prints none and the stale-target refusal names that file. Destination options are not accepted by `apply`: review the destinations bound into the plan instead.
+`plan install|remove` prints the targets whose content changes, at most 40 lines, then how many change and the `Plan <id>` line, and any voice change with its text; `--full` prints every target with its managed text before and after. `--out` saves the same plan either way. These are interface examples, not authorization to deploy into the user's real configuration. Every user-scope install registers a hook, plugin or extension that calls the `hive` binary by absolute path ([Grok read-whole hook](#grok-read-whole-hook), [host session hooks](#host-session-hooks)), so a `plan install --scope user` or `install` from a `go run` binary, which is deleted when the command ends, is refused for every host: build one with `go build -o <path> ./tooling/cli` and run that instead. Project-scope plans, `plan remove` and `status` need no stable binary, so the examples above that use them still run with `go run`. `plan` without `--out` is a read-only preview. With `--out`, it writes a new private plan file, never the destination files. A symlink ancestor of that file, such as macOS `/var`, is resolved before the write, and `hive apply --plan` resolves the same path; a symlink that remains after resolution is still rejected. `apply` consumes that plan and rejects stale target fingerprints or ownership state. It prints the host hook notes `update` prints for the files the plan changes, such as Codex asking to approve a new or changed hook in `/hooks`, but on stderr, so its stdout stays the result; when a hook file changed since the plan was saved, it prints none and the stale-target refusal names that file. Destination options are not accepted by `apply`: review the destinations bound into the plan instead.
 
 `--home` explicitly selects a synthetic home and ignores host path and compatibility environment overrides. Use it together with `--state-dir` for temporary-home tests. Without `--home`, host configuration environment variables are respected. `--root` is required for project scope. Existing root prefixes are canonicalized; linked target files or ancestors inside those roots are rejected rather than overwritten.
 
@@ -38,10 +38,12 @@ and registers `~/.local/bin/hive` without editing PATH or adopting an unowned
 command. A checkout install does not adopt that command.
 
 ```sh
-hive update [--version X.Y.Z] [--home DIR] [--state-dir DIR] [--dry-run] [--out FILE]
+hive update [--version X.Y.Z] [--home DIR] [--state-dir DIR] [--dry-run [--full]] [--out FILE]
 hive apply --plan /absolute/update-plan.json
-hive update --source . [--rev HEAD] [--dry-run] [--out FILE]
+hive update --source . [--rev HEAD] [--dry-run [--full]] [--out FILE]
 ```
+
+A dry run (and `install --dry-run`) lists the destinations grouped by their host root and, under `Files that change`, up to 40 files whose content changes; `--full` lists every destination path. A release update summary groups its frozen destinations the same way, and an applied update does too.
 
 Bare update resolves a compatible stable release, never implicitly downgrading;
 `--version` selects an exact compatible version and makes a downgrade explicit.
@@ -78,7 +80,7 @@ In a terminal, `update` shows the summary with the commit and asks for confirmat
 
 Applying a plan built by `update` records its source commit in `releases/<id>.commits.json`, also when the plan changes no file, because different commits often produce the same release. The release snapshot and its ID do not change. If writing the record fails after the core committed, the result carries a warning and the installation stands. Recovering an already committed journal leaves that release without the commit. Releases installed before this record existed list no commits.
 
-`hive releases` prints, as a JSON array, every retained snapshot from the most recently written to the oldest: `id`, `last_written_at` (the time its snapshot was last written), `commits` (recorded source commits in the order they were applied, possibly empty), and `consumers` (the hosts that currently have it installed, possibly empty). It reads state only.
+`hive releases` prints, as a JSON array, the 10 most recently written retained snapshots, newest first, and says on stderr how many exist; `hive releases --full` prints every one, to the oldest. Each entry has: `id`, `last_written_at` (the time its snapshot was last written), `commits` (recorded source commits in the order they were applied, possibly empty), and `consumers` (the hosts that currently have it installed, possibly empty). It reads state only.
 
 ### Optional voice layer
 
@@ -363,7 +365,7 @@ go run ./tooling/cli tui [--home DIR] [--state-dir DIR] [--source DIR]
 
 `hive` without arguments in a terminal, or `hive tui`, opens a full-screen application on the terminal's alternate screen: a menu with CLIs, Update, Releases, Voice, Diagnostics, Models, Integrations, Project, and Quit, under a status line with the number of registered hosts, the installed release, and the voice (when Hive's state cannot be read it says `Status unavailable: state could not be read; see Diagnostics.` and never prints the raw error, which Diagnostics shows), and above a help bar that lists the current view's keys. Changing views redraws the whole screen, and leaving the application restores the terminal's previous content. Below 80×24 it shows the minimum size instead of the view, and keeps the view's state until the terminal is large enough again. The theme follows the terminal's light or dark background; `NO_COLOR` removes colors, and checkboxes, the cursor, and the selected button always use symbols.
 
-The application needs a terminal on standard input and output. Without one, `hive` without arguments keeps its usage error, and `hive tui` fails naming the text commands. Those commands (`hive status`, `install`, `update`, `releases`, `voice`, `doctor`, `models`, `project`, `view`, `plan`/`apply` to remove hosts, and `recover`) are the path for scripts and screen readers; the application has no line-based mode. `hive install` remains the plain-text installer that `install.sh` uses.
+The application needs a terminal on standard input and output. Without one, `hive` without arguments keeps its usage error, and `hive tui` fails naming the text commands. Those commands (`hive status`, which prints a JSON object with per-host counts by status and version and the rows whose status is not `installed`, `retained_shared` or `not_installed`, and `--full` the whole array; `install`, `update`, `releases`, `voice`, `doctor`, `models`, `project`, `view`, `plan`/`apply` to remove hosts, and `recover`) are the path for scripts and screen readers; the application has no line-based mode. `hive install` remains the plain-text installer that `install.sh` uses.
 
 Keys:
 

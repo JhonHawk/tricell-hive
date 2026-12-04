@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,5 +101,59 @@ func TestRunReleasesPrintsEmptyArrayWhenNoReleasesDirectory(t *testing.T) {
 	})
 	if out != "[]\n" {
 		t.Fatalf("expected an empty JSON array, got %q", out)
+	}
+}
+
+// TestRunReleasesDefaultKeepsTheNewestTenAndFullKeepsAll covers the default
+// `hive releases`: the newest ten snapshots under the output cap, and --full
+// the whole retained list.
+func TestRunReleasesDefaultKeepsTheNewestTenAndFullKeepsAll(t *testing.T) {
+	f := newCharacterizationFixture(t)
+	o := management.Options{Scope: "user", Home: f.home, StateDir: f.stateDir, Source: f.source, Hosts: []string{"codex"}}
+	var ids []string
+	for i := 0; i < 25; i++ {
+		putCharacterization(t, filepath.Join(f.source, management.GlobalSource), fmt.Sprintf("# Rules\nRevision %d.\n", i))
+		p, err := management.BuildPlan("install", o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, err = management.BindSourceCommit(p, strings.Repeat("a", 39)+fmt.Sprintf("%x", i%16)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (management.Engine{}).Apply(p); err != nil {
+			t.Fatal(err)
+		}
+		when := time.Now().Add(time.Duration(i-30) * time.Hour)
+		if err := os.Chtimes(filepath.Join(f.stateDir, "releases", p.Release.ID+".json"), when, when); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.Release.ID)
+	}
+	args := []string{"releases", "--home", f.home, "--state-dir", f.stateDir}
+	decode := func(out string) []management.ReleaseEntry {
+		var entries []management.ReleaseEntry
+		if err := json.Unmarshal([]byte(out), &entries); err != nil {
+			t.Fatalf("releases output is not JSON: %v (%q)", err, out)
+		}
+		return entries
+	}
+	out := captureStdout(t, func() {
+		if err := run(args); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(out) > defaultOutputCap {
+		t.Fatalf("default releases output is %d bytes, over the %d cap", len(out), defaultOutputCap)
+	}
+	entries := decode(out)
+	if len(entries) != 10 || entries[0].ID != ids[24] || entries[9].ID != ids[15] {
+		t.Fatalf("expected the newest ten releases, got %d starting at %s", len(entries), entries[0].ID)
+	}
+	if all := decode(captureStdout(t, func() {
+		if err := run(append(args, "--full")); err != nil {
+			t.Fatal(err)
+		}
+	})); len(all) != 25 {
+		t.Fatalf("--full: expected 25 releases, got %d", len(all))
 	}
 }
