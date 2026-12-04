@@ -29,9 +29,11 @@ type hostRow struct {
 	Name       string
 	State      string // "registered", "legacy install", "editor only", "detected" or "not detected"
 	Registered bool
-	Release    string
-	Version    string
-	Drift      string
+	// SwitchedToGrok: Cursor's cursor-agent runs Grok Build's binary.
+	SwitchedToGrok bool
+	Release        string
+	Version        string
+	Drift          string
 }
 
 // owned marks a message with the view that issued it. The root delivers it to
@@ -112,7 +114,7 @@ func loadHostRows(o management.Options, deps installDependencies) (rows []hostRo
 		if !c.Registered && !c.Legacy && !c.Detected && !c.Offered {
 			continue
 		}
-		row := hostRow{Name: c.Name, Registered: c.Registered, Release: "-", Version: "-", Drift: "-"}
+		row := hostRow{Name: c.Name, Registered: c.Registered, SwitchedToGrok: c.SwitchedToGrok, Release: "-", Version: "-", Drift: "-"}
 		switch {
 		case c.Registered:
 			row.State = "registered"
@@ -861,17 +863,28 @@ const editorOnlyNote = "editor only: the Cursor editor is installed, but not its
 // editorOnlyNoteLines draws the note under the table when a row says "editor
 // only", and nothing otherwise.
 func (v *hostsView) editorOnlyNoteLines(c viewCtx) []string {
+	var lines []string
 	for _, r := range v.rows {
 		if r.State != "editor only" {
 			continue
 		}
-		lines := []string{""}
+		lines = append(lines, "")
 		for _, l := range wrapLines(editorOnlyNote, c.Width) {
 			lines = append(lines, c.Theme.Muted.Render(l))
 		}
-		return lines
+		break
 	}
-	return nil
+	for _, r := range v.rows {
+		if !r.SwitchedToGrok {
+			continue
+		}
+		lines = append(lines, "")
+		for _, l := range wrapLines(cursorSwitchedNote, c.Width) {
+			lines = append(lines, c.Theme.Muted.Render(l))
+		}
+		break
+	}
+	return lines
 }
 
 func (v *hostsView) View(c viewCtx) string {

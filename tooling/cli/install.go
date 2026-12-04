@@ -53,8 +53,10 @@ type hostCandidate struct {
 	// secondary one, such as Cursor's editor launcher, was found. It stays
 	// installable.
 	EditorOnly bool
-	Registered bool
-	Legacy     bool
+	// SwitchedToGrok marks Cursor when cursor-agent runs Grok Build's binary.
+	SwitchedToGrok bool
+	Registered     bool
+	Legacy         bool
 	// Offered marks a candidate listed although nothing was looked up: under a
 	// synthetic home no executable is detected, so every supported host is a
 	// not-detected candidate a view may offer. It selects nothing.
@@ -672,12 +674,17 @@ func discoverInstallerHosts(o management.Options, lookPath func(string) (string,
 	legacy, legacyErr := management.DetectLegacyHosts(o)
 	seenRegistered := hostSet(registered)
 	seenLegacy := hostSet(legacy)
+	cursorHome := ""
+	if cfg, _, err := management.NormalizeOptions(o); err == nil {
+		cursorHome = cfg.CursorHome
+	}
 	candidates := make([]hostCandidate, 0, len(installerHosts))
 	for _, host := range installerHosts {
 		candidate := hostCandidate{Name: host, Registered: seenRegistered[host], Legacy: seenLegacy[host], Offered: lookPath == nil}
 		if lookPath != nil {
 			candidate.Detected = hostDetected(lookPath, host)
 			candidate.EditorOnly = editorOnly(lookPath, host, candidate.Detected)
+			candidate.SwitchedToGrok = host == "cursor" && candidate.Detected && !candidate.EditorOnly && cursorSwitchedToGrok(cursorHome, "")
 		}
 		candidates = append(candidates, candidate)
 	}
@@ -686,6 +693,32 @@ func discoverInstallerHosts(o management.Options, lookPath func(string) (string,
 	}
 	return candidates, nil
 }
+
+// cursorSwitchedToGrok reports that cursor-agent runs Grok Build's binary, as
+// `cursor-agent update --channel grok` leaves it: the version line is Grok's,
+// or Cursor's switch record <cursor home>/grok-switch.json is active.
+// Observed on Cursor CLI with Grok 2.0.7 (2026-12-04), not documented; Hive's
+// Cursor files (.mdc rules, agents) do not reach Grok's binary.
+func cursorSwitchedToGrok(cursorHome, versionLine string) bool {
+	if strings.HasPrefix(versionLine, "grok ") {
+		return true
+	}
+	if cursorHome == "" {
+		return false
+	}
+	f, _, err := openSessionFile(filepath.Join(cursorHome, "grok-switch.json"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var record struct {
+		State string `json:"state"`
+	}
+	return json.NewDecoder(io.LimitReader(f, 64<<10)).Decode(&record) == nil && record.State == "active"
+}
+
+// cursorSwitchedNote explains a Cursor row whose cursor-agent runs Grok Build.
+const cursorSwitchedNote = "cursor: cursor-agent runs Grok Build (cursor-agent update --channel grok), which reads Grok's files, not Cursor's: Hive reaches it through the grok install. --channel cursor switches back."
 
 func selectInstallerHosts(terminal installTerminal, candidates []hostCandidate) ([]string, bool, error) {
 	if !terminal.interactive {

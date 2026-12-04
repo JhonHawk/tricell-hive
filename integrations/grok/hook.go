@@ -45,7 +45,9 @@ func RenderReadHook(executable, skillsDir string) ([]byte, error) {
 	}
 	var f hookFile
 	f.Hooks.PreToolUse = []hookGroup{{
-		Matcher: "read_file",
+		// read_file is the daemon and native name; Read is the Cursor preset's
+		// tool, which a 2.0.x session under agent_type = "cursor" calls.
+		Matcher: "read_file|Read",
 		Hooks: []hookCommand{{
 			Type:    "command",
 			Command: shellQuote(executable) + " grok-hook read-whole --skills " + shellQuote(skillsDir),

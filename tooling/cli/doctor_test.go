@@ -284,7 +284,7 @@ func TestDoctorCLIsRowsFitEightyColumns(t *testing.T) {
 		f.install(versionBinary(h), versions[h]+"\n")
 		st.entries = append(st.entries, management.StatusEntry{Host: h, Release: release, VersionStatus: "verified", Status: "installed"})
 	}
-	sec := cliSection(f.deps(), st)
+	sec := cliSection(f.deps(), st, "")
 	stateColumn := -1
 	for i, l := range sec.Lines {
 		mustContain(t, l, "Hive 4f8d96b9ce4f (verified)  CLI ")
@@ -996,5 +996,49 @@ func TestDoctorHostInstallationPrefersOwnedRowsAndNewestRelease(t *testing.T) {
 	}
 	if got := st.hostInstallation("pi"); got != (hostInstall{}) {
 		t.Fatalf("pi = %+v", got)
+	}
+}
+
+// TestDoctorCLIsNamesCursorSwitchedToGrok: after `cursor-agent update
+// --channel grok`, cursor-agent runs Grok Build's binary; the section says
+// so, from Cursor's switch record or from Grok's version line, and says
+// nothing when the record is not active.
+func TestDoctorCLIsNamesCursorSwitchedToGrok(t *testing.T) {
+	const note = "cursor-agent runs Grok Build"
+	for _, tc := range []struct {
+		name, record, version string
+		switched              bool
+	}{
+		{"record active", `{"provider":"cursor-cli","state":"active"}`, "2026.12.02-8b70b6c", true},
+		{"record ended", `{"provider":"cursor-cli","state":"ended"}`, "2026.12.02-8b70b6c", false},
+		{"no record", "", "2026.12.02-8b70b6c", false},
+		{"grok version", "", "grok 2.0.7 (11c359439e88, public 1.0.98) [unified]", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, home, _ := doctorHome(t, "claude")
+			o = nonSyntheticOptions(t, o, home)
+			if tc.record != "" {
+				path := filepath.Join(home, ".cursor", "grok-switch.json")
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(tc.record), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := newDoctorFake(home)
+			f.install("cursor-agent", tc.version+"\n")
+			text := sectionText(collectDoctor(o, t.TempDir(), f.deps()).CLIs)
+			if got := strings.Contains(text, note); got != tc.switched {
+				t.Fatalf("note shown %v, want %v:\n%s", got, tc.switched, text)
+			}
+			for _, l := range strings.Split(text, "\n") {
+				if strings.Contains(l, "cursor-agent runs") || strings.Contains(l, "reaches it through") {
+					if n := len([]rune(l)); n > 80 {
+						t.Errorf("note line is %d columns: %q", n, l)
+					}
+				}
+			}
+		})
 	}
 }

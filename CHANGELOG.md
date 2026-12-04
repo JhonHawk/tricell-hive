@@ -19,6 +19,19 @@ raise the minor or the patch version.
   convention without asking the delivery question, even under `hold`; it
   pushes nothing.
 
+### Fixed
+
+- Grok Build 2.x (the unified channel) keeps its sessions under
+  `~/.grok/agent-host/`, which Hive did not read. The harness audit and
+  `hive time` now read those sessions next to the 1.0.x ones; `hive time` reports
+  `partial` for a 2.x session, since it records no time per tool call, and the
+  audit needs the `sqlite3` command to read tool results. The viewer finds a 2.x
+  session by its ID. Grok's read-whole hook now also matches `Read`, the file tool
+  of the Cursor preset (run `hive update` and restart Grok sessions). When
+  `cursor-agent` runs Grok Build (`cursor-agent update --channel grok`),
+  `hive doctor` and the CLIs view say so and that Hive reaches it through the Grok
+  install, and the Cursor model list shows Grok's models.
+
 ## [0.10.2] - 2026-12-03
 
 ### Changed

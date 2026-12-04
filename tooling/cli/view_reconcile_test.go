@@ -124,11 +124,13 @@ func TestReconcileReadsEachHostsSessionFile(t *testing.T) {
 			fmt.Sprintf(`{"timestamp":%q,"ordinal":1,"type":"event_msg","payload":{"type":"task_complete"}}`, now.UTC().Format(time.RFC3339Nano))},
 		{"grok", "01a0c2ed-0d20-7f81-9ebe-ab11e013c966", ".grok/sessions/%2Fwork%2Fapp/01a0c2ed-0d20-7f81-9ebe-ab11e013c966/updates.jsonl",
 			fmt.Sprintf(`{"timestamp":%d,"method":"_x.ai/session/update","params":{"sessionId":"01a0c2ed-0d20-7f81-9ebe-ab11e013c966"}}`, now.Unix())},
+		{"grok", "01a1729a-0cfb-765f-b454-16739f5d2acd", ".grok/agent-host/projects/Users-me-app/agent-transcripts/01a1729a-0cfb-765f-b454-16739f5d2acd/01a1729a-0cfb-765f-b454-16739f5d2acd.jsonl",
+			`{"role":"assistant","message":{"content":[{"type":"text","text":"done"}]}}`},
 		{"pi", "01a1729a-0cfb-765f-b454-16739f5d2a0e", ".pi/agent/sessions/--work-app--/2026-10-25T10-27-40-923Z_01a1729a-0cfb-765f-b454-16739f5d2a0e.jsonl",
 			fmt.Sprintf(`{"type":"message","id":"ae904382","timestamp":%q,"message":{"role":"assistant"}}`, now.UTC().Format(time.RFC3339Nano))},
 	}
 	for _, c := range cases {
-		t.Run(c.host, func(t *testing.T) {
+		t.Run(c.host+"/"+filepath.Base(c.rel), func(t *testing.T) {
 			home := t.TempDir()
 			path := filepath.Join(home, filepath.FromSlash(c.rel))
 			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -136,6 +138,16 @@ func TestReconcileReadsEachHostsSessionFile(t *testing.T) {
 			}
 			if err := os.WriteFile(path, []byte(`{"type":"session"}`+"\n"+c.content+"\n"), 0600); err != nil {
 				t.Fatal(err)
+			}
+			if strings.Contains(c.rel, "/agent-host/") {
+				// Grok 2.x keeps the last update in the session's meta.json.
+				meta := filepath.Join(home, ".grok", "agent-host", "sessions", c.id, "meta.json")
+				if err := os.MkdirAll(filepath.Dir(meta), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(meta, []byte(fmt.Sprintf(`{"updatedAtMs":%d}`, now.UnixMilli())), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			state := t.TempDir()
 			var out strings.Builder

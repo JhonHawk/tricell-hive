@@ -136,7 +136,14 @@ func listHostModels(ctx context.Context, host string, run catalogRunner) ([]cata
 	case "grok":
 		candidates = parseLines(out, func(line string) catalogModel { return catalogModel{ID: grokModelID(line)} })
 	case "cursor":
-		candidates = parseLines(out, cursorModel)
+		// cursor-agent switched to Grok Build (cursor-agent update --channel
+		// grok) runs Grok's binary, which prints Grok's `- id` rows.
+		candidates = parseLines(out, func(line string) catalogModel {
+			if id := grokModelID(line); id != "" {
+				return catalogModel{ID: id}
+			}
+			return cursorModel(line)
+		})
 	}
 	if host == "opencode" || host == "pi" {
 		for i := range candidates {
