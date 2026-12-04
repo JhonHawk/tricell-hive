@@ -14,7 +14,7 @@ Start the report with **Delivery**, then give the result and evidence, omitted c
 
 ## Close report
 
-After an explicit close, report only what the close did and what remains, including each retained resource and its reason. Reuse the receipt to avoid repeating delivery effects; update it with the close outcome and pending actions. A second close skips effects already recorded. Report support material as [support material](../../flow-close/references/support-material.md) sets. Include findings and candidates when applicable.
+After an explicit close, report only what the close did and what remains, including each retained resource and its reason. Reuse the receipt to avoid repeating delivery effects; update it with the close outcome and pending actions. A second close skips effects already recorded. Report support material as [support material](../../flow-close/references/support-material.md) sets. Include findings and candidates when applicable, and each reply the [footer](../messages/report-endings.md#the-close-footer) leaves out, with how to ask for it.
 
 Use the [Git read-back and receipt](../../flow-close/references/branch-cleanup.md#verify-and-retry). Report repositories checked, base updates, confirmed absences and stray clones. Under **Pending Git cleanup**, give each present or unverified resource its repository, kind, exact identifier, state, reason, owner and retry condition. For a retained branch write ``kept `<branch>``` and name the local or remote copy. Keep protected material private and hygiene pending independently of delivery or ticket state.
 

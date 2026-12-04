@@ -289,7 +289,12 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// growth on 2026-12-03 (D10 A), on feat/deterministify from development
 				// at 3c21160c.
 				const deterministifyAllowance = 352
-				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance
+				// The change close-sweep-remote-batch added to the close footer of
+				// report-endings the rule that it offers nothing an earlier message of
+				// the work offered; the user accepted that growth on 2026-12-04 (D4 A),
+				// on fix/close-sweep-remote-batch from development at ca31b2db.
+				const closeNoRepeatAllowance = 225
+				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance + closeNoRepeatAllowance
 				if like >= declared.bytes+allowance {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the baseline %d B plus the %d B allowance", like, declared.bytes, allowance)
 				}
