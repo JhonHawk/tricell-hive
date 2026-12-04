@@ -240,10 +240,10 @@ not prove that a particular session loaded the content or followed it.
 | --- | --- | --- |
 | Claude Code | User and project | Native instructions, skills, and rendered roles. A project's `CLAUDE.md` must import `@AGENTS.md`. |
 | Codex | User and project | Native instructions, shared skills, and rendered roles. |
-| Grok Build | User | Claude instruction compatibility must be enabled, or the install reports a conflict. Role selection varies by version. Hive adds a `read_file` hook, `~/.grok/hooks/hive-read-whole-references.json`, so skill references are read whole; it runs the `hive` binary that installed it, so restart Grok sessions after installing. A second file, `hive-session-events.json`, reports session events to the viewer. |
+| Grok Build | User | Claude instruction compatibility must be enabled, or the install reports a conflict. Role selection varies by version. Hive adds a `read_file|Read` hook (`Read` is the file tool of the Cursor preset in Grok 2.x), `~/.grok/hooks/hive-read-whole-references.json`, so skill references are read whole; it runs the `hive` binary that installed it, so restart Grok sessions after installing. A second file, `hive-session-events.json`, reports session events to the viewer. The audit, `hive time` and the viewer read both session layouts: 1.0.x (stable channel, `~/.grok/sessions/`) and 2.x (unified channel, `~/.grok/agent-host/`); for 2.x the audit needs the `sqlite3` command and `hive time` reports `partial`. |
 | Pi | User | Delegated roles need pi-subagents (installed through npm as described above). Roles run on the session's model by default; set others with `hive models set`. Honors `PI_CODING_AGENT_DIR`. |
 | OpenCode V2 | User | Needs your own model providers. Roles run on the session's model and effort by default; set others with `hive models set`. |
-| Cursor CLI | User | Loads no global instruction file; each repository needs a pointer line (below). Cursor CLI 2026.10.22 loads no user-level subagents, only those in the repository's `.cursor/agents`, `.claude/agents` and `.grok/agents`, so Hive's user-level roles run as generic agents that receive the role's instructions. |
+| Cursor CLI | User | Loads no global instruction file; each repository needs a pointer line (below). Cursor CLI 2026.10.22 loads no user-level subagents, only those in the repository's `.cursor/agents`, `.claude/agents` and `.grok/agents`, so Hive's user-level roles run as generic agents that receive the role's instructions. `cursor-agent update --channel grok` makes `cursor-agent` run Grok Build's binary (back with `--channel cursor`); that binary reads `.md` rules in `.cursor/rules`, not `.mdc`, so `hive.mdc` does not reach it, and `hive doctor` and the CLIs view say Hive reaches it through the Grok install. |
 | Antigravity | User | The `agy` CLI (1.5.2 observed) and the Antigravity App (2.29 observed), which share `~/.gemini/config`; the IDE extensions are not covered. `agy` truncates every rule file at 24,000 bytes, global ones included (observed 2026-11-06), so Hive writes the guidance as always-on parts `~/.gemini/config/rules/hive-NN.md` of at most 22,000 bytes each. Roles are `~/.gemini/config/agents/<role>.md` and run on the session's model; `agy` has no read-only field, so read-only roles rely on their instructions, and `hive models set` offers `inherit`, `flash_lite`, `flash` and `pro` with no effort. Hive does not write `~/.gemini/GEMINI.md`. Hive cannot read `agy`'s native history, and `agy` keeps its own memory ("Knowledge"). |
 
 Only Claude Code and Codex support `--scope project`; the other five reject it.
@@ -275,6 +275,12 @@ Your own rules for every project, which the personal rules mode of
 `~/.config/hive/rules.md` and copies to each host, land in Cursor as
 `~/.cursor/rules/personal-rules.mdc`. That pointer names only `hive.mdc`, so a
 repository outside your home folder does not load them.
+
+If you switch `cursor-agent` to Grok Build (`cursor-agent update --channel grok`), it runs Grok's
+binary: it reads plain `.md` files in `.cursor/rules`, never `.mdc`, so the files above do
+not reach it. Hive's Grok install covers that session instead. Documented at
+[docs.grok.com](https://docs.grok.com/build/features/project-rules) (read 2026-12-04); Hive
+detects the switch from `~/.cursor/grok-switch.json` or from the version line.
 
 See [native destinations](_support/docs/architecture/deployment-manager.md#content-and-native-destinations)
 and [agent delivery](_support/docs/architecture/agent-delivery.md) for documented

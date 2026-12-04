@@ -16,6 +16,8 @@ Collected on 2026-10-31 from documentation, published source (Codex, OpenCode, P
 | Cursor CLI 2026.10.22 | Name, path and description sent as `agent_skills`; descriptions trimmed silently (src, forum) | `Read`; 55% of `SKILL.md` reads partial, usually 60–120 lines (obs, 64 sessions) | `/name`; the full body inlined in the user message as `<manually_attached_skills>` (obs) | `Read`; 59% partial (obs) |
 | Antigravity `agy` 1.5.2 | not yet verified | not yet verified | `/skill-name` (doc); body handling not yet verified | not yet verified |
 
+Grok Build 2.0.7 (the unified channel; the Grok row above is the 1.0.x stable channel's) under the Cursor preset calls its file tool `Read`, not `read_file`: session grok-4.7, 5cf7a597-a6aa-4f7a-9325-fa628f90ccdb, 2026-12-03 holds 200 `Read` calls and 73 skill-file reads that kept `offset` or `limit` (obs, Grok 2.0.7, 2026-12-04). Other cells of that row were not rechecked on 2.x. A `cursor-agent` switched to Grok's binary (`cursor-agent update --channel grok`) runs this host, not the Cursor CLI row.
+
 Automatic selection often fails: in Vercel's Next.js evals the skill was not invoked in 56% of cases, and an explicit "use the skill" reached 79% (forum, 2026-01). Cursor staff call `/skill-name` "the only guaranteed trigger today" (forum 163761); Pi's docs say to use `/skill:name` to force it. An explicit invocation guarantees the load, not adherence (Codex issue #48877) or persistence.
 
 ## How the instruction file is framed
@@ -27,7 +29,7 @@ Automatic selection often fails: in Vercel's Next.js evals the skill was not inv
 | Grok Build | `~/.claude/CLAUDE.md` arrives as `<user_rules>` "rules … you should follow **if appropriate**"; the project `AGENTS.md` as `<always_applied_workspace_rules>` "the agent **must always follow**" (obs, 85 sessions) |
 | Pi | Global and project `AGENTS.md` in the same system-prompt section (source) |
 | OpenCode | System instructions, combined with the agent prompt (doc) |
-| Cursor CLI | Rules at the start of the context. `~/.cursor/AGENTS.md` is never loaded; `<dir>/.cursor/rules/*.mdc` loads for each folder from the workspace up to `/`, so `~/.cursor/rules/hive.mdc` with `alwaysApply` reaches workspaces under the home folder only (src, two probes 2026-10-31) |
+| Cursor CLI | Rules at the start of the context. `~/.cursor/AGENTS.md` is never loaded; `<dir>/.cursor/rules/*.mdc` loads for each folder from the workspace up to `/`, so `~/.cursor/rules/hive.mdc` with `alwaysApply` reaches workspaces under the home folder only (src, two probes 2026-10-31). A `cursor-agent` switched to Grok's binary reads `.md` but not `.mdc` in `.cursor/rules`, so it never loads `hive.mdc` (doc: docs.grok.com/build/features/project-rules, 2026-12-04; obs: `grok inspect --json`, Grok 2.0.7, 2026-12-04) |
 | Antigravity | `always_on` rules from `~/.gemini/config/rules/`, each file truncated at 24,000 bytes by `agy` (obs, 2026-11-06); placement in the context not yet verified |
 
 No host documents that skill or reference text is treated as untrusted data; Meta's SkillInject study found the opposite, skills loaded as a trusted channel.
@@ -73,7 +75,7 @@ Collected on 2026-11-02 from documentation, source and local transcripts of the 
 
 - Claude Code: code.claude.com/docs/en/skills, /memory, /context-window; issues #82017, #85207, #83306, #95745.
 - Codex: developers.openai.com/codex/skills; source at tag `rust-v0.165.0` (`ext/skills`, `user_instructions.rs`, `compact.rs`, `contextual_user_message.rs`); issues #56807, #48877, #34712, #34885.
-- Grok Build: installed user guide 1.0.73 (`08-skills.md`, `12-project-rules.md`, `10-hooks.md`); docs.x.ai/build/features/skills-plugins-marketplaces; 188 local session folders.
+- Grok Build: installed user guide 1.0.73 (`08-skills.md`, `12-project-rules.md`, `10-hooks.md`); docs.x.ai/build/features/skills-plugins-marketplaces; 188 local session folders; for 2.0.7, docs.grok.com/build/whats-new and /build/features/project-rules (2026-12-04) and one local session.
 - Pi: installed docs and `dist` 1.4.0 (`skills.md`, `compaction.md`, `core/skills.js`, `agent-session.js`); issues #11019, #9874.
 - OpenCode: source at tag `v2.2.4` (`skill.ts`, `session/prompt.ts`, `compaction.ts`); docs `skills.mdx`, `instructions.mdx`; issues #10744, #46815.
 - Cursor CLI: cursor.com/docs/context/skills, /context/rules, /cli/using; forum threads 163761, 161142, 163768; local transcripts and the installed bundle.

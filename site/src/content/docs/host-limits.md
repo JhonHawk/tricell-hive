@@ -117,6 +117,18 @@ verified.
   session runs another one (observed). The agent can still mistake this for
   inheritance, so if it asks you about which model a verifier used, point it to the
   role file.
+- Grok keeps sessions in two layouts: 1.0.x (the stable channel) under
+  `~/.grok/sessions/`, and 2.x (the unified channel, observed with Grok 2.0.7 on
+  2026-12-04) under `~/.grok/agent-host/`. The harness audit, `hive time` and the
+  viewer read both. On a 2.x session `hive time` always reports `partial`: Grok
+  2.x records no time per tool call, so CI and question-card waits inside a turn
+  are not measured, and without marks the ticket time guidance writes no
+  worklog from it. The
+  audit reads 2.x tool results with the `sqlite3` command; without it every
+  criterion of a 2.x session reports `not_observed`.
+- The hook that makes skill references read whole matches `read_file` and `Read`,
+  the file tool of the Cursor preset in 2.x. Run `hive update` and restart Grok
+  sessions to get it. Whether it fires in a live 2.x session was not verified.
 
 ## Pi
 
@@ -160,6 +172,13 @@ verified.
   working while a card is open is not settled: the binary waits and the
   documentation says otherwise.
 - Helper roles run on your session's model.
+- **`cursor-agent` can run Grok Build.** `cursor-agent update --channel grok`
+  switches it to Grok's binary and `--channel cursor` switches back (documented at
+  docs.grok.com, read 2026-12-04). Grok's binary reads `.md` rules in
+  `.cursor/rules` but not `.mdc` (documented), so `hive.mdc` does not reach it;
+  the Grok install is what reaches it. `hive
+  doctor` and the CLIs view say so when they see the switch, and the Cursor model
+  list then shows Grok's models.
 
 ## Antigravity
 
