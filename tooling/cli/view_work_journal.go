@@ -490,18 +490,19 @@ func (j *viewWorkJournal) compactConfirmedHistory() {
 			keep[n] = true
 			continue
 		}
-		// An offline reopen reads a work's confirmed close to keep it from
-		// becoming current, so closes are kept apart from other confirmations.
-		if i.Action == "close" {
-			keep[n] = closes < workConfirmedHistoryLimit
-			closes++
-			continue
-		}
 		raw, _ := json.Marshal(i)
 		if count < workConfirmedHistoryLimit && size+len(raw) <= workConfirmedHistoryBytes {
 			keep[n] = true
 			count++
 			size += len(raw)
+			continue
+		}
+		// An offline reopen reads a work's confirmed close to keep it from
+		// becoming current, so a close past the budget stays as that alone.
+		if i.Action == "close" && closes < workConfirmedHistoryLimit {
+			j.History[n] = &viewWorkIntent{ID: i.ID, WorkID: i.WorkID, Source: i.Source, Action: i.Action, State: i.State, Steps: []viewWorkStep{}}
+			keep[n] = true
+			closes++
 		}
 	}
 	history := j.History[:0]

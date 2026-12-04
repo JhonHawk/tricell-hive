@@ -549,7 +549,7 @@ files stay in the repository.
 
 #### Host hooks
 
-A user-scope install also registers a `hive hook` command in each host (silent, except on Antigravity, which requires a JSON reply on every run, and when a Codex session starts, is cleared or is compacted, where it prints Hive's message formats as developer context),
+A user-scope install also registers a `hive hook` command in each host (silent, except on Antigravity, which requires a JSON reply on every run, when a Codex session starts, is cleared or is compacted, where it prints Hive's message formats as developer context, and when a Claude Code question card's options leave Hive's card format, where it denies the card and tells the model how to fix it),
 which reports the session's start, activity and end, and where the host has one
 its native task list, to the viewer. The viewer shows them as *From host*, apart
 from what the agent publishes, and they never start or complete a stage, approve
@@ -557,7 +557,7 @@ anything or close a work.
 
 | Host | Registered in | Notes |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | Includes native task created/completed. Held back in a folder you have not trusted. |
+| Claude Code | `~/.claude/settings.json` | Includes native task created/completed, and a `PreToolUse` entry for the question tool that denies a card out of format. Held back in a folder you have not trusted. |
 | Codex | `~/.codex/hooks.json` | Hive does not write Codex's trust: approve the hook in `/hooks`, and again after an update that changes it, which `hive update` and `hive apply` say. |
 | Grok Build | `~/.grok/hooks/hive-session-events.json` | Restart open sessions. |
 | Cursor CLI | `~/.cursor/hooks.json` | Verified only in the installed code. |

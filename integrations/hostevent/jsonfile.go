@@ -23,6 +23,10 @@ type JSONHookFile struct {
 	// writes no field: Claude Code's settings.json is also read by Grok, which
 	// records a load error for it, and Cursor's file has no such field.
 	StatusMessages map[string]string
+	// Matchers maps an event to the "matcher" its group carries, the tool names
+	// a tool event such as PreToolUse runs for. An event without one, or a flat
+	// file, writes no field, and the host runs the entry for every match.
+	Matchers map[string]string
 	// Timeouts overrides the default hook timeout in seconds for events whose
 	// host imposes a tighter limit. Unlisted events use HookTimeoutSeconds.
 	Timeouts map[string]int
@@ -51,7 +55,8 @@ type groupHandler struct {
 }
 
 type group struct {
-	Hooks []groupHandler `json:"hooks"`
+	Matcher string         `json:"matcher,omitempty"`
+	Hooks   []groupHandler `json:"hooks"`
 }
 
 type typedFlatHandler struct {
@@ -79,7 +84,7 @@ func (f JSONHookFile) Entry(executable, event string) any {
 	if f.Flat {
 		return flatHandler{Command: command, Timeout: timeout}
 	}
-	return group{Hooks: []groupHandler{{Type: "command", Command: command, Timeout: timeout, StatusMessage: f.StatusMessages[event]}}}
+	return group{Matcher: f.Matchers[event], Hooks: []groupHandler{{Type: "command", Command: command, Timeout: timeout, StatusMessage: f.StatusMessages[event]}}}
 }
 
 // Commands returns the commands of an entry as the file holds them: the one

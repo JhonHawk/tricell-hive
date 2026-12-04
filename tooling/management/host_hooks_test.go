@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	claudehost "tricell-hive/integrations/claude"
 	"tricell-hive/integrations/grok"
 	"tricell-hive/integrations/opencode"
 	"tricell-hive/integrations/pi"
@@ -143,6 +144,29 @@ func hiveCommands(t *testing.T, path string, wantWord string) map[string]string 
 	return out
 }
 
+// hiveMatcher returns the matcher of Hive's group under event in a Claude Code
+// settings file, or "" when the group has none.
+func hiveMatcher(t *testing.T, path, event string) string {
+	t.Helper()
+	var doc struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(get(t, path)), &doc); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	for _, g := range doc.Hooks[event] {
+		if len(g.Hooks) == 1 && strings.Contains(g.Hooks[0].Command, " hook claude "+event) {
+			return g.Matcher
+		}
+	}
+	return ""
+}
+
 func TestInstallRegistersAllSixHostsAndUninstallLeavesForeignHooksByteIdentical(t *testing.T) {
 	o, hp, originals := hooksSetup(t)
 	exe := suiteExecutable(t)
@@ -161,9 +185,10 @@ func TestInstallRegistersAllSixHostsAndUninstallLeavesForeignHooksByteIdentical(
 		t.Fatalf("host hook paths = %v", paths)
 	}
 
-	// Claude Code: seven events, explicit timeouts, the quoted command.
+	// Claude Code: eight events, explicit timeouts, the quoted command, and
+	// PreToolUse only for the question tool, beside the user's own PreToolUse.
 	claude := hiveCommands(t, hp.claude, "claude")
-	if len(claude) != 7 {
+	if len(claude) != 8 {
 		t.Fatalf("claude events = %v", claude)
 	}
 	if want := "'" + exe + "' hook claude SessionEnd"; claude["SessionEnd"] != want {
@@ -171,6 +196,12 @@ func TestInstallRegistersAllSixHostsAndUninstallLeavesForeignHooksByteIdentical(
 	}
 	if !strings.Contains(get(t, hp.claude), `"timeout": 5`) {
 		t.Fatal("entries need an explicit timeout")
+	}
+	if got := hiveMatcher(t, hp.claude, "PreToolUse"); got != claudehost.QuestionToolMatcher {
+		t.Fatalf("PreToolUse matcher = %q, want %q", got, claudehost.QuestionToolMatcher)
+	}
+	if !strings.Contains(get(t, hp.claude), `"command": "guard check-bash"`) {
+		t.Fatal("the user's own PreToolUse entry is gone")
 	}
 	// Codex: exactly four events, never Stop or SubagentStop, no trust entry.
 	codex := hiveCommands(t, hp.codex, "codex")
@@ -314,7 +345,7 @@ func TestUpdateRewritesEveryEntryWhenTheBinaryMoves(t *testing.T) {
 			t.Fatalf("%s still names the old binary:\n%s", path, body)
 		}
 	}
-	if n := len(hiveCommands(t, hp.claude, "claude")); n != 7 {
+	if n := len(hiveCommands(t, hp.claude, "claude")); n != 8 {
 		t.Fatalf("claude entries after the move = %d (duplicated?)", n)
 	}
 	apply(t, plan(t, "remove", o))
