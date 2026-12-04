@@ -12,13 +12,13 @@ A convention holds only if an agent loads it, reads it the way the team does, an
 
 ## Start and authority
 
-Run only when the user typed this skill's command or named it. Otherwise stop before any branch or edit and say so in one line: a host that cannot hide this skill may still offer it.
+Run only when the user typed this skill's command or made a request in which they name it to run. A message that only mentions it, such as a question comparing it with another skill, is not a start: stop before any branch or edit and say so in one line, since a host that cannot hide this skill may still offer it.
 
 Started that way, the skill runs at once, with no research route and no plan file, and asks no delivery round and none of its review questions: the global guidance's «Scope and authorization» authorizes its branch and its local commits whatever delivery is in force. It pushes nothing, opens no pull request and is no authority for unattended work.
 
 ## Arguments
 
-`/deterministify [docs | conventions] [path …]`
+`/deterministify [docs | patterns | conventions] [path …]`
 
 Both are optional. The first word is a mode only when it is exactly `docs`, `conventions` or `patterns`. The last two are the same mode, `patterns`. Anything else is a path: write `./docs` for a folder of that name.
 
@@ -80,7 +80,7 @@ Point 5 of [defect fix](../hive-core/build/defect-fix.md) sets the order of the 
 
 Each convention gets its own rule, with its own message and its own baseline. If a generic rule is already set for the same files, by the repository or by another convention of this run, and its options replace instead of merge (step 1), go one rung down.
 
-Before a rung that adds a dependency (4, or 6 with a new tool), run `python3 -I <flow-build-dir>/scripts/check_package.py` ([check package](../flow-build/scripts/check_package.py)) on it, as the global guidance's package check sets. A package that fails is not proposed: take its conventions one rung down, or skip them.
+Before a rung that adds a dependency (4, or 6 with a new tool), pick the exact version to install and run `python3 -I <flow-build-dir>/scripts/check_package.py --ecosystem <ecosystem> --expected-publisher <publisher> <package>@<version>` ([check package](../flow-build/scripts/check_package.py)) on it, as the global guidance's package check sets. The card names that version, and step 5 installs exactly it, pinned. A package that fails is not proposed: take its conventions one rung down, or skip them.
 
 Done when every convention has a rung, a dependency to propose, or a skip.
 
@@ -97,15 +97,15 @@ Done when the user has answered, or at once when you asked nothing. Take what th
 
 ### 5. Write the rule
 
-Before the first edit of the run, decide where to work. When the working tree holds changes this run did not make, such as an earlier work's uncommitted result, ask where to work as [git-workflow](../git-workflow/SKILL.md) step 3 sets, recommending a worktree; never include those changes in a commit. Then create a branch from the base branch of the repository's `## Hive` section, or from its default branch without one, named by the repository's convention for branches, and switch to it.
+Before the first edit of the run, decide where to work as [git-workflow](../git-workflow/SKILL.md) step 3 sets, recommending a worktree when it asks, such as when the working tree holds changes this run did not make; never include those changes in a commit. Then create a branch from the base branch of the repository's `## Hive` section, or from its default branch without one, named by the repository's convention for branches, and switch to it.
 
 For each convention that has not gone through this step yet:
 
-1. Add the rule as an error for the whole scope of the convention. When the argument is an area of code, the rule covers only the part of that scope inside the area, and so does its baseline. If a rule already enforces part of this same convention, extend it. Never add the convention to a rule that serves another one: step 3 gave it its own. Encode the exceptions a document allows in the rule or its scope, with a comment that names the document.
+1. Add the rule as an error for the whole scope of the convention. When the argument is an area of code, the rule covers only the part of that scope inside the area, and so does its baseline. If a rule already enforces part of this same convention, extend it. Do not add the convention to a rule that serves another one: step 3 gave it its own. Encode the exceptions a document allows in the rule or its scope, with a comment that names the document.
 2. Write its message in English for the agent that will read it: what to do instead, and where the convention lives (`Convention: <path of the document>`, or the path of the canonical example). If the rule takes no custom message, put that line as a comment next to the rule.
-3. Run the rule on the repository. What fails is the baseline. Count with this run, never with a text search: the rule finds cases a search misses.
-4. Record the baseline by the smallest unit the tool can name: a file, or an object inside it (a table, a symbol) when one file holds many. Use the native suppressions file of the tool, else a list of exempt units in the configuration of the rule; never inline suppression comments. With neither, take the convention one rung down. Escape each path where the tool reads it as a pattern. State next to it that it only shrinks, and make that true: a check fails when a unit of the baseline no longer breaks the rule. The baseline is an exclusion that weakens a check: record its disposition, a new rule whose baseline only shrinks, as [weakened checks](../hive-core/review/suppression-review.md) sets.
-5. Fix violations in place of adding them to the baseline only when the tool has a safe autofix or they are a handful of one-line changes. Commit those fixes after the rule's commit, in one of their own.
+3. Run the rule on the repository. What fails is the baseline. Count with this run, not with a text search: the rule finds cases a search misses.
+4. Record the baseline by the smallest unit the tool can name: a file, or an object inside it (a table, a symbol) when one file holds many. Use the native suppressions file of the tool, else a list of exempt units in the configuration of the rule, not inline suppression comments, which the review of weakened checks treats as defects. With neither, take the convention one rung down. Escape each path where the tool reads it as a pattern. State next to it that it only shrinks, and make that true: a check fails when a unit of the baseline no longer breaks the rule. The baseline is an exclusion that weakens a check: record its disposition, a new rule whose baseline only shrinks, as [weakened checks](../hive-core/review/suppression-review.md) sets.
+5. Fix violations in place of adding them to the baseline only when the tool has a safe autofix or they are a handful of one-line changes. Commit those fixes in one commit of their own before the rule's commit, so that every commit passes the check command.
 
 ### 6. Prove it
 

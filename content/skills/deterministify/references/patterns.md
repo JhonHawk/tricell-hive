@@ -29,7 +29,7 @@ In this order:
 
 1. **Intent**: the team said which variant is current. A `@deprecated` tag, a `Legacy` name, a migration commit, or a document that names the winner. The code and its history are enough: a repository with no documentation still has intent.
 2. **Direction**: the variant that the newest files choose. A young convention has few files and still wins if recent code moves to it.
-3. **Volume**: the total count. It sizes the baseline. It never chooses the winner.
+3. **Volume**: the total count. It sizes the baseline. It does not choose the winner.
 
 ## Verdict
 

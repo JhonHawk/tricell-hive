@@ -19,7 +19,7 @@ For each statement, record:
 
 ## Classify
 
-- **Enforced**: the document names its rule. Run the red check of step 6 against that rule. Compare the scope the rule covers with the scope of the statement inside this run: the part the rule leaves out is convertible, and the same rule grows to cover it. A rule that stays green on a violation is broken: the statement is convertible again, and its mechanism is the repair of that rule where it lives.
+- **Enforced**: the document names its rule. Mark it for the red check of step 6, which runs on the run's branch once step 5 has created it. Compare the scope the rule covers with the scope of the statement inside this run: the part the rule leaves out is convertible, and the same rule grows to cover it. A rule that stays green on a violation is broken: the statement is convertible again, and its mechanism is the repair of that rule where it lives.
 - **Convertible**: a rule can cover the whole statement with no guess.
 - **Skipped**: judgement, taste, or a scope that no source pins down. Enforce nothing for it; keep its source and the reason in one line for the report of step 8.
 
