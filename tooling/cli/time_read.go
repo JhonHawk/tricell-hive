@@ -713,7 +713,6 @@ func readGrokAgentHostTime(p grok.AgentHostPath, path string) timeFacts {
 	for _, s := range starts {
 		events = append(events, turnEvent{at: s.At, person: !s.Wake})
 	}
-	// At the same instant a turn's end comes before the next start.
 	sort.SliceStable(events, func(i, j int) bool {
 		if events[i].at.Equal(events[j].at) {
 			return events[i].end && !events[j].end

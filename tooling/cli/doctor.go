@@ -401,7 +401,6 @@ func cliSection(deps doctorDeps, st doctorState, cursorHome string) doctorSectio
 	}
 	for i, host := range installerHosts {
 		if host == "cursor" && detected[i] && !editorOnly(deps.lookPath, host, true) && cursorSwitchedToGrok(cursorHome, strings.TrimPrefix(versions[i], "CLI ")) {
-			// Two lines, so the section keeps to 80 columns.
 			sec.Lines = append(sec.Lines,
 				"cursor-agent runs Grok Build (cursor-agent update --channel grok): Hive",
 				"reaches it through the grok install; --channel cursor switches back.")
