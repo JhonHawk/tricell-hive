@@ -585,7 +585,6 @@ func TestWorkEngineQueuedEvidenceKeepsTheRootItRanIn(t *testing.T) {
 	t.Chdir(worktree)
 	f.mustView("stop")
 	run("evidence", "--stage", "build", "--view-title", "Screen", "--image", image, "--candidate", "HEAD", "--base", "development")
-	// The worktree moves on before the queue is sent.
 	captureGit(t, worktree, "checkout", "-q", "-b", "later")
 	captureGit(t, worktree, "commit", "-q", "--allow-empty", "-m", "later")
 	// A later command from the checkout sends the queue.
@@ -652,7 +651,6 @@ func TestWorkEngineFolderBoundByAnotherRootKeepsOneBinding(t *testing.T) {
 	}
 }
 
-// list, open --work-id and show act on the root the command names or runs in.
 func TestWorkEngineWorktreeListOpenAndShowUseTheirRoot(t *testing.T) {
 	_, c, worktree, opened := workWorktreeFixture(t)
 	checkout := c.Project
@@ -700,7 +698,6 @@ func TestWorkEngineWorktreeListOpenAndShowUseTheirRoot(t *testing.T) {
 	}
 }
 
-// The roots confirmed for a work go once the viewer reports it deleted.
 func TestWorkEngineDeletedWorkLeavesNoRoots(t *testing.T) {
 	f, c, worktree, opened := workWorktreeFixture(t)
 	c.Project = worktree

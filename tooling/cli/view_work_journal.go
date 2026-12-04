@@ -114,7 +114,6 @@ func (j *viewWorkJournal) pruneRoots(workID string) bool {
 	return pruned
 }
 
-// closedHere reports whether the journal holds a confirmed close of the work.
 func (j *viewWorkJournal) closedHere(workID string) bool {
 	for _, i := range j.History {
 		if i.WorkID == workID && i.Action == "close" && i.State == "confirmed" {

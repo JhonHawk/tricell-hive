@@ -214,7 +214,6 @@ func (e *viewWorkEngine) session(id string) (viewer.TimelineSession, error) {
 	if err != nil {
 		var status *viewHTTPStatusError
 		if errors.As(err, &status) && (status.Code == "session_deleted" || status.Code == "not_found") && e.scope != noWorkScope && e.journal.pruneRoots(id) {
-			// The viewer no longer has the work: the roots confirmed for it go.
 			if err := e.save(); err != nil {
 				return viewer.TimelineSession{}, err
 			}
@@ -500,8 +499,6 @@ func (e *viewWorkEngine) binding(id, host, native, dir string) *viewWorkBinding 
 	return found
 }
 
-// shownBinding is the binding `show` reports: the one of the root the command
-// runs in, the deepest that holds it, else the work's first.
 func (e *viewWorkEngine) shownBinding(c viewWorkCommand) *viewWorkBinding {
 	var first, found *viewWorkBinding
 	here, err := queueCommandRoot(c)

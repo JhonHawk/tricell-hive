@@ -167,8 +167,6 @@ func (e *viewWorkEngine) queueSource(c viewWorkCommand) (viewer.TimelineSource, 
 	return source, nil
 }
 
-// queueCommandRoot is the directory a queued command runs for: the project it
-// names, else the working directory.
 func queueCommandRoot(c viewWorkCommand) (string, error) {
 	if c.Project != "" {
 		return canonicalWorkDir(c.Project)
