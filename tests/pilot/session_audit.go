@@ -83,6 +83,16 @@ const auditTimeLayout = "2006-01-02T15:04:05.000Z"
 func validAuditHost(host string) bool { return host == "claude" || host == "codex" || host == "grok" }
 
 func readAuditFile(path string) ([]byte, error) {
+	if _, ok := grok.ParseAgentHostPath(path); ok {
+		// A Grok 2.x transcript is opened as its sidecar files are: no
+		// symlink, a regular file of the current user.
+		f, _, err := grok.OpenOwned(path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read session file: %w", err)
+		}
+		defer f.Close()
+		return io.ReadAll(f)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read session file: %w", err)

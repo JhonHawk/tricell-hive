@@ -421,3 +421,34 @@ func TestTimeGrokAgentHostChildIsNamedByItsID(t *testing.T) {
 		t.Fatalf("session %q", r.Session)
 	}
 }
+
+// A line longer than the limit is skipped, not held in memory, and the rest
+// of the file still counts: the result is partial and says so.
+func TestTimeSkipsALineOverTheLimit(t *testing.T) {
+	defer func(limit int) { timeLineLimit = limit }(timeLineLimit)
+	timeLineLimit = 1 << 10
+	data, err := os.ReadFile(filepath.Join("testdata", "time", "codex.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "rollout-x-01a00000-0000-7000-8000-000000000000.jsonl")
+	if err := os.WriteFile(path, append([]byte(`{"pad":"`+strings.Repeat("x", 4096)+`"}`+"\n"), data...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := runTimeJSON(t, "--session-file", path, "--host", "codex")
+	if r.Result != "partial" || !strings.Contains(r.Note, "was skipped") || r.UserWaitSeconds == 0 {
+		t.Fatalf("result %q note %q user %d", r.Result, r.Note, r.UserWaitSeconds)
+	}
+
+	_, transcript := writeGrokAgentHostHome(t, grokAgentHostUnified)
+	f, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"role":"assistant","message":{"content":[{"type":"text","text":"` + strings.Repeat("x", 4096) + `"}]}}` + "\n")
+	f.Close()
+	r = runTimeJSON(t, "--session-file", transcript, "--host", "grok")
+	if !strings.Contains(r.Note, "was skipped") || r.UserWaitSeconds != 660 {
+		t.Fatalf("2.x: note %q user %d", r.Note, r.UserWaitSeconds)
+	}
+}

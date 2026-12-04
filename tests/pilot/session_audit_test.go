@@ -2035,6 +2035,22 @@ func writeGrokAgentHost(t *testing.T, withResults bool) (string, string) {
 	return root, filepath.Join(root, "agent-host/projects/Users-me-project-a/agent-transcripts/s1/s1.jsonl")
 }
 
+// TestAuditGrokAgentHostRefusesASymlinkedTranscript: the audit opens a 2.x
+// transcript as Grok's reader opens its sidecars, never through a symlink.
+func TestAuditGrokAgentHostRefusesASymlinkedTranscript(t *testing.T) {
+	root, path := writeGrokAgentHost(t, false)
+	real := filepath.Join(root, "elsewhere.jsonl")
+	if err := os.Rename(path, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadAuditSession(path, "grok", auditOptions{}); err == nil {
+		t.Fatal("a symlinked transcript was audited")
+	}
+}
+
 func TestAuditGrokAgentHostSession(t *testing.T) {
 	root, path := writeGrokAgentHost(t, true)
 	s, err := loadAuditSession(path, "grok", auditOptions{})

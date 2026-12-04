@@ -364,9 +364,12 @@ type ToolResult struct {
 	Text   string
 }
 
+// resultsLimit bounds the bytes read from sqlite3: twice the largest
+// session.sqlite seen on this machine (83 MB, 2026-12-04).
+var resultsLimit int64 = 128 << 20
+
 const (
 	resultsTimeout = 30 * time.Second
-	resultsLimit   = 256 << 20
 	// The query reads every stored blob that starts as a tool message; the
 	// JSON is decoded in Go, so no SQLite JSON function is needed.
 	resultsQuery = `SELECT CAST(value AS TEXT) AS v FROM cursorDiskKV WHERE key LIKE 'agentKv:blob:%' AND CAST(substr(value, 1, 14) AS TEXT) = '{"role":"tool"';`
@@ -421,27 +424,68 @@ func ToolResults(ctx context.Context, dir string) (map[string]ToolResult, error)
 	ctx, cancel := context.WithTimeout(ctx, resultsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "-batch", "-init", os.DevNull, "-safe", "-nofollow", "-readonly", "-json", target, resultsQuery)
-	var out limitedBuffer
-	out.limit = resultsLimit
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil || out.over {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("%w: sqlite3 did not start", ErrResultsUnavailable)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%w: sqlite3 did not start", ErrResultsUnavailable)
+	}
+	in := &countingReader{r: stdout, limit: resultsLimit}
+	results, derr := decodeToolResults(in)
+	if derr != nil {
+		cancel()
+	}
+	werr := cmd.Wait()
+	switch {
+	case in.over:
+		return nil, fmt.Errorf("%w: sqlite3 output is over %d MiB", ErrResultsUnavailable, resultsLimit>>20)
+	case derr != nil:
+		return nil, derr
+	case werr != nil:
 		return nil, fmt.Errorf("%w: sqlite3 did not finish", ErrResultsUnavailable)
 	}
-	return decodeToolResults(out.Bytes())
+	return results, nil
 }
 
-func decodeToolResults(b []byte) (map[string]ToolResult, error) {
+// countingReader fails once more than limit bytes are read.
+type countingReader struct {
+	r     io.Reader
+	n     int64
+	limit int64
+	over  bool
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	if c.n > c.limit {
+		c.over = true
+		return n, errors.New("output over limit")
+	}
+	return n, err
+}
+
+// decodeToolResults reads sqlite3's JSON array one row at a time, so memory
+// holds one row and the results kept, never the whole output.
+func decodeToolResults(r io.Reader) (map[string]ToolResult, error) {
 	results := map[string]ToolResult{}
-	if len(bytes.TrimSpace(b)) == 0 {
+	dec := json.NewDecoder(r)
+	notJSON := fmt.Errorf("%w: sqlite3 output is not JSON", ErrResultsUnavailable)
+	tok, err := dec.Token()
+	if err == io.EOF {
 		return results, nil
 	}
-	var rows []struct {
-		V string `json:"v"`
+	if delim, ok := tok.(json.Delim); err != nil || !ok || delim != '[' {
+		return nil, notJSON
 	}
-	if err := json.Unmarshal(b, &rows); err != nil {
-		return nil, fmt.Errorf("%w: sqlite3 output is not JSON", ErrResultsUnavailable)
-	}
-	for _, row := range rows {
+	for dec.More() {
+		var row struct {
+			V string `json:"v"`
+		}
+		if err := dec.Decode(&row); err != nil {
+			return nil, notJSON
+		}
 		var msg struct {
 			Role    string `json:"role"`
 			Content []struct {
@@ -461,6 +505,9 @@ func decodeToolResults(b []byte) (map[string]ToolResult, error) {
 			results[c.CallID] = ToolResult{CallID: c.CallID, Name: c.Name, Text: resultText(c.Result)}
 		}
 	}
+	if _, err := dec.Token(); err != nil {
+		return nil, notJSON
+	}
 	return results, nil
 }
 
@@ -471,20 +518,6 @@ func resultText(raw json.RawMessage) string {
 		return s
 	}
 	return string(raw)
-}
-
-type limitedBuffer struct {
-	bytes.Buffer
-	limit int
-	over  bool
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
-		b.over = true
-		return 0, errors.New("output over limit")
-	}
-	return b.Buffer.Write(p)
 }
 
 // --- unified log ---
@@ -512,7 +545,7 @@ func TurnStarts(home, sid string) ([]TurnStart, error) {
 	var turns []TurnStart
 	br := bufio.NewReaderSize(f, 1<<20)
 	for {
-		line, rerr := br.ReadBytes('\n')
+		line, _, rerr := ReadLine(br, MaxLineBytes)
 		if bytes.Contains(line, needle) && bytes.Contains(line, []byte("agent-host live turn started")) {
 			var l struct {
 				TS  string `json:"ts"`
@@ -535,6 +568,29 @@ func TurnStarts(home, sid string) ([]TurnStart, error) {
 				return turns, rerr
 			}
 			return turns, nil
+		}
+	}
+}
+
+// MaxLineBytes bounds one line of a session file or of the unified log; the
+// longest real line seen was 40 KB (Grok 2.0.7, 2026-12-04).
+const MaxLineBytes = 64 << 20
+
+// ReadLine reads the next line of br with its newline, holding at most max
+// bytes: a longer line is read to its end and dropped, with long true. err is
+// io.EOF after the last line, as bufio.Reader.ReadBytes returns it.
+func ReadLine(br *bufio.Reader, max int) (line []byte, long bool, err error) {
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !long {
+			if len(line)+len(chunk) > max {
+				long, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if err != bufio.ErrBufferFull {
+			return line, long, err
 		}
 	}
 }
