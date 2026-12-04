@@ -10,6 +10,18 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Changed
+
+- Scripts the agent runs print a short default output and keep the full one
+  behind `--full`: `git_state.py` lists up to 20 commits ahead without author
+  emails and only failing checks and unanswered comment bodies;
+  `extract_candidates.py` prints compact JSON with 25 rows per list;
+  `plan_layout.py plan --out` prints counts and review rows instead of the
+  table; `business_rules.py splice-description --out` leaves the description
+  in the file; `go run ./tests/pilot --audit-session` prints counts and only
+  the `fail` and `review` criteria. Pass `--full` to read the previous output.
+  `AGENTS.md` now caps every such default at about 8 KB.
+
 ### Added
 
 - The `deterministify` skill, adapted from Codely's agent-harness (MIT):
