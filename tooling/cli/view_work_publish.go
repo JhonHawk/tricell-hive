@@ -181,7 +181,7 @@ func (e *viewWorkEngine) resolvePublication(c viewWorkCommand) (viewer.TimelineS
 		return viewer.TimelineSession{}, false, err
 	}
 	for _, entry := range index.TimelineSessions {
-		if entry.Source == source {
+		if e.reachesWork(entry, source) {
 			s, err := e.session(entry.ViewerSessionID)
 			if err != nil {
 				return s, false, err

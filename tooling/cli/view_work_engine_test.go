@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -417,4 +418,46 @@ func TestWorkEngineLostAcknowledgmentFromAnotherRootResumes(t *testing.T) {
 	if len(reloaded.journal.Pending) != 0 {
 		t.Fatalf("%d pending intents after resume", len(reloaded.journal.Pending))
 	}
+}
+
+func TestWorkEngineConfirmedRootActsAsTheSameProducer(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		all := append(append([]string{}, args...), "--host", c.Host, "--native-session-id", c.NativeSessionID, "--state-dir", f.stateDir)
+		err := runViewWork(all, &out, strings.NewReader(""))
+		return out.String(), err
+	}
+	journal := func() *viewWorkJournal {
+		j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	c.Project = worktree
+	engineWorkOpen(t, c)
+	opens := len(journal().History)
+	if again := engineWorkOpen(t, c); again.WorkID != opened.WorkID || len(journal().History) != opens {
+		t.Fatalf("a second open from the confirmed root sent another create: %d → %d intents", opens, len(journal().History))
+	}
+	if _, err := run("sync", "--work-id", opened.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Build from the worktree"); err != nil {
+		t.Fatal(err)
+	}
+	// Evidence names no project: it runs inside the worktree, and the candidate
+	// is read from there.
+	t.Chdir(worktree)
+	commit := captureGit(t, worktree, "rev-parse", "HEAD")
+	image := testPNG(t, t.TempDir(), "screen.png", color.RGBA{R: 200, A: 255})
+	if _, err := run("evidence", "--work-id", opened.WorkID, "--stage", "build", "--view-title", "Screen", "--image", image, "--candidate", commit, "--base", "development"); err != nil {
+		t.Fatal("evidence from the confirmed root:", err)
+	}
+	s := (&queueCLI{t: t, f: f}).session(opened.WorkID)
+	if len(s.Candidates) != 1 || s.Candidates[0].Branch != "feature" {
+		t.Fatalf("candidate %+v, want the worktree's branch feature", s.Candidates)
+	}
+	if _, err := run("capture", "--work-id", opened.WorkID, "--project", worktree, "--stage", "build", "--view-title", "Screen", "--image", image, "--candidate", commit, "--base", "development"); err != nil {
+		t.Fatal("capture naming the confirmed root:", err)
+	}
+
 }

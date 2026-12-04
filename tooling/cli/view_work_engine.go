@@ -232,6 +232,13 @@ func (e *viewWorkEngine) actor(s viewer.TimelineSession, c viewWorkCommand) (vie
 	return viewer.TimelineActor{}, workStateError("accepted_producer_required")
 }
 
+// reachesWork reports whether a create from source reaches the indexed work:
+// the work was created from source, or the viewer already resolved a create
+// from source to it.
+func (e *viewWorkEngine) reachesWork(entry viewer.TimelineAPIIndexEntry, source viewer.TimelineSource) bool {
+	return entry.Source == source || entry.Source.Host == source.Host && entry.Source.NativeSessionID == source.NativeSessionID && e.journal.rootConfirmed(entry.ViewerSessionID, source)
+}
+
 // producerRoot reports whether project is the producer's own root or a root
 // from which the viewer resolved its create to this work. A stored root is
 // compared as written first, so one removed since, such as a closed worktree,
@@ -559,7 +566,7 @@ func (e *viewWorkEngine) open(c viewWorkCommand) (viewer.TimelineSession, error)
 		return viewer.TimelineSession{}, err
 	}
 	for _, entry := range index.TimelineSessions {
-		if entry.Source == source {
+		if e.reachesWork(entry, source) {
 			s, err := e.session(entry.ViewerSessionID)
 			if err != nil {
 				return s, err
