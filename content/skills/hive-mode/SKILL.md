@@ -58,7 +58,7 @@ A playbook orders the stages of a kind of work and names what is specific to it.
 | --- | --- |
 | `feature` | new behavior, no screen (a screen is `ui-change`): `flow-plan`, or `flow-build` for a small understood change; `flow-deploy` only when the user asks to promote |
 | `ui-change` | a screen added or changed: [playbook](playbooks/ui-change.md) |
-| `bugfix` | a defect to fix: `flow-build` for a small understood change, `flow-plan` when the fix touches a contract or stored data; read [defect fix](../hive-core/build/defect-fix.md) before the first edit. A cause in stored data continues as `data-change`; a restructuring the fix needs is a separate `refactor` |
+| `bugfix` | a defect to fix: `flow-build` for a small understood change, otherwise `flow-plan`; read [defect fix](../hive-core/build/defect-fix.md) before the first edit. A fix that changes stored data, or whose cause lies in it, continues as `data-change`; a restructuring the fix needs is a separate `refactor` |
 | `hotfix` | a production defect that cannot wait: `flow-build` for the fix, `flow-verify`, then `flow-deploy` through [urgent fixes](../flow-deploy/references/urgent-fixes.md), which owns the definition, the mitigation rules, the hotfix branch and the postmortem. The delivery answer never covers a promotion: each environment asks its own authorization, and before each one the other commits it would carry are listed and asked about |
 | `data-change` | stored data or a migration: [playbook](playbooks/data-change.md) |
 | `dependency-security` | a dependency or a published advisory: [playbook](playbooks/dependency-security.md) |
