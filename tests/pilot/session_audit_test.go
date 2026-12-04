@@ -384,6 +384,7 @@ func TestAuditCriteria(t *testing.T) {
 	const wait = "unbounded_background_wait"
 	const cards = "card_option_format"
 	const planRoute = "plan_without_build_route"
+	const scopeRoute = "route_scope_line"
 	const suite, rounds = "full_suite_after_text_fix", "review_rounds_per_candidate"
 	cases := []sessionCase{
 		{name: "round claude written out after a declined card", host: "claude", criterion: round, want: "fail", transcript: `
@@ -584,6 +585,30 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "assistant", "timestamp": "2026-01-01T10:00:14.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_6", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t6", "name": "AskUserQuestion", "input": {"questions": [{"question": "D1 — Which delivery mode?", "header": "Delivery", "options": [{"label": "A - (★) Interactive", "description": "x"}, {"label": "B - Automatic", "description": "y"}], "multiSelect": false}]}}]}}
 {"type": "user", "timestamp": "2026-01-01T10:00:15.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t6", "content": "ok", "is_error": false}]}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:16.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_end", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "Done."}]}}
+`},
+		{name: "scope route reply block toward the plan without a scope line", host: "claude", criterion: scopeRoute, want: "fail", evidence: []string{"without a scope line"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "The profile save fails for one account."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe token carries the full name.\n\n**▶ D2 — How do we continue?**\n\nA - (★) Plan EX-1\n\nB - Leave it in the backlog"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route estimate before the block, a command cited earlier", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "The profile save fails for one account."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nI recommend going through \u0060/flow-plan\u0060 first.\n\nScope (estimate): ~6 files (auth, register form, contract) · plan + review · PR and CI\n\n---\n**▶ D2 — Next step: flow-plan (recommended)**\n\n\u0060/flow-plan EX-1\u0060"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route analysis answered with a typed command", host: "claude", criterion: scopeRoute, want: "review", evidence: []string{"offers no route"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "The profile save fails for one account."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe token carries the full name; nothing else is affected."}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
 `},
 		{name: "plan codex typed skill, build command without a next-step block", host: "codex", criterion: planRoute, want: "fail", evidence: []string{"rollout.jsonl:6 "}, transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
