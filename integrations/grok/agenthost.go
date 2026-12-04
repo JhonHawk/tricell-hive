@@ -61,7 +61,11 @@ func (p AgentHostPath) SessionDir() string {
 // …/<id>/subagents/<child>/<child>.jsonl, each under
 // <home>/agent-host/projects/<slug>/.
 func ParseAgentHostPath(path string) (AgentHostPath, bool) {
-	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return AgentHostPath{}, false
+	}
+	parts := strings.Split(abs, string(filepath.Separator))
 	at := -1
 	for i := len(parts) - 1; i >= 0; i-- {
 		if parts[i] == "agent-host" {
@@ -98,11 +102,18 @@ func FindAgentHostTranscript(home, id string) string {
 	if !ValidSessionID(id) {
 		return ""
 	}
-	matches, _ := filepath.Glob(filepath.Join(home, "agent-host", "projects", "*", "agent-transcripts", id, id+".jsonl"))
-	if len(matches) == 0 {
+	projects := filepath.Join(home, "agent-host", "projects")
+	entries, err := os.ReadDir(projects)
+	if err != nil {
 		return ""
 	}
-	return matches[0]
+	for _, e := range entries {
+		path := filepath.Join(projects, e.Name(), "agent-transcripts", id, id+".jsonl")
+		if st, err := os.Lstat(path); err == nil && st.Mode().IsRegular() {
+			return path
+		}
+	}
+	return ""
 }
 
 // OpenOwned opens path for reading without following a symlink, and only when
@@ -383,22 +394,40 @@ const (
 // ToolResults reads the tool results of the session folder's session.sqlite
 // through the sqlite3 command, keyed by tool call ID.
 func ToolResults(ctx context.Context, dir string) (map[string]ToolResult, error) {
-	db, err := filepath.Abs(filepath.Join(dir, "session.sqlite"))
+	// -nofollow refuses a symlink anywhere in the path, so the folder is
+	// resolved first: a home under a linked folder (macOS /var, a linked
+	// ~/.grok) still works, while the database file itself must not be a link.
+	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrResultsUnavailable, err)
+		return nil, fmt.Errorf("%w: the session folder is missing", ErrResultsUnavailable)
 	}
-	f, _, err := OpenOwned(db)
+	db, err := filepath.Abs(filepath.Join(real, "session.sqlite"))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrResultsUnavailable, err)
+		return nil, fmt.Errorf("%w: the session folder is missing", ErrResultsUnavailable)
 	}
-	f.Close()
+	// sqlite3 opens the database and its -wal and -shm files itself: each one
+	// present must be a regular file of the current user, and -nofollow refuses
+	// a database swapped for a symlink after this check.
+	for _, name := range []string{db, db + "-wal", db + "-shm"} {
+		f, _, err := OpenOwned(name)
+		if err != nil {
+			if name != db && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("%w: the session has no session.sqlite", ErrResultsUnavailable)
+			}
+			return nil, fmt.Errorf("%w: %s is not a regular file of the current user", ErrResultsUnavailable, filepath.Base(name))
+		}
+		f.Close()
+	}
 	bin, err := exec.LookPath("sqlite3")
 	if err != nil {
 		return nil, fmt.Errorf("%w: sqlite3 is not on PATH", ErrResultsUnavailable)
 	}
 	ctx, cancel := context.WithTimeout(ctx, resultsTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-batch", "-init", os.DevNull, "-readonly", "-json", db, resultsQuery)
+	cmd := exec.CommandContext(ctx, bin, "-batch", "-init", os.DevNull, "-safe", "-nofollow", "-readonly", "-json", db, resultsQuery)
 	var out limitedBuffer
 	out.limit = resultsLimit
 	cmd.Stdout = &out

@@ -94,6 +94,16 @@ func TestReadAgentHostSession(t *testing.T) {
 	if got := FindAgentHostTranscript(home, testSession); got != transcript {
 		t.Fatalf("find: %q", got)
 	}
+	glob := filepath.Join(t.TempDir(), "home[1]*")
+	if err := os.Rename(home, glob); err != nil {
+		t.Fatal(err)
+	}
+	if got := FindAgentHostTranscript(glob, testSession); !strings.HasPrefix(got, glob) {
+		t.Fatalf("find under a home with glob characters: %q", got)
+	}
+	if err := os.Rename(glob, home); err != nil {
+		t.Fatal(err)
+	}
 	if got := FindAgentHostTranscript(home, "../"+testSession); got != "" {
 		t.Fatalf("find with a traversal ID: %q", got)
 	}
@@ -211,6 +221,16 @@ func TestToolResults(t *testing.T) {
 			t.Fatalf("got %v, want unavailable", err)
 		}
 	})
+	t.Run("symlinked wal file", func(t *testing.T) {
+		wal := db + "-wal"
+		if err := os.Symlink(filepath.Join(home, "elsewhere"), wal); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(wal)
+		if _, err := ToolResults(context.Background(), p.SessionDir()); !errors.Is(err, ErrResultsUnavailable) {
+			t.Fatalf("got %v, want unavailable", err)
+		}
+	})
 	t.Run("symlinked database", func(t *testing.T) {
 		dir := filepath.Join(home, "agent-host", "sessions", testChild)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -223,6 +243,35 @@ func TestToolResults(t *testing.T) {
 			t.Fatalf("got %v, want unavailable", err)
 		}
 	})
+}
+
+func TestOpenOwnedRefusesSymlinkedTranscript(t *testing.T) {
+	home, transcript := agentHostFixture(t)
+	link := filepath.Join(filepath.Dir(transcript), "subagents", testChild+"-link.jsonl")
+	if err := os.Symlink(transcript, link); err != nil {
+		t.Fatal(err)
+	}
+	if f, _, err := OpenOwned(link); err == nil {
+		f.Close()
+		t.Fatal("a symlinked transcript was opened")
+	}
+	if f, _, err := OpenOwned(filepath.Join(home, "agent-host")); err == nil {
+		f.Close()
+		t.Fatal("a folder was opened as a session file")
+	}
+}
+
+func TestParseAgentHostPathRelative(t *testing.T) {
+	home, transcript := agentHostFixture(t)
+	t.Chdir(home)
+	rel, err := filepath.Rel(home, transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := ParseAgentHostPath(rel)
+	if !ok || p.Session != testSession {
+		t.Fatalf("relative path: %+v %v", p, ok)
+	}
 }
 
 func TestTurnStartsRejectsInvalidID(t *testing.T) {
