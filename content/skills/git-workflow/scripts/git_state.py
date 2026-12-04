@@ -15,10 +15,11 @@ By default the JSON is a summary: at most 20 commits (12-character SHA, subject,
 author name); only the checks that are not `success`, with `checks_count`; no
 body for an inline comment whose thread the pull request's author answered
 last, unless it is later than --since (`bodies_omitted` counts them), and other
-bodies cut at 1,200 characters; and only the reviews and comments that keep
-the whole summary under 8,192 bytes, those later than --since first, then
-those that keep a body, newest first (`<list>_omitted` counts the rest of each
-list). --full prints every field.
+bodies cut at 1,200 characters; and only the reviews and comments that fit in
+what the other fields leave of 8,192 bytes, at least one: those later than
+--since first, then those with text by someone other than the pull request's
+author, newest first (`<list>_omitted` counts the rest of each list). --full
+prints every field.
 
 Exit status: 0 when every source answered, 1 when one failed (its field holds
 `error`; the others are kept), 2 on invalid usage or when DIR is not a Git
@@ -431,22 +432,31 @@ def json_size(value):
 
 def cap_comments(pr, budget):
     """Keep the reviews and comments that fit `budget` bytes, at least one,
-    choosing first those later than --since, then those that keep a body,
-    newest first within each; each list keeps its order and `<list>_omitted`
-    counts the rest."""
+    choosing first those later than --since, then those with text by someone
+    other than the pull request's author, then the author's, then those
+    without text, newest first within each; each list keeps its order and
+    `<list>_omitted` counts the rest."""
     entries = []
     for key in COMMENT_LISTS:
         items = pr.get(key)
         if isinstance(items, list):
             entries += [(key, n, item) for n, item in enumerate(items)]
 
+    def tier(item):
+        has_text = isinstance(item.get("body"), str) and item["body"] != ""
+        if item.get("after_since") is True:
+            return 0
+        if has_text and item.get("user") != pr.get("author"):
+            return 1
+        return 2 if has_text else 3
+
     entries.sort(key=lambda e: str(e[2].get("created_at") or ""), reverse=True)
-    entries.sort(key=lambda e: 0 if e[2].get("after_since") is True else 1 if "body" in e[2] else 2)
+    entries.sort(key=lambda e: tier(e[2]))
     used, kept = 0, set()
     for key, n, item in entries:
         size = json_size(item) + 1
         if kept and used + size > budget:
-            break
+            continue
         used += size
         kept.add((key, n))
     for key in COMMENT_LISTS:
