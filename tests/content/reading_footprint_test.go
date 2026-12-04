@@ -247,56 +247,16 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				like := comparable + fresh - extra
 				t.Logf("plan/build union at %s (its declared list): %d B; candidate with every selected leaf: %d B (%+d B, %+.2f%%), of which new sources %d B", base, declared.bytes, comparable+fresh, comparable+fresh-declared.bytes, 100*float64(comparable+fresh-declared.bytes)/float64(declared.bytes), fresh)
 				t.Logf("moments the baseline list did not read (git-commit, merge-gate): %d B; candidate without them: %d B (%+d B, %+.2f%%)", extra, like, like-declared.bytes, 100*float64(like-declared.bytes)/float64(declared.bytes))
-				// The change conditional-plan-reviewers grew the union by 182 B after its
-				// cuts (the domain condition and counting rules of flow-plan step 5 and the
-				// plan reviewers' reread in reviewer-brief); the user accepted that growth
-				// on 2026-11-21.
-				const planReviewAllowance = 182
-				// The change reporting-family-leaves moved the text of next-step-block and
-				// close-footer, which this list did not read, into report-endings and
-				// close-report, which it reads whole at each stage's end; the user accepted
-				// that growth on 2026-11-21 (D12 A), measured again after the fixes of
-				// its review findings.
-				const reportingFamilyAllowance = 9230
-				// The change reuse-sound-base grew rung 2 of reuse-before-writing and the
-				// code reviewer's check of what new code reuses; the user accepted that
-				// growth on 2026-11-21 (D1 A); measured again after decision D2 A, on
-				// development at 01efd12c.
-				const reuseSoundBaseAllowance = 1111
-				// The change project-skill-registry-mobile added the brief's copy of a
-				// project's ## Skills lines to child-brief and reviewer-brief; the user
-				// accepted that growth on 2026-11-21 (D6 A), on development at 867f5463.
-				const skillRegistryAllowance = 353
-				// The change close-on-demand added the Close pending row to close-modes
-				// and close-report and pointed report-endings and flow-close at it;
-				// the user accepted that growth on 2026-11-28
-				// (D12 A), on feat/close-on-demand from development at 0daa08be,
-				// measured again after the fixes of its review findings.
-				const closeOnDemandAllowance = 1204
-				// The writing audit split dense list-sentences into lists and rewrote
-				// soft criteria in leaves the plan/build cycle reads; the user accepted
-				// that growth on 2026-11-28 (D18 B), on fix/guidance-writing-audit from
-				// development at 8a8fabde.
-				const writingAuditAllowance = 720
-				// The change child-report-shape split the roles' closing return sentence
-				// by access profile, which grew hive-review-plan, hive-build-backend,
-				// hive-verify-task and hive-review-code; the user accepted that growth on
-				// 2026-12-01 (D11 A), on feat/child-report-shape from development at 1e4bd43e.
-				const childReportShapeAllowance = 1182
-				// The change deterministify added the global line that lets that skill,
-				// started only by the user, skip hive-mode, the plan file and the
-				// delivery round and commit on its own branch; the user accepted that
-				// growth on 2026-12-03 (D10 A), on feat/deterministify from development
-				// at 3c21160c.
-				const deterministifyAllowance = 352
-				// The change close-sweep-remote-batch added to the close footer of
-				// report-endings the rule that it offers nothing an earlier message of
-				// the work offered; the user accepted that growth on 2026-12-04 (D4 A),
-				// on fix/close-sweep-remote-batch from development at ca31b2db.
-				const closeNoRepeatAllowance = 225
-				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance + closeNoRepeatAllowance
-				if like >= declared.bytes+allowance {
-					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the baseline %d B plus the %d B allowance", like, declared.bytes, allowance)
+				// One ceiling with headroom replaced the ten per-change allowances, each
+				// set to its change's exact growth, which left about 4 B of margin, so
+				// every later change that grew the union asked the user again. The ceiling
+				// is the union on development at 15ee6597 (199044 B) plus 4000 B, about
+				// 2 %; the user decided it on 2026-12-04 (D1 A). Growth below it passes and
+				// is logged; a change that reaches it asks the user for a new ceiling.
+				const planBuildReadingCeiling = 203044
+				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
+				if like >= planBuildReadingCeiling {
+					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; ask the user for a new ceiling instead of raising it for this change", like, planBuildReadingCeiling)
 				}
 			}
 		})
