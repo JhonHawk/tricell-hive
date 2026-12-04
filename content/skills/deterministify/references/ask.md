@@ -13,7 +13,7 @@ Then each **card** is one decision of the round, with its options and the recomm
 
 ## Cards
 
-The user reads a card in ten seconds. Show only the key part of each variant: one to three lines of real code from the repository, with its arguments shortened until the difference stands out.
+The user reads a card in ten seconds. Show only the key part of each variant: one to three lines of real code from the repository, with its arguments shortened until the difference stands out. Never show a secret value: put a fictitious value of the same shape in its place.
 
 ```markdown
 ### 1 · <the job, in plain words> (<where it applies>)

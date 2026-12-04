@@ -5,7 +5,7 @@ The last rung of step 3 of [`deterministify`](../SKILL.md): a language with no l
 Group these conventions by what they inspect and choose once for each group:
 
 - **A standard linter**, if it covers a large share of the group with built-in rules or it can host custom rules for the rest. Standard means the most adopted tool for this kind of check, free, with recent releases, and installable with the package manager the repository already uses. Compare candidates in their official documentation and in the package registry. It is a dependency: hold it for step 4.
-- **Otherwise, own rules** on the parser of that language, run as tests by the test framework the repository already has.
+- **Otherwise, own rules** on the parser of that language, run as tests by the test framework the repository already has. A parser the repository does not already install is a dependency too: hold it for step 4, with the package check of step 3.
 
 One tool per group: prefer own rules to two tools that split it. A group of one convention does not justify a new dependency, and own rules need a test framework: without one, skip the group.
 

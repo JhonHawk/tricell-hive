@@ -111,7 +111,7 @@ For each convention that has not gone through this step yet:
 
 For each rule, built-in or custom, under the real configuration of the repository:
 
-- **Red**: it fails on a violation that is outside the baseline. Take the violation from real code, or write the smallest one.
+- **Red**: it fails on a violation that is outside the baseline. Take the violation from real code, or write the smallest one. Never copy a secret value into it: put a fictitious value of the same shape in its place.
 - **Green**: it passes on code that follows the convention.
 
 Keep both cases as **rule tests** while the whole suite of them runs in seconds: a tool upgrade can break a rule, and a broken rule looks the same as a rule that everybody follows. Use the place step 1 found, or create it with the test runner the repository has. Run them in the CI job where the tests of the repository run. Keep the red cases out of the real lint, the formatter and every other check. With no test runner, or a suite that takes longer, prove red with a temporary file and delete it.
@@ -126,7 +126,7 @@ One commit per convention, through [git commit](../hive-core/git/git-commit.md),
 
 ### 8. Verify and report
 
-Before the report, run the project's full suite, then one code review of the branch, without asking: the review the project's guidance names, else the host's native one, else a `hive-review-code` child; and a `hive-review-security` child when the run installed a dependency. Brief each reviewer as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, with the baselines as the exclusions it inventories. Fix what holds in one more commit, and rerun the checks of the paths it changed.
+Before the report, run the project's full suite, then one code review of the branch, without asking: the review the project's guidance names, else the host's native one, else a `hive-review-code` child; and a `hive-review-security` child when the run installed a dependency, added a custom rule, or changed CI or a hook, since that code runs on every machine and in CI with its secrets. Brief each reviewer as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, with the baselines as the exclusions it inventories. Fix what holds in one more commit, and rerun the checks of the paths it changed.
 
 Answer with the branch, its commits and that nothing was pushed, then one bullet per rule, grouped by mechanism (configuration, custom rules, new dependencies): the convention in a few words, written or mined, the rule, and the size of its baseline. Past fifteen rules, group them by area and give counts. Say where you enforced less than the sentence states, list the statements you skipped with their reason, name the jobs with no clear winner, and give the suite and review results. Close with how to migrate a file of a baseline: change the code, remove it from the baseline.
 
