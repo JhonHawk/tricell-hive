@@ -30,8 +30,7 @@ type auditOptions struct {
 	Base string
 	// Cwd overrides the working directory read from the transcript (--cwd),
 	// for a session whose repository has moved since it ran.
-	Cwd string
-	// Full prints the whole report (--full); the default prints a summary.
+	Cwd  string
 	Full bool
 	// GrokSessionsRoot is the folder that holds Grok's project folders, where a
 	// child's usage.json is looked up (default ~/.grok/sessions).
@@ -2243,9 +2242,6 @@ func auditSessionFile(path, host string, opts auditOptions) (auditReport, error)
 	}, nil
 }
 
-// auditSummary is the default `--audit-session` output: the report's own
-// fields, with Counts per status and Criteria cut to the fail and review ones, each
-// with its first summaryEvidenceLines lines of evidence.
 type auditSummary struct {
 	auditReport
 	Counts map[string]int `json:"counts"`
@@ -2270,8 +2266,6 @@ func summarizeAudit(rep auditReport) auditSummary {
 	return auditSummary{auditReport: rep, Counts: counts}
 }
 
-// auditSessionMain implements `--audit-session`: one JSON report on stdout,
-// a summary unless opts.Full asks for every criterion.
 func auditSessionMain(path, host string, opts auditOptions, stdout io.Writer) error {
 	rep, err := auditSessionFile(path, host, opts)
 	if err != nil {

@@ -136,8 +136,6 @@ func TestAuditCompareSkipsCompressedSessions(t *testing.T) {
 	}
 }
 
-// fakeRefBinary writes a script that stands for the pilot binary of an old
-// revision: it exits 2 on --full when knowsFull is false, as Go's flag package does.
 func fakeRefBinary(t *testing.T, knowsFull bool) string {
 	t.Helper()
 	reject := `for a in "$@"; do [ "$a" = --full ] && { echo "flag provided but not defined: -full" >&2; exit 2; }; done`

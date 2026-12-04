@@ -198,9 +198,6 @@ func buildRefAuditor(source, ref string, opts auditOptions) (run auditRunner, cl
 	return refAuditorRunner(bin, opts), cleanup, nil
 }
 
-// refAuditorRunner returns a runner that calls the pilot binary of an old
-// revision. It asks for the full report, and asks again without --full when
-// the revision predates the flag.
 func refAuditorRunner(bin string, opts auditOptions) auditRunner {
 	return func(path, host string) (auditReport, error) {
 		args := []string{"--audit-session", path, "--host", host}
@@ -227,8 +224,6 @@ func refAuditorRunner(bin string, opts auditOptions) auditRunner {
 // usageExitCode is the status Go's flag package exits with on an unknown flag.
 const usageExitCode = 2
 
-// runRefAuditor runs the old auditor's binary. A failure keeps its *exec.ExitError
-// in the chain so the caller can read the exit code.
 func runRefAuditor(bin string, args []string) ([]byte, error) {
 	var errb bytes.Buffer
 	cmd := exec.Command(bin, args...)
