@@ -299,7 +299,12 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// hive-build-backend; the user accepted that growth on 2026-12-04
 				// (D4 A), on feat/form-field-validation from development at 15ee6597.
 				const formValidationAllowance = 463
-				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance + closeNoRepeatAllowance + formValidationAllowance
+				// The change form-validation-role-pointers had hive-review-code check
+				// the server side of a form field against the form validation leaf; the
+				// user chose that fix with its allowance on 2026-12-04 (D5 B), on
+				// fix/form-validation-role-pointers from development at 7222360b.
+				const formValidationReviewAllowance = 174
+				allowance := planReviewAllowance + reportingFamilyAllowance + reuseSoundBaseAllowance + skillRegistryAllowance + closeOnDemandAllowance + writingAuditAllowance + childReportShapeAllowance + deterministifyAllowance + closeNoRepeatAllowance + formValidationAllowance + formValidationReviewAllowance
 				if like >= declared.bytes+allowance {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the baseline %d B plus the %d B allowance", like, declared.bytes, allowance)
 				}
