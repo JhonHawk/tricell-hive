@@ -299,7 +299,8 @@ def plan_cleanup(
     if code != 0:
         raise ValueError("local branch inventory unavailable")
     branches = set(out.splitlines()) | scopes.keys()
-    heads = remote_heads(repo, origin) if origin and not origin_issue else None
+    looked_up = (branches - protected - open_pr_bases - active_branches) & scopes.keys()
+    heads = remote_heads(repo, origin) if origin and not origin_issue and looked_up else None
     branch_plans = {}
     for branch in sorted(branches - protected):
         if branch in open_pr_bases:
@@ -779,8 +780,19 @@ def observed_ref(code, output, ref, missing_code):
 
 
 def remote_heads(repo, origin):
-    code, out, _ = run_origin(repo, origin, "ls-remote", "--heads", "--refs", "--", origin)
-    return out if code == 0 else None
+    try:
+        code, out, _ = run_origin(repo, origin, "ls-remote", "--heads", "--refs", "--", origin)
+    except ValueError:
+        return None
+    if code != 0:
+        return None
+    heads = {}
+    for line in out.splitlines():
+        oid, separator, name = line.partition("\t")
+        if not separator or not OID.fullmatch(oid) or not name.startswith("refs/heads/") or name in heads:
+            return None
+        heads[name] = oid
+    return heads
 
 
 def remote_ref(repo, origin, ref, heads=None):
@@ -788,7 +800,8 @@ def remote_ref(repo, origin, ref, heads=None):
         code, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, ref)
         status, oid = observed_ref(code, out, ref, 2)
     else:
-        status, oid = observed_ref(0, heads, ref, None)
+        oid = heads.get(ref)
+        status = "present" if oid else "absent"
     if status != "absent":
         return status, oid, "remote_ref_unavailable" if status == "unverified" else None
     if os.path.isabs(origin):

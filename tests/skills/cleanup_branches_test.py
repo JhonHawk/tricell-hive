@@ -682,6 +682,20 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(rows[("feat/merged-0", "remote_branch")]["status"], "present")
         self.assertEqual(rows[("feat/merged-5", "remote_branch")]["status"], "absent")
 
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'for arg do\n'
+            '  if [ "$arg" = ls-remote ]; then echo call >> "$FIXTURE_CALLS"; fi\n'
+            '  if [ "$arg" = --heads ]; then exit 128; fi\n'
+            'done\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        calls.write_text("")
+        code, fallback = self.cleanup(*scope, "--verify")
+        self.assertEqual(code, 0, fallback)
+        self.assertEqual(len(calls.read_text().splitlines()), 7)
+        self.assertEqual(fallback["hygiene"], output["hygiene"])
+
     def test_missing_or_hidden_remote_ref_is_not_verified_absent(self):
         branch, ref, oid, _ = self.remote_only_topic()
         scope = ("--candidate", branch)
