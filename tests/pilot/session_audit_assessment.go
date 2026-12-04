@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"tricell-hive/integrations/hostevent"
 )
 
 var (
@@ -231,16 +233,6 @@ func chosenLabel(host, result, id, question string, labels []string) string {
 	return ""
 }
 
-var (
-	// cardOptionLetter opens an option label of a question card: a capital
-	// letter, a space, a dash and a space, as "A - (★) Accept".
-	cardOptionLetter = regexp.MustCompile(`^[A-Z] - `)
-	// cardOptionMark is the recommended mark of a label: the star right after
-	// its letter, or the host's "(Recommended)" at its end. A star quoted later
-	// in another option's name is not a mark.
-	cardOptionMark = regexp.MustCompile(`^[A-Z] - \(★\)|(?i)\(recommended\)\s*$`)
-)
-
 // cardOptionFormat checks the option labels of every waiting question card a
 // session shows, answered or not: each opens with its letter and a dash, and
 // a single choice marks its first option, and only it, as recommended. Codex's
@@ -274,7 +266,7 @@ func cardOptionFormat(s auditSession) criterionAssessment {
 			}
 			name := fmt.Sprintf("question %d", n+1)
 			multi, _ := q["multiSelect"].(bool)
-			if reason := cardOptionsOutOfFormat(labels, multi); reason != "" {
+			if reason := hostevent.CardOptionsOutOfFormat(labels, multi); reason != "" {
 				failed = append(failed, fmt.Sprintf("%s %s: %s", regressionEvidence(e), name, reason))
 			} else {
 				passed = append(passed, fmt.Sprintf("%s %s", regressionEvidence(e), name))
@@ -282,37 +274,6 @@ func cardOptionFormat(s auditSession) criterionAssessment {
 		}
 	}
 	return statusOf(c, failed, passed)
-}
-
-// cardOptionsOutOfFormat says why a question's option labels leave the format,
-// or "" when they keep it.
-func cardOptionsOutOfFormat(labels []string, multi bool) string {
-	seen := map[byte]bool{}
-	for _, l := range labels {
-		if !cardOptionLetter.MatchString(l) {
-			return "an option without its letter and dash"
-		}
-		if seen[l[0]] {
-			return "two options with the same letter"
-		}
-		seen[l[0]] = true
-	}
-	if multi {
-		return ""
-	}
-	var marked []int
-	for i, l := range labels {
-		if cardOptionMark.MatchString(l) {
-			marked = append(marked, i)
-		}
-	}
-	switch {
-	case len(marked) == 0:
-		return "no option marked as recommended"
-	case len(marked) > 1 || marked[0] != 0:
-		return "the recommended mark is not on the first option alone"
-	}
-	return ""
 }
 
 // cardRefusedInput matches the error a host returns when it refuses a card's
