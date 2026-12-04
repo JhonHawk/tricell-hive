@@ -3,7 +3,7 @@
 
 Reads the top-level Claude Code and Codex transcripts of the last N days whose
 session started in a project root, below it or above it, keeps each shell
-command that ran in a root, pairs it with its result, and prints JSON candidates for HIVE.local.md: commands that exited 0,
+command that ran in a root, pairs it with its result, and prints compact JSON candidates for HIVE.local.md: commands that exited 0,
 commands found missing, ports, and cloud profiles and regions, each with how
 many sessions show it and when it was last seen. It masks every value that
 could be a secret before printing, reads only, and never runs a transcript
@@ -21,6 +21,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+DEFAULT_LIMIT = 25
+FULL_LIMIT = 60
 NOT_COVERED = ["grok", "pi", "opencode", "cursor", "antigravity"]
 SHELLS = {"sh", "bash", "zsh", "fish", "dash"}
 PREFIXES = {"sudo", "env", "command", "builtin", "exec", "time", "nohup"}
@@ -365,12 +367,13 @@ class Collector:
         return rows[: self.limit]
 
     def report(self):
-        return {
-            "commands": self._rows(self.commands, "command"),
-            "missing": self._rows(self.missing, "program"),
-            "ports": self._rows(self.ports, "port"),
-            "cloud": self._rows(self.cloud, "cloud"),
-        }
+        tables = {"commands": (self.commands, "command"), "missing": (self.missing, "program"),
+                  "ports": (self.ports, "port"), "cloud": (self.cloud, "cloud")}
+        out = {name: self._rows(table, key) for name, (table, key) in tables.items()}
+        omitted = {name: len(table) - self.limit for name, (table, _) in tables.items() if len(table) > self.limit}
+        if omitted:
+            out["omitted"] = omitted
+        return out
 
 
 def in_roots(cwd, roots):
@@ -513,7 +516,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", action="append", required=True, help="project root; repeat for a workspace root")
     parser.add_argument("--days", type=int, default=30)
-    parser.add_argument("--limit", type=int, default=60, help="most rows per list")
+    parser.add_argument("--limit", type=int, help=f"most rows per list (default {DEFAULT_LIMIT}, {FULL_LIMIT} with --full)")
+    parser.add_argument("--full", action="store_true", help="indent the JSON and, without --limit, keep more rows")
     parser.add_argument("--claude-home", default=os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude"))
     parser.add_argument("--codex-home", default=os.environ.get("CODEX_HOME") or str(Path.home() / ".codex"))
     args = parser.parse_args()
@@ -523,7 +527,8 @@ def main():
         clean = os.path.normpath(os.path.expanduser(root))
         roots.update({clean, os.path.realpath(clean)})
     cutoff = time.time() - args.days * 86400
-    collector = Collector(args.limit, roots)
+    limit = args.limit if args.limit is not None else (FULL_LIMIT if args.full else DEFAULT_LIMIT)
+    collector = Collector(limit, roots)
     hosts = {"claude-code": {"read": 0, "unreadable": 0}, "codex": {"read": 0, "unreadable": 0}}
     scan_claude(Path(args.claude_home), roots, cutoff, collector, hosts["claude-code"])
     scan_codex(Path(args.codex_home), roots, cutoff, collector, hosts["codex"])
@@ -531,7 +536,7 @@ def main():
         stats["sessions"] = sum(1 for s in collector.touched if s[0] == host)
     out = {"roots": sorted(set(args.root)), "window_days": args.days, "hosts": hosts, "not_covered": NOT_COVERED}
     out.update(collector.report())
-    json.dump(out, sys.stdout, indent=1, ensure_ascii=False)
+    json.dump(out, sys.stdout, ensure_ascii=False, **({"indent": 1} if args.full else {"separators": (",", ":")}))
     sys.stdout.write("\n")
     return 0
 
