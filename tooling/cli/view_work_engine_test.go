@@ -584,14 +584,44 @@ func TestWorkEngineQueuedEvidenceKeepsTheRootItRanIn(t *testing.T) {
 	image := testPNG(t, t.TempDir(), "screen.png", color.RGBA{R: 200, A: 255})
 	t.Chdir(worktree)
 	f.mustView("stop")
-	run("evidence", "--stage", "build", "--view-title", "Screen", "--image", image, "--candidate", commit, "--base", "development")
+	run("evidence", "--stage", "build", "--view-title", "Screen", "--image", image, "--candidate", "HEAD", "--base", "development")
+	// The worktree moves on before the queue is sent.
+	captureGit(t, worktree, "checkout", "-q", "-b", "later")
+	captureGit(t, worktree, "commit", "-q", "--allow-empty", "-m", "later")
 	// A later command from the checkout sends the queue.
 	t.Chdir(checkout)
 	f.mustView("start")
 	run("sync", "--stage", "build", "--state", "in_progress", "--reason", "Build")
 	s := (&queueCLI{t: t, f: f}).session(opened.WorkID)
-	if len(s.Candidates) != 1 || s.Candidates[0].Branch != "feature" {
-		t.Fatalf("candidate %+v, want the worktree's branch feature", s.Candidates)
+	if len(s.Candidates) != 1 || s.Candidates[0].Branch != "feature" || s.Candidates[0].Commit != strings.TrimSpace(commit) {
+		t.Fatalf("candidate %+v, want the worktree's branch feature at %s", s.Candidates, commit)
+	}
+}
+
+// A declaration queued while the viewer is stopped keeps the root it ran in,
+// whichever root of the work was bound last.
+func TestWorkEngineQueuedDeclarationKeepsTheRootItRanIn(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	checkout := c.Project
+	for _, root := range []string{checkout, worktree} {
+		c.Project, c.Change = root, filepath.Join(root, "queued")
+		if err := os.Mkdir(c.Change, 0700); err != nil {
+			t.Fatal(err)
+		}
+		engineWorkOpen(t, c)
+	}
+	t.Chdir(checkout)
+	f.mustView("stop")
+	var out bytes.Buffer
+	if err := runViewWork([]string{"sync", "--work-id", opened.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Build", "--host", c.Host, "--native-session-id", c.NativeSessionID, "--state-dir", f.stateDir}, &out, strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Queue) != 1 || j.Queue[0].Source.ProjectRoot != checkout {
+		t.Fatalf("queued %d declarations, the first from %q; want one from %s", len(j.Queue), j.Queue[0].Source.ProjectRoot, checkout)
 	}
 }
 

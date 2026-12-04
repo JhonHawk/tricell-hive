@@ -369,9 +369,36 @@ func (e *viewWorkEngine) evidenceRoot(s viewer.TimelineSession, actor viewer.Tim
 	return producer.ProjectRoot
 }
 
+// readEvidenceCandidate reads, from the root evidence runs in, the commit
+// --candidate names and the branch and base it was on, so a queued command
+// registers them as they were when it ran. What Git cannot answer stays empty
+// and is read again when the command is sent.
+func readEvidenceCandidate(c *viewWorkCommand) {
+	git := newGitRunner()
+	if out, err := git(c.CandidateRoot, "rev-parse", "--verify", "--quiet", c.Candidate+"^{commit}"); err == nil {
+		c.CandidateCommit = strings.TrimSpace(out)
+	}
+	if out, err := git(c.CandidateRoot, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && strings.TrimSpace(out) != "HEAD" {
+		c.CandidateBranch = strings.TrimSpace(out)
+	}
+	if out, err := git(c.CandidateRoot, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		c.CandidateBase = strings.TrimPrefix(strings.TrimSpace(out), "origin/")
+	}
+}
+
+// evidenceRead reports whether the candidate read when the command was
+// validated belongs to the work: it came from a root the work accepts.
+func (e *viewWorkEngine) evidenceRead(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) bool {
+	producer := workLifecycleSource(s, actor)
+	return c.CandidateCommit != "" && producer.ProjectRoot != "" && e.producerRoot(s.ViewerSessionID, s.ProjectKey, producer, c.CandidateRoot)
+}
+
 // evidenceCommit resolves --candidate to a full commit when the project is a
 // repository that knows it, and otherwise keeps the text given.
 func (e *viewWorkEngine) evidenceCommit(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) string {
+	if e.evidenceRead(s, actor, c) {
+		return c.CandidateCommit
+	}
 	root := e.evidenceRoot(s, actor, c)
 	if root != "" {
 		if out, err := newGitRunner()(root, "rev-parse", "--verify", "--quiet", c.Candidate+"^{commit}"); err == nil && strings.TrimSpace(out) != "" {
@@ -384,6 +411,14 @@ func (e *viewWorkEngine) evidenceCommit(s viewer.TimelineSession, actor viewer.T
 func (e *viewWorkEngine) evidenceCreateCandidate(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) (viewer.TimelineOperationResult, error) {
 	root := e.evidenceRoot(s, actor, c)
 	branch, base := c.Branch, c.Base
+	if e.evidenceRead(s, actor, c) {
+		if branch == "" {
+			branch = c.CandidateBranch
+		}
+		if base == "" {
+			base = c.CandidateBase
+		}
+	}
 	git := newGitRunner()
 	if branch == "" && root != "" {
 		if out, err := git(root, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
