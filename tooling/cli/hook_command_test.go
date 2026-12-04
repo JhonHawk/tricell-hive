@@ -589,3 +589,69 @@ func TestHookCodexPrintsTheDeveloperContextWhenTheStateFolderFails(t *testing.T)
 		t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
 	}
 }
+
+// --- PreToolUse: a question card out of format is denied before the user sees it ---
+
+func TestHookDeniesAQuestionCardOutOfFormat(t *testing.T) {
+	for _, c := range []struct{ name, process, hint, payload, reason string }{
+		{"claude, no letter", "claude", "claude",
+			`{"session_id":"cc-1","cwd":"/w","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","options":[{"label":"Approve (Recommended)"},{"label":"Reject"}]}]}}`,
+			"question 1: an option without its letter and dash"},
+		{"claude, star on B", "claude", "claude",
+			`{"session_id":"cc-1","cwd":"/w","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Ok?","options":[{"label":"A - (★) Yes"}]},{"question":"Which?","options":[{"label":"A - Keep"},{"label":"B - (★) Drop"}]}]}}`,
+			"question 2: the recommended mark is not on the first option alone"},
+		{"grok envelope", "grok", "claude",
+			`{"sessionId":"01a2","cwd":"/w","toolName":"ask_user_question","toolInput":{"questions":[{"question":"Which?","options":[{"label":"Keep (Recommended)"},{"label":"Drop"}]}]}}`,
+			"question 1: an option without its letter and dash"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			withHookHost(t, c.process, nil)
+			state := t.TempDir()
+			out, errOut, err := runHookCLI(t, c.payload, c.hint, "PreToolUse", "--state-dir", state, "--home", t.TempDir())
+			if errOut != "" || err != nil {
+				t.Fatalf("stderr %q, err %v", errOut, err)
+			}
+			var reply struct {
+				HookSpecificOutput struct {
+					HookEventName, PermissionDecision, PermissionDecisionReason string
+				}
+			}
+			if e := json.Unmarshal([]byte(out), &reply); e != nil {
+				t.Fatalf("stdout is not the decision JSON: %q", out)
+			}
+			got := reply.HookSpecificOutput
+			if got.HookEventName != "PreToolUse" || got.PermissionDecision != "deny" ||
+				!strings.HasPrefix(got.PermissionDecisionReason, "Hive card format: "+c.reason) ||
+				!strings.Contains(got.PermissionDecisionReason, "A - (★)") {
+				t.Fatalf("decision %+v", got)
+			}
+			if names := hostEventQueueNames(filepath.Join(state, "hooks", "queue")); len(names) != 0 {
+				t.Fatalf("a denied card must send no viewer event: %v", names)
+			}
+		})
+	}
+}
+
+func TestHookLetsEveryOtherPreToolUsePass(t *testing.T) {
+	for _, c := range []struct{ name, process, payload string }{
+		{"card in format", "claude",
+			`{"session_id":"cc-1","cwd":"/w","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","options":[{"label":"A - (★) Keep","description":"d"},{"label":"B - Drop"}]}]}}`},
+		{"multi-select without a star", "claude",
+			`{"session_id":"cc-1","cwd":"/w","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","multiSelect":true,"options":[{"label":"A - Keep"},{"label":"B - Drop"}]}]}}`},
+		{"grok multi_select without a star", "grok",
+			`{"sessionId":"01a2","cwd":"/w","toolName":"ask_user_question","toolInput":{"questions":[{"question":"Which?","multi_select":true,"options":[{"label":"A - Keep"},{"label":"B - Drop"}]}]}}`},
+		{"input it cannot read", "claude",
+			`{"session_id":"cc-1","cwd":"/w","tool_name":"AskUserQuestion","tool_input":"not an object"}`},
+		{"another tool", "claude",
+			`{"session_id":"cc-1","cwd":"/w","tool_name":"Bash","tool_input":{"command":"ls","questions":[{"options":[{"label":"Keep"}]}]}}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			withHookHost(t, c.process, nil)
+			state := t.TempDir()
+			mustHook(t, state, c.payload, "claude", "PreToolUse")
+			if names := hostEventQueueNames(filepath.Join(state, "hooks", "queue")); len(names) != 0 {
+				t.Fatalf("PreToolUse must send no viewer event: %v", names)
+			}
+		})
+	}
+}
