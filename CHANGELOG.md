@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Viewer guidance keeps independent views or flows in separate capture
+  histories, even when they share a screen. When the browser can be inspected,
+  the agent checks access to the requested work before reporting it open.
 - `hive status`, `hive plan install|remove`, `hive releases` and the dry run of
   `hive update` and `hive install` print a summary by default instead of output
   that grows with the installation, so each stays under 8 KB (about 2,000
