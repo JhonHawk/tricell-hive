@@ -1845,15 +1845,23 @@ class Planner:
         }
 
 
-def markdown(plan):
+MAX_TABLE_ROWS = 40
+MAX_REVIEW_LINES = 20
+
+
+def markdown(plan, max_rows=None):
     lines = []
     for i, root in enumerate(plan["roots"]):
         lines += [f"## {root['path']}", "", "| Source | Rule | Destination | Notes |", "| --- | --- | --- | --- |"]
-        for row in (r for r in plan["rows"] if r["root"] == i):
+        table = [r for r in plan["rows"] if r["root"] == i]
+        shown = table if max_rows is None else table[:max_rows]
+        for row in shown:
             dest = (f"`{row['destination']}`" if row["destination"] else "**delete**" if row["action"] == "delete"
                     else "kept" if row["action"] == "keep" else "review")
             notes = "; ".join(row["notes"] + (["leaves Git"] if row["untrack"] else []) + (["user override"] if row["override"] else []))
             lines.append(f"| `{row['source']}` | {row['rule']} | {dest} | {notes} |")
+        if len(shown) < len(table):
+            lines.append(f"| +{len(table) - len(shown)} more rows: pass --out FILE or --json for the whole plan | | | |")
         rewrites = [r for r in plan["rewrites"] if r["root"] == i]
         lines += ["", f"Reference rewrites: {len(rewrites)} in {len({r['file'] for r in rewrites})} files."]
         reviews = [r for r in plan["reviews"] if r["root"] == i]
@@ -1864,6 +1872,28 @@ def markdown(plan):
             if item["root"] == i:
                 lines += ["", f"Index line to write: `{item['line']}`"]
         lines.append("")
+    return "\n".join(lines)
+
+
+def summary(plan, out):
+    """What the model needs to decide the next step; the whole plan is in the --out file."""
+    lines = []
+    for i, root in enumerate(plan["roots"]):
+        rows = [r for r in plan["rows"] if r["root"] == i]
+        rules = {}
+        for row in rows:
+            rules[row["rule"]] = rules.get(row["rule"], 0) + 1
+        lines.append(f"## {root['path']}: {len(rows)} rows · " + (", ".join(f"{k} {v}" for k, v in sorted(rules.items())) or "none"))
+        rewrites = [r for r in plan["rewrites"] if r["root"] == i]
+        lines.append(f"Reference rewrites: {len(rewrites)} in {len({r['file'] for r in rewrites})} files.")
+        reviews = [f"- `{r['path']}` — {r['reason']}: {r['detail']}" for r in plan["reviews"] if r["root"] == i]
+        if reviews:
+            lines.append("For review:")
+            lines += reviews[:MAX_REVIEW_LINES]
+            if len(reviews) > MAX_REVIEW_LINES:
+                lines.append(f"- +{len(reviews) - MAX_REVIEW_LINES} more in the file")
+        lines += [f"Index line to write: `{item['line']}`" for item in plan["layout_lines"] if item["root"] == i]
+    lines.append(f"full: {out}")
     return "\n".join(lines)
 
 
@@ -1890,7 +1920,12 @@ def cmd_plan(args):
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             handle.write(text)
-    print(text if args.json else markdown(plan), end="" if args.json else "\n")
+    if args.json:
+        print(text, end="")
+    elif args.out:
+        print(summary(plan, args.out))
+    else:
+        print(markdown(plan, MAX_TABLE_ROWS))
     return 0
 
 
