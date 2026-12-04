@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -86,7 +87,7 @@ func (j *viewWorkJournal) rootConfirmed(workID string, source viewer.TimelineSou
 }
 
 func newWorkJournal() *viewWorkJournal {
-	return &viewWorkJournal{SchemaVersion: 1, Bindings: []viewWorkBinding{}, Pending: []*viewWorkIntent{}, History: []*viewWorkIntent{}}
+	return &viewWorkJournal{SchemaVersion: workJournalVersion, Bindings: []viewWorkBinding{}, Pending: []*viewWorkIntent{}, History: []*viewWorkIntent{}}
 }
 func workID(prefix string) string {
 	b := make([]byte, 16)
@@ -95,6 +96,11 @@ func workID(prefix string) string {
 	}
 	return prefix + hex.EncodeToString(b)
 }
+
+// workJournalVersion is the journal format this binary writes; it reads every
+// earlier one, since each version only adds fields.
+const workJournalVersion = 2
+
 func workStateError(code string) error {
 	return &viewWorkError{Code: code, Next: "preserve publisher state and resolve the reported condition before retrying"}
 }
@@ -197,10 +203,16 @@ func readWorkJournalChecked(dir string, validate bool) (*viewWorkJournal, error)
 	if err != nil {
 		return nil, err
 	}
+	var head struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	if json.Unmarshal(raw, &head) == nil && head.SchemaVersion > workJournalVersion {
+		return nil, &viewWorkError{Code: "journal_newer", Field: fmt.Sprintf("journal %d, binary %d", head.SchemaVersion, workJournalVersion), Next: "update hive to the version that wrote this journal; it is left unchanged"}
+	}
 	j := &viewWorkJournal{}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(j) != nil || dec.Decode(new(any)) != io.EOF || j.SchemaVersion != 1 || j.Bindings == nil || j.Pending == nil || j.History == nil {
+	if dec.Decode(j) != nil || dec.Decode(new(any)) != io.EOF || j.SchemaVersion < 1 || j.Bindings == nil || j.Pending == nil || j.History == nil {
 		return nil, workStateError("invalid_journal")
 	}
 	for n, i := range j.History {
@@ -234,6 +246,7 @@ func writeWorkJournal(dir string, j *viewWorkJournal) error {
 	// is the sole active/archive classification commit; an orphan file from an
 	// interrupted archive is never treated as archived without that index entry.
 	disk := *j
+	disk.SchemaVersion = workJournalVersion
 	disk.History = append([]*viewWorkIntent{}, j.History...)
 	for n, i := range disk.History {
 		if i.State != "archived_rejected" {

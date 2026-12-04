@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,6 +31,43 @@ func TestWorkJournalPreservesCorruptionAndUnknownVersion(t *testing.T) {
 		if string(got) != raw {
 			t.Fatal("changed corrupt journal")
 		}
+	}
+}
+
+// A newer binary's journal names both versions, whatever fields it adds, and
+// stays unchanged; this binary writes version 2 and still reads version 1.
+func TestWorkJournalVersions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.json")
+	newer := `{"schema_version":3,"bindings":[],"pending":[],"history":[],"added_later":true}`
+	if err := os.WriteFile(path, []byte(newer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readWorkJournal(dir)
+	var failure *viewWorkError
+	if !errors.As(err, &failure) || failure.Code != "journal_newer" || failure.Field != "journal 3, binary 2" {
+		t.Fatalf("newer journal: %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != newer {
+		t.Fatal("changed newer journal")
+	}
+	old := `{"schema_version":1,"bindings":[],"pending":[],"history":[]}`
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := readWorkJournal(dir)
+	if err != nil {
+		t.Fatal("version 1 journal:", err)
+	}
+	if err := writeWorkJournal(dir, j); err != nil {
+		t.Fatal(err)
+	}
+	var written struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	raw, _ := os.ReadFile(path)
+	if json.Unmarshal(raw, &written) != nil || written.SchemaVersion != 2 {
+		t.Fatalf("wrote %s", raw)
 	}
 }
 func TestWorkJournalIndependentNonblockingLock(t *testing.T) {
