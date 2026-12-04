@@ -86,6 +86,44 @@ func (j *viewWorkJournal) rootConfirmed(workID string, source viewer.TimelineSou
 	return false
 }
 
+// pruneRoots forgets a work the viewer no longer has: the roots confirmed for
+// it, and its confirmed history, whose create responses those roots vouch
+// for and which compaction drops in time anyway. Rejected evidence stays, and
+// nothing goes while an intent of the work is pending. It reports whether it
+// dropped anything.
+func (j *viewWorkJournal) pruneRoots(workID string) bool {
+	for _, i := range j.Pending {
+		if i.WorkID == workID {
+			return false
+		}
+	}
+	var roots []viewWorkRoot
+	for _, r := range j.Roots {
+		if r.WorkID != workID {
+			roots = append(roots, r)
+		}
+	}
+	history := []*viewWorkIntent{}
+	for _, i := range j.History {
+		if i.WorkID != workID || i.State != "confirmed" {
+			history = append(history, i)
+		}
+	}
+	pruned := len(roots) != len(j.Roots) || len(history) != len(j.History)
+	j.Roots, j.History = roots, history
+	return pruned
+}
+
+// closedHere reports whether the journal holds a confirmed close of the work.
+func (j *viewWorkJournal) closedHere(workID string) bool {
+	for _, i := range j.History {
+		if i.WorkID == workID && i.Action == "close" && i.State == "confirmed" {
+			return true
+		}
+	}
+	return false
+}
+
 func newWorkJournal() *viewWorkJournal {
 	return &viewWorkJournal{SchemaVersion: workJournalVersion, Bindings: []viewWorkBinding{}, Pending: []*viewWorkIntent{}, History: []*viewWorkIntent{}}
 }

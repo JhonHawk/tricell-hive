@@ -382,8 +382,12 @@ func (e *viewWorkEngine) reopenKnown(c viewWorkCommand, project, handle string, 
 	if real == "" {
 		return false, nil
 	}
-	if err := addCurrentWork(e.state, c.Host, c.NativeSessionID, real); err != nil {
-		return true, err
+	// The viewer cannot say whether the work is closed; the journal can, while
+	// it still holds the confirmed close.
+	if !e.journal.closedHere(real) {
+		if err := addCurrentWork(e.state, c.Host, c.NativeSessionID, real); err != nil {
+			return true, err
+		}
 	}
 	return true, writeViewWorkBoundedJSON(w, viewWorkResult{WorkID: real, Result: "opened"})
 }
@@ -699,7 +703,7 @@ func (e *viewWorkEngine) flushEntry(q *viewWorkQueued, flusher viewWorkCommand) 
 				return err
 			}
 		}
-		if err = addCurrentWork(e.state, c.Host, c.NativeSessionID, s.ViewerSessionID); err != nil {
+		if err = makeWorkCurrent(e.state, c.Host, c.NativeSessionID, s); err != nil {
 			return err
 		}
 		if q.WorkID != s.ViewerSessionID {

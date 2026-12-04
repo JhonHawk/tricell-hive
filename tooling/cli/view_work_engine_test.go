@@ -700,6 +700,29 @@ func TestWorkEngineWorktreeListOpenAndShowUseTheirRoot(t *testing.T) {
 	}
 }
 
+// The roots confirmed for a work go once the viewer reports it deleted.
+func TestWorkEngineDeletedWorkLeavesNoRoots(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	c.Project = worktree
+	engineWorkOpen(t, c)
+	run := func(args ...string) error {
+		return runViewWork(append(args, "--work-id", opened.WorkID, "--host", c.Host, "--native-session-id", c.NativeSessionID, "--state-dir", f.stateDir), &bytes.Buffer{}, strings.NewReader(""))
+	}
+	if err := runViewWork([]string{"delete", "--work-id", opened.WorkID, "--confirm", opened.WorkID, "--state-dir", f.stateDir}, &bytes.Buffer{}, strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	run("sync", "--stage", "build", "--state", "in_progress", "--reason", "Build")
+	j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range j.Roots {
+		if r.WorkID == opened.WorkID {
+			t.Fatalf("the deleted work keeps the root %s", r.Source.ProjectRoot)
+		}
+	}
+}
+
 func TestWorkEngineOpenWithoutProjectBindsWithinTheWorktree(t *testing.T) {
 	f, c, worktree, opened := workWorktreeFixture(t)
 	checkout := c.Project

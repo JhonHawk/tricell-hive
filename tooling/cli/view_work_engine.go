@@ -212,6 +212,13 @@ func (e *viewWorkEngine) session(id string) (viewer.TimelineSession, error) {
 	}
 	raw, err := viewTimelineHTTP(e.info, "GET", "/api/timeline/sessions/"+id, "", nil, viewer.TimelineMaxBody)
 	if err != nil {
+		var status *viewHTTPStatusError
+		if errors.As(err, &status) && (status.Code == "session_deleted" || status.Code == "not_found") && e.scope != noWorkScope && e.journal.pruneRoots(id) {
+			// The viewer no longer has the work: the roots confirmed for it go.
+			if err := e.save(); err != nil {
+				return viewer.TimelineSession{}, err
+			}
+		}
 		return viewer.TimelineSession{}, workStateError("work_unavailable")
 	}
 	r, err := viewer.DecodeTimelineSessionResponse(raw)
@@ -514,6 +521,15 @@ func (e *viewWorkEngine) shownBinding(c viewWorkCommand) *viewWorkBinding {
 		return found
 	}
 	return first
+}
+
+// makeWorkCurrent records an opened work as the session's current work,
+// unless it is closed: every later capture would land on it.
+func makeWorkCurrent(state, host, native string, s viewer.TimelineSession) error {
+	if s.State == viewer.TimelineClosed || s.State == viewer.TimelineFailed {
+		return nil
+	}
+	return addCurrentWork(state, host, native, s.ViewerSessionID)
 }
 
 func workPathWithin(root, path string) bool {
@@ -848,7 +864,11 @@ func (e *viewWorkEngine) dispatch(c viewWorkCommand, w io.Writer) error {
 		}
 		var r viewWorkResult
 		if json.Unmarshal(out.Bytes(), &r) == nil && r.WorkID != "" {
-			if err := addCurrentWork(e.state, c.Host, c.NativeSessionID, r.WorkID); err != nil {
+			s, err := e.session(r.WorkID)
+			if err != nil {
+				s = viewer.TimelineSession{ViewerSessionID: r.WorkID}
+			}
+			if err := makeWorkCurrent(e.state, c.Host, c.NativeSessionID, s); err != nil {
 				return err
 			}
 		}
@@ -906,7 +926,7 @@ func (e *viewWorkEngine) dispatch(c viewWorkCommand, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err = addCurrentWork(e.state, c.Host, c.NativeSessionID, s.ViewerSessionID); err != nil {
+		if err = makeWorkCurrent(e.state, c.Host, c.NativeSessionID, s); err != nil {
 			return err
 		}
 		if err = e.noteHandle(c, s.ViewerSessionID); err != nil {
