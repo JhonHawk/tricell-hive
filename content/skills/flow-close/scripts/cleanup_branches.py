@@ -223,7 +223,7 @@ def read_agents_env_branches(repo):
     return envs
 
 
-def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue):
+def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, heads=None):
     ref = full_branch(repo, branch)
     code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
     local_status, local_oid = observed_ref(code, out, ref, None)
@@ -234,7 +234,7 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue):
     if origin_issue and origin_issue != "no_origin":
         return {**entry, "reason": origin_issue}
     remote_status, remote_oid, reason = (
-        remote_ref(repo, origin, ref) if origin else ("unverified", None, "no_origin")
+        remote_ref(repo, origin, ref, heads) if origin else ("unverified", None, "no_origin")
     )
     entry.update(remote_oid=remote_oid, remote_status=remote_status)
     if reason not in (None, "remote_ref_not_advertised", "no_origin"):
@@ -299,6 +299,8 @@ def plan_cleanup(
     if code != 0:
         raise ValueError("local branch inventory unavailable")
     branches = set(out.splitlines()) | scopes.keys()
+    looked_up = (branches - protected - open_pr_bases - active_branches) & scopes.keys()
+    heads = remote_heads(repo, origin) if origin and not origin_issue and looked_up else None
     branch_plans = {}
     for branch in sorted(branches - protected):
         if branch in open_pr_bases:
@@ -309,7 +311,7 @@ def plan_cleanup(
             reason = "branch is not in merged PRs or explicit cleanup candidates"
         else:
             branch_plans[branch] = branch_plan(
-                repo, branch, base, scopes[branch], branch in (merged_prs or {}), origin, origin_issue
+                repo, branch, base, scopes[branch], branch in (merged_prs or {}), origin, origin_issue, heads
             )
             continue
         branch_plans[branch] = {"branch": branch, "action": "keep", "reason": reason}
@@ -777,9 +779,29 @@ def observed_ref(code, output, ref, missing_code):
     return "unverified", None
 
 
-def remote_ref(repo, origin, ref):
-    code, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, ref)
-    status, oid = observed_ref(code, out, ref, 2)
+def remote_heads(repo, origin):
+    try:
+        code, out, _ = run_origin(repo, origin, "ls-remote", "--heads", "--refs", "--", origin)
+    except ValueError:
+        return None
+    if code != 0:
+        return None
+    heads = {}
+    for line in out.splitlines():
+        oid, separator, name = line.partition("\t")
+        if not separator or not OID.fullmatch(oid) or not name.startswith("refs/heads/") or name in heads:
+            return None
+        heads[name] = oid
+    return heads
+
+
+def remote_ref(repo, origin, ref, heads=None):
+    if heads is None:
+        code, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, ref)
+        status, oid = observed_ref(code, out, ref, 2)
+    else:
+        oid = heads.get(ref)
+        status = "present" if oid else "absent"
     if status != "absent":
         return status, oid, "remote_ref_unavailable" if status == "unverified" else None
     if os.path.isabs(origin):
@@ -955,7 +977,7 @@ def worktree_blocker(main, path, process_state, item=None):
 
 
 def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, protected, expected, path=None,
-                 inventory=None, blocker=None):
+                 inventory=None, blocker=None, heads=None):
     row = {"kind": kind, "branch": branch, "repository": identity}
     if kind == "worktree":
         if path:
@@ -986,7 +1008,7 @@ def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, pro
         status, oid, reason = "unverified", None, origin_issue
     else:
         row["destination"] = fingerprint(origin)
-        status, oid, reason = remote_ref(repo, origin, ref)
+        status, oid, reason = remote_ref(repo, origin, ref, heads)
     if status == "present":
         reason = (
             "protected_branch" if branch in protected else
@@ -1031,6 +1053,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
                 paths.setdefault(item["branch"], set()).add(path)
     main = next(iter(inventory), None) if inventory else None
     processes = default_lsof_runner() if any(paths.values()) else (0, "")
+    heads = remote_heads(repo, origin) if origin and not issue and scopes else None
     rows = []
     for branch, expected in sorted(scopes.items()):
         ref = full_branch(repo, branch)
@@ -1043,6 +1066,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
                 row = resource_row(
                     repo, branch, kind, identity, ref=ref, origin=origin, origin_issue=issue,
                     protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
+                    heads=heads,
                 )
                 if destination and kind == "remote_branch":
                     row["destination"] = destination

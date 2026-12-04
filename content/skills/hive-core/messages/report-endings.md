@@ -74,7 +74,9 @@ B - <reply>
 <waiting line>
 ```
 
-It recommends closing, unless an open finding is P1 or higher or a plan is in progress (continue it); with no item pending and neither case, the heading is **▶ D<n> — Closed**, with no reason or `(★)`, or **▶ Closed** alone when no reply applies. Its replies, each only when it applies:
+It leaves out, except **Close**, each reply the delivery report or a findings round offered.
+
+It recommends closing, unless an open finding it still offers is P1 or higher or a plan is in progress (continue it); with no item pending and neither case, the heading is **▶ D<n> — Closed**, with no reason or `(★)`, or **▶ Closed** alone when no reply applies. Its replies, each only when it applies:
 
 - **Close:** runs only the identified work's pending close items, as [close modes](../close/close-modes.md) sets.
 - **Resolve findings now**, naming them, such as "resolve H2 and H3 in this branch": they enter `flow-build` on the work's branch, with its checks and the review [review findings](../review/review-findings.md) «Fixing findings after the round» sets, or `flow-plan` when the fix is not a small understood change.
