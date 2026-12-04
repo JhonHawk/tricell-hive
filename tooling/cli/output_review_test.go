@@ -127,6 +127,7 @@ func TestIntegrationRowIsHealthyOnlyWhenNothingNeedsAction(t *testing.T) {
 		{"not detected", integrationRow{Found: "not detected", Record: recordNone}, false},
 		{"not checked", integrationRow{Found: "not checked", Record: recordNone}, false},
 		{"browser missing", integrationRow{Found: "cli + skill", Record: recordNone, BrowserMissing: true}, false},
+		{"skill without its program", integrationRow{Found: "skill", Record: recordNone}, false},
 		{"failed record", integrationRow{Found: "detected", Record: management.StepFailed}, false},
 		{"manual record", integrationRow{Found: "detected", Record: management.StepManual}, false},
 		{"unreadable record", integrationRow{Found: "detected", Record: recordUnreadable}, false},

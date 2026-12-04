@@ -12,10 +12,14 @@ git-workflow skill. Each review and comment carries `on_head` (its commit is
 the pull request's head) and `after_since` (later than --since).
 
 By default the JSON is a summary: at most 20 commits (12-character SHA, subject,
-author name), only the checks that are not `success` with `checks_count`, and the
-body of a pull-request comment only when it is later than --since or no other
-comment replies to it (`bodies_omitted` counts the rest). --full prints every
-field.
+author name); only the checks that are not `success`, with `checks_count`; no
+body for an inline comment whose thread the pull request's author answered
+last, unless it is later than --since (`bodies_omitted` counts them), and other
+bodies cut at 1,200 characters; and only the reviews and comments that fit in
+what the other fields leave of 8,192 bytes, at least one: those later than
+--since first, then those with text by someone other than the pull request's
+author, newest first (`<list>_omitted` counts the rest of each list). --full
+prints every field.
 
 Exit status: 0 when every source answered, 1 when one failed (its field holds
 `error`; the others are kept), 2 on invalid usage or when DIR is not a Git
@@ -40,6 +44,9 @@ MAX_COMMITS = 200
 SUMMARY_COMMITS = 20
 SHA_LENGTH = 12
 BODY_LIMIT = 1200
+SUMMARY_CAP = 8192
+SUMMARY_MARGIN = 256
+COMMENT_LISTS = ("reviews", "review_comments", "comments")
 
 SAFE_ENV = {
     "GIT_OPTIONAL_LOCKS": "0",
@@ -397,7 +404,7 @@ def summarize(result):
         pr["checks"] = [c for c in checks if c.get("conclusion") != "success"]
     answered = answered_roots(pr.get("review_comments"), pr.get("author"))
     omitted = 0
-    for key in ("reviews", "review_comments", "comments"):
+    for key in COMMENT_LISTS:
         items = pr.get(key)
         if not isinstance(items, list):
             continue
@@ -414,7 +421,51 @@ def summarize(result):
     if omitted:
         pr["bodies_omitted"] = omitted
     out["pr"] = pr
+    rest = dict(pr, **{key: [] for key in COMMENT_LISTS if isinstance(pr.get(key), list)})
+    cap_comments(pr, SUMMARY_CAP - SUMMARY_MARGIN - json_size(dict(out, pr=rest)))
     return out
+
+
+def json_size(value):
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def cap_comments(pr, budget):
+    """Keep the reviews and comments that fit `budget` bytes, at least one,
+    choosing first those later than --since, then those with text by someone
+    other than the pull request's author, then the author's, then those
+    without text, newest first within each; each list keeps its order and
+    `<list>_omitted` counts the rest."""
+    entries = []
+    for key in COMMENT_LISTS:
+        items = pr.get(key)
+        if isinstance(items, list):
+            entries += [(key, n, item) for n, item in enumerate(items)]
+
+    def tier(item):
+        has_text = isinstance(item.get("body"), str) and item["body"] != ""
+        if item.get("after_since") is True:
+            return 0
+        if has_text and item.get("user") != pr.get("author"):
+            return 1
+        return 2 if has_text else 3
+
+    entries.sort(key=lambda e: str(e[2].get("created_at") or ""), reverse=True)
+    entries.sort(key=lambda e: tier(e[2]))
+    used, kept = 0, set()
+    for key, n, item in entries:
+        size = json_size(item) + 1
+        if kept and used + size > budget:
+            continue
+        used += size
+        kept.add((key, n))
+    for key in COMMENT_LISTS:
+        items = pr.get(key)
+        if not isinstance(items, list):
+            continue
+        pr[key] = [item for n, item in enumerate(items) if (key, n) in kept]
+        if len(pr[key]) < len(items):
+            pr[f"{key}_omitted"] = len(items) - len(pr[key])
 
 
 ZONE = re.compile(r"([zZ]|[+-]\d{2}:?\d{2})$")

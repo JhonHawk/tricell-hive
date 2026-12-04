@@ -246,6 +246,81 @@ class GitStateTest(unittest.TestCase):
         code, full, _, _ = run(r.work, "--base", "main", "--pr", "7", env=env)
         self.assertEqual(full["pr"]["reviews"][0]["body"], long_body)
 
+    def test_default_output_caps_the_number_of_open_comments(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head},
+                                "user": {"login": "dev", "type": "User"}},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": []},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [],
+            f"{repo}/pulls/7/comments?per_page=100": [
+                {"id": 100 + n, "user": bot, "original_commit_id": head, "commit_id": head,
+                 "path": f"src/module_{n}.py", "body": f"finding {n} " + "detail " * 170,
+                 "html_url": f"https://github.com/acme/widget/pull/7#discussion_r{100 + n}",
+                 "created_at": f"2026-11-08T10:{n:02d}:00Z", "updated_at": f"2026-11-08T10:{n:02d}:00Z"}
+                for n in range(12)],
+            f"{repo}/issues/7/comments?per_page=100": [],
+        })
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--pr", "7"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        pr = json.loads(proc.stdout)["pr"]
+        shown = [c["id"] for c in pr["review_comments"]]
+        self.assertGreater(len(shown), 0)
+        self.assertEqual(pr["review_comments_omitted"], 12 - len(shown))
+        self.assertIn(111, shown, "the newest open comment is kept")
+        self.assertEqual(shown, sorted(shown), "kept comments stay in their original order")
+
+        code, full, _, _ = run(r.work, "--base", "main", "--pr", "7", env=env)
+        self.assertEqual(len(full["pr"]["review_comments"]), 12)
+        self.assertNotIn("review_comments_omitted", full["pr"])
+
+    def test_default_output_keeps_open_comments_before_the_authors_replies(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        author = {"login": "dev", "type": "User"}
+
+        def comment(cid, user, minute, reply_to=None):
+            return {"id": cid, "user": user, "original_commit_id": head, "in_reply_to_id": reply_to,
+                    "body": f"text {cid} " + "word " * 230,
+                    "created_at": f"2026-11-08T{minute // 60:02d}:{minute % 60:02d}:00Z",
+                    "updated_at": f"2026-11-08T{minute // 60:02d}:{minute % 60:02d}:00Z"}
+
+        open_ids = [200 + n for n in range(4)]
+        answered = [comment(300 + n, bot, 60 + n) for n in range(6)]
+        replies = [comment(400 + n, author, 600 + n, reply_to=300 + n) for n in range(6)]
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head},
+                                "user": author},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": []},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [
+                {"id": 500, "user": bot, "state": "APPROVED", "commit_id": head, "body": None,
+                 "submitted_at": "2026-11-08T23:00:00Z"}],
+            f"{repo}/pulls/7/comments?per_page=100":
+                [comment(cid, bot, n) for n, cid in enumerate(open_ids)] + answered + replies,
+            f"{repo}/issues/7/comments?per_page=100": [],
+        })
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--pr", "7"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        pr = json.loads(proc.stdout)["pr"]
+        shown = {c["id"] for c in pr["review_comments"]}
+        self.assertTrue(set(open_ids) <= shown, f"open comments dropped: {set(open_ids) - shown}")
+        self.assertGreater(pr["review_comments_omitted"], 0)
+
     def test_failed_fetch_reports_no_comparison(self):
         r = self.r
         self.feature_two_ahead_one_behind()

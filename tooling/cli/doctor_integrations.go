@@ -119,11 +119,11 @@ func integrationsSection(rows []integrationRow, errText string) doctorSection {
 	return sec
 }
 
-var healthyFindings = []string{"detected", "cli + skill", "cli", "skill", "eager", "set by you", "applied"}
+var healthyFindings = []string{"detected", "cli + skill", "cli", "eager", "set by you", "applied"}
 
 // healthy reports a row with nothing to act on: a finding that needs no step
-// (a program that is missing, a setting that is not checked and a browser that
-// is absent do), and a last onboarding record that is not unreadable, manual,
+// (a program that is missing, agent-browser's skill without its program
+// included, a setting that is not checked and a browser that is absent do), and a last onboarding record that is not unreadable, manual,
 // pending, running, unknown or failed.
 func (r integrationRow) healthy() bool {
 	if !slices.Contains(healthyFindings, r.Found) || r.BrowserMissing {

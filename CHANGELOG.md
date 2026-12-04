@@ -39,7 +39,8 @@ raise the minor or the patch version.
 - Scripts the agent runs print a short default output and keep the full one
   behind `--full`: `git_state.py` lists up to 20 commits ahead without author
   emails and only failing checks and unanswered comment bodies, each cut at 1,200
-  characters;
+  characters, and only the reviews and comments that keep its output under
+  8 KB, the newest open ones first, with `<list>_omitted` counting the rest;
   `extract_candidates.py` prints compact JSON with 25 rows per list;
   `plan_layout.py plan --out` prints counts and review rows instead of the
   table; `business_rules.py splice-description --out` leaves the description
