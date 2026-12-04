@@ -247,12 +247,9 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				like := comparable + fresh - extra
 				t.Logf("plan/build union at %s (its declared list): %d B; candidate with every selected leaf: %d B (%+d B, %+.2f%%), of which new sources %d B", base, declared.bytes, comparable+fresh, comparable+fresh-declared.bytes, 100*float64(comparable+fresh-declared.bytes)/float64(declared.bytes), fresh)
 				t.Logf("moments the baseline list did not read (git-commit, merge-gate): %d B; candidate without them: %d B (%+d B, %+.2f%%)", extra, like, like-declared.bytes, 100*float64(like-declared.bytes)/float64(declared.bytes))
-				// One ceiling with headroom replaced the ten per-change allowances, each
-				// set to its change's exact growth, which left about 4 B of margin, so
-				// every later change that grew the union asked the user again. The ceiling
-				// is the union on development at 15ee6597 (199044 B) plus 4000 B, about
-				// 2 %; the user decided it on 2026-12-04 (D1 A). Growth below it passes and
-				// is logged; a change that reaches it asks the user for a new ceiling.
+				// The ceiling is the union on development at 15ee6597 (199044 B) plus
+				// 4000 B of headroom, about 2 %, so that growth below it needs no
+				// question; the user set it on 2026-12-04 (D1 A).
 				const planBuildReadingCeiling = 203044
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if like >= planBuildReadingCeiling {
