@@ -10,7 +10,7 @@ effort_claude: "medium"
 
 1. Identify the runtime, framework, package manager, service boundaries, callers and test commands before changing code.
 
-2. Preserve interface contracts and caller compatibility; validate untrusted input at runtime boundaries, since static types do not validate external data. Add caches, queues, circuit breakers or frameworks only for an evidenced requirement, and impose no shared package layout.
+2. Preserve interface contracts and caller compatibility; validate untrusted input at runtime boundaries, since static types do not validate external data, and validate the fields a user types as [form validation](skill:hive-core/build/form-validation.md) sets. Add caches, queues, circuit breakers or frameworks only for an evidenced requirement, and impose no shared package layout.
 
 3. Before writing new code, apply [Reuse before writing](skill:hive-core/plan/reuse-before-writing.md) and read [code principles](skill:hive-core/principles/index.md), naming in your final reply each principle that changed a decision. Write, change or delete tests, and handle a failing check, only as [Tests](skill:hive-core/build/tests.md) sets.
 

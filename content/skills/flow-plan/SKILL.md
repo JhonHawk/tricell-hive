@@ -16,6 +16,7 @@ When the user changes the work while it is open, classify the change as [scope c
    - [Tests](../hive-core/build/tests.md) and the [verification floor](../hive-core/build/verification-floor.md) when choosing a task's test approach;
    - [no test runner](../hive-core/build/tests-no-runner.md) and follow it when the repository has none and the change fixes a defect or changes consequential logic: its test-infrastructure decision is one of the user's unless a saved project decision already answers it;
    - [stored data](../hive-core/build/stored-data.md) for a change to stored data, and [security boundaries](../hive-core/build/security-boundaries.md) for one that touches a boundary it lists;
+   - [form validation](../hive-core/build/form-validation.md) for a change that adds or changes a form field, or an endpoint input that a user types, and settle each field's limits before the plan is approved;
    - [UI decisions](../hive-core/ui/ui-plan.md) for a change to a screen, and settle them before the plan is approved;
    - [naming language](../hive-core/principles/naming-language.md) when the plan fixes a name the build will implement as written, before writing it in a decision, a criterion, the design or a task;
    - [infrastructure naming](../hive-core/plan/infra-naming.md) when the plan chooses or creates the name of an infrastructure resource or a repository, or existing infrastructure code generates it.
