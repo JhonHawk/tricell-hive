@@ -72,7 +72,7 @@ func TestInstallSkipsAnUneditableSharedFileAndFinishesTheRest(t *testing.T) {
 			if name == "invalid JSON" && get(t, hp.cursor) != `{"hooks": ` {
 				t.Fatal("the invalid file was rewritten")
 			}
-			if len(hiveCommands(t, hp.codex, "codex")) != 4 || len(hiveCommands(t, hp.claude, "claude")) != 7 {
+			if len(hiveCommands(t, hp.codex, "codex")) != 4 || len(hiveCommands(t, hp.claude, "claude")) != 8 {
 				t.Fatal("the rest of the install did not finish")
 			}
 			for _, path := range []string{hp.grokEvents, hp.opencode, hp.pi} {
