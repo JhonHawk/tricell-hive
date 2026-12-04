@@ -77,7 +77,7 @@ func (e *viewWorkEngine) publish(c viewWorkCommand, w io.Writer) error {
 		if err = e.bind(c, s, false); err != nil {
 			return err
 		}
-		b := e.binding(c.WorkID, c.Host, c.NativeSessionID)
+		b := e.binding(c.WorkID, c.Host, c.NativeSessionID, c.Change)
 		if b == nil {
 			return workStateError("binding_required")
 		}

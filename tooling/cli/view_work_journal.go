@@ -485,10 +485,10 @@ func validateWorkJournal(j *viewWorkJournal) error {
 				return bad()
 			}
 		}
-		if bindings[identity+b.WorkID] || dirs[identity+b.Change] {
+		if bindings[identity+"\x00"+b.WorkID+"\x00"+b.Project] || dirs[identity+b.Change] {
 			return bad()
 		}
-		bindings[identity+b.WorkID] = true
+		bindings[identity+"\x00"+b.WorkID+"\x00"+b.Project] = true
 		dirs[identity+b.Change] = true
 		for _, p := range b.Previous {
 			if !validWorkStoredPath(p) || b.Reason == "" {

@@ -357,7 +357,8 @@ func workWorktreeFixture(t *testing.T) (*viewFixture, viewWorkCommand, string, v
 	f, c := workEngineFixture(t)
 	captureGit(t, c.Project, "remote", "add", "origin", "https://example.com/org-a/project-a.git")
 	captureGit(t, c.Project, "commit", "-q", "--allow-empty", "-m", "base")
-	worktree := filepath.Join(t.TempDir(), "worktree")
+	// Nested in the checkout, as a host's native worktree location is.
+	worktree := filepath.Join(c.Project, ".claude", "worktrees", "feature")
 	captureGit(t, c.Project, "worktree", "add", "-q", "-b", "feature", worktree)
 	worktree, err := canonicalWorkDir(worktree)
 	if err != nil {
@@ -460,4 +461,47 @@ func TestWorkEngineConfirmedRootActsAsTheSameProducer(t *testing.T) {
 		t.Fatal("capture naming the confirmed root:", err)
 	}
 
+}
+
+func TestWorkEngineEachConfirmedRootBindsItsOwnChangeFolder(t *testing.T) {
+	f, c, worktree, opened := workWorktreeFixture(t)
+	c.Change = filepath.Join(c.Project, "A")
+	if again := engineWorkOpen(t, c); again.WorkID != opened.WorkID {
+		t.Fatal("binding the checkout's folder reached another work")
+	}
+	c.Project, c.Change = worktree, filepath.Join(worktree, "A")
+	if err := os.Mkdir(c.Change, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if fromWorktree := engineWorkOpen(t, c); fromWorktree.WorkID != opened.WorkID {
+		t.Fatalf("worktree open reached %s, want %s", fromWorktree.WorkID, opened.WorkID)
+	}
+	j, err := readWorkJournal(filepath.Join(f.stateDir, "publisher", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := map[string]bool{}
+	for _, b := range j.Bindings {
+		if b.WorkID == opened.WorkID {
+			changes[b.Change] = true
+		}
+	}
+	if len(j.Pending) != 0 || len(changes) != 2 || !changes[filepath.Join(worktree, "A")] {
+		t.Fatalf("pending %d, bindings %v: want both roots' folders bound", len(j.Pending), changes)
+	}
+
+	other, err := canonicalWorkDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureGit(t, other, "init", "-q")
+	foreign := c
+	foreign.Project, foreign.Change, foreign.WorkID = other, filepath.Join(other, "A"), opened.WorkID
+	foreign.Key, foreign.Title, foreign.Summary = "", "", ""
+	if err := os.Mkdir(foreign.Change, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeViewWork(foreign, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "accepted_producer_required") {
+		t.Fatalf("an unconfirmed root bound a folder to the work: %v", err)
+	}
 }

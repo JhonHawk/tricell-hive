@@ -764,7 +764,7 @@ func workRootKey(r viewWorkRoot) string {
 }
 
 func workBindingKey(b viewWorkBinding) string {
-	return "b|" + b.WorkID + "|" + string(b.Source.Host) + "|" + b.Source.NativeSessionID
+	return "b|" + b.WorkID + "|" + string(b.Source.Host) + "|" + b.Source.NativeSessionID + "|" + b.Project
 }
 
 // workJournalElements marks every element of the journal by identity, so a

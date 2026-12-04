@@ -421,14 +421,24 @@ func viewWorkHTTP(info serverInfo, method, path, ct string, body []byte) ([]byte
 	}
 	return raw, "", nil
 }
-func (e *viewWorkEngine) binding(id, host, native string) *viewWorkBinding {
+
+// binding returns the native session's binding of the work whose project
+// holds dir most closely: each root the session works from, such as a worktree
+// nested in the main checkout, binds its own change folder.
+func (e *viewWorkEngine) binding(id, host, native, dir string) *viewWorkBinding {
+	var found *viewWorkBinding
 	for n := range e.journal.Bindings {
 		b := &e.journal.Bindings[n]
-		if b.WorkID == id && string(b.Source.Host) == host && b.Source.NativeSessionID == native {
-			return b
+		if b.WorkID == id && string(b.Source.Host) == host && b.Source.NativeSessionID == native && workPathWithin(b.Project, dir) && (found == nil || len(b.Project) > len(found.Project)) {
+			found = b
 		}
 	}
-	return nil
+	return found
+}
+
+func workPathWithin(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, explicit bool) error {
 	if _, err := e.actor(s, c); err != nil {
@@ -443,9 +453,10 @@ func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, expli
 		return err
 	}
 	project := c.Project
-	b := e.binding(s.ViewerSessionID, c.Host, c.NativeSessionID)
 	if project == "" {
-		if b != nil {
+		// A command that names no project binds within the root that already
+		// holds a folder of this work, else within the producer's own root.
+		if b := e.binding(s.ViewerSessionID, c.Host, c.NativeSessionID, change); b != nil {
 			project = b.Project
 		} else {
 			for _, p := range s.Producers {
@@ -460,9 +471,12 @@ func (e *viewWorkEngine) bind(c viewWorkCommand, s viewer.TimelineSession, expli
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(project, change)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !workPathWithin(project, change) {
 		return workInput("change must be within project")
+	}
+	b := e.binding(s.ViewerSessionID, c.Host, c.NativeSessionID, project)
+	if b != nil && b.Project != project {
+		b = nil
 	}
 	for _, other := range e.journal.Bindings {
 		if other.Change == change && other.Source.Host == viewer.TimelineHost(c.Host) && other.Source.NativeSessionID == c.NativeSessionID && other.WorkID != s.ViewerSessionID {
