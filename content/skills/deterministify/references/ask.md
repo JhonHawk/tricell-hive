@@ -5,7 +5,7 @@ Step 4 of [`deterministify`](../SKILL.md). Ask it as one round, through the host
 Before the questions, the report the round needs, in this order:
 
 1. One line per kind of finding: how many it has.
-2. What you already enforced without asking, as a plain list with no numbers, one line each, headed «What I decided» as [questions](../../hive-core/messages/questions.md) «Decide and list» sets: the alternative discarded is the old way, and reverting its commit undoes it. Say once that each line is one commit. For a clear job: `<old way> → <current way> (<n> files keep the old way)`. Past fifteen lines, group them by area and give counts.
+2. What you already enforced without asking, as a plain list with no numbers, one line each, headed «What I decided» as [questions](../../hive-core/messages/questions.md) «Decide and list» sets: the alternative discarded is the old way, and reverting its commit undoes it. Say once that each line is one commit. For a clear job: `<old way> → <current way> (<n> files keep the old way)`. Past five lines, group the rest by area with their counts, approved in one more question, as «Decide and list» sets.
 3. The key part of each card's variants, as the next section shows, numbered like its question.
 4. The jobs with no clear winner, by name.
 
