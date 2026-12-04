@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -717,6 +718,48 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(plan["swept_absent"], 40)
         self.assertEqual([b["branch"] for b in plan["branches"]], [branch])
         self.assertEqual(self.git(self.origin, "rev-parse", ref), oid)
+        self.assertIn(f"destination: {self.destination()}", lines)
+
+    def run_summary(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--repo", str(self.main_repo), "--base", "development", *args],
+            env=self.env, capture_output=True, text=True,
+        )
+
+    def test_sweep_keeps_the_named_work_branch_and_hidden_remote_refs(self):
+        branch, ref, oid, _ = self.remote_only_topic()
+        self.git(self.origin, "config", "uploadpack.hideRefs", ref)
+        rows_file = self.tmp / "merged.json"
+        rows_file.write_text(json.dumps([{"branch": branch, "oid": oid}, {"branch": "old/gone", "oid": oid}]))
+        code, plan = self.cleanup("--merged-prs-file", str(rows_file))
+        self.assertEqual(code, 0, plan)
+        self.assertEqual(plan["swept_absent"], 1)
+        self.assertEqual([b["branch"] for b in plan["branches"]], [branch])
+
+        gone = "fix/own-work"
+        rows_file.write_text(json.dumps([{"branch": "old/gone", "oid": oid}]))
+        code, output = self.cleanup(
+            "--merged-pr", f"{gone}={oid}", "--merged-prs-file", str(rows_file),
+            "--destination", self.destination(), "--apply",
+        )
+        self.assertEqual(output["applied"]["errors"], [])
+        self.assertEqual(output["swept_absent"], 1)
+        rows = {row["kind"]: row for row in output["hygiene"]["resources"] if row["branch"] == gone}
+        self.assertEqual(rows["local_branch"]["status"], "absent")
+        self.assertEqual(rows["remote_branch"]["status"], "absent")
+
+    def test_out_must_name_a_new_file_before_anything_runs(self):
+        existing = self.tmp / "receipt.json"
+        existing.write_text("earlier rows")
+        for path in (existing, self.tmp / "missing" / "plan.json"):
+            result = self.run_summary("--out", str(path))
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("--out must name a new file", result.stderr)
+        self.assertEqual(existing.read_text(), "earlier rows")
+        out = self.tmp / "plan.json"
+        result = self.run_summary("--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
 
     def test_missing_or_hidden_remote_ref_is_not_verified_absent(self):
         branch, ref, oid, _ = self.remote_only_topic()
