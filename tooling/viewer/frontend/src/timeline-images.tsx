@@ -1,5 +1,16 @@
-import { useState } from "react";
+import { type ReactEventHandler, useState } from "react";
 import { Button } from "@/components/ui/button";
+
+function reportDimensions(
+  onDimensions?: (label: string) => void,
+): ReactEventHandler<HTMLImageElement> | undefined {
+  if (!onDimensions) return;
+  return ({ currentTarget: image }) => {
+    if (image.naturalWidth && image.naturalHeight)
+      onDimensions(`${image.naturalWidth} × ${image.naturalHeight}`);
+  };
+}
+
 export function CaptureImage({
   src,
   alt,
@@ -7,6 +18,7 @@ export function CaptureImage({
   label,
   className,
   retryLabel,
+  onDimensions,
 }: {
   src: string;
   alt: string;
@@ -14,6 +26,7 @@ export function CaptureImage({
   label: string;
   retryLabel: string;
   className?: string;
+  onDimensions?: (label: string) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -42,6 +55,7 @@ export function CaptureImage({
       src={src}
       alt={alt}
       className={className}
+      onLoad={reportDimensions(onDimensions)}
       onError={() => setFailed(true)}
     />
   );
@@ -55,6 +69,8 @@ export function CaptureThumbnail({
   onRetry,
   retryLabel,
   failureLabel,
+  fit,
+  onDimensions,
 }: {
   url: string;
   alt: string;
@@ -63,6 +79,8 @@ export function CaptureThumbnail({
   onRetry: () => void;
   retryLabel: string;
   failureLabel: string;
+  fit?: "contain";
+  onDimensions?: (label: string) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -97,7 +115,12 @@ export function CaptureThumbnail({
         alt={alt}
         loading="lazy"
         onError={() => setFailed(true)}
-        className="block aspect-[4/3] w-full object-cover object-top"
+        onLoad={reportDimensions(onDimensions)}
+        className={
+          fit === "contain"
+            ? "block aspect-[2/1] w-full bg-background object-contain"
+            : "block aspect-[4/3] w-full object-cover object-top"
+        }
       />
     </button>
   );

@@ -294,14 +294,14 @@ export function TimelineHeader({
               // A title with spaces wraps, long tokens included, and is clamped
               // to two lines; screen readers still read the whole text.
               <h1
-                className="line-clamp-2 min-w-0 whitespace-normal text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
+                className="line-clamp-2 min-w-0 whitespace-normal text-lg font-semibold tracking-tight [overflow-wrap:anywhere] lg:text-3xl"
                 title={session.title}
               >
                 {session.title}
               </h1>
             ) : (
               <h1
-                className="min-w-0 overflow-x-auto whitespace-nowrap break-normal text-lg font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="min-w-0 overflow-x-auto whitespace-nowrap break-normal text-lg font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:text-3xl"
                 aria-describedby={titleHintID}
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: An unbroken title is a deliberate keyboard-accessible horizontal reading region.
                 tabIndex={0}
