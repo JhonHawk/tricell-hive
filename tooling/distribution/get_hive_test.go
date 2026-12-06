@@ -924,7 +924,7 @@ func TestGetHiveRejectsBadChecksumFiles(t *testing.T) {
 func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
 		for _, kind := range []string{"archive", "checksum", "latest"} {
-			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo in an intermediate hop", "plain other host"} {
+			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo in an intermediate hop", "userinfo after one slash", "userinfo after three slashes", "userinfo after three slashes without a scheme", "userinfo after a form feed", "plain other host"} {
 				t.Run(kind+"/"+evil, func(t *testing.T) {
 					e := newGhEnv(t)
 					before := e.seedPrevious()
@@ -939,12 +939,23 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 							return "http://localhost:" + port + "@127.0.0.1:" + port + path
 						case "userinfo in an intermediate hop":
 							return "http://localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
+						case "userinfo after one slash":
+							return "http:/localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
+						case "userinfo after three slashes":
+							return "http:///localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
+						case "userinfo after three slashes without a scheme":
+							return "///localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
+						case "userinfo after a form feed":
+							return "\f http://localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
 						default:
 							return "http://localhost:" + port + path
 						}
 					}
 					redirect := func(path string) http.HandlerFunc {
-						return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target(path), http.StatusFound) }
+						return func(w http.ResponseWriter, r *http.Request) {
+							w.Header().Set("Location", target(path))
+							w.WriteHeader(http.StatusFound)
+						}
 					}
 					args := []string{"--version", ghVersion}
 					switch kind {
@@ -961,7 +972,8 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 					if !strings.Contains(res.stderr, "not allowed") && kind != "latest" {
 						t.Errorf("message should say the redirect is not allowed:\n%s", res.stderr)
 					}
-					if evil == "userinfo in an intermediate hop" && !slices.ContainsFunc(e.srv.reqs(), func(r string) bool { return strings.Contains(r, " /hop/") }) {
+					viaHop := evil == "userinfo in an intermediate hop" || strings.HasPrefix(evil, "userinfo after")
+					if viaHop && !slices.ContainsFunc(e.srv.reqs(), func(r string) bool { return strings.Contains(r, " /hop/") }) {
 						t.Errorf("the chain never reached the intermediate hop: %v", e.srv.reqs())
 					}
 				})

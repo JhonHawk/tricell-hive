@@ -132,6 +132,7 @@ safe_curl() {
 # headers are read because %{url_effective} drops userinfo on some curl builds.
 redirect_has_userinfo() {
   carriage_return=$(printf '\r')
+  leading_blanks=$(printf ' \t\v\f')
   while IFS= read -r header_line || [ -n "$header_line" ]; do
     case $header_line in
       [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:*) ;;
@@ -141,25 +142,26 @@ redirect_has_userinfo() {
     location=${location%"$carriage_return"}
     while :; do
       case $location in
-        [' 	']*) location=${location#?} ;;
+        ["$leading_blanks"]*) location=${location#?} ;;
         *) break ;;
       esac
     done
-    case $location in
-      //*) authority=${location#//} ;;
-      *://*)
-        scheme=${location%%://*}
-        case $scheme in
-          [A-Za-z]*) ;;
+    scheme=${location%%:*}
+    case $scheme in
+      "$location"|[!A-Za-z]*|*[!0-9A-Za-z+.-]*)
+        case $location in
+          //*) authority=$location ;;
           *) continue ;;
         esac
-        case $scheme in
-          *[!0-9A-Za-z+.-]*) continue ;;
-        esac
-        authority=${location#*://}
         ;;
-      *) continue ;;
+      *) authority=${location#*:} ;;
     esac
+    while :; do
+      case $authority in
+        /*) authority=${authority#/} ;;
+        *) break ;;
+      esac
+    done
     authority=${authority%%[/?#]*}
     case $authority in
       *@*) return 0 ;;
