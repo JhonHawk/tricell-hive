@@ -172,7 +172,9 @@ raise the minor or the patch version.
   is sent.
 - `hive view work sync` with `--previous-stage`, a state that does not end the
   stage and `--close` now writes the new occurrence and completes it as it closes
-  the work; it was always rejected with `previous_stage_only_for_reentry`.
+  the work. It used to write the new occurrence and the task moves and then fail
+  at the close with `previous_stage_only_for_reentry`, leaving the occurrence
+  open: such a work is finished with `hive view work close`.
 - `project-layout` undo no longer leaves an empty folder behind when a plan moved
   a folder and another row into a new subfolder of its destination: the folder
   apply created is removed wherever undoing the outer move carried it.

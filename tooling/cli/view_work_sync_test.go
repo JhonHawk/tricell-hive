@@ -678,12 +678,22 @@ func TestWorkSyncReentryClosedInTheSameDeclaration(t *testing.T) {
 	open := decodeSync(t, s.must("", "open", "--project", s.project, "--key", "reentry-close", "--title", "Re-entry closed", "--summary", "Re-open, review and close"))
 	s.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
 	first := workLifecycleStage(s.session(open.WorkID), "build")
+	if first == nil {
+		t.Fatal("the first build occurrence is missing")
+	}
 	if _, err := s.run(`[{"key":"T1","state":"in_review"}]`, "sync", "--work-id", open.WorkID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first.EventID, "--close", "completed", "--tasks", "-"); err != nil {
 		t.Fatalf("re-entry with --close: %v", err)
 	}
 	work := s.session(open.WorkID)
 	stage := workLifecycleStage(work, "build")
-	if work.State != viewer.TimelineClosed || stage == nil || stage.EventID == first.EventID || stage.StageState != "completed" {
+	if work.State != viewer.TimelineClosed || stage == nil || stage.EventID == first.EventID || stage.RelatedEventID != first.EventID || stage.StageState != "completed" {
 		t.Fatalf("work %s, latest build occurrence %+v, first %s", work.State, stage, first.EventID)
+	}
+	task := workLifecycleTask(work, "T1")
+	if task == nil {
+		t.Fatal("T1 missing")
+	}
+	if segment := workLifecycleSegment(task, "build"); segment == nil || segment.DisplayStageEventID != stage.EventID {
+		t.Fatalf("T1 segment %+v, want it bound to %s", segment, stage.EventID)
 	}
 }

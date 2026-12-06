@@ -62,7 +62,9 @@ func TestWorkSyncSimulationMatchesTheViewer(t *testing.T) {
 		{stage: "build", state: "in_review", tasks: `[{"key":"T1","state":"completed","resolution":"Access granted"},{"key":"T3","title":"Third","state":"in_review"}]`},
 		{stage: "build", state: "completed", tasks: `[{"key":"T2","state":"completed"},{"key":"T3","state":"completed"}]`},
 		{stage: "build", state: "in_progress", tasks: `[{"key":"T2","state":"in_progress"},{"key":"T4","title":"Fourth"}]`, reentry: true},
-		{stage: "verify", state: "completed", tasks: `[{"key":"T5","state":"completed"}]`, close: "completed"},
+		{stage: "verify", state: "completed", tasks: `[{"key":"T5","state":"completed"}]`},
+		{stage: "build", state: "completed", tasks: `[{"key":"T2","state":"completed"},{"key":"T4","state":"completed"}]`},
+		{stage: "build", state: "in_review", tasks: `[{"key":"T4","state":"in_review"}]`, reentry: true, close: "completed"},
 	} {
 		w := s.session(open.WorkID)
 		c := viewWorkCommand{Action: "sync", Options: management.Options{Scope: "user", StateDir: s.f.stateDir}, WorkID: open.WorkID, Stage: st.stage, State: st.state, Reason: "Declare", CloseOutcome: st.close}
