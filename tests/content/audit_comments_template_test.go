@@ -14,6 +14,7 @@ const (
 	auditCommentsTemplateDir = "../../content/skills/audit-comments/assets/ratchet"
 	auditCommentsParsersDir  = "tests/content/testdata/audit-comments/node_modules"
 	auditCommentsInstall     = "npm ci --ignore-scripts --prefix tests/content/testdata/audit-comments"
+	fullCheckVariable        = "HIVE_CHECKS_FULL"
 )
 
 // auditCommentsParserVersions are the versions package.json pins; an install
@@ -25,7 +26,7 @@ var auditCommentsParserVersions = map[string]string{"babel8": "8.1.2", "babel7":
 // template and run it with whichever of the two their Node supports.
 func TestAuditCommentsTemplate(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("Node unavailable")
+		skipOutsideTheFullCheck(t, "Node not found on PATH; install Node 24.11 or later, then run %s from the repository root", auditCommentsInstall)
 	}
 	parsers := auditCommentsParsers(t)
 	for _, version := range []string{"babel8", "babel7"} {
@@ -61,6 +62,30 @@ func TestAuditCommentsTemplate(t *testing.T) {
 	}
 }
 
+func TestAuditCommentsTemplateFailsUnderTheFullCheckWithoutNode(t *testing.T) {
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "PATH=") && !strings.HasPrefix(entry, fullCheckVariable+"=") {
+			env = append(env, entry)
+		}
+	}
+	cmd := exec.Command(goTool, "test", "-count=1", "-run", "^TestAuditCommentsTemplate$", ".")
+	cmd.Env = append(env, "PATH="+t.TempDir(), fullCheckVariable+"=1", "CGO_ENABLED=0")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the template test passed or skipped without Node under %s=1:\n%s", fullCheckVariable, out)
+	}
+	for _, want := range []string{"--- FAIL: TestAuditCommentsTemplate", "Node", auditCommentsInstall} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 // auditCommentsParsers finds the installed pinned parsers in this checkout or,
 // from a worktree that never installed them, in the main checkout.
 func auditCommentsParsers(t *testing.T) string {
@@ -79,8 +104,18 @@ func auditCommentsParsers(t *testing.T) string {
 			return abs
 		}
 	}
-	t.Skipf("pinned parsers %v not installed; run %s from the repository root", auditCommentsParserVersions, auditCommentsInstall)
+	skipOutsideTheFullCheck(t, "pinned parsers %v not installed; run %s from the repository root", auditCommentsParserVersions, auditCommentsInstall)
 	return ""
+}
+
+// `go run ./tooling/checks full` sets HIVE_CHECKS_FULL=1, so that check cannot
+// pass without having run the test.
+func skipOutsideTheFullCheck(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv(fullCheckVariable) == "1" {
+		t.Fatalf(format+" (%s=1)", append(args, fullCheckVariable)...)
+	}
+	t.Skipf(format, args...)
 }
 
 func installedVersionsMatch(dir string) bool {

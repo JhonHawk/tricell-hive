@@ -12,6 +12,13 @@ raise the minor or the patch version.
 
 ### Changed
 
+- `go run ./tooling/checks full` runs `go test ./...` with `HIVE_CHECKS_FULL=1`,
+  under which `TestAuditCommentsTemplate` fails, naming Node or the pinned
+  parsers and the `npm ci --ignore-scripts --prefix
+  tests/content/testdata/audit-comments` command, instead of skipping, so the
+  full check no longer passes without running it. A plain `go test ./...` still
+  skips it; `CONTRIBUTING.md` lists Node 24.11 and the parsers for the full check.
+
 - As a Hive term, «candidate» now names only the built change that verify and
   deploy work on; plain-English uses and existing flags and fields keep the
   word. The close report calls work repeated without becoming a mechanism a

@@ -56,7 +56,7 @@ func TestTheChecksByPathTableAndTheGroupsAgree(t *testing.T) {
 
 func TestDryRunPrintsEachCommandWithoutRunningIt(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := run([]string{"--dry-run", "text", "site"}, repoRoot(t), &out, &errOut)
+	code := run([]string{"--dry-run", "text", "site", "full"}, repoRoot(t), &out, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -65,6 +65,7 @@ func TestDryRunPrintsEachCommandWithoutRunningIt(t *testing.T) {
 		"go test -count=1 ./tests/content/... ./integrations/...",
 		"go test -count=1 -run TestVoiceListShowsRepositoryVoices ./tooling/cli/",
 		"(in site) pnpm check",
+		"full: HIVE_CHECKS_FULL=1 go test ./...",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("dry run lacks %q:\n%s", want, got)
@@ -110,6 +111,32 @@ func TestTheFirstFailureStopsTheGroupAndGivesItsStatus(t *testing.T) {
 	}
 	if got := strings.Count(string(calls), "\n"); got != 2 {
 		t.Fatalf("helper ran %d commands, want 2:\n%s", got, calls)
+	}
+}
+
+func TestAStepsEnvironmentReachesItsCommand(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "content", "skills", "hive-core", "scripts", "checks", "run_check.py")
+	if err := os.MkdirAll(filepath.Dir(helper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := "import os, sys\nopen(sys.argv[0] + '.env', 'a').write(os.environ.get('HIVE_CHECKS_FULL', 'unset') + '\\n')\n"
+	if err := os.WriteFile(helper, []byte(stub), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIVE_CHECKS_FULL", "")
+	groups["test-only"] = []step{{env: []string{"HIVE_CHECKS_FULL=1"}, argv: []string{"true"}}, {argv: []string{"true"}}}
+	defer delete(groups, "test-only")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"test-only"}, root, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d; stderr %s", code, errOut.String())
+	}
+	seen, err := os.ReadFile(helper + ".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(seen) != "1\n\n" {
+		t.Fatalf("HIVE_CHECKS_FULL seen by each command: %q, want only the first to have 1", seen)
 	}
 }
 

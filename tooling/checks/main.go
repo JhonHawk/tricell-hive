@@ -23,6 +23,7 @@ import (
 
 type step struct {
 	dir  string
+	env  []string
 	argv []string
 }
 
@@ -66,7 +67,7 @@ var groups = map[string][]step{
 	},
 	"full": {
 		{argv: []string{"go", "vet", "./..."}},
-		{argv: []string{"go", "test", "./..."}},
+		{env: []string{"HIVE_CHECKS_FULL=1"}, argv: []string{"go", "test", "./..."}},
 		{argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}},
 	},
 }
@@ -136,9 +137,9 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 				return 130
 			default:
 			}
-			words := make([]string, len(s.argv))
-			for i, a := range s.argv {
-				words[i] = quote(a)
+			words := make([]string, 0, len(s.env)+len(s.argv))
+			for _, a := range append(append([]string{}, s.env...), s.argv...) {
+				words = append(words, quote(a))
 			}
 			shown := strings.Join(words, " ")
 			if s.dir != "" {
@@ -156,7 +157,7 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 			cmd := exec.Command("python3", append(append(argv, "--"), s.argv...)...)
 			cmd.Dir = filepath.Join(root, s.dir)
 			cmd.Stdout, cmd.Stderr = stdout, stderr
-			cmd.Env = append(os.Environ(), "HIVE_CHECKS_GO_VERSION="+runtime.Version())
+			cmd.Env = append(append(os.Environ(), "HIVE_CHECKS_GO_VERSION="+runtime.Version()), s.env...)
 			began := time.Now()
 			err := cmd.Run()
 			code := 0
