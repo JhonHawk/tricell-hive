@@ -313,6 +313,16 @@ func TestWorkQueueChild(t *testing.T) {
 		case point == "sent" && killAt > 0:
 			if sent++; sent == killAt {
 				syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				// kill can return before the signal ends the process (another
+				// thread takes it), and the command would record the response.
+				// A raw read of a pipe this process never writes blocks this
+				// thread until the process ends.
+				var pipe [2]int
+				if err := syscall.Pipe(pipe[:]); err != nil {
+					panic(err)
+				}
+				syscall.Read(pipe[0], make([]byte, 1))
+				panic("SIGKILL did not end the process")
 			}
 		case point == "locked" && hold != "":
 			os.WriteFile(filepath.Join(hold, "locked"), nil, 0600)

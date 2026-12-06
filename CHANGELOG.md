@@ -144,6 +144,11 @@ raise the minor or the patch version.
   unchanged no longer fails under load. Its test repositories turn off Git's
   automatic maintenance, which a commit started in the background and which
   kept writing under `.git` while the test compared the files.
+- The `hive view work` tests that kill a command mid-send no longer fail under
+  load. On macOS the command's `SIGKILL` to itself can return before the process
+  ends, and the command went on to record the viewer's response; it now blocks
+  until the signal ends it. The publisher journal was already written before
+  each request.
 - `get-hive.sh` refuses a redirect whose URL carries userinfo (`user@host`) on
   any hop, also on Linux, where curl 8.5 drops it from the final URL the script
   checked, and in an intermediate hop, which no `curl` reported. It reads the
