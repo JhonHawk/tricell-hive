@@ -326,6 +326,9 @@ def print_pdf(browser, page, stem, pdf):
         printed = work / "printed.pdf"  # never the destination: an older PDF there must not pass for this run's
         command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                    "--disable-extensions", "--disable-background-networking", "--no-pdf-header-footer",
+                   # The browser's own requests go to a closed local port and fail at once, so no
+                   # remote host is reached and shutdown has no network work left to wait on.
+                   "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update",
                    "--user-data-dir=%s" % profile, "--print-to-pdf=%s" % printed, source.as_uri()]
         try:
             result = subprocess.run(command, capture_output=True, timeout=120)
