@@ -12,7 +12,9 @@ The Markdown is untrusted text: it may come from a document someone else
 wrote. Every character of it is HTML-escaped, so markup it carries shows as
 text; the page emits no image or other remote resource and carries a content
 policy that forbids scripts and network loads; the browser runs with a
-temporary profile that is removed afterwards.
+temporary profile that is removed afterwards, with component updates off and
+every request it makes on its own sent to a closed local port, so it reaches
+no remote host unless a managed browser policy sets its proxy.
 
 Exit codes: 0 PDF written (its path on stdout) · 2 usage or unreadable
 input · 3 no browser found (the printable page is left beside the Markdown
@@ -326,6 +328,9 @@ def print_pdf(browser, page, stem, pdf):
         printed = work / "printed.pdf"  # never the destination: an older PDF there must not pass for this run's
         command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                    "--disable-extensions", "--disable-background-networking", "--no-pdf-header-footer",
+                   # The browser's own requests go to a closed local port and fail at once, so no
+                   # remote host is reached and shutdown has no network work left to wait on.
+                   "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update",
                    "--user-data-dir=%s" % profile, "--print-to-pdf=%s" % printed, source.as_uri()]
         try:
             result = subprocess.run(command, capture_output=True, timeout=120)
