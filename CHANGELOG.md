@@ -72,6 +72,14 @@ raise the minor or the patch version.
 
 ### Added
 
+- The `audit-harness` skill has a prose pruning mode. It counts which guidance files Claude Code and Codex
+  sessions opened (`guidance_reads.py`, over the new shared
+  `transcripts.py`), classifies each claim of the agent prose, offers a pruning
+  run as a costed effect and, through the new `budget` outcome, writes a byte
+  budget with a CI step (`prose-budget.sh`, pasted inline) so the prose does not
+  grow back. The skeleton that `audit-comments`, `audit-tests` and this mode share
+  now lives in the `cleanup-audit` rule leaf, and the `hive-write-ledger` role
+  serves the prose lanes too.
 - The desktop viewer puts capture previews first and marks the current
   revision for each view or flow. Reviewers can keep an older capture open
   during updates and manage archived work from labeled controls.

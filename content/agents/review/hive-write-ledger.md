@@ -1,6 +1,6 @@
 ---
 name: "hive-write-ledger"
-description: "Classify each item of one audit lane by the criterion its brief gives and write one row per item to the ledger file the brief names, in the host's temporary location, editing nothing else. Use for the lanes of a comment or test audit that keep a ledger; not for research that returns its answer in the reply, which hive-research does."
+description: "Classify each item of one audit lane by the criterion its brief gives and write one row per item to the ledger file the brief names, in the host's temporary location, editing nothing else. Use for the lanes of a comment, test or agent-prose audit that keep a ledger; not for research that returns its answer in the reply, which hive-research does."
 model_profile: "execution"
 access_profile: "implement"
 ---
