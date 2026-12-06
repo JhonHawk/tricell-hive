@@ -178,7 +178,7 @@ func TestUpdatePathGitCallsTakeCallerContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"planUpdate", "finishUpdateChoice", "planFromCommit", "filteredGitEnv", "resolveCommit", "filterOverrideEnv", "archiveGitCommit"}
+	want := []string{"planUpdate", "finishUpdateChoice", "planFromCommit", "filteredGitEnv", "resolveCommit", "filterOverrideArgs", "archiveGitCommit"}
 	found := map[string]bool{}
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)

@@ -455,35 +455,87 @@ func TestAdaptGitArchivePassesThroughDistributionExtract(t *testing.T) {
 	}
 }
 
-// TestArchiveGitCommitRunsNoFilterDriver archives a commit whose
-// .gitattributes assigns files to a smudge driver and to a process driver
-// that the repository's config defines, both required and both leaving a
-// marker when they run: the archive must run neither and hold the committed
-// bytes.
-func TestArchiveGitCommitRunsNoFilterDriver(t *testing.T) {
-	gitPath := requireGit(t)
-	dir := t.TempDir()
-	markers := t.TempDir()
-	smudgeMarker := filepath.Join(markers, "smudge-ran")
-	processMarker := filepath.Join(markers, "process-ran")
+// filterDriver is one filter driver of a test repository: the file it is
+// assigned to through .gitattributes, its command kind, whether it is defined
+// in the repository's config or only in the global config file, and the
+// marker its command leaves when it runs.
+type filterDriver struct {
+	name, file, kind string
+	global           bool
+}
+
+// newFilteredRepo commits one file per driver holding "clean\n", assigns
+// each file to its driver, then defines each driver as required, with a
+// command that leaves a marker named after the driver and fails or rewrites
+// its input. It returns the repository, the commit, the environment for Git
+// (with the global config file) and the markers directory.
+func newFilteredRepo(t *testing.T, drivers []filterDriver) (dir, commit string, env []string, markers string) {
+	t.Helper()
+	dir, markers = t.TempDir(), t.TempDir()
 	gitInitLocal(t, dir)
-	for name, body := range map[string]string{".gitattributes": "*.s filter=mark\n*.p filter=proc\n", "a.s": "clean\n", "b.p": "clean\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+	var attributes strings.Builder
+	for _, d := range drivers {
+		fmt.Fprintf(&attributes, "%s filter=%s\n", d.file, d.name)
+		if err := os.WriteFile(filepath.Join(dir, d.file), []byte("clean\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	commit := gitCommitAll(t, dir, "init")
-	gitRun(t, dir, "config", "filter.mark.smudge", "sh -c 'touch "+smudgeMarker+"; sed s/^/SMUDGED-/'")
-	gitRun(t, dir, "config", "filter.mark.required", "true")
-	gitRun(t, dir, "config", "filter.proc.process", "sh -c 'touch "+processMarker+"; exit 1'")
-	gitRun(t, dir, "config", "filter.proc.required", "true")
-	env := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte(attributes.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commit = gitCommitAll(t, dir, "init")
+	globalConfig := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(globalConfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range drivers {
+		marker := filepath.Join(markers, strings.NewReplacer("=", "_", ".", "_").Replace(d.name))
+		command := "sh -c 'touch " + marker + "; sed s/^/SMUDGED-/'"
+		if d.kind == "process" {
+			command = "sh -c 'touch " + marker + "; exit 1'"
+		}
+		config := []string{"config"}
+		if d.global {
+			config = append(config, "--file", globalConfig)
+		}
+		gitRun(t, dir, append(config, "filter."+d.name+"."+d.kind, command)...)
+		gitRun(t, dir, append(config, "filter."+d.name+".required", "true")...)
+	}
+	env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+globalConfig, "GIT_CONFIG_SYSTEM=/dev/null")
+	return dir, commit, env, markers
+}
+
+// ranDrivers lists the markers the drivers' commands left.
+func ranDrivers(t *testing.T, markers string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	for _, entry := range entries {
+		ran = append(ran, entry.Name())
+	}
+	return ran
+}
+
+// TestArchiveGitCommitRunsNoFilterDriver archives a commit whose
+// .gitattributes assigns files to required smudge and process drivers, one
+// with a dotted name and one defined only in the global config file: the
+// archive must run none of them and hold the committed bytes.
+func TestArchiveGitCommitRunsNoFilterDriver(t *testing.T) {
+	gitPath := requireGit(t)
+	drivers := []filterDriver{
+		{name: "mark", file: "a.s", kind: "smudge"},
+		{name: "proc", file: "b.p", kind: "process"},
+		{name: "a.b", file: "c.d", kind: "smudge"},
+		{name: "glob", file: "d.g", kind: "smudge", global: true},
+	}
+	dir, commit, env, markers := newFilteredRepo(t, drivers)
 
 	raw, err := archiveGitCommit(t.Context(), gitPath, env, dir, commit, "hive-test")
-	for _, marker := range []string{smudgeMarker, processMarker} {
-		if _, statErr := os.Stat(marker); statErr == nil {
-			t.Errorf("filter driver ran during git archive: %s exists", filepath.Base(marker))
-		}
+	if ran := ranDrivers(t, markers); len(ran) > 0 {
+		t.Errorf("filter drivers ran during git archive: %v", ran)
 	}
 	if err != nil {
 		t.Fatalf("archiveGitCommit: %v", err)
@@ -504,10 +556,29 @@ func TestArchiveGitCommitRunsNoFilterDriver(t *testing.T) {
 		}
 		got[header.Name] = string(body)
 	}
-	for _, name := range []string{"hive-test/a.s", "hive-test/b.p"} {
-		if got[name] != "clean\n" {
+	for _, d := range drivers {
+		if name := "hive-test/" + d.file; got[name] != "clean\n" {
 			t.Errorf("%s = %q, want the committed %q", name, got[name], "clean\n")
 		}
+	}
+}
+
+// TestArchiveGitCommitRejectsDriverNameWithEquals covers a driver whose name
+// holds "=", which a -c override cannot name: archiveGitCommit must fail
+// before git archive runs, naming the driver.
+func TestArchiveGitCommitRejectsDriverNameWithEquals(t *testing.T) {
+	gitPath := requireGit(t)
+	dir, commit, env, markers := newFilteredRepo(t, []filterDriver{
+		{name: "mark", file: "a.s", kind: "smudge"},
+		{name: "x=y", file: "b.e", kind: "smudge"},
+	})
+
+	_, err := archiveGitCommit(t.Context(), gitPath, env, dir, commit, "hive-test")
+	if ran := ranDrivers(t, markers); len(ran) > 0 {
+		t.Errorf("filter drivers ran: %v", ran)
+	}
+	if err == nil || !strings.Contains(err.Error(), `"x=y"`) {
+		t.Fatalf("archiveGitCommit error = %v, want one naming the driver \"x=y\"", err)
 	}
 }
 

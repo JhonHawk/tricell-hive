@@ -455,12 +455,11 @@ var archiveSizeLimit = distribution.MaxPackageBytes
 // tar.gz, is requested so no repository-configured compressor
 // (tar.tar.gz.command) ever runs.
 func archiveGitCommit(ctx context.Context, gitPath string, env []string, source, commit, prefix string) ([]byte, error) {
-	overrides, err := filterOverrideEnv(ctx, gitPath, env, source)
+	overrides, err := filterOverrideArgs(ctx, gitPath, env, source)
 	if err != nil {
 		return nil, err
 	}
-	cmd := newGitReadCommand(ctx, gitPath, env, source, "archive", "--format=tar", "--prefix="+prefix+"/", commit)
-	cmd.Env = append(cmd.Env, overrides...)
+	cmd := newGitReadCommand(ctx, gitPath, env, source, append(overrides, "archive", "--format=tar", "--prefix="+prefix+"/", commit)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -501,16 +500,17 @@ func archiveGitCommit(ctx context.Context, gitPath string, env []string, source,
 	return data, nil
 }
 
-// filterOverrideEnv returns the environment entries that turn off every
-// filter driver the source's configuration defines. git archive runs a
-// driver's smudge or process command for each path .gitattributes assigns to
-// it, so an LFS or custom filter would execute during hive update; an empty
-// command makes Git apply no filter, and required=false keeps a required
-// driver from failing the archive. The names travel in GIT_CONFIG_KEY_n, not
-// -c, so a driver name holding "=" cannot change the setting. A listing that
-// fails, fills the read cap or holds a key outside the filter section fails
-// the update, since a driver missed there would run.
-func filterOverrideEnv(ctx context.Context, gitPath string, env []string, source string) ([]string, error) {
+// filterOverrideArgs returns the -c arguments that turn off every filter
+// driver the source's configuration defines. git archive runs a driver's
+// smudge or process command for each path .gitattributes assigns to it, so an
+// LFS or custom filter would execute during hive update; an empty command
+// makes Git apply no filter, and required=false keeps a required driver from
+// failing the archive. -c works on every Git version, unlike
+// GIT_CONFIG_COUNT (2.31), but splits its argument at the first "=", so a
+// driver whose name holds one cannot be turned off and fails the update. A
+// listing that fails, fills the read cap or holds a key outside the filter
+// section also fails the update, since a driver missed there would run.
+func filterOverrideArgs(ctx context.Context, gitPath string, env []string, source string) ([]string, error) {
 	cmd := newGitReadCommand(ctx, gitPath, env, source, "config", "--null", "--name-only", "--get-regexp", `^filter\.`)
 	out := &cappedBuffer{limit: gitMaxOutput}
 	var stderr bytes.Buffer
@@ -545,18 +545,16 @@ func filterOverrideEnv(ctx context.Context, gitPath string, env []string, source
 			continue
 		}
 		name := rest[:dot]
-		seen[name] = true
-		for _, setting := range [][2]string{{"smudge", ""}, {"process", ""}, {"required", "false"}} {
-			n := len(overrides) / 2
-			overrides = append(overrides,
-				fmt.Sprintf("GIT_CONFIG_KEY_%d=filter.%s.%s", n, name, setting[0]),
-				fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, setting[1]))
+		if strings.Contains(name, "=") {
+			return nil, fmt.Errorf("filter driver %q in the Git configuration of %s has \"=\" in its name, so hive update cannot turn it off; rename or remove it", name, source)
 		}
+		seen[name] = true
+		overrides = append(overrides,
+			"-c", "filter."+name+".smudge=",
+			"-c", "filter."+name+".process=",
+			"-c", "filter."+name+".required=false")
 	}
-	if len(overrides) == 0 {
-		return nil, nil
-	}
-	return append(overrides, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(overrides)/2)), nil
+	return overrides, nil
 }
 
 // adaptGitArchive turns raw `git archive --format=tar` output into the
