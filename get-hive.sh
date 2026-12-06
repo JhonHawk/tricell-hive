@@ -127,14 +127,65 @@ safe_curl() {
     --connect-timeout 20 "$@" </dev/null
 }
 
-# fetch URL OUTPUT LIMIT: download with every restriction, then check the final
-# host and the real size on disk (--max-filesize only sees a declared length).
+# redirect_has_userinfo HEADERS: succeed when a Location header of any hop in
+# the file curl --dump-header wrote names an authority with userinfo, or when
+# that file cannot be read. The headers are read because %{url_effective} drops
+# userinfo on some curl builds.
+redirect_has_userinfo() {
+  [ -r "$1" ] || return 0
+  carriage_return=$(printf '\r')
+  leading_blanks=$(printf ' \t\v\f\r')
+  while IFS= read -r header_line || [ -n "$header_line" ]; do
+    case $header_line in
+      [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:*) ;;
+      *) continue ;;
+    esac
+    location=${header_line#*:}
+    location=${location%"$carriage_return"}
+    while :; do
+      case $location in
+        ["$leading_blanks"]*) location=${location#?} ;;
+        *) break ;;
+      esac
+    done
+    scheme=${location%%:*}
+    case $scheme in
+      "$location"|[!A-Za-z]*|*[!0-9A-Za-z+.-]*)
+        case $location in
+          //*) authority=$location ;;
+          *) continue ;;
+        esac
+        ;;
+      *) authority=${location#*:} ;;
+    esac
+    while :; do
+      case $authority in
+        /*) authority=${authority#/} ;;
+        *) break ;;
+      esac
+    done
+    authority=${authority%%[/?#]*}
+    case $authority in
+      *@*) return 0 ;;
+    esac
+  done < "$1"
+  return 1
+}
+
+# fetch URL OUTPUT LIMIT: download with every restriction, then check every
+# redirect for userinfo, the final host and the real size on disk
+# (--max-filesize only sees a declared length).
 fetch() {
   fetch_url=$1
   fetch_out=$2
   fetch_limit=$3
   final_url=$(safe_curl --max-time 600 --max-filesize "$fetch_limit" \
+    --dump-header "$fetch_out.headers" \
     --output "$fetch_out" --write-out '%{url_effective}' "$fetch_url") || return 1
+  if redirect_has_userinfo "$fetch_out.headers"; then
+    printf 'get-hive: refusing a redirect whose URL carries a user name, which is not allowed\n' >&2
+    return 1
+  fi
   host_allowed "$final_url" || {
     printf 'get-hive: refusing a redirect to a host that is not allowed: %s\n' "${final_url%%[?#]*}" >&2
     return 1
@@ -146,8 +197,9 @@ fetch() {
 
 # The latest release is where GitHub redirects /releases/latest to.
 latest_version() {
-  latest_url=$(safe_curl --head --max-time 60 \
+  latest_url=$(safe_curl --head --max-time 60 --dump-header "$dl_dir/latest.headers" \
     --output /dev/null --write-out '%{url_effective}' "$repo_url/releases/latest") || return 1
+  redirect_has_userinfo "$dl_dir/latest.headers" && return 1
   host_allowed "$latest_url" || return 1
   tag_prefix="$repo_url/releases/tag/v"
   case $latest_url in

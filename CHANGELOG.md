@@ -125,6 +125,10 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `get-hive.sh` refuses a redirect whose URL carries userinfo (`user@host`) on
+  any hop, also on Linux, where curl 8.5 drops it from the final URL the script
+  checked, and in an intermediate hop, which no `curl` reported. It reads the
+  `Location` headers of each hop instead (#543).
 - `hive view work sync` rejects a declaration that names a withdrawn task
   (`task_not_found`) or a task with no segment in the declared stage
   (`task_segment_not_found`) before it writes anything; it used to write the
