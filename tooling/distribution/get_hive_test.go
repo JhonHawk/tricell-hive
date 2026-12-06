@@ -1035,7 +1035,7 @@ func TestGetHiveRejectsBadChecksumFiles(t *testing.T) {
 func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
 		for _, kind := range []string{"archive", "checksum", "latest"} {
-			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo before allowed host on another port", "userinfo in an intermediate hop", "userinfo after one slash", "userinfo after three slashes", "userinfo after three slashes without a scheme", "userinfo after a form feed", "userinfo after a carriage return", "plain other host", "other host in an intermediate hop", "scheme outside the restriction"} {
+			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo before allowed host on another port", "userinfo in an intermediate hop", "userinfo after one slash", "userinfo after three slashes", "userinfo after three slashes without a scheme", "userinfo after a form feed", "userinfo after a carriage return", "plain other host", "other host in an intermediate hop", "scheme outside the restriction", "control characters in the Location"} {
 				t.Run(kind+"/"+evil, func(t *testing.T) {
 					e := newGhEnv(t)
 					before := e.seedPrevious()
@@ -1051,6 +1051,10 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 							return "http://localhost:" + other.port + path
 						case "scheme outside the restriction":
 							return "https://127.0.0.1:" + other.port + path
+						case "control characters in the Location":
+							// curl reports an unparsable Location as it came; an
+							// escape sequence must not reach the terminal.
+							return ghRawRedirect(t, " /p\x1b[31m"+path)
 						case "host in path":
 							return "http://localhost:" + port + "/127.0.0.1" + path
 						case "userinfo before other host":
@@ -1094,6 +1098,9 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 					e.assertRejected(res, before)
 					if evil != "scheme outside the restriction" && !strings.Contains(res.stderr, "not allowed") {
 						t.Errorf("message should say the redirect is not allowed:\n%s", res.stderr)
+					}
+					if strings.ContainsFunc(res.stderr, func(r rune) bool { return r < 0x20 && r != '\n' }) {
+						t.Errorf("the message carries control characters: %q", res.stderr)
 					}
 					if strings.HasPrefix(evil, "userinfo") && strings.Contains(res.stderr, "@") {
 						t.Errorf("the message repeats the userinfo:\n%s", res.stderr)

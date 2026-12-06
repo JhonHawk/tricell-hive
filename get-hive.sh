@@ -198,7 +198,11 @@ request_chain() {
       case $chain_authority in
         *@*) refuse_userinfo; return 1 ;;
       esac
-      printf 'get-hive: refusing a redirect to a host that is not allowed: %s\n' "${chain_url%%[?#]*}" >&2
+      # The URL comes from the network: print it only up to its first
+      # character outside plain URL text, so no escape sequence reaches the terminal.
+      chain_shown=${chain_url%%[?#]*}
+      chain_shown=${chain_shown%%[!0-9A-Za-z:/._~%+-]*}
+      printf 'get-hive: refusing a redirect to a host that is not allowed: %s\n' "$chain_shown" >&2
       return 1
     }
     chain_result=$(safe_curl "$@" --dump-header "$chain_headers" --output "$chain_out" \
