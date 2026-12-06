@@ -12,6 +12,7 @@ package distribution
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -19,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -117,6 +119,37 @@ func (s *ghServer) count() int {
 
 func (s *ghServer) port() string {
 	return s.URL[strings.LastIndex(s.URL, ":")+1:]
+}
+
+// ghRawRedirect serves a 302 whose Location value is written byte for byte,
+// for values net/http rewrites, such as a carriage return, and returns its URL.
+func ghRawRedirect(t *testing.T, location string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				lines := bufio.NewReader(conn)
+				for {
+					line, err := lines.ReadString('\n')
+					if err != nil || line == "\r\n" {
+						break
+					}
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 302 Found\r\nLocation:"+location+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			}()
+		}
+	}()
+	return "http://" + ln.Addr().String() + "/raw"
 }
 
 func ghStreamZeros(w http.ResponseWriter, n int64, declared bool) {
@@ -924,7 +957,7 @@ func TestGetHiveRejectsBadChecksumFiles(t *testing.T) {
 func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
 		for _, kind := range []string{"archive", "checksum", "latest"} {
-			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo in an intermediate hop", "userinfo after one slash", "userinfo after three slashes", "userinfo after three slashes without a scheme", "userinfo after a form feed", "plain other host"} {
+			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo in an intermediate hop", "userinfo after one slash", "userinfo after three slashes", "userinfo after three slashes without a scheme", "userinfo after a form feed", "userinfo after a carriage return", "plain other host"} {
 				t.Run(kind+"/"+evil, func(t *testing.T) {
 					e := newGhEnv(t)
 					before := e.seedPrevious()
@@ -947,13 +980,16 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 							return "///localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
 						case "userinfo after a form feed":
 							return "\f http://localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
+						case "userinfo after a carriage return":
+							return ghRawRedirect(t, "\r http://localhost:"+port+"@127.0.0.1:"+port+"/hop"+path)
 						default:
 							return "http://localhost:" + port + path
 						}
 					}
 					redirect := func(path string) http.HandlerFunc {
+						location := target(path)
 						return func(w http.ResponseWriter, r *http.Request) {
-							w.Header().Set("Location", target(path))
+							w.Header().Set("Location", location)
 							w.WriteHeader(http.StatusFound)
 						}
 					}

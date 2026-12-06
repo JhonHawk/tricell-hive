@@ -128,11 +128,13 @@ safe_curl() {
 }
 
 # redirect_has_userinfo HEADERS: succeed when a Location header of any hop in
-# the file curl --dump-header wrote names an authority with userinfo. The
-# headers are read because %{url_effective} drops userinfo on some curl builds.
+# the file curl --dump-header wrote names an authority with userinfo, or when
+# that file cannot be read. The headers are read because %{url_effective} drops
+# userinfo on some curl builds.
 redirect_has_userinfo() {
+  [ -r "$1" ] || return 0
   carriage_return=$(printf '\r')
-  leading_blanks=$(printf ' \t\v\f')
+  leading_blanks=$(printf ' \t\v\f\r')
   while IFS= read -r header_line || [ -n "$header_line" ]; do
     case $header_line in
       [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:*) ;;
