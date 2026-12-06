@@ -38,14 +38,16 @@ any download. `--help` prints its usage. It:
 1. Resolves the latest release from the `releases/latest` redirect, or uses
    `--version`.
 2. Downloads `hive-<version>-<os>-<arch>.tar.gz` and its `.sha256` file over
-   HTTPS. Every redirect hop must use HTTPS, and the final URL of each request
-   must be on `github.com` or a subdomain of `githubusercontent.com`; only the
-   final host is checked, not intermediate hops. A download is refused and
-   discarded when any hop's `Location` carried userinfo (`user@host`): the
-   script reads the headers `curl --dump-header` records, since some `curl`
-   builds drop userinfo from `%{url_effective}`. The check runs after `curl`
-   has followed the chain, so that hop has already received its request. The origin is fixed in the
-   script and no environment variable or argument changes it.
+   HTTPS. `curl` follows no redirect itself: the script requests one hop at a
+   time, at most 5 redirects, and checks each next URL before requesting it.
+   It must use HTTPS and be on `github.com` or a subdomain of
+   `githubusercontent.com`, and the hop's `Location` must carry no userinfo
+   (`user@host`), read both from the header `curl --dump-header` records and
+   from `%{redirect_url}`, since some `curl` builds drop userinfo from the URLs
+   they report. A refused hop never receives a request, so neither a disallowed
+   host nor userinfo sent as `Authorization: Basic` leaves the machine. The
+   origin is fixed in the script and no environment variable or argument
+   changes it.
 3. Verifies the checksum and rejects archive entries outside the package's
    single root directory or of a type other than directory or regular file.
 4. For a package with the update bootstrap, extracts to a private temporary

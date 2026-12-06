@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -56,9 +57,12 @@ type ghServer struct {
 	*httptest.Server
 	mu          sync.Mutex
 	requests    []string
+	hosts       []string
+	authorized  []string
 	archiveName string
 	archive     []byte
 	sum         string
+	away        string
 	latest      http.HandlerFunc
 	archiveH    http.HandlerFunc
 	sumH        http.HandlerFunc
@@ -67,7 +71,11 @@ type ghServer struct {
 func (s *ghServer) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.Path)
-	archive, sum, latest, archiveH, sumH := s.archive, s.sum, s.latest, s.archiveH, s.sumH
+	s.hosts = append(s.hosts, r.Host)
+	if r.Header.Get("Authorization") != "" {
+		s.authorized = append(s.authorized, r.Method+" "+r.URL.Path)
+	}
+	archive, sum, away, latest, archiveH, sumH := s.archive, s.sum, s.away, s.latest, s.archiveH, s.sumH
 	s.mu.Unlock()
 	p := r.URL.Path
 	isDownload := strings.HasPrefix(p, "/releases/download/")
@@ -78,6 +86,8 @@ func (s *ghServer) handle(w http.ResponseWriter, r *http.Request) {
 			next += "?" + r.URL.RawQuery
 		}
 		http.Redirect(w, r, next, http.StatusFound)
+	case strings.HasPrefix(p, "/away/") && away != "":
+		http.Redirect(w, r, away+strings.TrimPrefix(p, "/away"), http.StatusFound)
 	case p == "/releases/latest":
 		if latest != nil {
 			latest(w, r)
@@ -119,6 +129,66 @@ func (s *ghServer) count() int {
 
 func (s *ghServer) port() string {
 	return s.URL[strings.LastIndex(s.URL, ":")+1:]
+}
+
+// leaks lists the requests that carried an Authorization header or reached the
+// server under a host name other than 127.0.0.1, the only allowed host in tests.
+func (s *ghServer) leaks() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := append([]string(nil), s.authorized...)
+	for _, host := range s.hosts {
+		if !strings.HasPrefix(host, "127.0.0.1:") {
+			out = append(out, "Host: "+host)
+		}
+	}
+	return out
+}
+
+type ghCountingListener struct {
+	net.Listener
+	accepted atomic.Int64
+}
+
+func (l *ghCountingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.accepted.Add(1)
+	}
+	return conn, err
+}
+
+// ghOtherOrigin is a second loopback server on its own port that counts every
+// connection, so a test can show that a refused hop was never contacted. When
+// next is set it redirects each request to next followed by the request path.
+type ghOtherOrigin struct {
+	ln   *ghCountingListener
+	port string
+	next string
+}
+
+func newGhOtherOrigin(t *testing.T, next string) *ghOtherOrigin {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &ghOtherOrigin{ln: &ghCountingListener{Listener: ln}, next: next}
+	o.port = strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o.next == "" {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, o.next+r.URL.Path, http.StatusFound)
+	})}
+	go func() { _ = srv.Serve(o.ln) }()
+	t.Cleanup(func() { srv.Close() })
+	return o
+}
+
+func (o *ghOtherOrigin) connections() int64 {
+	return o.ln.accepted.Load()
 }
 
 // ghRawRedirect serves a 302 whose Location value is written byte for byte,
@@ -965,23 +1035,71 @@ func TestGetHiveRejectsBadChecksumFiles(t *testing.T) {
 	})
 }
 
+// ghRefusedRequests lists the requests a run makes before the redirect of the
+// given kind of download is followed: the latest lookup, or the checksum and
+// then the archive.
+func ghRefusedRequests(e *ghEnv, kind string) []string {
+	download := "GET /releases/download/v" + ghVersion + "/" + e.srv.archiveName
+	switch kind {
+	case "latest":
+		return []string{"HEAD /releases/latest"}
+	case "checksum":
+		return []string{download + ".sha256"}
+	default:
+		return []string{download + ".sha256", download}
+	}
+}
+
+func (e *ghEnv) setAway(prefix string) {
+	e.srv.mu.Lock()
+	defer e.srv.mu.Unlock()
+	e.srv.away = prefix
+}
+
 func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
 		for _, kind := range []string{"archive", "checksum", "latest"} {
-			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo in an intermediate hop", "userinfo after one slash", "userinfo after three slashes", "userinfo after three slashes without a scheme", "userinfo after a form feed", "userinfo after a carriage return", "plain other host"} {
+			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo before allowed host on another port", "userinfo on the first redirect before a further hop", "userinfo on the third hop before further hops", "userinfo after one slash", "userinfo after three slashes", "userinfo after three slashes without a scheme", "userinfo after a form feed", "userinfo after a carriage return", "plain other host", "other host that redirects back to an allowed host", "other host on the second hop", "other host on the third hop", "scheme outside the restriction", "control characters in the Location"} {
 				t.Run(kind+"/"+evil, func(t *testing.T) {
 					e := newGhEnv(t)
 					before := e.seedPrevious()
 					port := e.srv.port()
+					// The other origin redirects back to the allowed origin, so a
+					// chain through it would end on an allowed host.
+					other := newGhOtherOrigin(t, e.srv.URL)
+					// later lists the allowed hops, each a path on the test server,
+					// that the chain requests before the refused redirect.
+					var later []string
 					target := func(path string) string {
 						switch evil {
+						case "userinfo before allowed host on another port":
+							return "http://u:p@127.0.0.1:" + other.port + path
+						case "other host that redirects back to an allowed host":
+							return "http://localhost:" + other.port + path
+						case "other host on the second hop":
+							e.setAway("http://localhost:" + other.port)
+							later = []string{"/away"}
+						case "other host on the third hop":
+							e.setAway("http://localhost:" + other.port)
+							later = []string{"/hop/away", "/away"}
+						case "userinfo on the third hop before further hops":
+							// Followed, the refused Location would lead through two
+							// more hops to the asset on the allowed host.
+							e.setAway("http://u:p@127.0.0.1:" + port + "/hop/hop")
+							later = []string{"/hop/away", "/away"}
+						case "scheme outside the restriction":
+							return "https://127.0.0.1:" + other.port + path
+						case "control characters in the Location":
+							// curl reports an unparsable Location as it came; an
+							// escape sequence must not reach the terminal.
+							return ghRawRedirect(t, " /p\x1b[31m"+path)
 						case "host in path":
 							return "http://localhost:" + port + "/127.0.0.1" + path
 						case "userinfo before other host":
 							return "http://127.0.0.1:" + port + "@localhost:" + port + path
 						case "userinfo before allowed host":
 							return "http://localhost:" + port + "@127.0.0.1:" + port + path
-						case "userinfo in an intermediate hop":
+						case "userinfo on the first redirect before a further hop":
 							return "http://localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
 						case "userinfo after one slash":
 							return "http:/localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
@@ -996,6 +1114,7 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 						default:
 							return "http://localhost:" + port + path
 						}
+						return later[0] + path
 					}
 					redirect := func(path string) http.HandlerFunc {
 						location := target(path)
@@ -1005,23 +1124,42 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 						}
 					}
 					args := []string{"--version", ghVersion}
+					method, path := "GET", "/"+e.srv.archiveName
 					switch kind {
 					case "archive":
-						e.setHandlers(nil, redirect("/"+e.srv.archiveName), nil)
+						e.setHandlers(nil, redirect(path), nil)
 					case "checksum":
-						e.setHandlers(nil, nil, redirect("/"+e.srv.archiveName+".sha256"))
+						path += ".sha256"
+						e.setHandlers(nil, nil, redirect(path))
 					case "latest":
-						e.setHandlers(redirect("/releases/tag/v"+ghVersion), nil, nil)
+						method, path = "HEAD", "/releases/tag/v"+ghVersion
+						e.setHandlers(redirect(path), nil, nil)
 						args = nil
 					}
 					res := e.run(ghRun{shell: shell, script: e.script(e.tty), args: args})
 					e.assertRejected(res, before)
-					if !strings.Contains(res.stderr, "not allowed") && kind != "latest" {
+					if evil != "scheme outside the restriction" && !strings.Contains(res.stderr, "not allowed") {
 						t.Errorf("message should say the redirect is not allowed:\n%s", res.stderr)
 					}
-					viaHop := evil == "userinfo in an intermediate hop" || strings.HasPrefix(evil, "userinfo after")
-					if viaHop && !slices.ContainsFunc(e.srv.reqs(), func(r string) bool { return strings.Contains(r, " /hop/") }) {
-						t.Errorf("the chain never reached the intermediate hop: %v", e.srv.reqs())
+					if strings.ContainsFunc(res.stderr, func(r rune) bool { return r < 0x20 && r != '\n' }) {
+						t.Errorf("the message carries control characters: %q", res.stderr)
+					}
+					if strings.HasPrefix(evil, "userinfo") && strings.Contains(res.stderr, "@") {
+						t.Errorf("the message repeats the userinfo:\n%s", res.stderr)
+					}
+					want := ghRefusedRequests(e, kind)
+					for _, hop := range later {
+						want = append(want, method+" "+hop+path)
+					}
+					sort.Strings(want)
+					if got := e.srv.reqs(); !slices.Equal(got, want) {
+						t.Errorf("server requests:\n got %v\nwant %v", got, want)
+					}
+					if leaks := e.srv.leaks(); len(leaks) != 0 {
+						t.Errorf("requests carried credentials or went to a disallowed host: %v", leaks)
+					}
+					if n := other.connections(); n != 0 {
+						t.Errorf("the other origin received %d connections, want 0", n)
 					}
 				})
 			}
@@ -1031,15 +1169,26 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 
 func TestGetHiveFollowsRedirectToAllowedHost(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
-		for _, form := range []string{"relative", "relative with @ in the query", "absolute with @ in the query"} {
+		for _, form := range []string{"relative", "relative with @ in the query", "absolute with @ in the query", "brackets in the query", "five hops"} {
 			t.Run(form, func(t *testing.T) {
 				e := newGhEnv(t)
+				// Each /hop/ prefix adds one redirect; "five hops" is the first
+				// redirect plus four more.
+				hops := ""
+				if form == "five hops" {
+					hops = strings.Repeat("/hop", 4)
+				}
 				to := func(path string) http.HandlerFunc {
+					path = hops + path
 					switch form {
 					case "relative with @ in the query":
 						path += "?via=a@b"
 					case "absolute with @ in the query":
 						path = e.srv.URL + path + "?via=a@b"
+					case "brackets in the query":
+						// curl expands [1-3] into three requests unless globbing
+						// is off; the URL checked must be the one requested.
+						path += "?n=[1-3]"
 					}
 					return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, path, http.StatusFound) }
 				}
@@ -1048,12 +1197,39 @@ func TestGetHiveFollowsRedirectToAllowedHost(t *testing.T) {
 				if res.code != 0 {
 					t.Fatalf("exit %d\nstderr:\n%s", res.code, res.stderr)
 				}
-				want := append(ghExpectedRequests(e, false),
-					"GET /assets/"+e.srv.archiveName, "GET /assets/"+e.srv.archiveName+".sha256")
+				want := ghExpectedRequests(e, false)
+				for _, asset := range []string{e.srv.archiveName, e.srv.archiveName + ".sha256"} {
+					for i := len(hops); i >= 0; i -= len("/hop") {
+						want = append(want, "GET "+hops[:i]+"/assets/"+asset)
+					}
+				}
 				sort.Strings(want)
 				ghAssertRequests(t, e, want)
 			})
 		}
+	})
+}
+
+func TestGetHiveStopsAfterFiveRedirects(t *testing.T) {
+	ghEachShell(t, func(t *testing.T, shell string) {
+		e := newGhEnv(t)
+		before := e.seedPrevious()
+		final := "/assets/" + e.srv.archiveName
+		// The first redirect plus five /hop/ prefixes make six redirects.
+		e.setHandlers(nil, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, strings.Repeat("/hop", 5)+final, http.StatusFound)
+		}, nil)
+		res := e.run(ghRun{shell: shell, script: e.script(e.tty), args: []string{"--version", ghVersion}})
+		e.assertRejected(res, before)
+		if !strings.Contains(res.stderr, "more than 5 redirects") {
+			t.Errorf("message should name the redirect limit:\n%s", res.stderr)
+		}
+		want := ghRefusedRequests(e, "archive")
+		for i := 5; i >= 1; i-- {
+			want = append(want, "GET "+strings.Repeat("/hop", i)+final)
+		}
+		sort.Strings(want)
+		ghAssertRequests(t, e, want)
 	})
 }
 
