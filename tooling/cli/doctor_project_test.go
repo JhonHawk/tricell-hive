@@ -31,16 +31,30 @@ func testGitCommand(t *testing.T, dir string, args ...string) *exec.Cmd {
 	if err != nil {
 		t.Skip("git is not installed")
 	}
-	env, err := filteredGitEnv(gitPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cmd := exec.Command(gitPath, slices.Concat([]string{"-C", dir, "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args)...)
-	cmd.Env = append(env,
+	cmd.Env = append(testGitEnv(t, gitPath),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 	return cmd
+}
+
+// testGitEnvs keeps filteredGitEnv's result per git binary and process
+// environment, so a test's git command starts one process instead of two.
+var testGitEnvs sync.Map
+
+func testGitEnv(t *testing.T, gitPath string) []string {
+	t.Helper()
+	key := gitPath + "\x00" + strings.Join(os.Environ(), "\x00")
+	if env, ok := testGitEnvs.Load(key); ok {
+		return slices.Clone(env.([]string))
+	}
+	env, err := filteredGitEnv(gitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testGitEnvs.Store(key, env)
+	return slices.Clone(env)
 }
 
 // gitIn runs git in dir as testGitCommand builds it and returns its trimmed
