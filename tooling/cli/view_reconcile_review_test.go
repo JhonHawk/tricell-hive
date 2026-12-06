@@ -8,8 +8,6 @@ import (
 	"tricell-hive/tooling/viewer"
 )
 
-// Defect 2: a task that would be created with no title is skipped, not sent
-// invalid and counted.
 func TestReconcileSkipsACreateWithNoTitleAndCountsOnlySentTasks(t *testing.T) {
 	source := viewer.TimelineSource{ProjectRoot: "/p", Host: "claude-code", NativeSessionID: "s"}
 	at := time.Now().Add(-time.Minute)
@@ -26,8 +24,6 @@ func TestReconcileSkipsACreateWithNoTitleAndCountsOnlySentTasks(t *testing.T) {
 	}
 }
 
-// Finding 4: a line past the scanner's limit (a huge tool result) is skipped, and
-// the tasks after it are still read.
 func TestReadClaudeTasksSkipsOversizedLinesAndContinues(t *testing.T) {
 	huge := `{"type":"user","timestamp":"` + ts(-time.Hour) + `","message":{"content":"Task ` + strings.Repeat("x", 5<<20) + `"}}`
 	lines := []string{
@@ -38,7 +34,7 @@ func TestReadClaudeTasksSkipsOversizedLinesAndContinues(t *testing.T) {
 		toolResult(ts(-2*time.Minute), "toolu_2", "Task #2 created successfully: After"),
 		toolUse(ts(-time.Minute), "toolu_3", "TaskUpdate", `{"taskId":"2","status":"completed"}`),
 	}
-	got, err := readClaudeTasks(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	got, err := readClaudeTasks(strings.NewReader(strings.Join(lines, "\n")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +43,28 @@ func TestReadClaudeTasksSkipsOversizedLinesAndContinues(t *testing.T) {
 	}
 }
 
-// Finding 3: an update whose create was not read carries no title.
+func TestReadHostSessionFileTailSkipsPartialFirstLine(t *testing.T) {
+	home := t.TempDir()
+	kept := []string{
+		toolUse(ts(-2*time.Minute), "toolu_2", "TaskCreate", `{"subject":"Kept task"}`),
+		toolResult(ts(-time.Minute), "toolu_2", "Task #2 created successfully: Kept task"),
+	}
+	keptBytes := strings.Join(kept, "\n") + "\n"
+	prefix := strings.Repeat("x", 2048) + "\n"
+	path := claudeTranscript(t, home, "tail-skip", prefix+strings.TrimSuffix(keptBytes, "\n"))
+	limit := int64(len(keptBytes) + 64)
+	facts, err := readHostSessionFile("claude-code", path, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !facts.Partial {
+		t.Fatal("expected Partial to be true when transcript exceeds limit")
+	}
+	if len(facts.Tasks) != 1 || facts.Tasks[0].ID != "2" || facts.Tasks[0].Title != "Kept task" {
+		t.Fatalf("tasks = %+v, want only task 2", facts.Tasks)
+	}
+}
+
 func TestReconcileSendsNoTitleForAnUpdateWhoseCreateWasNotSeen(t *testing.T) {
 	source := viewer.TimelineSource{ProjectRoot: "/p", Host: "claude-code", NativeSessionID: "s"}
 	at := time.Now().Add(-time.Minute)

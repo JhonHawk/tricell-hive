@@ -80,7 +80,7 @@ func readTimeFile(host, path string) timeFacts {
 		}
 	}
 	var f timeFacts
-	file, _, err := openSessionFile(path)
+	file, _, err := grok.OpenOwned(path)
 	if err != nil {
 		f.markPartial("the session file could not be opened")
 		return f
@@ -673,7 +673,7 @@ var timeLineLimit = grok.MaxLineBytes
 // cards are not measured and the result is always partial.
 func readGrokAgentHostTime(p grok.AgentHostPath, path string) timeFacts {
 	var f timeFacts
-	file, _, err := openSessionFile(path)
+	file, _, err := grok.OpenOwned(path)
 	if err != nil {
 		f.markPartial("the session file could not be opened")
 		return f
