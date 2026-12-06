@@ -135,6 +135,10 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `hive view work reconcile` reports `session_file_unreadable` when reading the
+  tail of a Claude Code transcript larger than the read limit fails while it
+  skips the cut first line, instead of reporting the session reconciled with no
+  tasks. A tail with no complete line still reads as no tasks.
 - `project-layout` undo no longer stops with a traceback, nor moves a row back
   over or into what was created at its old path after apply. A move it cannot
   reverse, a folder it cannot recreate and a rewritten file it cannot write are
