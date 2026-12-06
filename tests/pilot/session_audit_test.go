@@ -2695,6 +2695,26 @@ func TestAuditGateAnswersReviewFixes(t *testing.T) {
 			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "route", want)
 		}
 	})
+	t.Run("a typed command of an option answers with that option", func(t *testing.T) {
+		alternative := "---\n**▶ D2 — Next step: plan (recommended)**\n\n`/flow-plan add the gate`\n\nA - Build it directly: `/flow-build add the gate`"
+		starred := "---\n**▶ D3 — Close (recommended)**\n\nA - (★) Close: `/flow-close`\n\nB - Fix H2 first: `/flow-build fix H2`"
+		linked := "---\n**▶ D4 — Next step: plan (recommended)**\n\nSee [build](../skills/flow-build/SKILL.md).\n\n`/flow-plan add the gate`\n\nA - Keep investigating"
+		for _, c := range []struct{ block, reply, want string }{
+			{alternative, "/flow-build add the gate", "1/1/0/1/1"},
+			{alternative, "/flow-plan add the gate", "1/1/1/1/1"},
+			{starred, "/flow-build fix H2", "1/1/0/1/1"},
+			{starred, "/flow-close", "1/1/1/1/1"},
+			{linked, "/flow-build add the gate", "1/0/0/1/1"},
+			{"---\n**▶ D5 — Next step: build (recommended)**\n\n`/flow-build add the gate`\n\nA - Build only the API: `/flow-build add the gate API`", "/flow-build add the gate", "1/1/1/1/1"},
+			{"---\n**▶ D6 — Next step: build (recommended)**\n\n`/flow-build add the gate`\n\nA - Build only the API: `/flow-build add the gate API`", "/flow-build add the gate API", "1/1/0/1/1"},
+			{"---\n**▶ D7 — Next step**\n\nA - (★) Fix H1: `/flow-build fix H1`\n\nB - Fix H2: `/flow-build fix H2`", "/flow-build fix H2", "1/1/0/1/1"},
+			{"---\n**▶ D8 — Next step**\n\nA - (★) Fix H1: `/flow-build fix H1`\n\nB - Fix H2: `/flow-build fix H2`", "<command-message>flow-build</command-message>\n<command-name>/flow-build</command-name>\n<command-args>fix H1</command-args>", "1/1/1/1/1"},
+			{"---\n**▶ D9 — Next step: plan (recommended)**\n\n**/flow-plan add the gate**\n\nA - Keep investigating", "/flow-plan add the gate", "1/1/1/1/1"},
+		} {
+			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", c.block).user("11:00:20.000", c.reply)
+			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "route", c.want)
+		}
+	})
 	t.Run("a message another party wrote is not the answer", func(t *testing.T) {
 		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
 			text("11:00:10.000", gateRound("❓", "D1")).
