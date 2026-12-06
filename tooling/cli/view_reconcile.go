@@ -22,7 +22,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 	"tricell-hive/integrations/grok"
 	"tricell-hive/integrations/hostevent"
@@ -233,28 +232,13 @@ type reconcileFacts struct {
 	Partial bool
 }
 
-// openSessionFile opens without following links and checks the descriptor.
-func openSessionFile(path string) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || !ownedByCurrentUser(st) {
-		f.Close()
-		return nil, nil, fmt.Errorf("unsafe session file")
-	}
-	return f, st, nil
-}
-
 func readHostSessionFile(host, path string, limit int64) (reconcileFacts, error) {
-	f, st, err := openSessionFile(path)
+	f, st, err := grok.OpenOwned(path)
 	if err != nil {
 		return reconcileFacts{}, err
 	}
 	defer f.Close()
 	var facts reconcileFacts
-	// Last activity: the newest timestamp in the tail of the file.
 	tail := int64(reconcileTailBytes)
 	from := st.Size() - tail
 	if from < 0 {
@@ -280,20 +264,16 @@ func readHostSessionFile(host, path string, limit int64) (reconcileFacts, error)
 	if host == "claude-code" {
 		start := int64(0)
 		if st.Size() > limit {
-			// A larger transcript is read from its last limit bytes, from the
-			// first whole line on.
 			start = st.Size() - limit
 			facts.Partial = true
 		}
-		var in io.Reader = io.NewSectionReader(f, start, st.Size()-start)
+		br := bufio.NewReaderSize(io.NewSectionReader(f, start, st.Size()-start), 1<<20)
 		if start > 0 {
-			br := bufio.NewReaderSize(in, 1<<20)
-			if _, rerr := br.ReadBytes('\n'); rerr != nil {
+			if _, _, rerr := grok.ReadLine(br, 0); rerr != nil {
 				return facts, nil
 			}
-			in = br
 		}
-		facts.Tasks, err = readClaudeTasks(in)
+		facts.Tasks, err = readClaudeTasks(br)
 	}
 	return facts, err
 }
@@ -319,66 +299,64 @@ func readClaudeTasks(r io.Reader) ([]reconcileTask, error) {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
-	pending := map[string]string{} // tool_use id -> subject
+	pending := map[string]string{}
 	titles := map[string]string{}
 	var out []reconcileTask
-	lines := newBoundedLines(r, reconcileLineLimit)
+	br, ok := r.(*bufio.Reader)
+	if !ok {
+		br = bufio.NewReaderSize(r, 1<<20)
+	}
 	for {
-		raw, err := lines.next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
+		raw, long, err := grok.ReadLine(br, reconcileLineLimit)
+		if err != nil && err != io.EOF {
 			return nil, err
 		}
-		if raw == nil || !bytes.Contains(raw, []byte("Task")) {
-			continue
-		}
-		line.Message.Content, line.Timestamp = nil, ""
-		if json.Unmarshal(raw, &line) != nil {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339Nano, line.Timestamp)
-		if err != nil {
-			continue
-		}
-		var blocks []block
-		if json.Unmarshal(line.Message.Content, &blocks) != nil {
-			continue
-		}
-		for _, b := range blocks {
-			switch {
-			case b.Type == "tool_use" && b.Name == "TaskCreate":
-				var in struct {
-					Subject string `json:"subject"`
-				}
-				if json.Unmarshal(b.Input, &in) == nil {
-					pending[b.ID] = in.Subject
-				}
-			case b.Type == "tool_use" && b.Name == "TaskUpdate":
-				var in struct {
-					TaskID any    `json:"taskId"`
-					Status string `json:"status"`
-				}
-				if json.Unmarshal(b.Input, &in) != nil {
-					continue
-				}
-				id := strings.TrimSpace(fmt.Sprint(in.TaskID))
-				state := map[string]string{"in_progress": hostevent.StateInProgress, "completed": hostevent.StateCompleted}[in.Status]
-				if state != "" && hostevent.ValidNativeID(id) {
-					out = append(out, reconcileTask{ID: id, Title: titles[id], State: state, At: at})
-				}
-			case b.Type == "tool_result":
-				subject, ok := pending[b.ToolUseID]
-				if !ok {
-					continue
-				}
-				delete(pending, b.ToolUseID)
-				if m := claudeTaskCreated.FindStringSubmatch(toolResultText(b.Content)); m != nil && hostevent.ValidNativeID(m[1]) {
-					titles[m[1]] = hostevent.Title(subject)
-					out = append(out, reconcileTask{ID: m[1], Title: titles[m[1]], State: hostevent.StateNotStarted, At: at})
+		if !long && len(raw) > 0 && bytes.Contains(raw, []byte("Task")) {
+			line.Message.Content, line.Timestamp = nil, ""
+			if json.Unmarshal(raw, &line) == nil {
+				if at, perr := time.Parse(time.RFC3339Nano, line.Timestamp); perr == nil {
+					var blocks []block
+					if json.Unmarshal(line.Message.Content, &blocks) == nil {
+						for _, b := range blocks {
+							switch {
+							case b.Type == "tool_use" && b.Name == "TaskCreate":
+								var in struct {
+									Subject string `json:"subject"`
+								}
+								if json.Unmarshal(b.Input, &in) == nil {
+									pending[b.ID] = in.Subject
+								}
+							case b.Type == "tool_use" && b.Name == "TaskUpdate":
+								var in struct {
+									TaskID any    `json:"taskId"`
+									Status string `json:"status"`
+								}
+								if json.Unmarshal(b.Input, &in) != nil {
+									continue
+								}
+								id := strings.TrimSpace(fmt.Sprint(in.TaskID))
+								state := map[string]string{"in_progress": hostevent.StateInProgress, "completed": hostevent.StateCompleted}[in.Status]
+								if state != "" && hostevent.ValidNativeID(id) {
+									out = append(out, reconcileTask{ID: id, Title: titles[id], State: state, At: at})
+								}
+							case b.Type == "tool_result":
+								subject, ok := pending[b.ToolUseID]
+								if !ok {
+									continue
+								}
+								delete(pending, b.ToolUseID)
+								if m := claudeTaskCreated.FindStringSubmatch(toolResultText(b.Content)); m != nil && hostevent.ValidNativeID(m[1]) {
+									titles[m[1]] = hostevent.Title(subject)
+									out = append(out, reconcileTask{ID: m[1], Title: titles[m[1]], State: hostevent.StateNotStarted, At: at})
+								}
+							}
+						}
+					}
 				}
 			}
+		}
+		if err == io.EOF {
+			break
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
@@ -388,48 +366,6 @@ func readClaudeTasks(r io.Reader) ([]reconcileTask, error) {
 // reconcileLineLimit bounds one transcript line; a longer one (a huge tool result)
 // is skipped, not read.
 const reconcileLineLimit = 4 << 20
-
-// boundedLines reads lines up to a limit. A line over it is read through and
-// dropped, and the next call returns the line after it.
-type boundedLines struct {
-	br    *bufio.Reader
-	limit int
-	buf   []byte
-}
-
-func newBoundedLines(r io.Reader, limit int) *boundedLines {
-	return &boundedLines{br: bufio.NewReaderSize(r, 1<<20), limit: limit}
-}
-
-// next returns the next line, nil for a skipped one, and io.EOF at the end. The
-// slice is valid until the next call.
-func (l *boundedLines) next() ([]byte, error) {
-	l.buf = l.buf[:0]
-	tooLong := false
-	for {
-		part, isPrefix, err := l.br.ReadLine()
-		if err != nil {
-			if err == io.EOF && (tooLong || len(l.buf) > 0) {
-				break
-			}
-			return nil, err
-		}
-		if !tooLong {
-			if len(l.buf)+len(part) > l.limit {
-				tooLong, l.buf = true, l.buf[:0]
-			} else {
-				l.buf = append(l.buf, part...)
-			}
-		}
-		if !isPrefix {
-			break
-		}
-	}
-	if tooLong {
-		return nil, nil
-	}
-	return l.buf, nil
-}
 
 func toolResultText(raw json.RawMessage) string {
 	var s string

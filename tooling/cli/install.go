@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"tricell-hive/integrations/grok"
 	"tricell-hive/integrations/target"
 	"tricell-hive/tooling/distribution"
 	"tricell-hive/tooling/management"
@@ -708,7 +709,7 @@ func cursorSwitchedToGrok(cursorHome, versionLine string) bool {
 	if cursorHome == "" {
 		return false
 	}
-	f, _, err := openSessionFile(filepath.Join(cursorHome, "grok-switch.json"))
+	f, _, err := grok.OpenOwned(filepath.Join(cursorHome, "grok-switch.json"))
 	if err != nil {
 		return false
 	}
