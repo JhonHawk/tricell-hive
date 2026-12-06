@@ -285,7 +285,7 @@ func (v *updateView) resolve() tea.Cmd {
 	v.planning = "Resolving " + f.Rev + "…"
 	return func() tea.Msg {
 		msg := updatePlannedMsg{owned: owned{v}, flow: id}
-		plan, line, unchanged, err := planUpdate(f)
+		plan, line, unchanged, err := planUpdate(context.Background(), f)
 		if err != nil {
 			msg.err = err
 			return msg
@@ -307,7 +307,7 @@ func (v *updateView) choose(planned updatePlannedMsg, requests []providerRequest
 	v.planning = "Preparing the summary…"
 	return func() tea.Msg {
 		msg := updatePlannedMsg{owned: owned{v}, flow: planned.flow, sourceLine: planned.sourceLine, flags: planned.flags}
-		plan, unchanged, preview, err := finishUpdateChoice(planned.flags, planned.plan, planned.unchanged, planned.adapter, planned.offers, requests)
+		plan, unchanged, preview, err := finishUpdateChoice(context.Background(), planned.flags, planned.plan, planned.unchanged, planned.adapter, planned.offers, requests)
 		if err != nil {
 			msg.err = err
 			return msg

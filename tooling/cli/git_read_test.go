@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -150,13 +151,13 @@ func TestGitReadCallersDisableFSMonitorLocksAndLazyFetch(t *testing.T) {
 	}
 	check("newGitRunner", out)
 
-	out, err = resolveCommit(fakeGit, os.Environ(), repo, "HEAD")
+	out, err = resolveCommit(t.Context(), fakeGit, os.Environ(), repo, "HEAD")
 	if err != nil {
 		t.Fatalf("resolveCommit: %v", err)
 	}
 	check("resolveCommit", out)
 
-	raw, err := archiveGitCommit(fakeGit, os.Environ(), repo, strings.Repeat("a", 40), "hive-test")
+	raw, err := archiveGitCommit(t.Context(), fakeGit, os.Environ(), repo, strings.Repeat("a", 40), "hive-test")
 	if err != nil {
 		t.Fatalf("archiveGitCommit: %v", err)
 	}
@@ -166,4 +167,48 @@ func TestGitReadCallersDisableFSMonitorLocksAndLazyFetch(t *testing.T) {
 		t.Fatalf("archiveGitCommit did not list the filter config: %v", err)
 	}
 	check("archiveGitCommit config", string(configOut))
+}
+
+// TestUpdatePathGitCallsTakeCallerContext keeps every function on the hive
+// update --source Git path from starting its own context or a context-less
+// command, so the caller's deadline reaches each Git call.
+func TestUpdatePathGitCallsTakeCallerContext(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "update.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"planUpdate", "finishUpdateChoice", "planFromCommit", "filteredGitEnv", "resolveCommit", "filterOverrideEnv", "archiveGitCommit"}
+	found := map[string]bool{}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || fn.Recv != nil || !slices.Contains(want, fn.Name.Name) {
+			continue
+		}
+		found[fn.Name.Name] = true
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			switch pkg.Name + "." + sel.Sel.Name {
+			case "context.Background", "context.TODO", "exec.Command":
+				t.Errorf("%s: %s calls %s.%s; take the caller's ctx so the update deadline reaches it", fset.Position(call.Pos()), fn.Name.Name, pkg.Name, sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	for _, name := range want {
+		if !found[name] {
+			t.Errorf("update.go no longer defines %s; update this guard's list", name)
+		}
+	}
 }

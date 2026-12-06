@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"tricell-hive/integrations/agents"
@@ -129,7 +131,7 @@ func installDirect(t *testing.T, home, stateDir, source string, hosts []string) 
 func installFromCommit(t *testing.T, home, stateDir, repo, commit string, hosts []string) {
 	t.Helper()
 	gitPath := requireGit(t)
-	raw, err := archiveGitCommit(gitPath, os.Environ(), repo, commit, "hive-baseline")
+	raw, err := archiveGitCommit(t.Context(), gitPath, os.Environ(), repo, commit, "hive-baseline")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +428,7 @@ func TestAdaptGitArchivePassesThroughDistributionExtract(t *testing.T) {
 	gitInitLocal(t, dir)
 	commit := gitCommitAll(t, dir, "init")
 
-	raw, err := archiveGitCommit(gitPath, os.Environ(), dir, commit, "hive-test")
+	raw, err := archiveGitCommit(t.Context(), gitPath, os.Environ(), dir, commit, "hive-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +479,7 @@ func TestArchiveGitCommitRunsNoFilterDriver(t *testing.T) {
 	gitRun(t, dir, "config", "filter.proc.required", "true")
 	env := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 
-	raw, err := archiveGitCommit(gitPath, env, dir, commit, "hive-test")
+	raw, err := archiveGitCommit(t.Context(), gitPath, env, dir, commit, "hive-test")
 	for _, marker := range []string{smudgeMarker, processMarker} {
 		if _, statErr := os.Stat(marker); statErr == nil {
 			t.Errorf("filter driver ran during git archive: %s exists", filepath.Base(marker))
@@ -529,13 +531,70 @@ func TestArchiveGitCommitReadsFilterConfigStrictly(t *testing.T) {
 			if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			_, err := archiveGitCommit(fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
+			_, err := archiveGitCommit(t.Context(), fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
 			_, statErr := os.Stat(marker)
 			if ran := statErr == nil; ran != tc.wantArchive {
 				t.Fatalf("git archive ran = %v, want %v (err %v)", ran, tc.wantArchive, err)
 			}
 			if (err == nil) != tc.wantArchive {
 				t.Fatalf("archiveGitCommit error = %v, want error %v", err, !tc.wantArchive)
+			}
+		})
+	}
+}
+
+// TestUpdateSourceReturnsWhenGitHangs runs hive update --source with a fake
+// git that hangs, once in rev-parse and once in archive, each time through a
+// child that keeps the command's stdout and stderr open: update must stop
+// Git once the deadline passes and report it.
+func TestUpdateSourceReturnsWhenGitHangs(t *testing.T) {
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	installDirect(t, env.home, env.stateDir, env.repo, []string{"claude"})
+	hang := "sleep 30 & echo $! > \"$PIDFILE\"; wait"
+	for _, tc := range []struct {
+		name, script string
+		wantArchive  bool
+	}{
+		{name: "rev-parse", script: "*' rev-parse '*) " + hang + ";;\n"},
+		{name: "archive", wantArchive: true, script: "*' rev-parse '*) echo " + strings.Repeat("a", 40) + ";;\n*' config '*) exit 1;;\n*' archive '*) touch \"$ARCHIVE_MARKER\"; " + hang + ";;\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			pidFile := filepath.Join(bin, "sleep.pid")
+			marker := filepath.Join(bin, "archive-reached")
+			script := "#!/bin/sh\ncase \"$*\" in\n*--local-env-vars*) ;;\n" + tc.script + "*) exit 2;;\nesac\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if raw, err := os.ReadFile(pidFile); err == nil {
+					if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
+			})
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
+			t.Setenv("PIDFILE", pidFile)
+			t.Setenv("ARCHIVE_MARKER", marker)
+			old := updateGitTimeout
+			updateGitTimeout = time.Second
+			t.Cleanup(func() { updateGitTimeout = old })
+
+			done := make(chan error, 1)
+			go func() {
+				done <- update([]string{"--source", env.repo, "--rev", "HEAD", "--dry-run", "--home", env.home, "--state-dir", env.stateDir}, strings.NewReader(""), io.Discard, false)
+			}()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "git timed out after 1s") {
+					t.Fatalf("update error = %v, want git timed out after 1s", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("hive update did not return after its Git deadline")
+			}
+			if _, err := os.Stat(marker); (err == nil) != tc.wantArchive {
+				t.Fatalf("git archive reached = %v, want %v", err == nil, tc.wantArchive)
 			}
 		})
 	}
@@ -555,7 +614,7 @@ func TestArchiveGitCommitFailsPastSizeLimit(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := archiveGitCommit(fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
+		_, err := archiveGitCommit(t.Context(), fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
 		done <- err
 	}()
 	select {
@@ -574,7 +633,7 @@ func TestFilteredGitEnvDropsRepositoryOverrides(t *testing.T) {
 		t.Setenv(key, "/elsewhere")
 	}
 	t.Setenv("GIT_AUTHOR_NAME", "kept")
-	env, err := filteredGitEnv(gitPath)
+	env, err := filteredGitEnv(t.Context(), gitPath)
 	if err != nil {
 		t.Fatal(err)
 	}
