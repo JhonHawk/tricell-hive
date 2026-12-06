@@ -25,7 +25,7 @@ func syncDigest(w viewer.TimelineSession) string {
 	if w.CurrentStageEventID != nil {
 		current = occurrence[*w.CurrentStageEventID]
 	}
-	out = append(out, "current="+current, "closed="+fmt.Sprint(w.State == viewer.TimelineClosed))
+	out = append(out, "current="+current, "state="+string(w.State))
 	for _, t := range w.Tasks {
 		for _, seg := range t.Segments {
 			out = append(out, fmt.Sprintf("%s/%s=%s@%s", t.TaskKey, seg.PlannedStage, seg.State, occurrence[seg.DisplayStageEventID]))

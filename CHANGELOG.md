@@ -167,10 +167,9 @@ raise the minor or the patch version.
   code. A new task declared in a stage whose latest occurrence is finished,
   without `--previous-stage`, is now rejected with `active_stage_required`
   instead of being registered and failing the read-back with
-  `readback_mismatch`; a queued declaration of that kind is archived as
-  rejected instead of blocking the queue. Rules only the viewer server applies,
-  such as `reentry_binding_required` and event capacity, are still checked when
-  the step is sent.
+  `readback_mismatch`. Rules only the viewer server applies, such as
+  `reentry_binding_required` and event capacity, are still checked when the step
+  is sent.
 - `project-layout` undo no longer leaves an empty folder behind when a plan moved
   a folder and another row into a new subfolder of its destination: the folder
   apply created is removed wherever undoing the outer move carried it.

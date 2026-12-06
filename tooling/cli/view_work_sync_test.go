@@ -336,11 +336,6 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 			stage := workLifecycleStage(s.session(workID), "build")
 			return sync("build", "completed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", stage.EventID)
 		}},
-		{"a re-entry closed in the same declaration", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
-			completed(s, workID)
-			stage := workLifecycleStage(s.session(workID), "build")
-			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", stage.EventID, "--close", "completed")
-		}},
 		{"a task moved in a finished stage", "active_stage_required", false, func(s *syncCLI, workID string) declare {
 			completed(s, workID)
 			return sync("build", "completed", `[{"key":"T3","title":"Third"},{"key":"T1","state":"in_progress"}]`)

@@ -211,6 +211,7 @@ func (e *viewWorkEngine) sync(c viewWorkCommand) (viewWorkSyncResult, error) {
 // viewWorkSyncRunner is where sync's steps run: on the viewer, or on the
 // simulated copy that checks them before any write.
 type viewWorkSyncRunner struct {
+	simulated bool
 	read      func() (viewer.TimelineSession, error)
 	lifecycle func(viewWorkCommand) (viewWorkResult, error)
 	closeWork func(viewWorkCommand) (viewWorkResult, error)
@@ -262,6 +263,11 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 		if missing := e.syncMissingTasks(s, c); len(missing) > 0 {
 			latest := workLifecycleStage(s, c.Stage)
 			registeredInFinishedStage = latest != nil && (latest.StageState == "completed" || latest.StageState == "failed")
+			// The simulation reports it where the read-back used to, after every
+			// other step's check; a stage ended since then stops the real run here.
+			if registeredInFinishedStage && !run.simulated {
+				return false, workStateError("active_stage_required")
+			}
 			register := c
 			register.Action, register.Tasks = "tasks register", missing
 			if err = apply(run.lifecycle(register)); err != nil {
@@ -436,6 +442,7 @@ func newViewWorkSimulation(e *viewWorkEngine, s viewer.TimelineSession, actor vi
 
 func (m *viewWorkSimulation) runner() viewWorkSyncRunner {
 	return viewWorkSyncRunner{
+		simulated: true,
 		read:      func() (viewer.TimelineSession, error) { return m.s, nil },
 		lifecycle: m.lifecycle,
 		closeWork: func(c viewWorkCommand) (viewWorkResult, error) { return closeSteps(c, m.s, m.lifecycle) },
@@ -591,9 +598,17 @@ func (m *viewWorkSimulation) setStage(n int, state viewer.TimelineStageState) {
 	case "in_progress", "in_review", "awaiting_validation":
 		id := event.EventID
 		m.s.CurrentStageEventID = &id
+		m.s.State = viewer.TimelineActive
+		if state != "in_progress" {
+			m.s.State = viewer.TimelineState(state)
+		}
 	default:
 		if m.s.CurrentStageEventID != nil && *m.s.CurrentStageEventID == event.EventID {
 			m.s.CurrentStageEventID = nil
+		}
+		m.s.State = viewer.TimelinePaused
+		if state == "completed" {
+			m.s.State = viewer.TimelineActive
 		}
 	}
 }
