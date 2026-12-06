@@ -385,7 +385,6 @@ func (e *viewWorkEngine) closeWork(c viewWorkCommand) (viewWorkResult, error) {
 	return r, nil
 }
 
-// closeSteps completes the work's active stage, then closes the work.
 func closeSteps(c viewWorkCommand, s viewer.TimelineSession, lifecycle func(viewWorkCommand) (viewWorkResult, error)) (viewWorkResult, error) {
 	changed := false
 	if s.CurrentStageEventID != nil {
@@ -565,8 +564,6 @@ func (m *viewWorkSimulation) apply(method, path string, body []byte) (string, er
 	return created, nil
 }
 
-// segment changes one segment of a task on the copy and counts the task's
-// new version.
 func (m *viewWorkSimulation) segment(taskID, segmentID string, change func(*viewer.TimelineTaskSegment)) {
 	for n := range m.s.Tasks {
 		if m.s.Tasks[n].TaskID != taskID {

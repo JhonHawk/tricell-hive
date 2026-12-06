@@ -255,7 +255,6 @@ func (s *syncCLI) collaborator(workID string) viewWorkSource {
 	return source
 }
 
-// syncAs runs a declaration as another accepted producer of the work.
 func (s *syncCLI) syncAs(source viewWorkSource, workID, stage, state, tasks string) error {
 	s.t.Helper()
 	c := viewWorkCommand{Action: "sync", Options: management.Options{Scope: "user", StateDir: s.f.stateDir}, Host: string(source.Host), NativeSessionID: source.NativeSessionID, WorkID: workID, Stage: stage, State: state, Reason: "Declare"}
@@ -285,7 +284,6 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 		started(s, workID)
 		s.must(`[{"key":"T1","state":"completed"},{"key":"T2","state":"completed"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
 	}
-	// T1 is assigned to a collaborator, T2 stays with the lead.
 	shared := func(s *syncCLI, workID string) viewWorkSource {
 		started(s, workID)
 		source := s.collaborator(workID)

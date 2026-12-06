@@ -93,8 +93,6 @@ func (e *viewWorkEngine) lifecycleGate(s viewer.TimelineSession, c viewWorkComma
 	return actor, nil
 }
 
-// lifecycleOpen is the part of the gate that the work's state decides: a
-// closed work and a pending intent of the work.
 func (e *viewWorkEngine) lifecycleOpen(s viewer.TimelineSession, c viewWorkCommand) error {
 	if s.State == viewer.TimelineClosed || s.State == "failed" {
 		return workStateError("session_closed")
