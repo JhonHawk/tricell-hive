@@ -91,3 +91,35 @@ func TestWorkSyncSimulationMatchesTheViewer(t *testing.T) {
 		}
 	}
 }
+
+// A stage that ends between the simulation and the real run stops the real run
+// before it registers the new task or closes the work.
+func TestWorkSyncRealRunStopsBeforeRegisteringInAFinishedStage(t *testing.T) {
+	s := newSyncCLI(t)
+	open := decodeSync(t, s.must("", "open", "--project", s.project, "--key", "raced", "--title", "Raced", "--summary", "The stage ended meanwhile"))
+	s.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
+	w := s.session(open.WorkID)
+	c := viewWorkCommand{Action: "sync", Options: management.Options{Scope: "user", StateDir: s.f.stateDir}, WorkID: open.WorkID, Stage: "build", State: "completed", Reason: "Declare", CloseOutcome: "completed", SyncTasks: []viewWorkSyncTask{{Key: "T2", Title: "Second"}}}
+	for _, p := range w.Producers {
+		if p.ProducerID == w.ForegroundProducerID {
+			c.Host, c.NativeSessionID = string(p.Source.Host), p.Source.NativeSessionID
+		}
+	}
+	e, err := openViewWorkEngine(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	var ran []string
+	_, err = e.syncSteps(c, viewWorkSyncRunner{
+		read:      func() (viewer.TimelineSession, error) { return e.session(c.WorkID) },
+		lifecycle: func(c viewWorkCommand) (viewWorkResult, error) { ran = append(ran, c.Action); return e.lifecycle(c) },
+		closeWork: func(c viewWorkCommand) (viewWorkResult, error) { ran = append(ran, c.Action); return e.closeWork(c) },
+	})
+	if err == nil || !strings.Contains(err.Error(), "active_stage_required") {
+		t.Fatalf("got %v, want active_stage_required", err)
+	}
+	if after := s.session(open.WorkID); len(ran) != 0 || after.Version != w.Version {
+		t.Fatalf("the real run wrote: steps %v, version %d -> %d", ran, w.Version, after.Version)
+	}
+}

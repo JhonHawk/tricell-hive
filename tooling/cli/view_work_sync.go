@@ -263,8 +263,9 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 		if missing := e.syncMissingTasks(s, c); len(missing) > 0 {
 			latest := workLifecycleStage(s, c.Stage)
 			registeredInFinishedStage = latest != nil && (latest.StageState == "completed" || latest.StageState == "failed")
-			// The simulation reports it where the read-back used to, after every
-			// other step's check; a stage ended since then stops the real run here.
+			// The simulation reports this after every other step's check; in the
+			// real run, a stage that ended after the simulation stops here, before
+			// the registration.
 			if registeredInFinishedStage && !run.simulated {
 				return false, workStateError("active_stage_required")
 			}
