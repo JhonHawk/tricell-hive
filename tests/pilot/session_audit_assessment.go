@@ -309,11 +309,14 @@ func cardNeverShown(events []traceEvent, qi int) bool {
 // per question; stops and the waits count per stop, a card or a message, so a
 // card of two questions waits once. A wait is the time from the stop to the
 // user's answer; WaitsObserved says how many stops had both times, and the
-// seconds are null when none did.
+// seconds are null when none did. AnswersUnread counts the questions of a host
+// whose card answers the auditor does not read (Grok's), which are not zero
+// answers: answered and recommended leave them out.
 type gateCount struct {
 	Asked          int      `json:"asked"`
 	Answered       int      `json:"answered"`
 	Recommended    int      `json:"recommended"`
+	AnswersUnread  int      `json:"answers_unread,omitempty"`
 	Stops          int      `json:"stops"`
 	WaitsObserved  int      `json:"waits_observed"`
 	WaitSeconds    *float64 `json:"wait_seconds"`
@@ -356,6 +359,7 @@ func (c *gateCount) add(o gateCount) {
 	c.Asked += o.Asked
 	c.Answered += o.Answered
 	c.Recommended += o.Recommended
+	c.AnswersUnread += o.AnswersUnread
 	c.Stops += o.Stops
 	c.WaitsObserved += o.WaitsObserved
 	if o.WaitSeconds != nil {
@@ -396,6 +400,9 @@ func (g gateAnswers) add(o gateAnswers) {
 type gateQuestion struct {
 	kind                  string
 	answered, recommended bool
+	// unread says the host's answer format is not read, so answered and
+	// recommended stay false without meaning nobody answered.
+	unread bool
 }
 
 type gateStop struct {
@@ -417,7 +424,7 @@ var (
 	gateEffectsTitle    = regexp.MustCompile(`(?i)effect|efecto`)
 	// gateRoundTitle is a round's title line in text, "❓ **<title>** -", at the
 	// start of a line; a ❓ inside a paragraph opens no stop.
-	gateRoundTitle = regexp.MustCompile(`(?m)^[ \t>#*_-]*❓\x{FE0F}?[ \t]*\**([^*\n]+?)\**[ \t]*[—–-]`)
+	gateRoundTitle = regexp.MustCompile(`(?m)^[ \t>#*_-]*❓\x{FE0F}?[ \t]*\**([^*\n]+?)\**[ \t]+[—–-]`)
 	// gateCardTitle is the same title inside a card's question text.
 	gateCardTitle = regexp.MustCompile(`❓\x{FE0F}?[ \t]*\**([^*\n]+?)\**[ \t]+[—–-]`)
 	gateDelivery  = regexp.MustCompile(`(?i)\b(?:interactive|automatic|ready|hold)\b`)
@@ -425,8 +432,13 @@ var (
 	// gateLetters is a reply made only of option letters, with or without the
 	// decision's ID, such as "A, B" or "D3 A y D4 B"; bareReply covers the
 	// single letter, the number and the acceptance.
-	gateLetters     = regexp.MustCompile(`(?i)^\s*(?:(?:D\d+[\s:=-]*)?[a-e]\b(?:[\s,;.+&/]|and\b|y\b)*)+$`)
-	gateLetterPattern = regexp.MustCompile(`(?i)(?:D\d+[\s:=-]*)?\b([a-e])\b`)
+	gateLetters       = regexp.MustCompile(`(?i)^\s*(?:(?:D\d+[\s:=-]*)?[a-e]\b(?:[\s,;.+&/]|and\b|y\b)*)+$`)
+	gateLetterPattern = regexp.MustCompile(`(?i)(?:\b(D\d+)[\s:=-]*)?\b([a-e])\b`)
+	// gateBlockID is the decision ID a block's title opens with.
+	gateBlockID = regexp.MustCompile(`^[\W_]*(D\d+)\b`)
+	// gateTypedFlow is a reply that is a flow's command, as the host records a
+	// typed command or the user writes it, with the flow it starts.
+	gateTypedFlow = regexp.MustCompile(`^\s*(?:<command-message>[^<]*</command-message>\s*)?(?:<command-name>)?(?:[/$@]|/skill:)(flow-(?:build|plan|figma-design|verify|close|deploy)|create-design)\b`)
 )
 
 // gateKindByTitle returns the kind a title names, or "" when it names none.
@@ -505,9 +517,9 @@ func gateCardStops(s auditSession) []gateStop {
 		}
 		var in struct {
 			Questions []struct {
-				ID, Header, Question string
-				MultiSelect          bool
-				Options              []struct{ Label, Description string }
+				ID, Header, Question, Prompt string
+				MultiSelect                  bool
+				Options                      []struct{ Label, Description string }
 			}
 		}
 		if json.Unmarshal(e.Input, &in) != nil || len(in.Questions) == 0 {
@@ -522,12 +534,15 @@ func gateCardStops(s auditSession) []gateStop {
 				labels = append(labels, o.Label)
 				words.WriteString(o.Label + "\n" + o.Description + "\n")
 			}
-			title := q.Header
-			if m := gateCardTitle.FindStringSubmatch(q.Question); m != nil {
+			title, text := q.Header, q.Question
+			if text == "" {
+				text = q.Prompt
+			}
+			if m := gateCardTitle.FindStringSubmatch(text); m != nil {
 				title = m[1]
 			}
-			question := gateQuestion{kind: gateKind(title, false, words.String())}
-			if answeredCard && !q.MultiSelect {
+			question := gateQuestion{kind: gateKind(title, false, words.String()), unread: s.Host == "grok"}
+			if answeredCard && !q.MultiSelect && !question.unread {
 				if label := chosenLabel(s.Host, result, q.ID, q.Question, labels); label != "" {
 					question.answered = true
 					question.recommended = recommendedLabel.MatchString(label)
@@ -558,6 +573,27 @@ type gateBlock struct {
 	body  string
 }
 
+// recommends reports whether the block names a recommended reply: an option
+// marked (★), or a title that says (recommended), as a next-step block's does.
+func (b gateBlock) recommends() bool {
+	if recommendedLabel.MatchString(b.title) {
+		return true
+	}
+	for _, starred := range gateOptions(b.body) {
+		if starred {
+			return true
+		}
+	}
+	return false
+}
+
+// asks reports whether the block waits on a reply: it lists options or names a
+// command to run. A ▶ block that lists neither, such as "▶ Closed", asks
+// nothing.
+func (b gateBlock) asks() bool {
+	return !b.route || len(gateOptions(b.body)) > 0 || flowCommand.MatchString(b.body)
+}
+
 func gateBlocksOf(text string) []gateBlock {
 	type start struct {
 		at    int
@@ -582,7 +618,9 @@ func gateBlocksOf(text string) []gateBlock {
 		if i+1 < len(starts) {
 			end = starts[i+1].at
 		}
-		blocks = append(blocks, gateBlock{title: st.title, route: st.route, body: text[st.at:end]})
+		if b := (gateBlock{title: st.title, route: st.route, body: text[st.at:end]}); b.asks() {
+			blocks = append(blocks, b)
+		}
 	}
 	return blocks
 }
@@ -599,30 +637,78 @@ func gateOptions(body string) map[byte]bool {
 	return options
 }
 
-// gateReplyLetters returns the option letter the reply gives each of n blocks,
-// 0 for a block it leaves unanswered, and whether the reply accepts the
-// recommended option of every block. Only a reply that bareReply or a row of
-// letters recognizes answers; a longer message is a new request.
-func gateReplyLetters(reply string, n int) (letters []byte, accepts bool) {
-	letters = make([]byte, n)
+// gateChoice is what a reply gives one block: the option letter it names, or
+// 0, and whether it accepts the block's recommended reply.
+type gateChoice struct {
+	letter byte
+	accept bool
+}
+
+// gateReplyChoices returns what the reply gives each block. Only a typed flow
+// command, a reply that bareReply recognizes or a row of letters answers; a
+// longer message is a new request. A letter with a decision's ID goes to the
+// block with that ID; letters with none go in order, and only when there is one
+// for each block.
+func gateReplyChoices(reply string, blocks []gateBlock) []gateChoice {
+	choices := make([]gateChoice, len(blocks))
 	switch {
+	case gateTypedFlow.MatchString(reply):
+		flow := gateTypedFlow.FindStringSubmatch(reply)[1]
+		named := regexp.MustCompile(`(?:[/$@]|/skill:)` + regexp.QuoteMeta(flow) + `\b`)
+		for n, b := range blocks {
+			choices[n].accept = b.route && named.MatchString(b.body)
+		}
 	case gateLetters.MatchString(reply):
-		if tokens := gateLetterPattern.FindAllStringSubmatch(reply, -1); len(tokens) == n {
-			for i, t := range tokens {
-				letters[i] = byte(strings.ToUpper(t[1])[0])
+		tokens := gateLetterPattern.FindAllStringSubmatch(reply, -1)
+		withID := false
+		for _, t := range tokens {
+			withID = withID || t[1] != ""
+		}
+		letter := func(t []string) byte { return byte(strings.ToUpper(t[2])[0]) }
+		switch {
+		case withID:
+			for _, t := range tokens {
+				for n, b := range blocks {
+					if id := gateBlockID.FindStringSubmatch(b.title); t[1] != "" && id != nil && strings.EqualFold(id[1], t[1]) && choices[n].letter == 0 {
+						choices[n].letter = letter(t)
+						break
+					}
+				}
+			}
+		case len(tokens) == len(blocks):
+			for n, t := range tokens {
+				choices[n].letter = letter(t)
 			}
 		}
 	case !bareReply.MatchString(reply):
 	case gateNumber.MatchString(reply):
 		var num int
 		fmt.Sscanf(strings.TrimSpace(reply), "%d", &num)
-		if n == 1 && num >= 1 && num <= 26 {
-			letters[0] = byte('A' + num - 1)
+		if len(blocks) == 1 && num >= 1 && num <= 26 {
+			choices[0].letter = byte('A' + num - 1)
 		}
 	default:
-		accepts = true
+		for n := range choices {
+			choices[n].accept = true
+		}
 	}
-	return letters, accepts
+	return choices
+}
+
+// gateTurnContinues reports whether the turn of the event at i goes on after
+// it: a later message or tool call, but not a result, a card the host refused
+// or Codex's async card, none of which waits. A message the turn goes on after
+// is not where the user was stopped; a waiting card after it is its own stop.
+func gateTurnContinues(s auditSession, i int) bool {
+	events := s.Trace.Events
+	for j := i + 1; j < len(events) && s.Turn[j] == s.Turn[i]; j++ {
+		e := events[j]
+		if e.Kind == "tool_result" || e.Kind == "question" && (e.Tool == "request_user_input_async" || cardNeverShown(events, j)) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // gateTextStops reads the rounds and next-step blocks the assistant wrote in
@@ -637,7 +723,7 @@ func gateTextStops(s auditSession) []gateStop {
 		}
 	}
 	for i, e := range s.Trace.Events {
-		if e.Kind != "text" || e.Role != "assistant" || cardAfterInTurn(s, i) >= 0 {
+		if e.Kind != "text" || e.Role != "assistant" || gateTurnContinues(s, i) {
 			continue
 		}
 		blocks := gateBlocksOf(e.Text)
@@ -651,18 +737,15 @@ func gateTextStops(s auditSession) []gateStop {
 				break
 			}
 		}
-		letters, accepts := gateReplyLetters(reply, len(blocks))
+		choices := gateReplyChoices(reply, blocks)
 		stop := gateStop{}
 		for n, b := range blocks {
 			options := gateOptions(b.body)
 			q := gateQuestion{kind: gateKind(b.title, b.route, b.body)}
-			switch star, ok := options[letters[n]]; {
-			case accepts && replyTurn > 0:
-				q.answered = true
-				for _, starred := range options {
-					q.recommended = q.recommended || starred
-				}
-			case ok && letters[n] != 0:
+			switch star, ok := options[choices[n].letter]; {
+			case choices[n].accept && replyTurn > 0:
+				q.answered, q.recommended = true, b.recommends()
+			case ok && choices[n].letter != 0:
 				q.answered, q.recommended = true, star
 			}
 			stop.questions = append(stop.questions, q)
@@ -699,6 +782,10 @@ func gateAnswersOf(s auditSession) gateAnswers {
 				c.Recommended++
 				all.Recommended++
 			}
+			if q.unread {
+				c.AnswersUnread++
+				all.AnswersUnread++
+			}
 			out[q.kind] = c
 			kinds[q.kind] = true
 		}
@@ -731,7 +818,11 @@ func formatGateSeconds(v *float64) string {
 }
 
 func gateRow(w io.Writer, label string, c gateCount) {
-	fmt.Fprintf(w, "%-18s %6d %6d %8d %11d %6d %10s %9s\n", label, c.Stops, c.Asked, c.Answered, c.Recommended, c.WaitsObserved, formatGateSeconds(c.WaitSeconds), formatGateSeconds(c.MaxWaitSeconds))
+	answered, recommended := fmt.Sprint(c.Answered), fmt.Sprint(c.Recommended)
+	if c.AnswersUnread > 0 {
+		answered, recommended = answered+"+?", recommended+"+?"
+	}
+	fmt.Fprintf(w, "%-18s %6d %6d %8s %11s %6d %10s %9s\n", label, c.Stops, c.Asked, answered, recommended, c.WaitsObserved, formatGateSeconds(c.WaitSeconds), formatGateSeconds(c.MaxWaitSeconds))
 }
 
 func gateHeader(w io.Writer, label string) {
@@ -775,6 +866,9 @@ func auditGatesMain(host string, paths []string, opts auditOptions, full bool, s
 		}
 	}
 	fmt.Fprintln(stdout, "Waits count only stops with both times; a stop holding several kinds waits once in each and once in all_stops.")
+	if total[gateAllStops].AnswersUnread > 0 {
+		fmt.Fprintf(stdout, "+? marks %d questions on a host whose card answers are not read (Grok): their answers are not observed, not zero.\n", total[gateAllStops].AnswersUnread)
+	}
 	if !full {
 		if len(skipped) > 0 || read > 0 {
 			fmt.Fprintln(stdout, "--full lists each session and each skipped one.")

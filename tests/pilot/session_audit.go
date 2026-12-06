@@ -248,7 +248,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			starts = append(starts, line)
 			s.Prompts[len(starts)] = claudePromptText(ev.Message.Content)
 			s.setPromptTime(len(starts), times[line])
-			if ev.Origin.Kind == "task-notification" {
+			if hostMessage(ev.Origin.Kind, s.Prompts[len(starts)]) {
 				if s.Notifications == nil {
 					s.Notifications = map[int]bool{}
 				}
@@ -293,6 +293,17 @@ func claudePromptContent(raw json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+// hostMessage reports whether a user line is something other than the user
+// typing: an origin kind that is not human (task-notification, peer,
+// coordinator), or, with no origin, a task notification's markup, as older
+// transcripts write it.
+func hostMessage(kind, text string) bool {
+	if kind != "" {
+		return kind != "human"
+	}
+	return strings.HasPrefix(strings.TrimSpace(text), "<task-notification>")
 }
 
 // claudePromptText returns the typed text of a user prompt's content.

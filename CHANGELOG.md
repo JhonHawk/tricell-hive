@@ -78,7 +78,9 @@ raise the minor or the patch version.
   option and answered with the recommended one, and how long the user waited,
   counting question cards and the rounds and next-step blocks written in text.
   A wait is null when the transcript has no time per line, and `all_stops`
-  counts each stop once. `--audit-gates --host <host> <sessions…>` sums the
+  counts each stop once. Grok 2.x transcripts carry no time per line, so their
+  waits are always null, and Grok card answers are not read: they show as
+  `answers_unread`, not as zero answers. `--audit-gates --host <host> <sessions…>` sums the
   sessions into one table (`--full` adds a row per session). `card_answers`
   stays as it was.
 - The `audit-harness` skill has a prose pruning mode. It counts which guidance files Claude Code and Codex
