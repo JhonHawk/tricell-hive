@@ -468,6 +468,9 @@ func archiveGitCommit(ctx context.Context, gitPath string, env []string, source,
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
 		return nil, err
 	}
 	// A child of Git can keep the pipe open after Git is killed, so the read
