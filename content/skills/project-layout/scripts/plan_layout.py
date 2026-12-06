@@ -1677,13 +1677,15 @@ class Planner:
             new_token = ref["pre"] + self.render(ref["path"], ref["base"], new_target, citing_dir, root)
             done.add((i, ref["file"], ref["line"], ref["col"]))
             if new_token != ref["token"]:
-                self.add_rewrite(i, ref["file"], ref["line"], ref["col"], ref["text"], ref["token"], new_token)
+                self.add_rewrite(i, ref["file"], ref["line"], ref["col"], ref["text"], ref["token"], new_token, ref["keys"])
         self.relocate_markdown(done)
 
-    def add_rewrite(self, i, rel, line, col, text, old, new):
+    def add_rewrite(self, i, rel, line, col, text, old, new, keys=()):
+        """keys: the rows whose new place the rewrite points at, so undo can hold it while one of them stays."""
         self.rewrites.append({
             "root": i, "file": rel, "line": line, "col": col,
             "sha256_line": sha256_bytes(text.encode()), "old": old, "new": new,
+            "sources": sorted([k[0], k[1]] for k in keys if self.rows.get(k, {}).get("destination")),
         })
 
     def relocate_markdown(self, done):
@@ -2065,6 +2067,14 @@ def restore_entries(root, entries):
     return result is not None and result.returncode == 0
 
 
+def index_holds(root, move):
+    """Whether the index still holds exactly the entries the record took from it for this move."""
+    try:
+        return untracked_entries(root, move["source"]) == move["index"]
+    except RuntimeError:
+        return False
+
+
 def tagged(root, head):
     result = git(root, "tag", "--list", "--points-at", head, "archive/*")
     return result is not None and result.returncode == 0 and bool(result.stdout.strip())
@@ -2092,7 +2102,8 @@ def cmd_apply(args):
                 lines[item["line"] - 1] = line[:item["col"]] + item["new"] + line[item["col"] + len(item["old"]):]
             write_lines(os.path.join(root_path(plan, i), rel), lines)
             for number in sorted({it["line"] for it in items}):
-                undo["rewrites"].append({"root": i, "file": rel, "line": number,
+                sources = sorted({tuple(s) for it in items if it["line"] == number for s in it.get("sources", [])})
+                undo["rewrites"].append({"root": i, "file": rel, "line": number, "sources": [list(s) for s in sources],
                                          "before": before[number - 1], "after": lines[number - 1]})
             save_undo(undo_path, undo)
         moves = sorted((r for r in plan["rows"] if r["destination"]),
@@ -2350,32 +2361,57 @@ def cmd_undo(args):
             conflicts.append(f"recreating {removed['dir']} failed: {error.strerror or error}")
     created_dirs = [os.path.normpath(os.path.join(root_path(plan, created["root"]), created["dir"]))
                     for created in undo["created_dirs"]]
+    stays = []  # destinations of the moves this run leaves where apply put them
+    undone_moves = 0
     for move in reversed(undo["moves"]):
         root = root_path(plan, move["root"])
         dest = os.path.normpath(os.path.join(root, move["destination"]))
+        source = os.path.normpath(os.path.join(root, move["source"]))
         depth = len(dest.split(os.sep))
         carried = [k for k, path in enumerate(created_dirs)
                    if fold(path).startswith(fold(dest) + os.sep) and same_path(os.sep.join(path.split(os.sep)[:depth]), dest)]
-        if move["git"]:
-            result = git(root, "mv", "--", move["destination"], move["source"])
-            if result is None or result.returncode != 0:
-                conflicts.append(f"git mv back failed for {move['destination']}")
+        if move.get("undone") is None:
+            inner = next((d for d in stays if fold(d).startswith(fold(dest) + os.sep)), None)
+            if inner is not None:
+                conflicts.append(f"move back refused for {move['destination']}: {os.path.relpath(inner, root)} stays inside it")
+                stays.append(dest)
                 continue
-        else:
-            moved, back = os.path.join(root, move["destination"]), os.path.join(root, move["source"])
-            if not os.path.lexists(moved) and os.path.lexists(back):
-                continue  # recorded before the files moved, and apply stopped first
-            if os.path.lexists(back):
+            if move.get("untracked") and not os.path.lexists(dest) and index_holds(root, move):
+                move["undone"] = "done"  # recorded before the files moved, and apply stopped first
+                save_undo(undo_path, undo)
+                continue
+            for path in sorted((p for p in created_dirs if fold(p) == fold(source) or fold(p).startswith(fold(source) + os.sep)),
+                               key=len, reverse=True):
+                try:
+                    os.rmdir(path)  # a folder apply created there for another row, emptied when that row went back
+                except OSError:
+                    pass
+            if os.path.lexists(source):
                 conflicts.append(f"move back refused for {move['destination']}: {move['source']} exists")
+                stays.append(dest)
                 continue
-            try:
-                os.replace(moved, back)
-            except OSError as error:
-                conflicts.append(f"move back failed for {move['destination']}: {error.strerror or error}")
-                continue
+            if move["git"]:
+                result = git(root, "mv", "--", move["destination"], move["source"])
+                if result is None or result.returncode != 0:
+                    conflicts.append(f"git mv back failed for {move['destination']}")
+                    stays.append(dest)
+                    continue
+            else:
+                try:
+                    os.replace(dest, source)
+                except OSError as error:
+                    conflicts.append(f"move back failed for {move['destination']}: {error.strerror or error}")
+                    stays.append(dest)
+                    continue
+            move["undone"] = "moved"
+            save_undo(undo_path, undo)
+        if move["undone"] == "moved":
             if move.get("untracked") and not restore_entries(root, move["index"]):
                 conflicts.append(f"restoring the index entries of {move['source']} failed")
-        source = os.path.normpath(os.path.join(root, move["source"]))
+            else:
+                move["undone"] = "done"
+                save_undo(undo_path, undo)
+                undone_moves += 1
         for k in carried:  # a folder apply created inside the destination went back with it
             created_dirs[k] = os.path.join(source, *created_dirs[k].split(os.sep)[depth:])
     for path in reversed(created_dirs):
@@ -2384,30 +2420,53 @@ def cmd_undo(args):
                 os.rmdir(path)
         except OSError:
             pass
+    stayed = {(m["root"], m["source"]) for m in undo["moves"] if m.get("undone") is None}
     by_file = collections.defaultdict(list)
     for item in undo["rewrites"]:
-        by_file[(item["root"], item["file"])].append(item)
+        if not item.get("undone"):
+            by_file[(item["root"], item["file"])].append(item)
+    undone_rewrites = 0
     for (i, rel), items in sorted(by_file.items()):
+        held = [it for it in items if any((s[0], s[1]) in stayed for s in it.get("sources", []))]
+        for item in held:
+            conflicts.append(f"{rel}:{item['line']} kept: it names where a row that stays was moved")
+        items = [it for it in items if it not in held]
+        if not items:
+            continue
         path = os.path.join(root_path(plan, i), rel)
         text = read_text_strict(path)
         if text is None:
             conflicts.append(f"{rel}: unreadable or missing after apply; its rewrites are left as they are")
             continue
         lines = text.splitlines(True)
+        restored = []
         for item in items:
             if item["line"] <= len(lines) and lines[item["line"] - 1] == item["after"]:
                 lines[item["line"] - 1] = item["before"]
+                restored.append(item)
             else:
                 conflicts.append(f"{rel}:{item['line']} changed after apply; left as is")
+        if not restored:
+            continue
         try:
             write_lines(path, lines)
         except OSError as error:
-            conflicts.append(f"{rel}: writing its rewrites back failed: {error.strerror or error}; left as is")
+            conflicts.append(f"{rel}: writing its rewrites back failed: {error.strerror or error}")
+            continue
+        for item in restored:
+            item["undone"] = True
+        undone_rewrites += len(restored)
+        save_undo(undo_path, undo)
     for conflict in conflicts:
         print(conflict, file=sys.stderr)
     if not conflicts:
         os.remove(undo_path)
-    print(f"undid {len(undo['moves'])} moves and {len(undo['rewrites'])} line rewrites")
+    left_moves = sum(1 for m in undo["moves"] if m.get("undone") != "done")
+    left_rewrites = sum(1 for item in undo["rewrites"] if not item.get("undone"))
+    summary = f"undid {undone_moves} moves and {undone_rewrites} line rewrites"
+    if left_moves or left_rewrites:
+        summary += f"; {left_moves} moves and {left_rewrites} line rewrites not undone, listed above"
+    print(summary)
     return 1 if conflicts else 0
 
 

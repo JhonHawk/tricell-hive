@@ -529,6 +529,40 @@ class ApplyLayoutTest(Fixture, unittest.TestCase):
                                         if p.relative_to(repo).parts[0] != ".git"), tree)
                 self.assertEqual(self.state(repo), before)
 
+    def test_undo_moves_a_folder_back_over_the_empty_folders_apply_created_at_its_source(self):
+        for case, tracked in (("tracked", True), ("untracked", False)):
+            with self.subTest(case):
+                repo = monorepo(self.tmp() / "shop")
+                if not tracked:
+                    git(repo, "rm", "-r", "-q", "--cached", "_support/contracts")
+                    git(repo, "commit", "-q", "-m", "untrack contracts")
+                before = self.state(repo)
+                tree = sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.relative_to(repo).parts[0] != ".git")
+                plan_file = self.planned(repo, "--override", "_support/scripts/backfill-users.sh=_support/contracts/sub/backfill-users.sh")
+                self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+                result = self.run_cmd("undo", plan_file)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*")
+                                        if p.relative_to(repo).parts[0] != ".git"), tree)
+                self.assertEqual(self.state(repo), before)
+
+    def test_undo_keeps_a_moved_folder_that_holds_a_row_it_cannot_move_back(self):
+        repo = monorepo(self.tmp() / "shop")
+        before = self.state(repo)
+        inner = "_support/docs/contracts/sub/backfill-users.sh"
+        plan_file = self.planned(repo, "--override", f"_support/scripts/backfill-users.sh={inner}")
+        self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+        write(repo, "_support/scripts/backfill-users.sh", "another work\n")
+        result = self.run_cmd("undo", plan_file)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("_support/docs/contracts", result.stderr)
+        self.assertTrue((repo / inner).exists(), "the row stays where its record says it is")
+        self.assertFalse((repo / "_support/contracts").exists())
+        (repo / "_support/scripts/backfill-users.sh").unlink()
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(self.state(repo), before)
+
 
 def small_repo(repo):
     repo.mkdir(parents=True)
@@ -1334,6 +1368,8 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         write(repo, ".github/workflows/deploy.yml", "steps:\n  - run: _support/scripts/x.sh\n")
         write(repo, "_support/scripts/x.sh", "echo\n")
         commit(repo)
+        self.before_apply = (git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
+                             (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text())
         plan_file = self.make_plan(repo)
         self.assertEqual(self.apply_after_tag(repo, plan_file).returncode, 0)
         change(repo)
@@ -1350,9 +1386,10 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
             self.assertTrue((repo / source).exists(), name)
             self.assertFalse((repo / destination).exists(), name)
             self.assertNotEqual(git(repo, "ls-files", "--", source).stdout, "", name)
-        for name, old in ((".github/workflows/deploy.yml", "_support/scripts/x.sh"), (".github/workflows/ci.yml", "_support/scripts")):
-            if name not in unwritten:
-                self.assertIn(old, (repo / name).read_text(), name)
+        for name, (old, new) in ((".github/workflows/deploy.yml", ("_support/scripts/x.sh", "scripts/ci/x.sh")),
+                                 (".github/workflows/ci.yml", ("_support/scripts", "scripts/ci"))):
+            kept = name in unwritten or "x.sh" in blocked  # a line citing a row that stays keeps pointing where it is
+            self.assertIn(new if kept else old, (repo / name).read_text(), name)
         gone = ["scripts"] if "x.sh" not in blocked else []
         if "evidence" not in blocked:
             gone.append("_support/workspace/2026-02-03-legacy-evidence")
@@ -1368,6 +1405,7 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         self.assertEqual((repo / source).read_text(), "another work\n")
         self.assertEqual((repo / destination).read_text(), "evidence\n")
         self.assertEqual(git(repo, "ls-files", "--", source).stdout, "", "the index entry would track the other file")
+        self.assertEqual(result.stdout.strip(), "undid 2 moves and 2 line rewrites; 1 moves and 0 line rewrites not undone, listed above")
 
     def test_undo_leaves_a_folder_created_at_a_source_and_undoes_the_rest(self):
         source, destination = self.UNDO_MOVES["sessions"]
@@ -1375,6 +1413,71 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
         self.assertEqual(sorted(p.name for p in (repo / source).iterdir()), ["new.md"])
         self.assertEqual((repo / destination / "a.md").read_text(), "# session\n")
+
+    def test_undo_leaves_a_folder_created_at_a_tracked_source_and_undoes_the_rest(self):
+        source, destination = self.UNDO_MOVES["x.sh"]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, f"{source}/new.md", "another work\n"))
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["x.sh"])
+        self.assertEqual(sorted(p.name for p in (repo / source).iterdir()), ["new.md"])
+        self.assertEqual((repo / destination).read_text(), "echo\n")
+
+    def test_undo_reports_a_folder_created_at_a_source_whose_destination_is_gone(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):
+            shutil.rmtree(repo / destination)
+            write(repo, f"{source}/new.md", "another work\n")
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+        self.assertEqual(git(repo, "ls-files", "--", source).stdout, "", "the record still holds the index entries")
+
+    def test_undo_finishes_on_a_second_run_once_its_conflict_is_cleared(self):
+        source = self.UNDO_MOVES["evidence"][0]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, source, "another work\n"))
+        self.assertEqual(result.returncode, 1)
+        (repo / source).unlink()
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
+        self.assertEqual((git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
+                          (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text()),
+                         self.before_apply)
+
+    def test_undo_reports_a_source_staged_after_its_destination_was_removed(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):
+            shutil.rmtree(repo / destination)
+            write(repo, f"{source}/new.md", "another work\n")
+            git(repo, "add", "--", f"{source}/new.md")
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+        self.assertEqual(git(repo, "ls-files", "--", source).stdout, f"{source}/new.md\n")
+
+    def test_undo_finishes_once_the_index_it_could_not_write_is_free(self):
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, ".git/index.lock", ""))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        (repo / ".git/index.lock").unlink()
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
+        self.assertEqual((git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
+                          (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text()),
+                         self.before_apply)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes a read-only file")
+    def test_undo_run_again_leaves_alone_the_lines_an_earlier_run_restored(self):
+        source = self.UNDO_MOVES["evidence"][0]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, source, "another work\n"))
+        self.assertEqual(result.returncode, 1)
+        (repo / source).unlink()
+        (repo / ".github/workflows/deploy.yml").chmod(0o444)
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout.strip(), "undid 1 moves and 0 line rewrites")
 
     def test_undo_reports_a_destination_removed_after_apply_and_undoes_the_rest(self):
         source, destination = self.UNDO_MOVES["sessions"]
