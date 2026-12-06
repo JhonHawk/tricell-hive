@@ -13,15 +13,11 @@ import (
 	"testing"
 )
 
-// unboundedReadDirs are the trees, relative to the repository root, whose Go
-// sources must bound each line they read.
 var unboundedReadDirs = []string{"integrations", "tooling", filepath.Join("tests", "pilot")}
 
 // unboundedReadMethods grow their result until the delimiter, with no limit.
 var unboundedReadMethods = map[string]bool{"ReadBytes": true, "ReadString": true}
 
-// unboundedReadExceptions are the only calls allowed to read a line with no
-// limit. Each names one file, one function and one method, and why.
 var unboundedReadExceptions = []struct {
 	file, function, method, reason string
 }{
@@ -89,8 +85,6 @@ func checkUnboundedReadsInSource(path string, src []byte) ([]string, error) {
 	return violations, nil
 }
 
-// scanUnboundedReads checks every non-test Go file under unboundedReadDirs of
-// root, leaving out node_modules and testdata.
 func scanUnboundedReads(root string) ([]string, error) {
 	var violations []string
 	for _, dir := range unboundedReadDirs {
@@ -129,9 +123,6 @@ func scanUnboundedReads(root string) ([]string, error) {
 	return violations, nil
 }
 
-// TestNoUnboundedLineReads rejects unbounded ReadBytes and ReadString calls
-// across integrations/, tooling/ and tests/pilot/ (commits 2d759cb4 and
-// view_reconcile), except the calls unboundedReadExceptions names.
 func TestNoUnboundedLineReads(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -166,9 +157,6 @@ func TestReadBytesGuardCatchesPastMistakes(t *testing.T) {
 	}
 }
 
-// TestUnboundedReadGuardScansIntegrationsAndExemptsOnlyTheInstallerPrompt
-// plants unbounded reads in a temporary tree: only the installer prompt's
-// ReadString is exempt, and the same call anywhere else is flagged.
 func TestUnboundedReadGuardScansIntegrationsAndExemptsOnlyTheInstallerPrompt(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
