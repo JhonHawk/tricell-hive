@@ -2,7 +2,7 @@
 
 Read at step 5 of [create-design](../SKILL.md), once the first review is reconciled, to draw the rule cards; at its step 7, when the user answers a rule; in the [mobile phase](approval.md#mobile-phase), to add the rows that hold only on mobile; and from any later flow when a rule a card shows changes or a decision contradicts an approved frame. [Business rules](../../hive-core/business/business-rules.md) defines a business rule; [business record](../../hive-core/business/business-record.md) holds the line that records it and its statuses.
 
-A rule card is an annotation beside a frame that lists the business rules shaping that screen which the frame does not say by itself, so a reader of the design file finds them without the ticket; it is not part of the interface.
+A rule card is an annotation beside a frame that lists the business rules shaping that screen which the frame does not say by itself, apart from the reused field limits «Which rules go on a card» leaves out, so a reader of the design file finds them without the ticket; it is not part of the interface.
 
 ## Which rules go on a card
 
@@ -13,7 +13,7 @@ For each frame the work drew, take:
 
 Keep a rule only when its condition or its consequence is not written in the frame's visible text: leave out a rule that a label, a helper text or a message of the frame already says in full. Add each stated rule you keep to the record only when that screen has no line for it, as `rule: <the rule> · screen <name> · stated: <source> · found by drawer`.
 
-A field's limit, one of those [form validation](../../hive-core/build/form-validation.md) lists, goes on the card only when the user decides it, as a `proposed` row that becomes a decision once answered. Leave off the card a limit that form validation reuses from the ticket, a spec, the storage's capacity or an existing field holding the same data: the plan sets it from that same source, and a row per field would bury the rules the user has to answer.
+Both sources above leave out one kind of rule: a field's limit, one of those [form validation](../../hive-core/build/form-validation.md) lists, that form validation reuses from the ticket, a spec, the storage's capacity or an existing field holding the same data. The plan sets such a limit from that same source, and a row per field would bury the rules the user has to answer. Any other limit keeps its row with its record status (`proposed`, `assumption` or `approved`), as any rule does.
 
 A frame with no rule to keep gets no card. A `scope` rule has stopped its screens, so it has no frame and no card. The 440 px frames of a web screen served on mobile share their screen's card: draw no second one. A rule that holds only on mobile, or a difference of behavior only the mobile frames show, goes on that card in a row whose origin line starts with «on mobile», added when the [mobile phase](approval.md#mobile-phase) draws those frames; a frame with no card gets one then. A screen drawn with alternatives gets one card per alternative.
 

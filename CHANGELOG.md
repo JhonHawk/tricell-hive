@@ -12,6 +12,7 @@ raise the minor or the patch version.
 
 ### Changed
 
+- create-design draws one invalid input frame per form, plus a frame for each field whose value shows or hides other fields or changes the layout, and its rule cards leave off the field limits reused from the ticket, a spec, the storage or an existing field.
 - Viewer guidance keeps independent views or flows in separate capture
   histories, even when they share a screen. When the browser can be inspected,
   the agent checks access to the requested work before reporting it open.
