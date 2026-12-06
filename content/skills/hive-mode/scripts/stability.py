@@ -13,7 +13,9 @@ preferring origin/<base>, and never fetches.
 - Reverted after merge: a revert commit whose body names a commit that was
   already on the base before its integration.
 - In-branch revert: a revert of commits that had not reached the base before
-  its own integration, such as a revert inside the same branch or push.
+  its own integration, such as a revert inside the same branch or push. A
+  revert pushed directly within an hour of the commit it reverts joins that
+  push's group and counts here too: git cannot tell the two cases apart.
 - Unresolved revert: a revert subject that names no commit git can resolve.
 - Rework: a fix integration (a fix/ or hotfix/ branch, or a fix: subject)
   whose files, leaving out lockfiles, changelogs, manifests and files most
