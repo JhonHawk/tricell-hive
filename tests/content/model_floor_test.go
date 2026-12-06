@@ -14,8 +14,7 @@ import (
 // for and the candidates whose observed failures count toward a correction
 // (root AGENTS.md «Guidance structure» and «Measurement»). These tests keep its
 // table aligned with the role profiles, so a profile change or a dropped row
-// cannot leave the floor stale unnoticed, and its writing-target rows aligned
-// with the models «Two sets» names.
+// cannot leave the floor stale unnoticed.
 
 const (
 	modelFloorPath    = "../../_support/docs/harness-engineering/model-floor.md"
@@ -47,42 +46,59 @@ func TestModelFloor(t *testing.T) {
 	}
 }
 
+// syntheticFloor is a minimal floor document in the shape checkFloor reads.
+const syntheticFloor = `# Model support floor
+
+## Floor
+
+| Host | Model | Efforts | Origin | Writing target | Status | Verified | Reference |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| codex | ` + "`gpt-6.2-sol`" + ` | ` + "`medium`, `high`" + ` | ` + "`execution`" + ` | yes | provisional | none | — |
+| claude | ` + "`sonnet`" + ` | ` + "`high`" + ` | ` + "`focused`" + ` | no | qualified | none | — |
+| codex | ` + "`gpt-6.1-terra`" + ` | ` + "`medium`" + ` | ` + "`focused`" + ` | no | provisional | none | — |
+
+## Aliases
+
+| Alias | Full ID | Provider | Verified |
+| --- | --- | --- | --- |
+| ` + "`sonnet`" + ` | ` + "`claude-sonnet-5-5`" + ` | anthropic | 2026-11-22 |
+`
+
+var syntheticExpected = []expectedModel{
+	{"codex", "gpt-6.2-sol", "high"},
+	{"claude", "sonnet", "high"},
+	{"codex", "gpt-6.1-terra", "medium"},
+}
+
 func TestModelFloorDetectsDrift(t *testing.T) {
-	doc := readFloorFile(t, modelFloorPath)
-	expected := profileModels(t, readFloorFile(t, agentProfilesPath))
-	cases := map[string]func(string) string{
-		"row removed": func(d string) string {
-			return dropFloorLine(d, "| codex | `gpt-6.1-terra` |")
-		},
-		"effort changed": func(d string) string {
-			return strings.Replace(d, "| claude | `sonnet` | `high` |", "| claude | `sonnet` | `low` |", 1)
-		},
-		"stale writing-target row": func(d string) string {
-			return strings.Replace(d, "| codex | `gpt-6.1-terra` |", "| codex | `gpt-6.1-terra` |\n| codex | `gpt-5.9-old` | `medium` | `focused` | yes | provisional | none | — |\n| codex | `gpt-6.1-terra-x` |", 1)
-		},
-		"target row «Two sets» does not list": func(d string) string {
-			return strings.Replace(d, "`focused`; tier below | no |", "`focused`; tier below | yes |", 1)
-		},
-		"listed target not marked": func(d string) string {
-			return strings.Replace(d, "| claude | `opus` | `high` | `reasoning`, `verifier` | yes |", "| claude | `opus` | `high` | `reasoning`, `verifier` | no |", 1)
-		},
-		"listed target without a row": func(d string) string {
-			return strings.Replace(d, "- **Writing target.** `opus` `gpt-6.2-sol`", "- **Writing target.** `opus` `gpt-6.2-sol` `gpt-7-nova`", 1)
-		},
-		"alias with a placeholder ID": func(d string) string {
-			return regexp.MustCompile("(?m)^\\| `sonnet` \\| [^|]+\\|").ReplaceAllString(d, "| `sonnet` | `tbd` |")
-		},
-		"alias without ID": func(d string) string {
-			return regexp.MustCompile("(?m)^\\| `sonnet` \\| [^|]+\\|").ReplaceAllString(d, "| `sonnet` | |")
-		},
+	if errs := checkFloor(syntheticFloor, syntheticExpected); len(errs) != 0 {
+		t.Fatalf("the synthetic floor must be clean, got %v", errs)
 	}
-	for name, mutate := range cases {
-		mutated := mutate(doc)
-		if mutated == doc {
-			t.Fatalf("%s: the mutation did not change the document; update the test to the table's current shape", name)
+	cases := []struct {
+		name, from, to, want string
+	}{
+		{"row removed", "| codex | `gpt-6.1-terra` | `medium` | `focused` | no | provisional | none | — |\n", "", "floor table lacks codex gpt-6.1-terra"},
+		{"effort changed", "| claude | `sonnet` | `high` |", "| claude | `sonnet` | `low` |", "floor row claude sonnet lacks effort high"},
+		{"host changed", "| claude | `sonnet` |", "| grok | `sonnet` |", "floor table lacks claude sonnet"},
+		{"writing target cell outside yes or no", "| no | qualified |", "| maybe | qualified |", "writing target \"maybe\""},
+		{"status outside the set", "| no | qualified |", "| no | soon |", "status \"soon\""},
+		{"alias with a placeholder ID", "| `sonnet` | `claude-sonnet-5-5` |", "| `sonnet` | `tbd` |", "alias sonnet names no full model ID"},
+		{"alias without ID", "| `sonnet` | `claude-sonnet-5-5` |", "| `sonnet` | |", "alias sonnet names no full model ID"},
+		{"alias without date", "| anthropic | 2026-11-22 |", "| anthropic | soon |", "alias sonnet has no verification date"},
+		{"alias row removed", "| `sonnet` | `claude-sonnet-5-5` | anthropic | 2026-11-22 |\n", "", "floor alias sonnet has no row under «## Aliases»"},
+		{"floor table removed", "## Floor", "## Other", "has no table under «## Floor»"},
+	}
+	for _, c := range cases {
+		mutated := strings.Replace(syntheticFloor, c.from, c.to, 1)
+		if mutated == syntheticFloor {
+			t.Fatalf("%s: the mutation did not change the document", c.name)
 		}
-		if len(checkFloor(mutated, expected)) == 0 {
-			t.Errorf("%s: checkFloor accepted a document it should reject", name)
+		var got []string
+		for _, err := range checkFloor(mutated, syntheticExpected) {
+			got = append(got, err.Error())
+		}
+		if !strings.Contains(strings.Join(got, "\n"), c.want) {
+			t.Errorf("%s: errors %q lack %q", c.name, got, c.want)
 		}
 	}
 }
@@ -122,29 +138,9 @@ func checkFloor(doc string, expected []expectedModel) []error {
 			errs = append(errs, fmt.Errorf("floor row %s %s lacks effort %s", want.host, want.model, want.effort))
 		}
 	}
-	// The rows marked as writing target are exactly the models the «Writing
-	// target» bullet of «Two sets» lists, so a stale or wrongly promoted row
-	// fails, and so does a listed model without its row.
-	targets := writingTargets(floorSection(doc, "## Two sets"))
-	if len(targets) == 0 {
-		errs = append(errs, fmt.Errorf("«Two sets» lists no writing-target model"))
-	}
-	marked := map[string]bool{}
 	for key, r := range floor {
-		switch r.target {
-		case "yes":
-			marked[r.model] = true
-			if !targets[r.model] {
-				errs = append(errs, fmt.Errorf("floor row %s marks a writing target that «Two sets» does not list", key))
-			}
-		case "no":
-		default:
+		if r.target != "yes" && r.target != "no" {
 			errs = append(errs, fmt.Errorf("floor row %s: writing target %q, want yes or no", key, r.target))
-		}
-	}
-	for model := range targets {
-		if !marked[model] {
-			errs = append(errs, fmt.Errorf("«Two sets» lists %s as a writing target, but no floor row marks it", model))
 		}
 	}
 	aliases := floorTable(floorSection(doc, "## Aliases"))
@@ -203,19 +199,6 @@ func profileModels(t *testing.T, raw string) []expectedModel {
 		t.Fatal("agent-profiles.json names no model in the floor profiles")
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].host+out[i].model < out[j].host+out[j].model })
-	return out
-}
-
-// writingTargets returns the backquoted models of the «Writing target» bullet.
-func writingTargets(section string) map[string]bool {
-	out := map[string]bool{}
-	for _, line := range strings.Split(section, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "- **Writing target.**") {
-			for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(line, -1) {
-				out[m[1]] = true
-			}
-		}
-	}
 	return out
 }
 

@@ -1,6 +1,7 @@
 package content
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -51,15 +52,25 @@ func frontmatterScalar(text, key string) (string, bool, error) {
 // equals its folder name (a host resolves the skill by that name) and that its
 // `description` is present and within the limit.
 func TestSkillFrontmatterNameAndDescription(t *testing.T) {
-	paths, err := filepath.Glob("../../content/skills/*/SKILL.md")
+	for _, problem := range skillFrontmatterProblems(t, "../..") {
+		t.Error(problem)
+	}
+}
+
+// skillFrontmatterProblems returns one message per skill under
+// root/content/skills whose name or description breaks that rule.
+func skillFrontmatterProblems(t *testing.T, root string) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(root, "content/skills/*/SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(paths) == 0 {
 		t.Fatal("no skills found under content/skills")
 	}
+	var problems []string
 	for _, path := range paths {
-		rel := filepath.ToSlash(path[len("../../"):])
+		rel := filepath.ToSlash(path[len(root)+1:])
 		folder := filepath.Base(filepath.Dir(path))
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -69,20 +80,55 @@ func TestSkillFrontmatterNameAndDescription(t *testing.T) {
 		name, ok, err := frontmatterScalar(text, "name")
 		switch {
 		case err != nil:
-			t.Errorf("%s: `name` is not a single-line scalar", rel)
+			problems = append(problems, fmt.Sprintf("%s: `name` is not a single-line scalar", rel))
 		case !ok:
-			t.Errorf("%s: frontmatter has no `name`", rel)
+			problems = append(problems, fmt.Sprintf("%s: frontmatter has no `name`", rel))
 		case name != folder:
-			t.Errorf("%s: `name` is %q, want the folder name %q", rel, name, folder)
+			problems = append(problems, fmt.Sprintf("%s: `name` is %q, want the folder name %q", rel, name, folder))
 		}
 		description, ok, err := frontmatterScalar(text, "description")
 		switch {
 		case err != nil:
-			t.Errorf("%s: `description` is not a single-line scalar", rel)
+			problems = append(problems, fmt.Sprintf("%s: `description` is not a single-line scalar", rel))
 		case !ok || strings.TrimSpace(description) == "":
-			t.Errorf("%s: frontmatter has no non-empty `description`", rel)
+			problems = append(problems, fmt.Sprintf("%s: frontmatter has no non-empty `description`", rel))
 		case utf8.RuneCountInString(description) > skillDescriptionLimit:
-			t.Errorf("%s: `description` is %d characters, over the %d-character limit", rel, utf8.RuneCountInString(description), skillDescriptionLimit)
+			problems = append(problems, fmt.Sprintf("%s: `description` is %d characters, over the %d-character limit", rel, utf8.RuneCountInString(description), skillDescriptionLimit))
+		}
+	}
+	return problems
+}
+
+func TestSkillFrontmatterCatchesViolations(t *testing.T) {
+	root := t.TempDir()
+	skill := func(folder, frontmatter string) {
+		dir := filepath.Join(root, "content/skills", folder)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\n"+frontmatter+"\n---\nbody\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skill("valid", "name: valid\ndescription: Does a thing.")
+	skill("wrong-name", "name: other\ndescription: Does a thing.")
+	skill("no-description", "name: no-description")
+	skill("too-long", "name: too-long\ndescription: "+strings.Repeat("a", skillDescriptionLimit+1))
+	skill("at-limit", "name: at-limit\ndescription: "+strings.Repeat("a", skillDescriptionLimit))
+
+	problems := strings.Join(skillFrontmatterProblems(t, root), "\n")
+	for _, want := range []string{
+		"content/skills/wrong-name/SKILL.md: `name` is \"other\", want the folder name \"wrong-name\"",
+		"content/skills/no-description/SKILL.md: frontmatter has no non-empty `description`",
+		"content/skills/too-long/SKILL.md: `description` is 1025 characters",
+	} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("problems lack %q:\n%s", want, problems)
+		}
+	}
+	for _, clean := range []string{"content/skills/valid/", "content/skills/at-limit/"} {
+		if strings.Contains(problems, clean) {
+			t.Errorf("a valid skill was reported (%s):\n%s", clean, problems)
 		}
 	}
 }

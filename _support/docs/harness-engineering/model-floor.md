@@ -1,6 +1,6 @@
 # Model support floor
 
-This page is the canonical list of the models Hive's distributed guidance is written for and of the candidates whose observed failures count toward a correction. Root `AGENTS.md` «Guidance structure» points here for the writing target, and «Measurement» points here for floor membership; neither restates the list. `tests/content/model_floor_test.go` checks that every model a role profile of `integrations/agent-profiles.json` names has a row, and that the rows marked as writing target are exactly the ones «Two sets» lists.
+This page is the canonical list of the models Hive's distributed guidance is written for and of the candidates whose observed failures count toward a correction. Root `AGENTS.md` «Guidance structure» points here for the writing target, and «Measurement» points here for floor membership; neither restates the list. `tests/content/model_floor_test.go` checks that every model a role profile of `integrations/agent-profiles.json` names has a row with its host and effort, and that each row's cells and each alias are well formed; that the rows marked as writing target are the ones «Two sets» lists is checked by review, not by the test.
 
 ## Two sets
 

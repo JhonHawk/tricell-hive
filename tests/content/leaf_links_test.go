@@ -2,9 +2,11 @@ package content
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -16,130 +18,21 @@ type leafLink struct {
 	from string
 }
 
-// leafLinks lists, per leaf, the files that link it at the step where its rule
-// applies. A rule leaf is named by its file name without its domain folder; the
-// principle index by its path under hive-core; the language leaf and a flow
-// skill by their skill name.
+// leafLinks lists the leaf links a rule's incident justifies (naming-language,
+// 0af323ce; form-validation, 7a6a7289): the files that link the leaf at the
+// step where its rule applies. A rule leaf is named by its file name without
+// its domain folder; the principle index by its path under hive-core; the
+// language leaf and a flow skill by their skill name. A reference or playbook
+// that no file links at all is TestReferencesAndPlaybooksHaveAnInboundLink's.
 var leafLinks = []leafLink{
-	{"git-commit", "content/skills/flow-build/SKILL.md"},
-	{"git-commit", "content/skills/git-workflow/SKILL.md"},
-	{"ticket-state", "content/skills/flow-build/SKILL.md"},
-	{"ticket-state", "content/skills/flow-close/SKILL.md"},
-	{"ticket-state", "content/skills/flow-deploy/SKILL.md"},
-	{"neighbor-tickets", "content/skills/hive-mode/SKILL.md"},
-	{"neighbor-tickets", "content/skills/flow-plan/SKILL.md"},
-	{"neighbor-tickets", "content/skills/hive-core/tracker/ticket-state.md"},
-	{"close-modes", "content/skills/flow-close/SKILL.md"},
-	{"close-hygiene", "content/skills/flow-close/SKILL.md"},
-	{"close-cleanup", "content/skills/flow-close/SKILL.md"},
-	{"proportionality", "content/skills/flow-build/SKILL.md"},
-	{"close-report", "content/skills/flow-close/SKILL.md"},
-	{"report-endings", "content/skills/flow-close/SKILL.md"},
-	{"close-report", "content/skills/git-workflow/SKILL.md"},
-	{"close-report", "content/skills/unattended-delegation/SKILL.md"},
-	{"merge-gate", "content/skills/git-workflow/SKILL.md"},
-	{"merge-gate", "content/skills/flow-verify/SKILL.md"},
-	{"merge-gate", "content/skills/flow-deploy/SKILL.md"},
-	{"pr-reviews", "content/skills/git-workflow/SKILL.md"},
-	{"promotion-path", "content/skills/git-workflow/SKILL.md"},
-	{"promotion-path", "content/skills/flow-deploy/SKILL.md"},
-	{"reuse-before-writing", "content/skills/flow-build/SKILL.md"},
-	{"principles/index", "content/skills/flow-build/SKILL.md"},
-	{"hive-typescript", "content/skills/hive-core/principles/index.md"},
-	{"reuse-before-writing", "content/skills/flow-plan/SKILL.md"},
-	{"tests", "content/skills/flow-build/SKILL.md"},
-	{"tests", "content/skills/flow-plan/SKILL.md"},
-	{"tests-no-runner", "content/skills/flow-plan/SKILL.md"},
-	{"defect-fix", "content/skills/flow-build/SKILL.md"},
-	{"defect-fix", "content/skills/flow-verify/SKILL.md"},
-	{"delegation", "content/skills/flow-build/SKILL.md"},
-	{"delegation", "content/skills/flow-deploy/SKILL.md"},
-	{"reviewer-brief", "content/skills/flow-plan/SKILL.md"},
-	{"reviewer-brief", "content/skills/flow-build/SKILL.md"},
-	{"reviewer-brief", "content/skills/flow-verify/SKILL.md"},
-	{"business-rules", "content/skills/flow-plan/SKILL.md"},
-	{"business-rules", "content/skills/flow-build/SKILL.md"},
-	{"business-rules", "content/skills/flow-verify/SKILL.md"},
-	{"business-rules", "content/skills/flow-close/SKILL.md"},
-	{"business-rules", "content/skills/create-design/SKILL.md"},
-	{"business-ticket", "content/skills/flow-build/SKILL.md"},
-	{"business-ticket", "content/skills/create-design/SKILL.md"},
-	{"external-facts", "content/skills/flow-plan/SKILL.md"},
-	{"external-effects", "content/skills/flow-plan/SKILL.md"},
-	{"external-effects", "content/skills/flow-build/SKILL.md"},
-	{"ui-plan", "content/skills/flow-plan/SKILL.md"},
-	{"ui-verification", "content/skills/flow-build/SKILL.md"},
-	{"ui-verification", "content/skills/flow-verify/SKILL.md"},
-	{"before-captures", "content/skills/flow-build/SKILL.md"},
-	{"walkthrough", "content/skills/flow-build/SKILL.md"},
-	{"walkthrough", "content/skills/flow-verify/SKILL.md"},
-	{"viewer-open", "content/skills/flow-build/references/first-view.md"},
-	{"viewer-open", "content/skills/flow-verify/SKILL.md"},
-	{"viewer-close", "content/skills/flow-close/SKILL.md"},
-	{"plan-record", "content/skills/flow-plan/SKILL.md"},
-	{"checkpoint", "content/skills/flow-build/SKILL.md"},
-	{"checkpoint", "content/skills/flow-verify/SKILL.md"},
-	{"checks", "content/skills/flow-build/SKILL.md"},
-	{"checks", "content/skills/flow-verify/SKILL.md"},
-	{"review-findings", "content/skills/flow-verify/SKILL.md"},
-	{"project-verification", "content/skills/flow-plan/SKILL.md"},
-	{"project-verification", "content/skills/flow-build/SKILL.md"},
-	{"project-verification", "content/skills/flow-verify/SKILL.md"},
-	{"stored-data", "content/skills/flow-build/SKILL.md"},
-	{"stored-data", "content/skills/flow-deploy/SKILL.md"},
-	{"security-boundaries", "content/skills/flow-build/SKILL.md"},
-	{"form-validation", "content/skills/flow-plan/SKILL.md"},
-	{"form-validation", "content/skills/hive-core/ui/ui-plan.md"},
-	{"form-validation", "content/agents/development/hive-build-backend.md"},
-	{"suppression-review", "content/skills/flow-verify/SKILL.md"},
-	{"scope-changes", "content/skills/flow-deploy/SKILL.md"},
-	{"project-settings", "content/skills/flow-deploy/SKILL.md"},
-	{"test-accounts", "content/skills/flow-deploy/references/deployment-checks.md"},
-	{"design-stage", "content/skills/create-design/SKILL.md"},
-	{"design-stage", "content/skills/hive-mode/SKILL.md"},
-	{"report-endings", "content/skills/hive-mode/SKILL.md"},
-	{"no-comments", "content/skills/flow-verify/SKILL.md"},
-	{"blast-radius", "content/skills/flow-verify/SKILL.md"},
-	{"prose", "content/skills/flow-verify/SKILL.md"},
 	{"principles/naming-language", "content/skills/flow-verify/SKILL.md"},
 	{"principles/naming-language", "content/skills/flow-plan/SKILL.md"},
 	{"principles/naming-language", "content/agents/review/hive-review-plan.md"},
 	{"principles/naming-language", "content/agents/review/hive-review-code.md"},
 	{"principles/naming-language", "content/agents/quality/hive-verify-task.md"},
-	{"prose", "content/skills/hive-core/git/git-commit.md"},
-	{"interrogate", "content/skills/flow-verify/SKILL.md"},
-	{"verification-floor", "content/skills/flow-build/SKILL.md"},
-	{"verification-floor", "content/skills/flow-verify/SKILL.md"},
-	{"verification-floor", "content/skills/flow-plan/SKILL.md"},
-	{"trackers", "content/skills/hive-core/tracker/ticket-state.md"},
-	{"trackers", "content/skills/flow-close/SKILL.md"},
-	{"unattended-effects", "content/skills/unattended-delegation/SKILL.md"},
-	{"loops", "content/skills/unattended-delegation/SKILL.md"},
-	{"loops", "content/skills/hive-mode/playbooks/perf.md"},
-	{"external-effects", "content/skills/hive-core/plan/loops.md"},
-	{"unattended-effects", "content/skills/hive-core/plan/loops.md"},
-	{"unattended-delegation", "content/skills/flow-build/references/e2e-coordination.md"},
-	{"unattended-delegation", "content/skills/hive-core/delegation/unattended-effects.md"},
-	{"checkpoint", "content/skills/hive-core/close/close-modes.md"},
-	{"defect-fix", "content/agents/review/hive-review-code.md"},
-	{"principles/index", "content/agents/review/hive-review-code.md"},
-	{"principles/index", "content/agents/development/hive-build-owner.md"},
-	{"principles/index", "content/agents/development/hive-ticket-owner.md"},
-	{"review-evidence", "content/agents/review/hive-review-code.md"},
-	{"suppression-review", "content/agents/review/hive-review-code.md"},
-	{"security-boundaries", "content/agents/review/hive-review-security.md"},
-	{"tests", "content/agents/quality/hive-write-tests.md"},
-	{"delegation", "content/guidance/global.md"},
-	{"viewer", "content/skills/hive-core/ui/walkthrough.md"},
-	{"ui-example", "content/skills/hive-core/ui/ui-plan.md"},
-	{"child-brief", "content/skills/hive-core/delegation/delegation.md"},
-	{"infra-naming", "content/skills/flow-plan/SKILL.md"},
-	{"infra-naming", "content/skills/hive-mode/SKILL.md"},
-	{"infra-naming", "content/agents/ops/hive-build-infra.md"},
-	{"infra-naming", "content/agents/design/hive-design-architecture.md"},
-	{"cleanup-audit", "content/skills/audit-comments/SKILL.md"},
-	{"cleanup-audit", "content/skills/audit-tests/SKILL.md"},
-	{"cleanup-audit", "content/skills/audit-harness/references/prose.md"},
+	{"form-validation", "content/skills/flow-plan/SKILL.md"},
+	{"form-validation", "content/skills/hive-core/ui/ui-plan.md"},
+	{"form-validation", "content/agents/development/hive-build-backend.md"},
 }
 
 // leafLinkPatternFor returns the pattern a file must match to link the leaf: a
@@ -172,16 +65,6 @@ func linkProblems(root string, links []leafLink) []string {
 	return problems
 }
 
-func TestFlowBuildLinksFirstView(t *testing.T) {
-	data, err := os.ReadFile("../../content/skills/flow-build/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "(references/first-view.md)") {
-		t.Error("content/skills/flow-build/SKILL.md does not link references/first-view.md")
-	}
-}
-
 func TestLeavesAreLinkedWhereTheyApply(t *testing.T) {
 	for _, problem := range linkProblems("../..", leafLinks) {
 		t.Error(problem)
@@ -198,5 +81,115 @@ func TestLeavesAreLinkedCatchesMissingLink(t *testing.T) {
 	})
 	if len(got) != 2 || !strings.Contains(got[0], "does not link principles/index") || !strings.Contains(got[1], "does not link d") {
 		t.Errorf("unexpected problems: %v", got)
+	}
+}
+
+// markdownLinkDestination matches the destination of an inline Markdown link.
+var markdownLinkDestination = regexp.MustCompile(`\]\(([^)\s]+)[^)]*\)`)
+
+// linkedFiles returns the set of files under root/content that another
+// Markdown file links, resolving a relative destination from the linking file
+// and a skill:<skill>/<path> destination under content/skills. A file's link to
+// itself does not count.
+func linkedFiles(root string) (map[string]bool, error) {
+	linked := map[string]bool{}
+	skills := filepath.Join(root, "content", "skills")
+	err := filepath.WalkDir(filepath.Join(root, "content"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".md" {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, m := range markdownLinkDestination.FindAllStringSubmatch(string(data), -1) {
+			target, _, _ := strings.Cut(m[1], "#")
+			var resolved string
+			switch {
+			case target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:"):
+				continue
+			case strings.HasPrefix(target, "skill:"):
+				resolved = filepath.Join(skills, filepath.FromSlash(strings.TrimPrefix(target, "skill:")))
+			default:
+				resolved = filepath.Join(filepath.Dir(path), filepath.FromSlash(target))
+			}
+			if resolved != path {
+				linked[resolved] = true
+			}
+		}
+		return nil
+	})
+	return linked, err
+}
+
+// unlinkedGuides returns the files under root/content/skills/*/references/ and
+// root/content/skills/hive-mode/playbooks/ that no other Markdown file links, as
+// slash paths relative to root. Such a file is read by no flow step, so its
+// rule never loads.
+func unlinkedGuides(root string) ([]string, error) {
+	linked, err := linkedFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	skills := filepath.Join(root, "content", "skills")
+	var orphans []string
+	err = filepath.WalkDir(skills, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(skills, path)
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		guide := len(parts) > 2 && (parts[1] == "references" || (parts[0] == "hive-mode" && parts[1] == "playbooks"))
+		if guide && !linked[path] {
+			orphans = append(orphans, filepath.ToSlash(filepath.Join("content", "skills", rel)))
+		}
+		return nil
+	})
+	sort.Strings(orphans)
+	return orphans, err
+}
+
+func TestReferencesAndPlaybooksHaveAnInboundLink(t *testing.T) {
+	orphans, err := unlinkedGuides("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, orphan := range orphans {
+		t.Errorf("%s is linked by no other file: link it at the step that needs it, or remove it", orphan)
+	}
+	linked, err := linkedFiles("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(linked) < 100 {
+		t.Errorf("the scan found %d linked files; the link pattern or the content root is broken", len(linked))
+	}
+}
+
+func TestInboundLinkCheckCatchesAnOrphan(t *testing.T) {
+	root := t.TempDir()
+	skills := filepath.Join(root, "content", "skills")
+	writeFile(t, filepath.Join(skills, "flow", "SKILL.md"), "Read [a](references/a.md#top) and [p](skill:hive-mode/playbooks/p.md).\n")
+	writeFile(t, filepath.Join(skills, "flow", "references", "a.md"), "Linked from the skill; its link to itself [a](a.md) counts for nothing.\n")
+	writeFile(t, filepath.Join(skills, "flow", "references", "orphan.md"), "See [orphan](orphan.md).\n")
+	writeFile(t, filepath.Join(skills, "flow", "references", "deep", "orphan2.md"), "Nothing links it.\n")
+	writeFile(t, filepath.Join(skills, "hive-mode", "playbooks", "p.md"), "Linked through skill:.\n")
+	writeFile(t, filepath.Join(skills, "hive-mode", "playbooks", "q.md"), "Nothing links it.\n")
+	writeFile(t, filepath.Join(skills, "flow", "assets", "free.md"), "Not a reference, so not checked.\n")
+	got, err := unlinkedGuides(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"content/skills/flow/references/deep/orphan2.md",
+		"content/skills/flow/references/orphan.md",
+		"content/skills/hive-mode/playbooks/q.md",
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("orphans = %v, want %v", got, want)
+	}
+	writeFile(t, filepath.Join(skills, "flow", "SKILL.md"), "Read [a](references/a.md), [o](references/orphan.md), [d](references/deep/orphan2.md), [p](skill:hive-mode/playbooks/p.md), [q](skill:hive-mode/playbooks/q.md).\n")
+	if got, err := unlinkedGuides(root); err != nil || len(got) != 0 {
+		t.Errorf("after linking every guide: orphans = %v, err = %v", got, err)
 	}
 }

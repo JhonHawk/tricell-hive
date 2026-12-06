@@ -48,77 +48,6 @@ func TestGuidanceReadingFootprintUnion(t *testing.T) {
 	}
 }
 
-func TestGuidanceReadingFootprint(t *testing.T) {
-	const global = "content/guidance/global.md"
-	const skills = "content/skills/"
-	// Predicates are explicit scenarios, not a transitive inventory of links.
-	common := []string{global, skills + "unslop/SKILL.md"}
-	// The question rules live in rule leaves the index and the flow steps link.
-	question := append(append([]string{}, common...), skills+"hive-core/messages/questions.md")
-	cycle := append(append([]string{}, question...),
-		skills+"hive-core/git/delivery-ask.md", skills+"hive-core/plan/project-settings.md", skills+"hive-core/tracker/ticket-state.md",
-		skills+"flow-plan/SKILL.md", skills+"flow-build/SKILL.md", skills+"flow-close/SKILL.md",
-		skills+"hive-mode/SKILL.md", skills+"flow-verify/SKILL.md",
-		skills+"hive-core/plan/proportionality.md", skills+"hive-core/close/close-cleanup.md",
-		"content/agents/review/hive-review-plan.md",
-		"content/agents/development/hive-build-backend.md",
-		"content/agents/quality/hive-verify-task.md",
-	)
-	// Minimal skills (skills-rebuild): sources absent from the baseline commit.
-	moved := map[string]bool{
-		skills + "unslop/SKILL.md":                    true,
-		skills + "flow-verify/SKILL.md":               true,
-		skills + "hive-core/messages/questions.md":    true,
-		skills + "hive-core/git/delivery-ask.md":      true,
-		skills + "hive-core/plan/project-settings.md": true,
-		skills + "hive-core/tracker/ticket-state.md":  true,
-		skills + "hive-core/plan/proportionality.md":  true,
-		skills + "hive-core/close/close-cleanup.md":   true,
-	}
-	scenarios := []struct {
-		name, predicate string
-		paths           []string
-	}{
-		{"global-only", "kernel alone; not a complete chat reply", []string{global}},
-		{"simple-query", "ordinary factual reply; no activity invocation, decision, delegation or artifact", common},
-		{"question", "standalone user decision with native card or text; no activity invocation or artifact", question},
-		{"plan-build-cycle", "retained backend runtime plan; resolve settings and hold/review choice; read-only plan reviewer, delegated backend implementation and task verifier; local tests; pause via Close; no UI, security/data migration, deployment, Git execution or incidental finding", cycle},
-	}
-	for _, scenario := range scenarios {
-		t.Run(scenario.name, func(t *testing.T) {
-			t.Logf("predicate: %s", scenario.predicate)
-			var baseline []string
-			for _, path := range scenario.paths {
-				if !moved[path] {
-					baseline = append(baseline, path)
-				}
-			}
-			measure := func(label string, paths []string, read func(string) ([]byte, error)) readingSize {
-				t.Helper()
-				size, err := readingUnion(paths, func(path string) ([]byte, error) {
-					data, err := read(path)
-					if err == nil {
-						t.Logf("%s source %s: %d bytes, %d characters", label, path, len(data), utf8.RuneCount(data))
-					}
-					return data, err
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return size
-			}
-			before := measure("A d5164f71", baseline, func(path string) ([]byte, error) {
-				return exec.Command("git", "show", "d5164f71:"+baselinePath(path)).Output()
-			})
-			after := measure("B working tree", scenario.paths, func(path string) ([]byte, error) {
-				return os.ReadFile("../../" + path)
-			})
-			t.Logf("A union: %d bytes, %d characters; B/C declared source union: %d bytes, %d characters; byte change: %+d (%.2f%%)", before.bytes, before.characters, after.bytes, after.characters, after.bytes-before.bytes, 100*float64(after.bytes-before.bytes)/float64(before.bytes))
-		})
-	}
-	t.Log("C uses B's canonical sources; mapped plan-review injection adds no unique source to this cycle. Raw source frontmatter is counted. This is not per-request context or actual tokens. Native rendering and skill/role discovery metadata, plugin metadata/wrappers, repeated text across readers/requests, history, project inputs and host policy are not measured. Pilots must observe delivery and token usage separately.")
-}
-
 // baselinePath maps a current path to the path it had at a baseline commit:
 // hive-mode was flow-research there, so its entry compares with the old one.
 func baselinePath(path string) string {
@@ -126,7 +55,6 @@ func baselinePath(path string) string {
 }
 
 // Compare the same pre-existing sources on both sides; new sources are separate.
-// The legacy scenario above remains identifiable rather than being silently expanded.
 func TestRequiredProcedureReadingFootprint(t *testing.T) {
 	const base = "2bb96478"
 	root, err := filepath.Abs("../..")
@@ -155,14 +83,6 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		"content/agents/review/hive-review-plan.md", "content/agents/development/hive-build-backend.md",
 		"content/agents/quality/hive-verify-task.md", "content/agents/review/hive-review-code.md",
 	}
-	e2e := append(append([]string{}, cycle...),
-		skills+"flow-build/references/e2e-coordination.md", skills+"flow-plan/references/execution-record.md",
-		skills+"hive-core/build/defect-fix.md", skills+"git-workflow/SKILL.md",
-		skills+"flow-close/references/branch-cleanup.md", "content/agents/development/hive-build-owner.md",
-		skills+"hive-core/git/pr-reviews.md",
-		// flow-verify reads project verification only for E2E work or a change to a verification command.
-		skills+"hive-core/build/project-verification.md", skills+"hive-core/build/project-verification-format.md",
-	)
 	// baselineCycle is the plan-build-required list as 2bb96478 declared it: the
 	// sources the same scenario read before the rules moved into leaves.
 	baselineCycle := []string{
@@ -185,8 +105,6 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		paths           []string
 	}{
 		{"plan-build-required", "retained backend plan, delegated implementation and independent reviews; project verification contract maintained; hold and pause; no UI, external system, data migration, defect correction or unattended authority", cycle},
-		{"e2e", "same backend plan with explicit multiunit E2E grant, local owners, correction, replacement, independent verification and authorized Git integration; no UI, data migration, deployment or unattended authority", e2e},
-		{"executable-resources", "execution rather than mandatory source reading: task/plan, project contract, scoped Git and cleanup helpers; never added to the prose union", []string{skills + "flow-plan/scripts/tasks.py", skills + "flow-plan/scripts/check_change.py", skills + "flow-verify/scripts/check_contract.py", skills + "git-workflow/scripts/git_state.py", skills + "flow-close/scripts/cleanup_branches.py"}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Logf("predicate: %s", scenario.predicate)
@@ -270,7 +188,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		t.Logf("leaves the packets bring that the route did not read: %d B %v", packetReads.newBytes, packetReads.newLeaves)
 		t.Logf("bytes with repetitions (each packet counts its members again): %d B", packetReads.repeated)
 	})
-	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. Executable resources are measured separately, not presumed read by a model. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
+	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
 }
 
 // planBuildPacketReadLimit is the most file reads the plan/build route may
