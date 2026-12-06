@@ -12,6 +12,16 @@ raise the minor or the patch version.
 
 ### Changed
 
+- As a Hive term, «candidate» now names only the built change that verify and
+  deploy work on; plain-English uses and existing flags and fields keep the
+  word. The close report calls work repeated without becoming a mechanism a
+  repetition: section «Repetitions», memory topic `repetition/<tool>-<target>`
+  and the close reply «Turn a repetition into a mechanism». Records already
+  saved under `candidate/` still count and keep their key, and the
+  session-review rubric searches both prefixes; no record is migrated. A fact
+  or script every clone needs is named in the report's new «Every-clone facts
+  and scripts» part, which local-record and local-script point to, and
+  audit-harness's local-instructions mode calls the entries it proposes rows.
 - create-design draws one invalid input frame per form, plus a frame for each field whose value shows or hides other fields or changes the layout, and its rule cards leave off the field limits reused from the ticket, a spec, the storage or an existing field.
 - Viewer guidance keeps independent views or flows in separate capture
   histories, even when they share a screen. When the browser can be inspected,

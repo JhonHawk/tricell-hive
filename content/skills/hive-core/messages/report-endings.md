@@ -81,7 +81,7 @@ It recommends closing, unless an open finding it still offers is P1 or higher or
 - **Close:** runs only the identified work's pending close items, as [close modes](../close/close-modes.md) sets.
 - **Resolve findings now**, naming them, such as "resolve H2 and H3 in this branch": they enter `flow-build` on the work's branch, with its checks and the review [review findings](../review/review-findings.md) «Fixing findings after the round» sets, or `flow-plan` when the fix is not a small understood change.
 - **See the findings**, only while a finding the sorting of [review findings](../review/review-findings.md) leaves to the user has no answer, with their count and highest severity: it shows the table and the round of [findings at the close](../close/close-report.md#findings-at-the-close).
-- **Turn a candidate into a mechanism**, naming it, only for a candidate whose record counts two sessions or more; it enters `flow-build` as **Resolve findings now** does.
+- **Turn a repetition into a mechanism**, naming it, only for a repetition whose record counts two sessions or more; it enters `flow-build` as **Resolve findings now** does.
 - **Find the next ticket**, run only when the user picks it, as [Find the next ticket](../../hive-mode/playbooks/ticket-status.md#find-the-next-ticket) sets.
 - **Continue** with what remains, such as the next phase of a plan in progress.
 - **Offer a `create-report` page**, as [close report](../close/close-report.md#close-report) sets.
