@@ -135,6 +135,11 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `hive update --source` archives the commit without running the filter
+  drivers, such as Git LFS, that the checkout's `.gitattributes` and Git
+  configuration name, so no smudge or process command from the checkout runs
+  and a failing required filter no longer stops the update. Its Git calls now
+  stop after 2 minutes with `git timed out after 2m0s` instead of blocking.
 - `hive view work reconcile` reports `session_file_unreadable` when reading the
   tail of a Claude Code transcript larger than the read limit fails while it
   skips the cut first line, instead of reporting the session reconciled with no

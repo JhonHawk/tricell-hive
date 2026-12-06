@@ -117,7 +117,7 @@ A complete package published as a GitHub Release asset SHALL be installable afte
 - **THEN** on a supported platform the plan runs only that capability's fixed recipe commands, which download from Homebrew or npm (whose postinstall downloads a native binary from GitHub) and, when no browser is found, Chrome for Testing; without that consent no agent-browser step runs.
 
 ### Requirement: Update from a committed revision
-With explicit `--source DIR` or `--rev REV`, the manager SHALL build an install plan from the content of one resolved commit, excluding uncommitted changes, for every consumer already installed in user scope. `--rev` alone SHALL use the current directory; `--source` alone SHALL use HEAD. These flags SHALL conflict with `--version`. Source update SHALL neither download releases nor build or activate executables. A development binary invoked without an explicit source selector SHALL refuse release replacement before downloading and explain the source route. Source update SHALL apply a plan that changes files only after interactive confirmation, and without a terminal SHALL only preview or save that plan for a separate `apply`. A plan that changes no file MAY be applied without confirmation, since its only write is the source-commit record; when a plan file is requested, the plan SHALL still be saved. It SHALL remove temporary extraction on every return path. The offline package SHALL NOT require Git.
+With explicit `--source DIR` or `--rev REV`, the manager SHALL build an install plan from the content of one resolved commit, excluding uncommitted changes, for every consumer already installed in user scope. `--rev` alone SHALL use the current directory; `--source` alone SHALL use HEAD. These flags SHALL conflict with `--version`. Source update SHALL neither download releases nor build or activate executables. A development binary invoked without an explicit source selector SHALL refuse release replacement before downloading and explain the source route. Source update SHALL apply a plan that changes files only after interactive confirmation, and without a terminal SHALL only preview or save that plan for a separate `apply`. A plan that changes no file MAY be applied without confirmation, since its only write is the source-commit record; when a plan file is requested, the plan SHALL still be saved. It SHALL remove temporary extraction on every return path. Source update SHALL NOT run any filter driver while archiving the commit, and SHALL stop its Git calls once a deadline passes, naming the deadline in its error. The offline package SHALL NOT require Git.
 
 #### Scenario: Uncommitted changes in the checkout
 - **WHEN** the checkout has uncommitted changes under `content/` and the user runs `hive update --source .`
@@ -130,6 +130,10 @@ With explicit `--source DIR` or `--rev REV`, the manager SHALL build an install 
 #### Scenario: Invalid revision
 - **WHEN** the revision starts with `-`, names no commit, or the source is not a Git checkout
 - **THEN** the command fails before extracting or writing anything.
+
+#### Scenario: Filter driver in the checkout
+- **WHEN** the checkout's `.gitattributes` and Git configuration assign files to a smudge or process filter driver
+- **THEN** no driver runs while update archives the commit.
 
 #### Scenario: Development binary without explicit source
 - **WHEN** a development binary receives bare `hive update`
