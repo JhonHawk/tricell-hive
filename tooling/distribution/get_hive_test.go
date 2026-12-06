@@ -25,7 +25,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,6 +70,12 @@ func (s *ghServer) handle(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	isDownload := strings.HasPrefix(p, "/releases/download/")
 	switch {
+	case strings.HasPrefix(p, "/hop/"):
+		next := s.URL + strings.TrimPrefix(p, "/hop")
+		if r.URL.RawQuery != "" {
+			next += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, next, http.StatusFound)
 	case p == "/releases/latest":
 		if latest != nil {
 			latest(w, r)
@@ -918,11 +924,8 @@ func TestGetHiveRejectsBadChecksumFiles(t *testing.T) {
 func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
 		for _, kind := range []string{"archive", "checksum", "latest"} {
-			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "plain other host"} {
+			for _, evil := range []string{"host in path", "userinfo before other host", "userinfo before allowed host", "userinfo in an intermediate hop", "plain other host"} {
 				t.Run(kind+"/"+evil, func(t *testing.T) {
-					if evil == "userinfo before allowed host" && runtime.GOOS == "linux" {
-						t.Skip("curl on Linux drops userinfo from %{url_effective}, so get-hive.sh cannot see it: issue #543")
-					}
 					e := newGhEnv(t)
 					before := e.seedPrevious()
 					port := e.srv.port()
@@ -934,6 +937,8 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 							return "http://127.0.0.1:" + port + "@localhost:" + port + path
 						case "userinfo before allowed host":
 							return "http://localhost:" + port + "@127.0.0.1:" + port + path
+						case "userinfo in an intermediate hop":
+							return "http://localhost:" + port + "@127.0.0.1:" + port + "/hop" + path
 						default:
 							return "http://localhost:" + port + path
 						}
@@ -954,7 +959,10 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 					res := e.run(ghRun{shell: shell, script: e.script(e.tty), args: args})
 					e.assertRejected(res, before)
 					if !strings.Contains(res.stderr, "not allowed") && kind != "latest" {
-						t.Errorf("message should say the host is not allowed:\n%s", res.stderr)
+						t.Errorf("message should say the redirect is not allowed:\n%s", res.stderr)
+					}
+					if evil == "userinfo in an intermediate hop" && !slices.ContainsFunc(e.srv.reqs(), func(r string) bool { return strings.Contains(r, " /hop/") }) {
+						t.Errorf("the chain never reached the intermediate hop: %v", e.srv.reqs())
 					}
 				})
 			}
@@ -964,19 +972,29 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 
 func TestGetHiveFollowsRedirectToAllowedHost(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
-		e := newGhEnv(t)
-		to := func(path string) http.HandlerFunc {
-			return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, path, http.StatusFound) }
+		for _, form := range []string{"relative", "relative with @ in the query", "absolute with @ in the query"} {
+			t.Run(form, func(t *testing.T) {
+				e := newGhEnv(t)
+				to := func(path string) http.HandlerFunc {
+					switch form {
+					case "relative with @ in the query":
+						path += "?via=a@b"
+					case "absolute with @ in the query":
+						path = e.srv.URL + path + "?via=a@b"
+					}
+					return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, path, http.StatusFound) }
+				}
+				e.setHandlers(nil, to("/assets/"+e.srv.archiveName), to("/assets/"+e.srv.archiveName+".sha256"))
+				res := e.run(ghRun{shell: shell, script: e.script(e.tty), args: []string{"--version", ghVersion}})
+				if res.code != 0 {
+					t.Fatalf("exit %d\nstderr:\n%s", res.code, res.stderr)
+				}
+				want := append(ghExpectedRequests(e, false),
+					"GET /assets/"+e.srv.archiveName, "GET /assets/"+e.srv.archiveName+".sha256")
+				sort.Strings(want)
+				ghAssertRequests(t, e, want)
+			})
 		}
-		e.setHandlers(nil, to("/assets/"+e.srv.archiveName), to("/assets/"+e.srv.archiveName+".sha256"))
-		res := e.run(ghRun{shell: shell, script: e.script(e.tty), args: []string{"--version", ghVersion}})
-		if res.code != 0 {
-			t.Fatalf("exit %d\nstderr:\n%s", res.code, res.stderr)
-		}
-		want := append(ghExpectedRequests(e, false),
-			"GET /assets/"+e.srv.archiveName, "GET /assets/"+e.srv.archiveName+".sha256")
-		sort.Strings(want)
-		ghAssertRequests(t, e, want)
 	})
 }
 

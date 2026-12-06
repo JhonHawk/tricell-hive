@@ -104,6 +104,10 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `get-hive.sh` refuses a redirect whose URL carries userinfo (`user@host`) on
+  any hop, also on Linux, where curl 8.5 drops it from the final URL the script
+  checked, and in an intermediate hop, which no `curl` reported. It reads the
+  `Location` headers of each hop instead (#543).
 - The scripts that read an audited project's Git state (`local_instructions.py`,
   `check_layout.py`, `plan_layout.py`) no longer run a command the project's
   `core.fsmonitor` setting names, and the prose budget check rejects a budget of
