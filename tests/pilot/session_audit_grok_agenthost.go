@@ -105,6 +105,7 @@ func loadGrokAgentHostSession(data []byte, p grok.AgentHostPath) (auditSession, 
 				s.Prompts[turn] = pr.Query
 				if !pr.Time.IsZero() {
 					tr.add(pr.Time.Format(auditTimeLayout))
+					s.setPromptTime(turn, formatAuditTime(pr.Time))
 				}
 			}
 			continue

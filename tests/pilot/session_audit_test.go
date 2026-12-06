@@ -2292,3 +2292,71 @@ func indexOf(s auditSession, id string) int {
 	}
 	return -1
 }
+
+// TestAuditEventAndPromptTimes covers the time each loader attaches to its
+// events and turn prompts: normalized to auditTimeLayout, taken from the line
+// that produced the event, and absent when the transcript has none.
+func TestAuditEventAndPromptTimes(t *testing.T) {
+	t.Run("claude", func(t *testing.T) {
+		s := loadSession(t, "claude", auditOptions{}, `
+{"type":"user","message":{"role":"user","content":"Continue"},"timestamp":"2026-01-01T11:00:01+01:00","cwd":"/work/project"}
+{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Hello"}]},"timestamp":"2026-01-01T10:00:05.5Z","cwd":"/work/project"}
+{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"No time"}]},"cwd":"/work/project"}
+{"type":"user","message":{"role":"user","content":"Next"},"timestamp":"2026-01-01T10:01:00.000Z","cwd":"/work/project"}
+`)
+		if got := s.PromptTimes[1]; got != "2026-01-01T10:00:01.000Z" {
+			t.Fatalf("prompt 1 time = %q, want the offset time in UTC", got)
+		}
+		if got := s.PromptTimes[2]; got != "2026-01-01T10:01:00.000Z" {
+			t.Fatalf("prompt 2 time = %q", got)
+		}
+		texts := assistantTexts(s)
+		if len(texts) != 2 || texts[0].Time != "2026-01-01T10:00:05.500Z" || texts[1].Time != "" {
+			t.Fatalf("assistant texts = %+v", texts)
+		}
+	})
+	t.Run("codex", func(t *testing.T) {
+		s := loadSession(t, "codex", auditOptions{}, `
+{"timestamp":"2026-01-01T11:00:01.000Z","type":"session_meta","payload":{"id":"x","cwd":"project","source":"cli"}}
+{"timestamp":"2026-01-01T11:00:02.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"timestamp":"2026-01-01T11:00:03.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"do it"}]}}
+{"timestamp":"2026-01-01T11:00:04.250Z","type":"response_item","payload":{"type":"message","role":"assistant","id":"a1","content":[{"type":"output_text","text":"Done"}]}}
+`)
+		if got := s.PromptTimes[1]; got != "2026-01-01T11:00:03.000Z" {
+			t.Fatalf("prompt time = %q", got)
+		}
+		texts := assistantTexts(s)
+		if len(texts) != 1 || texts[0].Time != "2026-01-01T11:00:04.250Z" {
+			t.Fatalf("assistant texts = %+v", texts)
+		}
+	})
+	t.Run("grok numeric epoch", func(t *testing.T) {
+		s := loadSession(t, "grok", auditOptions{}, `
+{"method":"session/update","params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"x"}}},"timestamp":1794948001.5}
+{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hi"}}},"timestamp":1794948002}
+{"method":"session/update","params":{"update":{"sessionUpdate":"turn_completed"}}}
+`)
+		if got, want := s.PromptTimes[1], time.Unix(1794948001, 5e8).UTC().Format(auditTimeLayout); got != want {
+			t.Fatalf("prompt time = %q, want %q", got, want)
+		}
+		texts := assistantTexts(s)
+		if len(texts) != 1 || texts[0].Time != time.Unix(1794948002, 0).UTC().Format(auditTimeLayout) {
+			t.Fatalf("assistant texts = %+v", texts)
+		}
+	})
+	t.Run("grok agent host", func(t *testing.T) {
+		_, path := writeGrokAgentHost(t, true)
+		s, err := loadAuditSession(path, "grok", auditOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.PromptTimes[1] == "" || s.PromptTimes[1] != s.First {
+			t.Fatalf("prompt 1 time = %q, first = %q", s.PromptTimes[1], s.First)
+		}
+		for _, e := range s.Trace.Events {
+			if e.Time != "" {
+				t.Fatalf("a 2.x transcript has no line times, got %q on %+v", e.Time, e)
+			}
+		}
+	})
+}

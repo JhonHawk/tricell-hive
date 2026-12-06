@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -54,7 +55,10 @@ type auditSession struct {
 	QuestionOffered bool
 	// Prompts holds, per turn, the text the user typed to open it (injected
 	// context excluded), so a criterion can tell a reply from a typed command.
-	Prompts     map[int]string
+	Prompts map[int]string
+	// PromptTimes holds, per turn, the time of the line that opened the turn,
+	// normalized to auditTimeLayout; a turn whose line has no time is absent.
+	PromptTimes map[int]string
 	First, Last string
 	Trace       traceReport
 	Turn        []int
@@ -105,6 +109,46 @@ func auditScanner(data []byte) *bufio.Scanner {
 	scan := bufio.NewScanner(bytes.NewReader(data))
 	scan.Buffer(make([]byte, 65536), 64*1024*1024)
 	return scan
+}
+
+// normalizeAuditTime rewrites an RFC 3339 transcript time to auditTimeLayout in
+// UTC; it returns "" for an empty or unreadable time.
+func normalizeAuditTime(ts string) string {
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return ""
+	}
+	return t.UTC().Format(auditTimeLayout)
+}
+
+// epochAuditTime is normalizeAuditTime for the numeric epoch seconds of a Grok
+// 1.0.x line; zero means the line has none.
+func epochAuditTime(sec float64) string {
+	if sec <= 0 {
+		return ""
+	}
+	whole := math.Floor(sec)
+	return time.Unix(int64(whole), int64((sec-whole)*1e9)).UTC().Format(auditTimeLayout)
+}
+
+// stampEventTimes gives each event the time of its line in times, which maps a
+// transcript line number to its normalized time.
+func (s *auditSession) stampEventTimes(times map[int]string) {
+	for i := range s.Trace.Events {
+		s.Trace.Events[i].Time = times[s.Trace.Events[i].Line]
+	}
+}
+
+// setPromptTime records the time of the line that opened a turn, unless the
+// turn already has one or the line has none.
+func (s *auditSession) setPromptTime(turn int, ts string) {
+	if ts == "" || s.PromptTimes[turn] != "" {
+		return
+	}
+	if s.PromptTimes == nil {
+		s.PromptTimes = map[int]string{}
+	}
+	s.PromptTimes[turn] = ts
 }
 
 type timeRange struct{ first, last string }
@@ -170,6 +214,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 	var starts []int
 	s.Prompts = map[int]string{}
 	var tr timeRange
+	times := map[int]string{}
 	sawMain, sawSide := false, false
 	line := 0
 	scan := auditScanner(data)
@@ -185,6 +230,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			continue
 		}
 		tr.add(ev.Timestamp)
+		times[line] = normalizeAuditTime(ev.Timestamp)
 		if s.Cwd == "" {
 			s.Cwd = ev.Cwd
 		}
@@ -195,6 +241,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 		if ev.Type == "user" && !ev.IsMeta && !ev.IsSidechain && !ev.IsCompactSummary && claudePromptContent(ev.Message.Content) {
 			starts = append(starts, line)
 			s.Prompts[len(starts)] = claudePromptText(ev.Message.Content)
+			s.setPromptTime(len(starts), times[line])
 		}
 	}
 	if err := scan.Err(); err != nil {
@@ -202,6 +249,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 	}
 	s.Sidechain = sawSide && !sawMain
 	s.First, s.Last = tr.first, tr.last
+	s.stampEventTimes(times)
 	s.Turn = make([]int, len(s.Trace.Events))
 	for i, e := range s.Trace.Events {
 		for _, st := range starts {
@@ -262,6 +310,8 @@ type codexBuilder struct {
 	msgSeq     int
 	toolListed bool
 	modeAllows bool
+	// ts is the normalized time of the line being read.
+	ts string
 }
 
 func (b *codexBuilder) add(e traceEvent) {
@@ -274,6 +324,7 @@ func loadCodexSession(data []byte) (auditSession, error) {
 	b.s.Prompts = map[int]string{}
 	b.s.Trace = traceReport{Model: "not_observed", ModelAtInit: "not_observed"}
 	var tr timeRange
+	times := map[int]string{}
 	line := 0
 	sawMeta, sawContext := false, false
 	scan := auditScanner(data)
@@ -288,6 +339,8 @@ func loadCodexSession(data []byte) (auditSession, error) {
 			continue
 		}
 		tr.add(ev.Timestamp)
+		times[line] = normalizeAuditTime(ev.Timestamp)
+		b.ts = times[line]
 		p := ev.Payload
 		switch ev.Type {
 		case "session_meta":
@@ -327,6 +380,7 @@ func loadCodexSession(data []byte) (auditSession, error) {
 	}
 	b.s.QuestionOffered = b.toolListed && b.modeAllows
 	b.s.First, b.s.Last = tr.first, tr.last
+	b.s.stampEventTimes(times)
 	return b.s, nil
 }
 
@@ -348,6 +402,7 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 			// messages that open with markup or a heading; they are not typed.
 			if text := strings.TrimSpace(strings.Join(parts, "\n")); text != "" && !strings.HasPrefix(text, "<") && !strings.HasPrefix(text, "# ") {
 				b.s.Prompts[b.turn] = strings.TrimSpace(b.s.Prompts[b.turn] + "\n" + text)
+				b.s.setPromptTime(b.turn, b.ts)
 			}
 			return
 		}
@@ -956,6 +1011,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 	}
 	s.Prompts = map[int]string{}
 	var tr timeRange
+	times := map[int]string{}
 	turn, inTurn := 0, false
 	var pendingText strings.Builder
 	pendingLine, msgSeq := 0, 0
@@ -988,6 +1044,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 		}
 		if ev.Timestamp > 0 {
 			tr.add(time.Unix(int64(ev.Timestamp), 0).UTC().Format(auditTimeLayout))
+			times[line] = epochAuditTime(ev.Timestamp)
 		}
 		u := ev.Params.Update
 		switch str(u["sessionUpdate"]) {
@@ -998,6 +1055,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 				inTurn = true
 			}
 			s.Prompts[turn] += str(object(u["content"])["text"])
+			s.setPromptTime(turn, times[line])
 		case "turn_completed":
 			flush()
 			inTurn = false
@@ -1066,6 +1124,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 	}
 	flush()
 	s.First, s.Last = tr.first, tr.last
+	s.stampEventTimes(times)
 	return s, nil
 }
 
