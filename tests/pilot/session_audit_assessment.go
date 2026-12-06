@@ -438,7 +438,8 @@ var (
 	gateBlockID = regexp.MustCompile(`^[\W_]*(D\d+)\b`)
 	// gateTypedFlow is a reply that is a flow's command, as the host records a
 	// typed command or the user writes it, with the flow it starts.
-	gateTypedFlow = regexp.MustCompile(`^\s*(?:<command-message>[^<]*</command-message>\s*)?(?:<command-name>)?(?:[/$@]|/skill:)(flow-(?:build|plan|figma-design|verify|close|deploy)|create-design)\b`)
+	gateCommandArgs = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+	gateTypedFlow   = regexp.MustCompile(`^\s*(?:<command-message>[^<]*</command-message>\s*)?(?:<command-name>)?(?:[/$@]|/skill:)(flow-(?:build|plan|figma-design|verify|close|deploy)|create-design)\b`)
 )
 
 // gateKindByTitle returns the kind a title names, or "" when it names none.
@@ -653,10 +654,21 @@ func gateReplyChoices(reply string, blocks []gateBlock) []gateChoice {
 	choices := make([]gateChoice, len(blocks))
 	switch {
 	case gateTypedFlow.MatchString(reply):
-		flow := gateTypedFlow.FindStringSubmatch(reply)[1]
-		named := regexp.MustCompile(`(?:[/$@]|/skill:)` + regexp.QuoteMeta(flow) + `\b`)
+		m := gateTypedFlow.FindStringSubmatchIndex(reply)
+		flow, args := reply[m[2]:m[3]], reply[m[1]:]
+		if a := gateCommandArgs.FindStringSubmatch(reply); a != nil {
+			args = a[1]
+		}
+		command := `(?:^|[^\w.])(?:[/$@]|/skill:)` + regexp.QuoteMeta(flow)
+		named := regexp.MustCompile(command + `\b`)
+		exact := named
+		if words := strings.Fields(args); len(words) > 0 {
+			exact = regexp.MustCompile(command + `\s+` + strings.Join(quoteAll(words), `\s+`) + `(?:$|[^\w])`)
+		}
 		for n, b := range blocks {
-			choices[n].accept = b.route && named.MatchString(b.body)
+			if b.route {
+				choices[n] = gateTypedChoice(b.body, named, exact)
+			}
 		}
 	case gateLetters.MatchString(reply):
 		tokens := gateLetterPattern.FindAllStringSubmatch(reply, -1)
@@ -693,6 +705,37 @@ func gateReplyChoices(reply string, blocks []gateBlock) []gateChoice {
 		}
 	}
 	return choices
+}
+
+// gateTypedChoice reads a typed flow command against one next-step block. The
+// command written with the same arguments decides first, then the only place
+// naming the flow: outside the option lines it accepts the block's recommended
+// reply, on an option line it chooses that option.
+func gateTypedChoice(body string, named, exact *regexp.Regexp) gateChoice {
+	outside := optionLine.ReplaceAllString(body, "")
+	for _, pattern := range []*regexp.Regexp{exact, named} {
+		if pattern.MatchString(outside) {
+			return gateChoice{accept: true}
+		}
+		var letters []byte
+		for _, line := range optionLine.FindAllString(body, -1) {
+			if l := strings.TrimLeft(line, " \t\r\n#>*-"); l != "" && pattern.MatchString(line) {
+				letters = append(letters, l[0])
+			}
+		}
+		if len(letters) == 1 {
+			return gateChoice{letter: letters[0]}
+		}
+	}
+	return gateChoice{}
+}
+
+func quoteAll(words []string) []string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = regexp.QuoteMeta(w)
+	}
+	return quoted
 }
 
 // gateTurnContinues reports whether the turn of the event at i goes on after
