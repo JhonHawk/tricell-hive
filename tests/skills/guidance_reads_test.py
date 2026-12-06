@@ -158,6 +158,39 @@ class GuidanceReadsTest(unittest.TestCase):
         loaded = {row["path"]: row["why"] for row in out["host_loaded"]}
         self.assertEqual(loaded, {".claude/rules/web.md": "paths", "packages/api/CLAUDE.md": "nested"})
 
+    def test_shell_reads_follow_shell_grammar(self):
+        loop = self.skills / "loop"
+        for name in "abcdefgh":
+            write(loop / f"{name}.md", f"# {name}\n")
+        write(loop / "ghost.md", "# ghost\n")
+        folder = self.claude / "projects" / "-shop"
+        write(folder / "s6.jsonl", claude_lines(str(self.root), "s6", [
+            ("bash", "for f in 1; do sed -n 1,5p .agents/skills/loop/a.md; done"),
+            ("bash", "if true; then cat .agents/skills/loop/b.md; fi"),
+            ("bash", "(cd .agents/skills/loop && cat c.md); cat .agents/skills/loop/d.md"),
+            ("bash", "sed -n '1,9p' \\\n  .agents/skills/loop/e.md"),
+            ("bash", "grep -q x <<< word; cat .agents/skills/loop/h.md"),
+            ("bash", "git commit -F - <<'EOF'\ncat .agents/skills/loop/ghost.md\ncd /elsewhere\nEOF\ncat .agents/skills/loop/f.md"),
+        ]))
+        day = self.codex / "sessions" / "2026" / "11" / "27"
+        write(day / "rollout-2026-11-27T09-00-00-cx3.jsonl", codex_lines(str(self.root), [
+            ["python3", "-c", "cat .agents/skills/loop/ghost.md"],
+            ["/bin/bash", "-c", "cat .agents/skills/loop/g.md"],
+        ]))
+        _, out = self.run_script(guidance=[loop])
+        opened = {row["path"].rsplit("/", 1)[-1] for row in out["opened"]}
+        self.assertEqual(opened, {f"{n}.md" for n in "abcdefgh"})
+        self.assertEqual([row["path"].rsplit("/", 1)[-1] for row in out["never_opened"]], ["ghost.md"])
+
+    def test_git_listing_runs_no_repository_fsmonitor_command(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        marker = self.base / "ran"
+        hook = write(self.base / "fsmonitor.sh", f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        subprocess.run(["git", "-C", str(self.root), "config", "core.fsmonitor", str(hook)], check=True)
+        self.run_script()
+        self.assertFalse(marker.exists())
+
     def test_nested_entries_skip_what_git_ignores(self):
         write(self.root / ".gitignore", "scratch/\n")
         write(self.root / "scratch" / "AGENTS.md", "# ignored\n")
@@ -185,6 +218,8 @@ class GuidanceReadsTest(unittest.TestCase):
     def test_default_output_is_capped_at_realistic_volume_and_full_writes_a_file(self):
         for n in range(400):
             write(self.skills / f"bulk-{n:03d}" / "SKILL.md", f"# bulk {n}\n" + "z" * n)
+        for n in range(150):
+            write(self.root / ".claude" / "rules" / f"always-on-rule-{n:03d}.md", "# rule\n")
         folder = self.claude / "projects" / "-shop"
         for s in range(150):
             write(folder / f"busy{s}.jsonl", claude_lines(str(self.root), f"busy{s}", [
@@ -194,6 +229,7 @@ class GuidanceReadsTest(unittest.TestCase):
         self.assertLessEqual(len(raw.encode()), 8192)
         self.assertGreater(out["omitted"]["opened"], 0)
         self.assertGreater(out["omitted"]["never_opened"], 0)
+        self.assertGreater(out["omitted"]["startup"], 0)
         self.assertNotIn("full", out)
 
         _, short = self.run_script("--full")

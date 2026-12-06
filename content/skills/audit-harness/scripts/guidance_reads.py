@@ -26,10 +26,13 @@ import time
 from pathlib import Path
 
 LIMIT = 25
+CAPPED = ("opened", "never_opened", "startup", "host_loaded")
 NOT_COVERED = ["grok", "pi", "opencode", "cursor", "antigravity"]
 READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "awk"}
 PREFIXES = {"sudo", "env", "command", "builtin", "exec", "time", "nohup"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"}
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 TYPED = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 BASE_DIR = "Base directory for this skill: "
 SKIP_DIRS = {"node_modules", "vendor", "dist", "build", "target", "venv", "__pycache__"}
@@ -86,12 +89,22 @@ class Guidance:
 
 
 def shell_reads(command, cwd):
-    """The Markdown paths a shell command reads with a reading program, resolved against the directory it ran in."""
+    """The Markdown paths a shell command reads with a reading program, resolved against the directory it ran in.
+
+    Continued lines are joined, a heredoc's body is skipped, control keywords before a program are dropped,
+    and a cd inside parentheses ends with them.
+    """
     found = []
-    here = cwd or None
-    for line in command.splitlines():
-        if "<<" in line:
-            line = line.split("<<", 1)[0]
+    here, stack, terminator = cwd or None, [], None
+    for line in command.replace("\\\n", " ").splitlines():
+        if terminator is not None:
+            if line.strip() == terminator:
+                terminator = None
+            continue
+        opener = HEREDOC.search(line)
+        if opener:
+            terminator = opener.group(1)
+            line = line[:opener.start()]
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         try:
@@ -103,26 +116,31 @@ def shell_reads(command, cwd):
             if skip:
                 skip = False
                 continue
-            if token and set(token) <= set("&|;()<>"):
-                if "<" in token or ">" in token:
-                    skip = True
-                    continue
-                rest = [w for w in words if w not in ("{", "}")]
-                while rest and (rest[0] in PREFIXES or ASSIGN.match(rest[0])):
-                    rest.pop(0)
-                if rest and rest[0] in ("cd", "pushd"):
-                    here = EXTRACT.cd_target(rest[1:], here)
-                elif rest and os.path.basename(rest[0]) in READERS:
-                    for word in rest[1:]:
-                        if word.endswith(".md") and not word.startswith("-") and "$" not in word:
-                            word = os.path.expanduser(word)
-                            if os.path.isabs(word):
-                                found.append(word)
-                            elif here:
-                                found.append(os.path.join(here, word))
-                words = []
-            else:
+            if not (token and set(token) <= set("&|;()<>")):
                 words.append(token)
+                continue
+            if "<" in token or ">" in token:
+                skip = True
+                continue
+            rest = list(words)
+            while rest and (rest[0] in PREFIXES or rest[0] in KEYWORDS or ASSIGN.match(rest[0])):
+                rest.pop(0)
+            if rest and rest[0] in ("cd", "pushd"):
+                here = EXTRACT.cd_target(rest[1:], here)
+            elif rest and os.path.basename(rest[0]) in READERS:
+                for word in rest[1:]:
+                    if word.endswith(".md") and not word.startswith("-") and "$" not in word:
+                        word = os.path.expanduser(word)
+                        if os.path.isabs(word):
+                            found.append(word)
+                        elif here:
+                            found.append(os.path.join(here, word))
+            words = []
+            for char in token:
+                if char == "(":
+                    stack.append(here)
+                elif char == ")" and stack:
+                    here = stack.pop()
     return found
 
 
@@ -195,7 +213,7 @@ def scan_codex(home, roots, cutoff, opens, stats):
             argv = item.get("command") or []
             if isinstance(argv, str):
                 command = argv
-            elif len(argv) >= 3 and argv[1] in ("-c", "-lc", "-ic"):
+            elif len(argv) >= 3 and os.path.basename(str(argv[0])) in EXTRACT.SHELLS and argv[1] in ("-c", "-lc", "-ic"):
                 command = str(argv[2])
             else:
                 command = shlex.join(str(a) for a in argv)
@@ -237,7 +255,7 @@ def entry_files(root):
 
 def nested_entries(root):
     """Entry files below the root, in folders Git does not ignore when the root is a repository."""
-    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+    listed = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
                              *[f"*{n}" for n in ENTRY_FILES]], capture_output=True, text=True, check=False)
     if listed.returncode == 0:
         found = []
@@ -322,9 +340,9 @@ def main():
         "startup": [{"path": show(p, roots), "bytes": size(p)} for p in startup],
         "host_loaded": [{"path": show(p, roots), "bytes": size(p), "why": why} for p, why in loaded],
     }
-    out = {k: (v[:LIMIT] if isinstance(v, list) and k in ("opened", "never_opened", "host_loaded") else v)
+    out = {k: (v[:LIMIT] if isinstance(v, list) and k in CAPPED else v)
            for k, v in full.items()}
-    omitted = {k: len(full[k]) - LIMIT for k in ("opened", "never_opened", "host_loaded") if len(full[k]) > LIMIT}
+    omitted = {k: len(full[k]) - LIMIT for k in CAPPED if len(full[k]) > LIMIT}
     if omitted:
         out["omitted"] = omitted
     if args.full:
