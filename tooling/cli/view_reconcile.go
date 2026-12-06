@@ -262,20 +262,30 @@ func readHostSessionFile(host, path string, limit int64) (reconcileFacts, error)
 		}
 	}
 	if host == "claude-code" {
-		start := int64(0)
-		if st.Size() > limit {
-			start = st.Size() - limit
-			facts.Partial = true
-		}
-		br := bufio.NewReaderSize(io.NewSectionReader(f, start, st.Size()-start), 1<<20)
-		if start > 0 {
-			if _, _, rerr := grok.ReadLine(br, 0); rerr != nil {
-				return facts, nil
-			}
-		}
-		facts.Tasks, err = readClaudeTasks(br)
+		facts.Tasks, facts.Partial, err = readClaudeTail(f, st.Size(), limit)
 	}
 	return facts, err
+}
+
+// readClaudeTail reads the native tasks from the last limit bytes of a Claude
+// Code transcript of the given size. When the file is larger than limit, the
+// first line of the window is cut, so it is skipped; partial reports that.
+func readClaudeTail(r io.ReaderAt, size, limit int64) (tasks []reconcileTask, partial bool, err error) {
+	start := int64(0)
+	if size > limit {
+		start = size - limit
+		partial = true
+	}
+	br := bufio.NewReaderSize(io.NewSectionReader(r, start, size-start), 1<<20)
+	if start > 0 {
+		if _, _, rerr := grok.ReadLine(br, 0); rerr == io.EOF {
+			return nil, partial, nil
+		} else if rerr != nil {
+			return nil, partial, rerr
+		}
+	}
+	tasks, err = readClaudeTasks(br)
+	return tasks, partial, err
 }
 
 var claudeTaskCreated = regexp.MustCompile(`Task #([0-9]+) created`)

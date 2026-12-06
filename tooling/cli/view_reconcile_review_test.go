@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +65,35 @@ func TestReadHostSessionFileTailSkipsPartialFirstLine(t *testing.T) {
 	}
 	if len(facts.Tasks) != 1 || facts.Tasks[0].ID != "2" || facts.Tasks[0].Title != "Kept task" {
 		t.Fatalf("tasks = %+v, want only task 2", facts.Tasks)
+	}
+}
+
+type failingReaderAt struct{ err error }
+
+func (r failingReaderAt) ReadAt([]byte, int64) (int, error) { return 0, r.err }
+
+func TestReadClaudeTailReturnsAReadErrorWhileSkippingThePartialFirstLine(t *testing.T) {
+	diskErr := errors.New("input/output error")
+	tasks, partial, err := readClaudeTail(failingReaderAt{err: diskErr}, 4096, 1024)
+	if !errors.Is(err, diskErr) {
+		t.Fatalf("err = %v, want the read error %v", err, diskErr)
+	}
+	if !partial || len(tasks) != 0 {
+		t.Fatalf("partial = %v, tasks = %+v; want partial and no tasks", partial, tasks)
+	}
+}
+
+func TestReadHostSessionFileTailWithNoCompleteLineReadsNoTasks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tail-one-line.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 4096)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := readHostSessionFile("claude-code", path, 1024)
+	if err != nil {
+		t.Fatalf("err = %v, want nil when the window holds no newline", err)
+	}
+	if !facts.Partial || len(facts.Tasks) != 0 {
+		t.Fatalf("facts = %+v; want partial and no tasks", facts)
 	}
 }
 
