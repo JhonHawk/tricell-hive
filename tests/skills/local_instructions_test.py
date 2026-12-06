@@ -43,6 +43,15 @@ class LocalInstructionsScriptTests(unittest.TestCase):
     def tearDown(self):
         self.tmpdir.cleanup()
 
+    def test_git_runs_no_repository_fsmonitor_command(self):
+        marker = self.tmp / "ran"
+        hook = self.tmp / "fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        subprocess.run([GIT, "config", "core.fsmonitor", str(hook)], cwd=self.repo, env=self.env, check=True)
+        load_module().run_git(self.repo, "ls-files", "--others", "--exclude-standard")
+        self.assertFalse(marker.exists())
+
     def test_add_ensures_git_exclude_validates_length_and_secrets_and_prunes_stale_past_50(self):
         mod = load_module()
         # Add first entry: ensures info/exclude ignores HIVE.local.md, _support/secrets/, _support/scripts/

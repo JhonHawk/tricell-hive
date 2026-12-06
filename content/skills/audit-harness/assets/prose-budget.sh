@@ -14,7 +14,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in '' | '#'*) continue ;; esac
   file="${line%% *}"
   max="${line#* }"
-  case "$max" in '' | *[!0-9]*)
+  case "$max" in '' | *[!0-9]* | ????????????????*)
     echo "prose budget: $budget:$n is not '<path> <max bytes>'" >&2
     status=1
     continue

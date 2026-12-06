@@ -2040,7 +2040,7 @@ def untracked_entries(root, source):
     Read as bytes: a name that is not UTF-8 raises RuntimeError, since the undo record holds text."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
-        result = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z", "--", source],
+        result = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", root, "ls-files", "-s", "-z", "--", source],
                                 capture_output=True, env=env, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None

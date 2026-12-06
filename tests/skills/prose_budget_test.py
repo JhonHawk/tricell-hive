@@ -45,7 +45,7 @@ class ProseBudgetTest(unittest.TestCase):
         self.assertIn("skills/gone/SKILL.md is listed in prose-budget.txt but missing", out)
 
     def test_fails_on_a_malformed_line(self):
-        for line in ("AGENTS.md", "AGENTS.md lots", "AGENTS.md 10 extra"):
+        for line in ("AGENTS.md", "AGENTS.md lots", "AGENTS.md 10 extra", "AGENTS.md 99999999999999999999"):
             code, out = self.run_snippet(f"{line}\n")
             self.assertEqual(code, 1, line)
             self.assertIn("prose-budget.txt:1 is not '<path> <max bytes>'", out)

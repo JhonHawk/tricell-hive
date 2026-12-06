@@ -61,7 +61,7 @@ DEFAULT_HEADER = (
 def run_git(cwd, *args):
     git = shutil.which("git") or "git"
     proc = subprocess.run(
-        [git, "-C", str(cwd), *args],
+        [git, "-c", "core.fsmonitor=false", "-C", str(cwd), *args],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
