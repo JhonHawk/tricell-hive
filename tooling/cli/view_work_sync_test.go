@@ -357,6 +357,13 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open again", "--previous-stage", second)
 			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", first)
 		}},
+		{"a re-entry naming an occurrence whose follower moved past the declared state", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			completed(s, workID)
+			first := workLifecycleStage(s.session(workID), "build").EventID
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first)
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "awaiting_validation", "--reason", "Validate")
+			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", first)
+		}},
 		{"a failed re-entry with a close naming an occurrence that ended completed", "explicit_stage_predecessor_required", false, func(s *syncCLI, workID string) declare {
 			return sync("build", "failed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", reentered(s, workID), "--close", "abandoned")
 		}},

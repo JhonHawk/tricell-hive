@@ -50,7 +50,7 @@ type viewWorkCommand struct {
 	CloseOutcome string
 	// ClosureResult is the result a re-entry's close records in place of its
 	// reason, which says why the stage reopened rather than how the work ended.
-	ClosureResult string
+	ClosureResult string `json:"ClosureResult,omitempty"`
 	// evidence: one view with its captures and candidate.
 	ViewTitle, Candidate, Supersedes, Expected string
 	Viewport, Theme, Branch, Base              string

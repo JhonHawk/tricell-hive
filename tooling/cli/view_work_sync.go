@@ -235,13 +235,13 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	latest := workLifecycleStage(s, c.Stage)
 	terminal := latest != nil && (latest.StageState == "completed" || latest.StageState == "failed")
 	// A re-entry whose occurrence an earlier run of this declaration already
-	// started, before its process died, goes on from that occurrence: while it
-	// is active, once it is in the declared state, or once the close completed
-	// it. In that last case the stage step is skipped.
+	// started, before its process died, goes on from that occurrence while it is
+	// in a state that run leaves: just started, in the declared state, or
+	// completed by the close. In that last case the stage step is skipped.
 	skipStage := false
 	if reentry && latest != nil && latest.RelatedEventID == c.PreviousStage {
 		closedByThis := latest.StageState == "completed" && c.CloseOutcome != "" && c.State != "completed" && c.State != "failed"
-		if !terminal || string(latest.StageState) == c.State || closedByThis {
+		if latest.StageState == "in_progress" || string(latest.StageState) == c.State || closedByThis {
 			c.PreviousStage, skipStage = "", closedByThis
 		}
 	}
