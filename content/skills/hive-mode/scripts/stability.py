@@ -4,13 +4,16 @@
 Usage:
   python3 stability.py --base BRANCH [--repo DIR] [--days 90] [--rework-days 7] [--full]
 
-An integration is a first-parent commit of the base inside the window: a merge
-or a single (squash or direct) commit. It reads only local refs, preferring
-origin/<base>, and never fetches.
+An integration is what reached the base inside the window in one go: a merge,
+a squashed pull or merge request (its subject ends in "(#<n>)" or "(!<n>)"), or a run of direct
+commits by one committer, each within an hour of the one before, which stands
+for one push since git keeps no record of pushes. It reads only local refs,
+preferring origin/<base>, and never fetches.
 
 - Reverted after merge: a revert commit whose body names a commit that was
   already on the base before its integration.
-- In-branch revert: a revert of commits that never reached the base.
+- In-branch revert: a revert of commits that had not reached the base before
+  its own integration, such as a revert inside the same branch or push.
 - Unresolved revert: a revert subject that names no commit git can resolve.
 - Rework: a fix integration (a fix/ or hotfix/ branch, or a fix: subject)
   whose files, leaving out lockfiles, changelogs, manifests and files most
@@ -37,6 +40,7 @@ MANIFESTS = {"package.json", "go.mod", "Cargo.toml", "pyproject.toml", "Pipfile"
              "composer.json", "pubspec.yaml", "Podfile", "mix.exs", "flake.nix", "VERSION"}
 FREQUENT_SHARE = 0.25
 FREQUENT_MIN_INTEGRATIONS = 40
+PUSH_GAP = 3600
 
 MERGE_BRANCH = [re.compile(r"^Merge pull request #\d+ from [^/\s]+/(\S+)"),
                 re.compile(r"^Merge branch '([^']+)'"),
@@ -47,6 +51,8 @@ REVERT_SUBJECT = re.compile(r'^(revert(\(|:|!)|Revert ")', re.I)
 REVERTS_COMMIT = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
 REVERTS_LINE = re.compile(r"^\s*Reverts?\b(.*)$", re.M)
 HEX_WORD = re.compile(r"\b[0-9a-f]{7,40}\b")
+PULL_REQUEST_SUFFIX = re.compile(r"\([#!]\d+\)$")
+HOSTED_COMMITTERS = {"noreply@github.com"}
 
 
 class NotMeasured(Exception):
@@ -80,7 +86,7 @@ def base_ref(repo, base):
     raise NotMeasured(f"base branch {base} not found")
 
 
-def integrations(repo, ref, since):
+def first_parent_commits(repo, ref, since):
     """Return the first-parent commits of ref committed in the last `since` days, newest first.
 
     Filters by each commit's own date: a `--since` walk stops at the first older commit.
@@ -94,14 +100,44 @@ def integrations(repo, ref, since):
     if not chosen:
         return {}
     out = git(repo, "log", "--no-walk=unsorted", "--stdin", "--diff-merges=first-parent", "--name-only",
-              "--format=%x00%H%x1f%P%x1f%ct%x1f%s", stdin="\n".join(chosen) + "\n").stdout
+              "--format=%x00%H%x1f%P%x1f%ct%x1f%ce%x1f%s", stdin="\n".join(chosen) + "\n").stdout
     found = {}
     for record in out.split("\0")[1:]:
         header, _, files = record.partition("\n")
-        sha, parents, stamp, subject = header.split("\x1f", 3)
-        found[sha] = {"sha": sha, "parents": parents.split(), "time": int(stamp), "subject": subject,
-                      "files": {f for f in files.split("\n") if f}}
+        sha, parents, stamp, email, subject = header.split("\x1f", 4)
+        found[sha] = {"sha": sha, "parents": parents.split(), "time": int(stamp), "email": email.lower(),
+                      "subject": subject, "files": {f for f in files.split("\n") if f}}
     return found
+
+
+def pushed_directly(commit):
+    return (len(commit["parents"]) == 1 and commit["email"] not in HOSTED_COMMITTERS
+            and not PULL_REQUEST_SUFFIX.search(commit["subject"]))
+
+
+def group_integrations(commits):
+    """Return the integrations, newest first, and a map from each first-parent commit to its own."""
+    groups = []
+    for commit in reversed(list(commits.values())):
+        last = groups[-1] if groups else None
+        if (last and pushed_directly(commit) and pushed_directly(last["members"][-1])
+                and commit["email"] == last["email"] and 0 <= commit["time"] - last["time"] <= PUSH_GAP):
+            last["members"].append(commit)
+            last.update(sha=commit["sha"], time=commit["time"])
+        else:
+            groups.append({"sha": commit["sha"], "time": commit["time"], "email": commit["email"],
+                           "members": [commit]})
+    for group in groups:
+        members = group["members"]
+        fixes = [c for c in members if is_fix(c)]
+        group.update(base=members[0]["parents"][0] if members[0]["parents"] else None,
+                     merge=len(members[0]["parents"]) > 1,
+                     files=set().union(*(c["files"] for c in members)),
+                     fix=bool(fixes), fix_files=set().union(*(c["files"] for c in fixes)),
+                     subject=members[-1]["subject"]
+                     + (f" (+{len(members) - 1} direct commits)" if len(members) > 1 else ""))
+    groups.reverse()
+    return groups, {c["sha"]: g for g in groups for c in g["members"]}
 
 
 def is_fix(item):
@@ -131,16 +167,14 @@ def is_common(name, frequent):
 
 
 def rework(window, everything, rework_days):
-    """Return [(fix, earlier integration, shared files)]."""
+    """Return [(fix, earlier integration, shared files)]; everything is newest first."""
     frequent = common_files(window)
-    fixes = [item for item in window if is_fix(item)]
     pairs = []
-    for fix in fixes:
-        earlier = sorted((i for i in everything.values()
-                          if i["sha"] != fix["sha"] and fix["time"] - rework_days * DAY <= i["time"] < fix["time"]),
-                         key=lambda i: -i["time"])
+    for fix in (item for item in window if item["fix"]):
+        earlier = (i for i in everything
+                   if i is not fix and fix["time"] - rework_days * DAY <= i["time"] < fix["time"])
         for item in earlier:
-            shared = sorted(n for n in fix["files"] & item["files"] if not is_common(n, frequent))
+            shared = sorted(n for n in fix["fix_files"] & item["files"] if not is_common(n, frequent))
             if shared:
                 pairs.append((fix, item, shared))
                 break
@@ -174,13 +208,13 @@ def integration_of(repo, ref, sha, known):
     return holders[-1] if holders else None
 
 
-def classify_reverts(repo, ref, everything, stop):
+def classify_reverts(repo, ref, commits, holder, stop):
     found = []
     for revert in revert_commits(repo, ref, stop):
-        integration = integration_of(repo, ref, revert["sha"], everything)
-        if integration not in everything or not everything[integration]["parents"]:
+        group = holder.get(integration_of(repo, ref, revert["sha"], commits))
+        if not group or not group["base"]:
             continue
-        before = everything[integration]["parents"][0]
+        before, integration = group["base"], group["sha"]
         resolved = []
         for name in named_targets(revert["body"]):
             proc = git(repo, "rev-parse", "--verify", "-q", f"{name}^{{commit}}", check=False)
@@ -207,26 +241,27 @@ def percent(part, whole):
 
 def report(repo, base, days, rework_days, full):
     ref = base_ref(repo, base)
-    everything = integrations(repo, ref, 2 * days + rework_days)
+    commits = first_parent_commits(repo, ref, 2 * days + rework_days)
+    everything, holder = group_integrations(commits)
     start = time.time() - days * DAY
-    current = [i for i in everything.values() if i["time"] >= start]
-    previous = [i for i in everything.values() if start - days * DAY <= i["time"] < start]
+    current = [i for i in everything if i["time"] >= start]
+    previous = [i for i in everything if start - days * DAY <= i["time"] < start]
     in_window = {i["sha"] for i in current}
     reverts = []
     if current:
-        stop = current[-1]["parents"][0] if current[-1]["parents"] else None
-        reverts = [r for r in classify_reverts(repo, ref, everything, stop) if r["integration"] in in_window]
+        reverts = [r for r in classify_reverts(repo, ref, commits, holder, current[-1]["base"])
+                   if r["integration"] in in_window]
 
     pairs = rework(current, everything, rework_days)
     previous_pairs = rework(previous, everything, rework_days)
     if not current:
         rework_part = "rework not measured (no integrations)"
-    elif not any(is_fix(i) for i in everything.values()):
+    elif not any(i["fix"] for i in everything):
         rework_part = "rework not measured (no fix/ branch or fix: subject)"
     else:
         if not previous:
             before = f"previous {days} days: no integrations"
-        elif not any(is_fix(i) for i in previous):
+        elif not any(i["fix"] for i in previous):
             before = f"previous {days} days: not measured"
         else:
             before = f"previous {days} days {percent(len(previous_pairs), len(previous))}"
@@ -239,6 +274,10 @@ def report(repo, base, days, rework_days, full):
              f"{plural(counts['unresolved'], 'unresolved revert')}"]
     if full:
         lines.append(f"\nBase: {ref} (local refs, no fetch)")
+        merges = sum(1 for i in current if i["merge"])
+        groups = [i for i in current if not i["merge"]]
+        lines.append(f"Integrations: {plural(merges, 'merge')} · {len(groups)} group{'' if len(groups) == 1 else 's'}"
+                     f" of direct commits ({plural(sum(len(g['members']) for g in groups), 'commit')})")
         for title, kind in (("Reverted after merge", "after merge"), ("In-branch reverts", "in-branch"),
                             ("Unresolved reverts", "unresolved")):
             rows = [f"  {r['integration'][:10]} {r['sha'][:10]} {r['subject']}"

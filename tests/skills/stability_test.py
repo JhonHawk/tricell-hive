@@ -145,6 +145,41 @@ class StabilityTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("0 rework (0.0%; previous 90 days 50.0%)", proc.stdout)
 
+    def test_direct_commits_pushed_together_count_as_one_integration(self):
+        repo = Repo(Path(self.tmp.name) / "direct")
+        repo.commit("chore: start", ["README.md"], days_ago=400)
+        repo.commit("feat: x", ["x.txt"], days_ago=5)
+        repo.git("revert", "--no-edit", "HEAD", days_ago=5 - 10 / 1440)
+        repo.commit("feat: x v2", ["x.txt"], days_ago=5 - 20 / 1440)
+        repo.commit("fix: typo in x", ["x.txt"], days_ago=5 - 30 / 1440)
+        proc = run(repo.path, "--base", "main", "--full")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[0],
+                         "Stability (90 days, main): 1 integration · 0 reverted after merge · "
+                         "0 rework (0.0%; previous 90 days: no integrations) · 1 in-branch revert · "
+                         "0 unresolved reverts")
+        self.assertIn("Integrations: 0 merges · 1 group of direct commits (4 commits)", proc.stdout)
+
+    def test_squashed_pull_and_merge_requests_stay_separate_integrations(self):
+        for suffix in ("#", "!"):
+            repo = Repo(Path(self.tmp.name) / f"squash{suffix == '!'}")
+            repo.commit("chore: start", ["README.md"], days_ago=400)
+            repo.commit(f"feat: y ({suffix}1)", ["y.txt"], days_ago=5)
+            repo.commit(f"fix: y ({suffix}2)", ["y.txt"], days_ago=5 - 10 / 1440)
+            proc = run(repo.path, "--base", "main")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("2 integrations · 0 reverted after merge · 1 rework (50.0%;", proc.stdout)
+
+    def test_an_older_committer_date_does_not_join_the_push_before_it(self):
+        repo = Repo(Path(self.tmp.name) / "backdated")
+        repo.commit("chore: start", ["README.md"], days_ago=400)
+        repo.commit("feat: a", ["a.txt"], days_ago=100)
+        repo.commit("fix: a", ["a.txt"], days_ago=2)
+        repo.commit("chore: b", ["b.txt"], days_ago=95)
+        proc = run(repo.path, "--base", "main")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("1 integration ·", proc.stdout)
+
     def test_a_previous_window_without_fixes_is_not_measured(self):
         repo = Repo(Path(self.tmp.name) / "nobaseline")
         repo.commit("chore: start", ["README.md"], days_ago=400)
