@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"image/color"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"tricell-hive/tooling/viewer"
@@ -19,7 +20,7 @@ type captureCLI struct {
 
 func captureGit(t *testing.T, root string, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@example.test", "-c", "user.name=Test", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput()
+	out, err := exec.Command("git", slices.Concat([]string{"-C", root, "-c", "user.email=t@example.test", "-c", "user.name=Test", "-c", "commit.gpgsign=false"}, gitNoAutoMaintenance, args)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
