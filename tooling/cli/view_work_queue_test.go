@@ -330,14 +330,17 @@ func TestWorkQueueChild(t *testing.T) {
 				}
 			}
 		case point == "locked" && hold != "":
-			os.WriteFile(filepath.Join(hold, "locked"), nil, 0600)
+			if err := os.WriteFile(filepath.Join(hold, "locked"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
 			for n := 0; n < 600; n++ {
 				if _, err := os.Stat(filepath.Join(hold, "release")); err == nil {
 					return
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			t.Error("never released")
+			// Running the command now would let the parent see the work free.
+			t.Fatal("never released")
 		}
 	}
 	var out bytes.Buffer
@@ -420,7 +423,9 @@ func TestWorkLocksArePerWork(t *testing.T) {
 	a := decodeSync(t, q.open("work-a"))
 	b := decodeSync(t, q.open("work-b"))
 	hold := t.TempDir()
-	cmd, _ := q.child([]string{"HIVE_TEST_QUEUE_HOLD=" + hold}, "sync", "--work-id", a.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Holding A")
+	cmd, ctx := q.child([]string{"HIVE_TEST_QUEUE_HOLD=" + hold}, "sync", "--work-id", a.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Holding A")
+	var holderOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &holderOut, &holderOut
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -453,8 +458,10 @@ func TestWorkLocksArePerWork(t *testing.T) {
 		t.Fatalf("the same work was not busy: %v", err)
 	}
 	release()
-	if err := <-done; err != nil {
-		t.Fatalf("the holder failed: %v", err)
+	if err := <-done; ctx.Err() != nil {
+		t.Fatalf("the holder ran past its deadline: %v\n%s", err, holderOut.String())
+	} else if err != nil {
+		t.Fatalf("the holder failed: %v\n%s", err, holderOut.String())
 	}
 	if stageEvents(q.session(a.WorkID), "build") != 1 || stageEvents(q.session(b.WorkID), "build") != 1 {
 		t.Fatal("a stage is missing")
