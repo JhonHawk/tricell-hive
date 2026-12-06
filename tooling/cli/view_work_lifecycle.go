@@ -298,7 +298,11 @@ func (e *viewWorkEngine) nextLifecycleStep(s viewer.TimelineSession, a viewer.Ti
 		if err := viewer.ValidateTimelineAuthority(s, "closure", a, ""); err != nil {
 			return "", "", nil, "", err
 		}
-		r := &viewer.TimelineAppendEventRequest{SchemaVersion: 3, OperationID: workID("op-"), Actor: a, Reason: c.Reason, Kind: "closure", Title: "Work " + c.Outcome, Summary: c.Reason, TicketIDs: []string{}, Closure: &viewer.TimelineClosure{Reason: c.Outcome, Result: c.Reason}}
+		result := c.Reason
+		if c.ClosureResult != "" {
+			result = c.ClosureResult
+		}
+		r := &viewer.TimelineAppendEventRequest{SchemaVersion: 3, OperationID: workID("op-"), Actor: a, Reason: c.Reason, Kind: "closure", Title: "Work " + c.Outcome, Summary: result, TicketIDs: []string{}, Closure: &viewer.TimelineClosure{Reason: c.Outcome, Result: result}}
 		return makeRequest("closure", "", "POST", basePath+"/events", r)
 	case "tasks register":
 		if err := e.validateLifecycleRegistration(s, a, c); err != nil {

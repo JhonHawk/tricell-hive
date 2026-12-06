@@ -196,6 +196,10 @@ raise the minor or the patch version.
   fail with `previous_stage_only_for_reentry`, or with
   `explicit_stage_predecessor_required` once the close had completed the
   occurrence, and the queue dropped it as rejected, so the work never closed.
+- The close of a `hive view work sync` with `--previous-stage` records
+  `Work completed` or `Work abandoned` as the closure's summary and result,
+  instead of the declaration's `--reason`, which says why the stage reopened.
+  Every other `sync --close` still records its `--reason`.
 - `project-layout` undo no longer leaves an empty folder behind when a plan moved
   a folder and another row into a new subfolder of its destination: the folder
   apply created is removed wherever undoing the outer move carried it.

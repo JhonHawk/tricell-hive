@@ -92,6 +92,9 @@ func TestWorkSyncBuildWithoutPlanInThreeCommands(t *testing.T) {
 	if s.commands != 3 {
 		t.Fatalf("%d commands, want 3", s.commands)
 	}
+	if closure := workClosure(s.session(open.WorkID)); closure == nil || closure.Summary != "Finish the build" || closure.Closure == nil || closure.Closure.Result != "Finish the build" {
+		t.Fatalf("closure %+v, want the declaration's reason as its result", closure)
+	}
 
 	// What the viewer shows: the closed work, the stage and three tasks bound to it.
 	work := s.session(open.WorkID)
@@ -717,6 +720,20 @@ func TestWorkSyncReentryClosedInTheSameDeclaration(t *testing.T) {
 	if segment := workLifecycleSegment(task, "build"); segment == nil || segment.DisplayStageEventID != stage.EventID {
 		t.Fatalf("T1 segment %+v, want it bound to %s", segment, stage.EventID)
 	}
+	// The re-entry's reason says why the stage reopened, not how the work ended:
+	// the closure records the outcome.
+	if closure := workClosure(work); closure == nil || closure.Summary != "Work completed" || closure.Closure == nil || closure.Closure.Result != "Work completed" {
+		t.Fatalf("closure %+v", closure)
+	}
+}
+
+func workClosure(w viewer.TimelineSession) *viewer.TimelineEvent {
+	for n := range w.Events {
+		if w.Events[n].Kind == "closure" {
+			return &w.Events[n]
+		}
+	}
+	return nil
 }
 
 // A re-entry whose process died after some of its writes, retried with the same

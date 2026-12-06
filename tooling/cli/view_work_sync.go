@@ -328,6 +328,9 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	if c.CloseOutcome != "" {
 		closing := c
 		closing.Action, closing.Outcome, closing.PreviousStage = "close", c.CloseOutcome, ""
+		if reentry {
+			closing.ClosureResult = "Work " + c.CloseOutcome
+		}
 		if err = apply(run.closeWork(closing)); err != nil {
 			return false, err
 		}
