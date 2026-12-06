@@ -125,6 +125,10 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `hive view work sync` rejects a declaration that names a withdrawn task
+  (`task_not_found`) or a task with no segment in the declared stage
+  (`task_segment_not_found`) before it writes anything; it used to write the
+  stage first.
 - `project-layout` undo no longer leaves an empty folder behind when a plan moved
   a folder and another row into a new subfolder of its destination: the folder
   apply created is removed wherever undoing the outer move carried it.

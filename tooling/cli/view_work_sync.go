@@ -167,13 +167,21 @@ func (e *viewWorkEngine) sync(c viewWorkCommand) (viewWorkSyncResult, error) {
 	if _, err := e.lifecycleGate(s, c); err != nil {
 		return viewWorkSyncResult{}, err
 	}
-	// A task sync has to create needs its title. Whether the key is registered
-	// depends on the work when the declaration is sent, so this is a state
-	// rejection, which a queued declaration reports and leaves the queue with,
-	// and it comes before any write.
+	// A declared task sync cannot use (one without a title that sync would
+	// create, a withdrawn one, one with no segment in the stage) rejects the
+	// declaration before any write. Each depends on the work when the
+	// declaration is sent, so each is a state rejection, which a queued
+	// declaration reports and leaves the queue with.
 	for i, t := range c.SyncTasks {
-		if t.Title == "" && workLifecycleTask(s, t.Key) == nil {
+		task := workLifecycleTask(s, t.Key)
+		switch {
+		case task == nil && t.Title == "":
 			return viewWorkSyncResult{}, viewWorkTaskTitleRequired(fmt.Sprintf("tasks[%d].title", i))
+		case task == nil:
+		case task.Withdrawn:
+			return viewWorkSyncResult{}, workStateError("task_not_found")
+		case workLifecycleSegment(task, c.Stage) == nil:
+			return viewWorkSyncResult{}, workStateError("task_segment_not_found")
 		}
 	}
 	changed := false
