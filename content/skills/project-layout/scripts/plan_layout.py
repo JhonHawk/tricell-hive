@@ -2344,7 +2344,10 @@ def cmd_undo(args):
         return 1
     conflicts = []
     for removed in reversed(undo["removed_dirs"]):
-        os.makedirs(os.path.join(root_path(plan, removed["root"]), removed["dir"]), exist_ok=True)
+        try:
+            os.makedirs(os.path.join(root_path(plan, removed["root"]), removed["dir"]), exist_ok=True)
+        except OSError as error:
+            conflicts.append(f"recreating {removed['dir']} failed: {error.strerror or error}")
     created_dirs = [os.path.normpath(os.path.join(root_path(plan, created["root"]), created["dir"]))
                     for created in undo["created_dirs"]]
     for move in reversed(undo["moves"]):
@@ -2362,7 +2365,14 @@ def cmd_undo(args):
             moved, back = os.path.join(root, move["destination"]), os.path.join(root, move["source"])
             if not os.path.lexists(moved) and os.path.lexists(back):
                 continue  # recorded before the files moved, and apply stopped first
-            os.replace(moved, back)
+            if os.path.lexists(back):
+                conflicts.append(f"move back refused for {move['destination']}: {move['source']} exists")
+                continue
+            try:
+                os.replace(moved, back)
+            except OSError as error:
+                conflicts.append(f"move back failed for {move['destination']}: {error.strerror or error}")
+                continue
             if move.get("untracked") and not restore_entries(root, move["index"]):
                 conflicts.append(f"restoring the index entries of {move['source']} failed")
         source = os.path.normpath(os.path.join(root, move["source"]))
@@ -2389,7 +2399,10 @@ def cmd_undo(args):
                 lines[item["line"] - 1] = item["before"]
             else:
                 conflicts.append(f"{rel}:{item['line']} changed after apply; left as is")
-        write_lines(path, lines)
+        try:
+            write_lines(path, lines)
+        except OSError as error:
+            conflicts.append(f"{rel}: writing its rewrites back failed: {error.strerror or error}; left as is")
     for conflict in conflicts:
         print(conflict, file=sys.stderr)
     if not conflicts:
