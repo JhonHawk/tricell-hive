@@ -184,6 +184,39 @@ func TestWorkSyncMovesARegisteredTaskByKeyAndState(t *testing.T) {
 	}
 }
 
+// A declaration that names a withdrawn task, or a task with no segment in the
+// declared stage, is rejected before sync writes anything: the stage keeps its
+// state and the work its version.
+func TestWorkSyncRejectsAnUnusableTaskBeforeAnyWrite(t *testing.T) {
+	for _, tc := range []struct{ name, stage, state, tasks, want string }{
+		{"no segment in the stage", "verify", "in_review", `[{"key":"T1","state":"completed"}]`, "task_segment_not_found"},
+		{"no segment, no state", "verify", "in_review", `[{"key":"T1"}]`, "task_segment_not_found"},
+		{"withdrawn", "build", "in_review", `[{"key":"T2","state":"completed"}]`, "task_not_found"},
+		{"withdrawn, no state", "build", "in_review", `[{"key":"T2"}]`, "task_not_found"},
+		{"withdrawn, beside a new task", "build", "in_review", `[{"key":"T3","title":"Third"},{"key":"T2","state":"completed"}]`, "task_not_found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSyncCLI(t)
+			open := decodeSync(t, s.must("", "open", "--project", s.project, "--key", "unusable-task", "--title", "Unusable task", "--summary", "All or nothing"))
+			s.must(`[{"key":"T1","title":"First"},{"key":"T2","title":"Second"}]`, "sync", "--stage", "build", "--state", "in_progress", "--reason", "Start", "--tasks", "-")
+			image := testPNG(t, t.TempDir(), "capture.png", color.RGBA{R: 200, A: 255})
+			evidence := decodeEvidence(t, s.must("", "evidence", "--stage", "build", "--view-title", "Build", "--image", image, "--candidate", "abc123", "--branch", "feature", "--base", "development"))
+			s.must(`{"withdrawn":true,"decision_reference":"`+evidence.EventID+`"}`, "task", "update", "--key", "T2", "--reason", "Out of scope", "--json", "-")
+			before := s.session(open.WorkID)
+			if task := workLifecycleTask(before, "T2"); task == nil || !task.Withdrawn {
+				t.Fatalf("T2 not withdrawn: %+v", task)
+			}
+			_, err := s.run(tc.tasks, "sync", "--stage", tc.stage, "--state", tc.state, "--reason", "Declare", "--tasks", "-")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+			if after := s.session(open.WorkID); after.Version != before.Version {
+				t.Fatalf("the rejected declaration wrote: version %d -> %d", before.Version, after.Version)
+			}
+		})
+	}
+}
+
 // A sync on a closed work reports the closed work, not the title a task it
 // names lacks, so the agent fixes the real condition first.
 func TestWorkSyncOnAClosedWorkReportsItBeforeAMissingTitle(t *testing.T) {
