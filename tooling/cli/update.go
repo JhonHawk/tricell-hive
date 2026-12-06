@@ -381,13 +381,24 @@ func filteredGitEnv(gitPath string) ([]string, error) {
 	return out, nil
 }
 
+// newGitReadCommand constructs a read-only Git invocation against dir that
+// disables repository-configured fsmonitor hooks, optional locks, and partial-
+// clone lazy fetches. Every Git read under tooling/cli routes through here.
+func newGitReadCommand(ctx context.Context, gitPath string, env []string, dir string, args ...string) *exec.Cmd {
+	full := make([]string, 0, len(args)+4)
+	full = append(full, "-c", "core.fsmonitor=false", "-C", dir)
+	full = append(full, args...)
+	cmd := exec.CommandContext(ctx, gitPath, full...)
+	cmd.Env = append(append([]string(nil), env...), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
+	return cmd
+}
+
 // resolveCommit resolves rev to its full commit hash inside source, without
 // ever passing the operator's revision to anything but rev-parse. The
 // ^{commit} suffix, together with the leading-dash rejection in update,
 // keeps rev from being read as an option even before Git parses it.
 func resolveCommit(gitPath string, env []string, source, rev string) (string, error) {
-	cmd := exec.Command(gitPath, "-C", source, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	cmd.Env = env
+	cmd := newGitReadCommand(context.Background(), gitPath, env, source, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -422,8 +433,7 @@ var archiveSizeLimit = distribution.MaxPackageBytes
 // tar.gz, is requested so no repository-configured compressor
 // (tar.tar.gz.command) ever runs.
 func archiveGitCommit(gitPath string, env []string, source, commit, prefix string) ([]byte, error) {
-	cmd := exec.Command(gitPath, "-C", source, "archive", "--format=tar", "--prefix="+prefix+"/", commit)
-	cmd.Env = env
+	cmd := newGitReadCommand(context.Background(), gitPath, env, source, "archive", "--format=tar", "--prefix="+prefix+"/", commit)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
