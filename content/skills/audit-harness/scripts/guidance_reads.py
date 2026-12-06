@@ -32,7 +32,7 @@ READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "awk"}
 PREFIXES = {"sudo", "env", "command", "builtin", "exec", "time", "nohup"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"}
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+DELIMITER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 TYPED = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 BASE_DIR = "Base directory for this skill: "
 SKIP_DIRS = {"node_modules", "vendor", "dist", "build", "target", "venv", "__pycache__"}
@@ -91,56 +91,76 @@ class Guidance:
 def shell_reads(command, cwd):
     """The Markdown paths a shell command reads with a reading program, resolved against the directory it ran in.
 
-    Continued lines are joined, a heredoc's body is skipped, control keywords before a program are dropped,
-    and a cd inside parentheses ends with them.
+    Continued lines are joined, heredoc bodies are skipped up to their delimiter line, control keywords
+    before a program are dropped, and a cd inside parentheses ends with them.
     """
     found = []
-    here, stack, terminator = cwd or None, [], None
-    for line in command.replace("\\\n", " ").splitlines():
-        if terminator is not None:
-            if line.strip() == terminator:
-                terminator = None
+    here, stack, pending, carried = cwd or None, [], [], ""
+
+    def run(words):
+        nonlocal here
+        rest = list(words)
+        while rest and (rest[0] in PREFIXES or rest[0] in KEYWORDS or ASSIGN.match(rest[0])):
+            rest.pop(0)
+        if rest and rest[0] in ("cd", "pushd"):
+            here = EXTRACT.cd_target(rest[1:], here)
+        elif rest and os.path.basename(rest[0]) in READERS:
+            for word in rest[1:]:
+                if word.endswith(".md") and not word.startswith("-") and "$" not in word:
+                    word = os.path.expanduser(word)
+                    if os.path.isabs(word):
+                        found.append(word)
+                    elif here:
+                        found.append(os.path.join(here, word))
+
+    for raw in command.split("\n"):
+        if pending:
+            delimiter, tabs = pending[0]
+            if (raw.lstrip("\t") if tabs else raw) == delimiter:
+                pending.pop(0)
             continue
-        opener = HEREDOC.search(line)
-        if opener:
-            terminator = opener.group(1)
-            line = line[:opener.start()]
+        if raw.endswith("\\") and not raw.endswith("\\\\"):
+            carried += raw[:-1]
+            continue
+        line, carried = carried + raw, ""
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         try:
             tokens = list(lexer)
         except ValueError:
             continue
-        words, skip = [], False
+        words, skip, heredoc = [], False, None
         for token in tokens + [";"]:
+            if heredoc is not None:
+                tabs = heredoc or token.startswith("-")
+                word = token[1:] if token.startswith("-") else token
+                if token == "-":
+                    heredoc = True
+                    continue
+                heredoc = None
+                if DELIMITER.fullmatch(word):
+                    pending.append((word, tabs))
+                continue
             if skip:
                 skip = False
                 continue
-            if not (token and set(token) <= set("&|;()<>")):
+            redirect = "<" in token or ">" in token
+            operator = bool(token) and set(token) <= set("&|;()<>")
+            if not operator:
                 words.append(token)
                 continue
-            if "<" in token or ">" in token:
+            if any(c in token for c in ";()") or (not redirect and ("|" in token or "&" in token)):
+                run(words)
+                words = []
+                for char in token:
+                    if char == "(":
+                        stack.append(here)
+                    elif char == ")" and stack:
+                        here = stack.pop()
+            if token.startswith("<<") and not token.startswith("<<<"):
+                heredoc = False
+            elif redirect:
                 skip = True
-                continue
-            rest = list(words)
-            while rest and (rest[0] in PREFIXES or rest[0] in KEYWORDS or ASSIGN.match(rest[0])):
-                rest.pop(0)
-            if rest and rest[0] in ("cd", "pushd"):
-                here = EXTRACT.cd_target(rest[1:], here)
-            elif rest and os.path.basename(rest[0]) in READERS:
-                for word in rest[1:]:
-                    if word.endswith(".md") and not word.startswith("-") and "$" not in word:
-                        word = os.path.expanduser(word)
-                        if os.path.isabs(word):
-                            found.append(word)
-                        elif here:
-                            found.append(os.path.join(here, word))
-            words = []
-            for char in token:
-                if char == "(":
-                    stack.append(here)
-                elif char == ")" and stack:
-                    here = stack.pop()
     return found
 
 

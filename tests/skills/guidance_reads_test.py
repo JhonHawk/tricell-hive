@@ -182,6 +182,27 @@ class GuidanceReadsTest(unittest.TestCase):
         self.assertEqual(opened, {f"{n}.md" for n in "abcdefgh"})
         self.assertEqual([row["path"].rsplit("/", 1)[-1] for row in out["never_opened"]], ["ghost.md"])
 
+    def test_heredocs_end_where_the_shell_ends_them(self):
+        docs = self.skills / "docs"
+        for name in "abcdefgh":
+            write(docs / f"{name}.md", f"# {name}\n")
+        write(docs / "ghost.md", "# ghost\n")
+        d = ".agents/skills/docs"
+        folder = self.claude / "projects" / "-shop"
+        write(folder / "s7.jsonl", claude_lines(str(self.root), "s7", [
+            ("bash", f'git commit -m "handle << shift"\ncat {d}/a.md'),
+            ("bash", f'python3 -c "x = 1 << n"\ncat {d}/b.md'),
+            ("bash", f"cat <<'END-OF-TEXT'\nhello\nEND-OF-TEXT\ncat {d}/c.md"),
+            ("bash", f"cat <<'EOF'\nline \\\nEOF\ncat {d}/d.md"),
+            ("bash", f"(cd {d} && cat zz.md)>/dev/null; cat {d}/e.md"),
+            ("bash", f"cat <<\\EOF\ncd /elsewhere\nEOF\ncat {d}/f.md"),
+            ("bash", f"cat <<EOF\n  EOF\ncat {d}/ghost.md\nEOF\ncat {d}/g.md"),
+            ("bash", f"cat <<EOF > notes.txt && cat {d}/h.md\nbody\nEOF"),
+        ]))
+        _, out = self.run_script(guidance=[docs])
+        opened = {row["path"].rsplit("/", 1)[-1] for row in out["opened"]}
+        self.assertEqual(opened, {f"{n}.md" for n in "abcdefgh"})
+
     def test_git_listing_runs_no_repository_fsmonitor_command(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         marker = self.base / "ran"
