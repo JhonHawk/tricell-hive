@@ -9,7 +9,7 @@ description: Audit one area's tests and remove duplicate, implementation-coupled
 
 When the request is driven by CI wait time, begin with [CI performance](references/ci-performance.md) before selecting an area. Enter the pruning steps below only when that investigation identifies tests to remove or consolidate, or when the user directly requests a pruning audit.
 
-Prune an area's tests to one owner per contract, proven by mutation, never by a deletion count. The [Tests](../hive-core/build/tests.md) leaf is the criterion for every mark: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) follows, with the exceptions steps 9 and 10 name. When you route between flows, name the audit in the command's argument (`/flow-plan audit-tests <area>`) so this skill keeps applying.
+Prune an area's tests to one owner per contract, proven by mutation, never by a deletion count. The [Tests](../hive-core/build/tests.md) leaf is the criterion for every mark: read it before step 4. Read [cleanup audit](../hive-core/review/cleanup-audit.md) before step 1: it sets how the audit's steps join the flows, the baseline, the lanes and the report; this skill adds what is particular to tests, and flow-verify takes the exceptions steps 9 and 10 name.
 
 ## Scope
 
@@ -25,12 +25,7 @@ Prune an area's tests to one owner per contract, proven by mutation, never by a 
 
 ## Ledger
 
-4. **Mark every test.** When the whole area has at most 10 test declarations, mark them in the main thread. Otherwise give each lane to one `hive-write-ledger` child, briefed as [delegation](../hive-core/delegation/delegation.md) sets, with:
-   - this section;
-   - the [tests](../hive-core/build/tests.md) leaf;
-   - a ledger file of its own in the host's temporary location as its output destination.
-
-   The child reads every test in full, including parameter tables and shared fixtures, and its production owner, callers, history and CI routing; writes one row per test declaration to that file as `mark · file:line · contract · evidence`, a parameterized test being one row unless its cases need different marks; and returns a short reply with its counts per mark and the lists below.
+4. **Mark every test.** The lane threshold is 10 test declarations in the whole area and the criterion is the [tests](../hive-core/build/tests.md) leaf, as [cleanup audit](../hive-core/review/cleanup-audit.md) sets. The child reads every test in full, including parameter tables and shared fixtures, and its production owner, callers, history and CI routing; writes one row per test declaration to that file as `mark · file:line · contract · evidence`, a parameterized test being one row unless its cases need different marks; and returns a short reply with its counts per mark and the lists below.
 
    It edits nothing else and runs no test, build or install. It copies no secret value to the ledger, as the global guidance's «Secrets» sets: a fixture that holds a credential is reported by its location only.
 
@@ -40,7 +35,7 @@ Prune an area's tests to one owner per contract, proven by mutation, never by a 
    - `C` consolidate: name the keeper that absorbs it and cite the keeper's `file:line` that already asserts it, or the exact assertion to carry into it;
    - `D` delete: cite the remaining proof as `file:line`, or say why no contract exists.
 
-   Judge a test by its assertions, not its name. A row without that evidence is `R`, and the report names it.
+   Judge a test by its assertions, not its name. A row without that evidence is `R`.
 
    **Retention bar.** Whatever the other marks say, keep at least one owner test for every permission, security rule, public or persisted contract, migration, storage behavior, configuration default, concurrency rule and observable ordering. A slow or static test is not a reason to delete it, and a baseline failure is never deleted as a duplicate. The child also lists test-only production seams: exports, flags, parameters or wrappers with no caller in production code and not part of a published interface, such as a package's public exports or a public endpoint. It lists vacuous or misnamed tests, and contracts whose only proof today is a test marked `C` or `D`.
 
@@ -66,5 +61,3 @@ Steps 6–9 add to flow-build.
     - the lanes, the keeper of each contract, the repaired tests, the retired files and the removed seams;
     - the preservation gaps found and the mutation that proves each contract that lost or repaired a test;
     - every baseline failure with what was decided for it, the product defects with their control, and the follow-ups.
-
-    Name each test kept for lack of evidence. Never set or report a deletion target.

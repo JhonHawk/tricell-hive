@@ -129,6 +129,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - When a verify's reviews and the user's answer are in: [review findings](skill:hive-core/review/review-findings.md).
 - Before treating a code finding as confirmed: [review evidence](skill:hive-core/review/review-evidence.md).
 - When the user asks for a review by another provider's agent: [interrogate](skill:hive-core/review/interrogate.md).
+- When a cleanup audit of comments, tests or agent prose starts: [cleanup audit](skill:hive-core/review/cleanup-audit.md).
 
 ### Business rules
 

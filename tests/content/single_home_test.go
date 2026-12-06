@@ -22,6 +22,8 @@ type homePhrase struct {
 // its only home under content/.
 var homePhrases = []homePhrase{
 	{"A small understood change is one whose how leaves no decision", "content/skills/hive-core/plan/proportionality.md"},
+	{"The audit adds to the normal flows and replaces none of their steps", "content/skills/hive-core/review/cleanup-audit.md"},
+	{"Do not set or report a deletion target", "content/skills/hive-core/review/cleanup-audit.md"},
 	{"updating the pending-work records in persistent memory that name it", "content/skills/hive-core/close/close-cleanup.md"},
 	{"A mechanical change is a rename, a move", "content/skills/hive-core/plan/proportionality.md"},
 	{"An operational task is work that leaves no repository change to deliver", "content/skills/hive-core/plan/proportionality.md"},
