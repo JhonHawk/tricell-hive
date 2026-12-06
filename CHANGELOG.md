@@ -125,6 +125,11 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- The Pi timeout tests and the `get-hive.sh` signal tests no longer fail under
+  the load of the full `go test ./...`. The Pi tests run again with a longer
+  deadline, up to 9.3 s in all, only when `child.pid` is missing after the
+  timeout; the fake `mv` of the signal tests waits for a release file instead of
+  exiting after a fixed second (#276).
 - `get-hive.sh` refuses a redirect whose URL carries userinfo (`user@host`) on
   any hop, also on Linux, where curl 8.5 drops it from the final URL the script
   checked, and in an intermediate hop, which no `curl` reported. It reads the
