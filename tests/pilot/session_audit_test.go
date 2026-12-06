@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -2359,4 +2360,299 @@ func TestAuditEventAndPromptTimes(t *testing.T) {
 			}
 		}
 	})
+}
+
+// gateTranscript builds a Claude Code transcript line by line for the gate
+// tests; an empty time leaves the line without one.
+type gateTranscript struct {
+	b strings.Builder
+	n int
+}
+
+func (g *gateTranscript) line(v map[string]any) {
+	out, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	g.b.Write(out)
+	g.b.WriteByte('\n')
+}
+
+func (g *gateTranscript) stamp(v map[string]any, ts string) map[string]any {
+	v["cwd"], v["isSidechain"] = "/work/project", false
+	if ts != "" {
+		v["timestamp"] = "2026-01-01T" + ts + "Z"
+	}
+	return v
+}
+
+func (g *gateTranscript) user(ts, text string) *gateTranscript {
+	g.line(g.stamp(map[string]any{"type": "user", "origin": map[string]any{"kind": "human"}, "message": map[string]any{"role": "user", "content": text}}, ts))
+	return g
+}
+
+func (g *gateTranscript) notification(ts, text string) *gateTranscript {
+	g.line(g.stamp(map[string]any{"type": "user", "origin": map[string]any{"kind": "task-notification"}, "message": map[string]any{"role": "user", "content": text}}, ts))
+	return g
+}
+
+func (g *gateTranscript) text(ts, text string) *gateTranscript {
+	g.n++
+	g.line(g.stamp(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("m%d", g.n), "role": "assistant", "model": "claude-example-1", "content": []any{map[string]any{"type": "text", "text": text}}}}, ts))
+	return g
+}
+
+// gateQ is one question of a card with its option labels.
+func gateQ(question, header string, labels ...string) map[string]any {
+	var options []any
+	for _, l := range labels {
+		options = append(options, map[string]any{"label": l, "description": "d"})
+	}
+	return map[string]any{"question": question, "header": header, "multiSelect": false, "options": options}
+}
+
+func (g *gateTranscript) card(ts, id string, questions ...map[string]any) *gateTranscript {
+	g.n++
+	var qs []any
+	for _, q := range questions {
+		qs = append(qs, q)
+	}
+	g.line(g.stamp(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("m%d", g.n), "role": "assistant", "model": "claude-example-1", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": "AskUserQuestion", "input": map[string]any{"questions": qs}}}}}, ts))
+	return g
+}
+
+// answer closes a card; each pair is a question and the label chosen for it.
+func (g *gateTranscript) answer(ts, id string, pairs ...string) *gateTranscript {
+	var parts []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		parts = append(parts, fmt.Sprintf("%q=%q", pairs[i], pairs[i+1]))
+	}
+	content := "Your questions have been answered: " + strings.Join(parts, ", ") + ". You can now continue with these answers in mind."
+	g.line(g.stamp(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": false}}}}, ts))
+	return g
+}
+
+func (g *gateTranscript) String() string { return g.b.String() }
+
+// wantGate checks one kind's counts, written asked/answered/recommended/stops/waits.
+func wantGate(t *testing.T, got gateAnswers, kind, want string) {
+	t.Helper()
+	c := got[kind]
+	if have := fmt.Sprintf("%d/%d/%d/%d/%d", c.Asked, c.Answered, c.Recommended, c.Stops, c.WaitsObserved); have != want {
+		t.Fatalf("%s = %s, want %s (%+v)", kind, have, want, c)
+	}
+}
+
+func wantWait(t *testing.T, c gateCount, total, max float64) {
+	t.Helper()
+	if c.WaitSeconds == nil || c.MaxWaitSeconds == nil || *c.WaitSeconds != total || *c.MaxWaitSeconds != max {
+		t.Fatalf("waits = %v/%v, want %v/%v", c.WaitSeconds, c.MaxWaitSeconds, total, max)
+	}
+}
+
+func gateRound(id, title string) string {
+	return fmt.Sprintf("**Plan · example · 1 of 2**\n\n%s **%s** - **Which way?**\n\nSituation: a fact.\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", id, title)
+}
+
+func TestAuditGateAnswers(t *testing.T) {
+	t.Run("a card of two questions is one stop with one wait", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			card("11:00:10.000", "c1", gateQ("Plan · ❓ D3 - Which way?", "D3", "A - (★) One", "B - Two"), gateQ("Plan · ❓ D4 - Which size?", "D4", "A - (★) Big", "B - Small")).
+			answer("11:00:40.000", "c1", "Plan · ❓ D3 - Which way?", "A - (★) One", "Plan · ❓ D4 - Which size?", "B - Small")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "2/2/1/1/1")
+		wantWait(t, got["decision"], 30, 30)
+		wantGate(t, got, gateAllStops, "2/2/1/1/1")
+		wantGate(t, got, "other", "0/0/0/0/0")
+	})
+	t.Run("every kind is read from its title in English and Spanish", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		titles := []struct{ kind, title string }{
+			{"delivery", "Modo de entrega"}, {"review", "Revisión adversarial"}, {"security_review", "Security review"},
+			{"validation", "Validación"}, {"effects", "Efectos"}, {"findings", "H1"}, {"decision", "D1"},
+			{"delivery", "Delivery mode"}, {"review", "Review"},
+		}
+		for i, tc := range titles {
+			id, q := fmt.Sprintf("c%d", i), "Plan · ❓ "+tc.title+" - Which way?"
+			g.card("11:01:0"+fmt.Sprint(i)+".000", id, gateQ(q, "x", "A - (★) One", "B - Two")).answer("11:02:0"+fmt.Sprint(i)+".000", id, q, "A - (★) One")
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		for kind, want := range map[string]string{"delivery": "2/2/2/2/2", "review": "2/2/2/2/2", "security_review": "1/1/1/1/1", "validation": "1/1/1/1/1", "effects": "1/1/1/1/1", "findings": "1/1/1/1/1", "decision": "1/1/1/1/1", "route": "0/0/0/0/0"} {
+			wantGate(t, got, kind, want)
+		}
+		wantGate(t, got, gateAllStops, "9/9/9/9/9")
+	})
+	t.Run("the options decide only a stop with no title of its own", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		cards := []struct {
+			header string
+			labels []string
+		}{
+			{"x", []string{"A - (★) interactive", "B - automatic"}},
+			{"x", []string{"A - (★) Native: /code-review", "B - Other"}},
+			{"x", []string{"A - (★) hive-review-security too", "B - No"}},
+			{"x", []string{"A - (★) Fix it", "B - Leave it"}},
+			{"D1", []string{"A - (★) interactive", "B - automatic"}},
+		}
+		for i, c := range cards {
+			id, q := fmt.Sprintf("c%d", i), fmt.Sprintf("Question %d?", i)
+			g.card("11:01:0"+fmt.Sprint(i)+".000", id, gateQ(q, c.header, c.labels...)).answer("11:02:0"+fmt.Sprint(i)+".000", id, q, c.labels[0])
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		for kind, want := range map[string]string{"delivery": "1/1/1/1/1", "review": "1/1/1/1/1", "security_review": "1/1/1/1/1", "other": "1/1/1/1/1", "decision": "1/1/1/1/1"} {
+			wantGate(t, got, kind, want)
+		}
+	})
+	t.Run("a card nobody answered is asked and not answered", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			card("11:00:10.000", "c1", gateQ("Plan · ❓ D1 - Which way?", "D1", "A - (★) One", "B - Two")).
+			answer("11:00:20.000", "c1", "Plan · ❓ D1 - Which way?", "something else entirely")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "1/0/0/1/1")
+	})
+	t.Run("text rounds are answered by the next typed message", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).
+			user("11:05:10.000", "B").
+			text("11:05:20.000", "**▶ D2 — How do we continue?**\n\nA - (★) Plan it\n\nB - Leave it").
+			user("11:07:20.000", "a").
+			text("11:07:30.000", "Findings\n\n❓ **H1** - **Found a thing**\n\nA - Fix now\n\nB - Ticket")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "1/1/0/1/1")
+		wantWait(t, got["decision"], 300, 300)
+		wantGate(t, got, "route", "1/1/1/1/1")
+		wantWait(t, got["route"], 120, 120)
+		wantGate(t, got, "findings", "1/0/0/1/0")
+		if got["findings"].WaitSeconds != nil {
+			t.Fatalf("a stop nobody answered has no wait: %+v", got["findings"])
+		}
+		wantGate(t, got, gateAllStops, "3/2/1/3/2")
+		wantWait(t, got[gateAllStops], 420, 300)
+	})
+	t.Run("an arrow or a question mark mark inside a paragraph opens no stop", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", "The block opens with ▶ and a title with ❓ **D1** - in prose, and A - (★) is no option.\n\nA - (★) one\n\nB - two").
+			user("11:00:30.000", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, gateAllStops, "0/0/0/0/0")
+	})
+	t.Run("a task notification is neither an answer nor a prompt", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).
+			notification("11:00:20.000", "<task-notification>done</task-notification>").
+			user("11:01:10.000", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "1/1/1/1/1")
+		wantWait(t, got["decision"], 60, 60)
+	})
+	t.Run("one reply answers several questions of a message in order", func(t *testing.T) {
+		round := gateRound("❓", "D3") + "\n\n---\n\n" + gateRound("❓", "D4")
+		for reply, want := range map[string]string{"B, A": "2/2/1/1/1", "D3 B y D4 A": "2/2/1/1/1", "ok": "2/2/2/1/1", "B": "2/0/0/1/1", "A, then B but later": "2/0/0/1/1"} {
+			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", round).user("11:00:20.000", reply)
+			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "decision", want)
+		}
+	})
+	t.Run("a transcript with no times leaves the waits unobserved and null", func(t *testing.T) {
+		g := (&gateTranscript{}).user("", "Continue").text("", gateRound("❓", "D1")).user("", "A")
+		rep := auditTranscript(t, "claude", auditOptions{}, g.String())
+		wantGate(t, rep.GateAnswers, "decision", "1/1/1/1/0")
+		out, err := json.Marshal(rep.GateAnswers["decision"])
+		if err != nil || !strings.Contains(string(out), `"wait_seconds":null`) || !strings.Contains(string(out), `"max_wait_seconds":null`) {
+			t.Fatalf("decision = %s, %v", out, err)
+		}
+	})
+	t.Run("a subagent transcript asks nobody", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", gateRound("❓", "D1"))
+		s := loadSession(t, "claude", auditOptions{}, g.String())
+		s.Subagent = true
+		wantGate(t, gateAnswersOf(s), gateAllStops, "0/0/0/0/0")
+	})
+	t.Run("codex cards count with the time of the call and its output", func(t *testing.T) {
+		rep := auditTranscript(t, "codex", auditOptions{}, `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000bb", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "request_user_input"}]}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input", "call_id": "q1", "arguments": "{\"questions\": [{\"id\": \"a\", \"header\": \"Delivery\", \"question\": \"How is it delivered?\", \"options\": [{\"label\": \"A - (Recommended) interactive\", \"description\": \"x\"}, {\"label\": \"B - hold\", \"description\": \"y\"}]}]}"}}
+{"timestamp": "2026-01-01T11:00:38.500Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "q1", "output": "{\"answers\": {\"a\": {\"answers\": [\"A - (Recommended) interactive\"]}}}"}}
+{"timestamp": "2026-01-01T11:00:39.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+`)
+		wantGate(t, rep.GateAnswers, "delivery", "1/1/1/1/1")
+		wantWait(t, rep.GateAnswers["delivery"], 31.5, 31.5)
+	})
+}
+
+func TestAuditGateAnswersAppearInBothViews(t *testing.T) {
+	g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A")
+	path := writeSession(t, "claude", g.String())
+	for _, full := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := auditSessionMain(path, "claude", auditOptions{Full: full}, &out); err != nil {
+			t.Fatal(err)
+		}
+		var v struct {
+			GateAnswers gateAnswers `json:"gate_answers"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		wantGate(t, v.GateAnswers, "decision", "1/1/1/1/1")
+		wantGate(t, v.GateAnswers, gateAllStops, "1/1/1/1/1")
+		if _, idle := v.GateAnswers["effects"]; idle == !full {
+			t.Fatalf("full=%v: an idle kind must show only with --full", full)
+		}
+	}
+}
+
+func TestAuditGatesSumsSessionsWithinItsCap(t *testing.T) {
+	files := map[string]string{"bad/session.jsonl.zst": "not json at all\n"}
+	for i := 0; i < 200; i++ {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).user("11:01:10.000", "A").
+			card("11:02:00.000", "c1", gateQ("Plan · ❓ Modo de entrega - Which?", "x", "A - (★) interactive", "B - hold")).
+			answer("11:02:30.000", "c1", "Plan · ❓ Modo de entrega - Which?", "B - hold")
+		files[fmt.Sprintf("s%03d/session.jsonl", i)] = g.String()
+	}
+	root := writeFiles(t, files)
+	var paths []string
+	for rel := range files {
+		paths = append(paths, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	sort.Strings(paths)
+	var out bytes.Buffer
+	if err := auditGatesMain("claude", paths, auditOptions{}, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() > 8192 {
+		t.Fatalf("default output is %d bytes, over the 8192 cap", out.Len())
+	}
+	rows := map[string]string{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if f := strings.Fields(line); len(f) == 8 {
+			rows[f[0]] = strings.Join(f, " ")
+		}
+	}
+	for kind, want := range map[string]string{
+		"decision":   "decision 200 200 200 200 200 12000.0 60.0",
+		"delivery":   "delivery 200 200 200 0 200 6000.0 30.0",
+		gateAllStops: "all_stops 400 400 400 200 400 18000.0 60.0",
+	} {
+		if rows[kind] != want {
+			t.Fatalf("row %s = %q, want %q:\n%s", kind, rows[kind], want, out.String())
+		}
+	}
+	if !strings.Contains(out.String(), "200 of 201 sessions read · 1 skipped") {
+		t.Fatalf("output lacks the skipped count:\n%s", out.String())
+	}
+	var full bytes.Buffer
+	if err := auditGatesMain("claude", paths, auditOptions{}, true, &full); err != nil {
+		t.Fatal(err)
+	}
+	if rows := strings.Count(full.String(), "session.jsonl"); rows != 201 {
+		t.Fatalf("--full lists %d session names, want 200 rows and 1 skipped", rows)
+	}
+	if err := auditGatesMain("claude", nil, auditOptions{}, false, &out); err == nil {
+		t.Fatal("no session path must be refused")
+	}
 }

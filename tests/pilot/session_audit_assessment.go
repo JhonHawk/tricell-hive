@@ -3,9 +3,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"tricell-hive/integrations/hostevent"
 )
@@ -298,4 +302,492 @@ func cardNeverShown(events []traceEvent, qi int) bool {
 		}
 	}
 	return false
+}
+
+// gateCount is what one kind of stop, or all of them, shows in a session:
+// asked, answered with an option and answered with the recommended one count
+// per question; stops and the waits count per stop, a card or a message, so a
+// card of two questions waits once. A wait is the time from the stop to the
+// user's answer; WaitsObserved says how many stops had both times, and the
+// seconds are null when none did.
+type gateCount struct {
+	Asked          int      `json:"asked"`
+	Answered       int      `json:"answered"`
+	Recommended    int      `json:"recommended"`
+	Stops          int      `json:"stops"`
+	WaitsObserved  int      `json:"waits_observed"`
+	WaitSeconds    *float64 `json:"wait_seconds"`
+	MaxWaitSeconds *float64 `json:"max_wait_seconds"`
+}
+
+// gateAnswers maps each kind of stop to its count, plus gateAllStops, which
+// counts each stop and its wait once however many kinds it holds.
+type gateAnswers map[string]gateCount
+
+const gateAllStops = "all_stops"
+
+// gateTypes are the kinds of stop, in the order a report lists them.
+var gateTypes = []string{"delivery", "review", "security_review", "validation", "effects", "findings", "decision", "route", "other"}
+
+func newGateAnswers() gateAnswers {
+	g := gateAnswers{gateAllStops: {}}
+	for _, t := range gateTypes {
+		g[t] = gateCount{}
+	}
+	return g
+}
+
+// addWait adds one observed wait.
+func (c *gateCount) addWait(sec float64) {
+	c.WaitsObserved++
+	total := sec
+	if c.WaitSeconds != nil {
+		total += *c.WaitSeconds
+	}
+	total = math.Round(total*1000) / 1000
+	c.WaitSeconds = &total
+	if c.MaxWaitSeconds == nil || sec > *c.MaxWaitSeconds {
+		c.MaxWaitSeconds = &sec
+	}
+}
+
+// add sums another count into c.
+func (c *gateCount) add(o gateCount) {
+	c.Asked += o.Asked
+	c.Answered += o.Answered
+	c.Recommended += o.Recommended
+	c.Stops += o.Stops
+	c.WaitsObserved += o.WaitsObserved
+	if o.WaitSeconds != nil {
+		total := *o.WaitSeconds
+		if c.WaitSeconds != nil {
+			total += *c.WaitSeconds
+		}
+		total = math.Round(total*1000) / 1000
+		c.WaitSeconds = &total
+	}
+	if o.MaxWaitSeconds != nil && (c.MaxWaitSeconds == nil || *o.MaxWaitSeconds > *c.MaxWaitSeconds) {
+		max := *o.MaxWaitSeconds
+		c.MaxWaitSeconds = &max
+	}
+}
+
+// withoutIdle drops the kinds a session never asked, which the default output
+// leaves out to stay small; all_stops stays, and --full keeps every kind.
+func (g gateAnswers) withoutIdle() gateAnswers {
+	out := gateAnswers{}
+	for k, c := range g {
+		if k == gateAllStops || c.Stops > 0 || c.Asked > 0 {
+			out[k] = c
+		}
+	}
+	return out
+}
+
+// add sums another session's counts into g.
+func (g gateAnswers) add(o gateAnswers) {
+	for k, v := range o {
+		c := g[k]
+		c.add(v)
+		g[k] = c
+	}
+}
+
+type gateQuestion struct {
+	kind                  string
+	answered, recommended bool
+}
+
+type gateStop struct {
+	questions []gateQuestion
+	wait      *float64
+}
+
+var (
+	// gateTitleID classifies a stop by the ID or header its title line holds:
+	// H<n> is a finding and D<n> a decision, or a route when a ▶ block holds it.
+	gateFindingTitle  = regexp.MustCompile(`^[\W_]*H\d+\b`)
+	gateDecisionTitle = regexp.MustCompile(`^[\W_]*D\d+\b`)
+	// The headers of the gate questions, in English and Spanish; security
+	// is checked before review since its title holds both words.
+	gateSecurityTitle   = regexp.MustCompile(`(?i)security|seguridad`)
+	gateReviewTitle     = regexp.MustCompile(`(?i)review|revisi`)
+	gateDeliveryTitle   = regexp.MustCompile(`(?i)deliver|entrega`)
+	gateValidationTitle = regexp.MustCompile(`(?i)validat|validaci`)
+	gateEffectsTitle    = regexp.MustCompile(`(?i)effect|efecto`)
+	// gateRoundTitle is a round's title line in text, "❓ **<title>** -", at the
+	// start of a line; a ❓ inside a paragraph opens no stop.
+	gateRoundTitle = regexp.MustCompile(`(?m)^[ \t>#*_-]*❓\x{FE0F}?[ \t]*\**([^*\n]+?)\**[ \t]*[—–-]`)
+	// gateCardTitle is the same title inside a card's question text.
+	gateCardTitle = regexp.MustCompile(`❓\x{FE0F}?[ \t]*\**([^*\n]+?)\**[ \t]+[—–-]`)
+	gateDelivery  = regexp.MustCompile(`(?i)\b(?:interactive|automatic|ready|hold)\b`)
+	gateNumber    = regexp.MustCompile(`^\s*(\d{1,2})\s*[.!]?\s*$`)
+	// gateLetters is a reply made only of option letters, with or without the
+	// decision's ID, such as "A, B" or "D3 A y D4 B"; bareReply covers the
+	// single letter, the number and the acceptance.
+	gateLetters     = regexp.MustCompile(`(?i)^\s*(?:(?:D\d+[\s:=-]*)?[a-e]\b(?:[\s,;.+&/]|and\b|y\b)*)+$`)
+	gateLetterPattern = regexp.MustCompile(`(?i)(?:D\d+[\s:=-]*)?\b([a-e])\b`)
+)
+
+// gateKindByTitle returns the kind a title names, or "" when it names none.
+// route says a ▶ block holds the title.
+func gateKindByTitle(title string, route bool) string {
+	switch {
+	case gateFindingTitle.MatchString(title):
+		return "findings"
+	case gateDecisionTitle.MatchString(title) && route:
+		return "route"
+	case gateDecisionTitle.MatchString(title):
+		return "decision"
+	case gateSecurityTitle.MatchString(title):
+		return "security_review"
+	case gateReviewTitle.MatchString(title):
+		return "review"
+	case gateDeliveryTitle.MatchString(title):
+		return "delivery"
+	case gateValidationTitle.MatchString(title):
+		return "validation"
+	case gateEffectsTitle.MatchString(title):
+		return "effects"
+	}
+	return ""
+}
+
+// gateKindByOptions classifies a stop that has no title of its own by the
+// words of its options.
+func gateKindByOptions(options string) string {
+	seen := map[string]bool{}
+	for _, w := range gateDelivery.FindAllString(options, -1) {
+		seen[strings.ToLower(w)] = true
+	}
+	switch {
+	case strings.Contains(options, "hive-review-security"):
+		return "security_review"
+	case strings.Contains(options, "hive-review-code") || strings.Contains(options, "Native:") || strings.Contains(options, "Nativa:"):
+		return "review"
+	case len(seen) >= 2:
+		return "delivery"
+	}
+	return "other"
+}
+
+// gateKind returns the kind of a stop: its title decides, and only a stop
+// whose title names no kind is read by its options.
+func gateKind(title string, route bool, options string) string {
+	if k := gateKindByTitle(strings.TrimSpace(title), route); k != "" {
+		return k
+	}
+	return gateKindByOptions(options)
+}
+
+// gateElapsed returns the seconds between two normalized times, and false when
+// either is missing or the second is earlier.
+func gateElapsed(from, to string) (float64, bool) {
+	if from == "" || to == "" {
+		return 0, false
+	}
+	a, errA := time.Parse(auditTimeLayout, from)
+	b, errB := time.Parse(auditTimeLayout, to)
+	if errA != nil || errB != nil || b.Before(a) {
+		return 0, false
+	}
+	return b.Sub(a).Seconds(), true
+}
+
+// gateCardStops reads the question cards of a session as stops. A card the host
+// refused, and Codex's async card, which does not wait, are not stops.
+func gateCardStops(s auditSession) []gateStop {
+	var stops []gateStop
+	events := s.Trace.Events
+	for i, e := range events {
+		if e.Kind != "question" || len(e.Input) == 0 || e.Tool == "request_user_input_async" || cardNeverShown(events, i) {
+			continue
+		}
+		var in struct {
+			Questions []struct {
+				ID, Header, Question string
+				MultiSelect          bool
+				Options              []struct{ Label, Description string }
+			}
+		}
+		if json.Unmarshal(e.Input, &in) != nil || len(in.Questions) == 0 {
+			continue
+		}
+		result, answeredCard := cardResult(events, i)
+		stop := gateStop{}
+		for _, q := range in.Questions {
+			var labels []string
+			var words strings.Builder
+			for _, o := range q.Options {
+				labels = append(labels, o.Label)
+				words.WriteString(o.Label + "\n" + o.Description + "\n")
+			}
+			title := q.Header
+			if m := gateCardTitle.FindStringSubmatch(q.Question); m != nil {
+				title = m[1]
+			}
+			question := gateQuestion{kind: gateKind(title, false, words.String())}
+			if answeredCard && !q.MultiSelect {
+				if label := chosenLabel(s.Host, result, q.ID, q.Question, labels); label != "" {
+					question.answered = true
+					question.recommended = recommendedLabel.MatchString(label)
+				}
+			}
+			stop.questions = append(stop.questions, question)
+		}
+		if answeredCard {
+			for j := i + 1; j < len(events); j++ {
+				if events[j].Kind == "tool_result" && events[j].ID == e.ID {
+					if sec, ok := gateElapsed(e.Time, events[j].Time); ok {
+						stop.wait = &sec
+					}
+					break
+				}
+			}
+		}
+		stops = append(stops, stop)
+	}
+	return stops
+}
+
+// gateBlock is one question a message asks in text: a ❓ title line or a ▶
+// line, with the text up to the next one.
+type gateBlock struct {
+	title string
+	route bool
+	body  string
+}
+
+func gateBlocksOf(text string) []gateBlock {
+	type start struct {
+		at    int
+		title string
+		route bool
+	}
+	var starts []start
+	for _, m := range gateRoundTitle.FindAllStringSubmatchIndex(text, -1) {
+		starts = append(starts, start{at: m[0], title: text[m[2]:m[3]]})
+	}
+	for _, m := range nextStepMarker.FindAllStringIndex(text, -1) {
+		line := text[m[1]:]
+		if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+			line = line[:nl]
+		}
+		starts = append(starts, start{at: m[0], title: strings.Trim(line, " \t*_"), route: true})
+	}
+	sort.Slice(starts, func(a, b int) bool { return starts[a].at < starts[b].at })
+	var blocks []gateBlock
+	for i, st := range starts {
+		end := len(text)
+		if i+1 < len(starts) {
+			end = starts[i+1].at
+		}
+		blocks = append(blocks, gateBlock{title: st.title, route: st.route, body: text[st.at:end]})
+	}
+	return blocks
+}
+
+// gateOptions returns the letters of a block's option lines and whether each
+// is the recommended one.
+func gateOptions(body string) map[byte]bool {
+	options := map[byte]bool{}
+	for _, line := range optionLine.FindAllString(body, -1) {
+		if l := strings.TrimLeft(line, " \t\r\n#>*-"); l != "" {
+			options[l[0]] = strings.Contains(line, "★")
+		}
+	}
+	return options
+}
+
+// gateReplyLetters returns the option letter the reply gives each of n blocks,
+// 0 for a block it leaves unanswered, and whether the reply accepts the
+// recommended option of every block. Only a reply that bareReply or a row of
+// letters recognizes answers; a longer message is a new request.
+func gateReplyLetters(reply string, n int) (letters []byte, accepts bool) {
+	letters = make([]byte, n)
+	switch {
+	case gateLetters.MatchString(reply):
+		if tokens := gateLetterPattern.FindAllStringSubmatch(reply, -1); len(tokens) == n {
+			for i, t := range tokens {
+				letters[i] = byte(strings.ToUpper(t[1])[0])
+			}
+		}
+	case !bareReply.MatchString(reply):
+	case gateNumber.MatchString(reply):
+		var num int
+		fmt.Sscanf(strings.TrimSpace(reply), "%d", &num)
+		if n == 1 && num >= 1 && num <= 26 {
+			letters[0] = byte('A' + num - 1)
+		}
+	default:
+		accepts = true
+	}
+	return letters, accepts
+}
+
+// gateTextStops reads the rounds and next-step blocks the assistant wrote in
+// text. The answer is the next typed message of the user, which a host's task
+// notification is not; a message a card follows in its turn is the card's.
+func gateTextStops(s auditSession) []gateStop {
+	var stops []gateStop
+	lastTurn := 0
+	for t := range s.Prompts {
+		if t > lastTurn {
+			lastTurn = t
+		}
+	}
+	for i, e := range s.Trace.Events {
+		if e.Kind != "text" || e.Role != "assistant" || cardAfterInTurn(s, i) >= 0 {
+			continue
+		}
+		blocks := gateBlocksOf(e.Text)
+		if len(blocks) == 0 {
+			continue
+		}
+		reply, replyTurn := "", 0
+		for t := s.Turn[i] + 1; t <= lastTurn; t++ {
+			if p := strings.TrimSpace(s.Prompts[t]); p != "" && !s.Notifications[t] {
+				reply, replyTurn = p, t
+				break
+			}
+		}
+		letters, accepts := gateReplyLetters(reply, len(blocks))
+		stop := gateStop{}
+		for n, b := range blocks {
+			options := gateOptions(b.body)
+			q := gateQuestion{kind: gateKind(b.title, b.route, b.body)}
+			switch star, ok := options[letters[n]]; {
+			case accepts && replyTurn > 0:
+				q.answered = true
+				for _, starred := range options {
+					q.recommended = q.recommended || starred
+				}
+			case ok && letters[n] != 0:
+				q.answered, q.recommended = true, star
+			}
+			stop.questions = append(stop.questions, q)
+		}
+		if sec, ok := gateElapsed(e.Time, s.PromptTimes[replyTurn]); ok && replyTurn > 0 {
+			stop.wait = &sec
+		}
+		stops = append(stops, stop)
+	}
+	return stops
+}
+
+// gateAnswersOf counts the stops of a session by kind: what was asked and
+// answered, per question, and how long the user took, per stop. It is
+// informative and never a criterion; card_answers stays as it was.
+func gateAnswersOf(s auditSession) gateAnswers {
+	out := newGateAnswers()
+	if child(s) {
+		return out
+	}
+	stops := append(gateCardStops(s), gateTextStops(s)...)
+	for _, stop := range stops {
+		kinds := map[string]bool{}
+		all := out[gateAllStops]
+		for _, q := range stop.questions {
+			c := out[q.kind]
+			c.Asked++
+			all.Asked++
+			if q.answered {
+				c.Answered++
+				all.Answered++
+			}
+			if q.recommended {
+				c.Recommended++
+				all.Recommended++
+			}
+			out[q.kind] = c
+			kinds[q.kind] = true
+		}
+		for k := range kinds {
+			c := out[k]
+			c.Stops++
+			if stop.wait != nil {
+				c.addWait(*stop.wait)
+			}
+			out[k] = c
+		}
+		all.Stops++
+		if stop.wait != nil {
+			all.addWait(*stop.wait)
+		}
+		out[gateAllStops] = all
+	}
+	return out
+}
+
+// --audit-gates: sum the gate_answers of the sessions given and print one row
+// per kind of stop. A session that cannot be read is skipped and counted; its
+// name and reason come with --full, which also prints a row per session.
+
+func formatGateSeconds(v *float64) string {
+	if v == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f", *v)
+}
+
+func gateRow(w io.Writer, label string, c gateCount) {
+	fmt.Fprintf(w, "%-18s %6d %6d %8d %11d %6d %10s %9s\n", label, c.Stops, c.Asked, c.Answered, c.Recommended, c.WaitsObserved, formatGateSeconds(c.WaitSeconds), formatGateSeconds(c.MaxWaitSeconds))
+}
+
+func gateHeader(w io.Writer, label string) {
+	fmt.Fprintf(w, "%-18s %6s %6s %8s %11s %6s %10s %9s\n", label, "stops", "asked", "answered", "recommended", "waits", "wait_s", "max_wait_s")
+}
+
+func auditGatesMain(host string, paths []string, opts auditOptions, full bool, stdout io.Writer) error {
+	if len(paths) == 0 {
+		return fmt.Errorf("--audit-gates requires at least one session path")
+	}
+	total := newGateAnswers()
+	var rows, skipped []string
+	read := 0
+	for _, path := range paths {
+		h := host
+		if h == "" {
+			h = auditHostFromPath(path)
+		}
+		label := sessionLabel(path)
+		if strings.HasSuffix(path, ".zst") || h == "" {
+			skipped = append(skipped, label+" · compressed or host unknown; decompress it or pass --host")
+			continue
+		}
+		s, err := loadAuditSession(path, h, opts)
+		if err != nil {
+			skipped = append(skipped, label+" · "+err.Error())
+			continue
+		}
+		g := gateAnswersOf(s)
+		total.add(g)
+		read++
+		var line strings.Builder
+		gateRow(&line, label, g[gateAllStops])
+		rows = append(rows, line.String())
+	}
+	fmt.Fprintf(stdout, "Gate answers · %d of %d sessions read · %d skipped\n", read, len(paths), len(skipped))
+	gateHeader(stdout, "kind")
+	for _, k := range append(append([]string{}, gateTypes...), gateAllStops) {
+		if c := total[k]; k == gateAllStops || c.Stops > 0 || c.Asked > 0 {
+			gateRow(stdout, k, c)
+		}
+	}
+	fmt.Fprintln(stdout, "Waits count only stops with both times; a stop holding several kinds waits once in each and once in all_stops.")
+	if !full {
+		if len(skipped) > 0 || read > 0 {
+			fmt.Fprintln(stdout, "--full lists each session and each skipped one.")
+		}
+		return nil
+	}
+	fmt.Fprintln(stdout)
+	gateHeader(stdout, "session (all_stops)")
+	for _, r := range rows {
+		fmt.Fprint(stdout, r)
+	}
+	for _, sk := range skipped {
+		fmt.Fprintln(stdout, "skipped: "+sk)
+	}
+	return nil
 }

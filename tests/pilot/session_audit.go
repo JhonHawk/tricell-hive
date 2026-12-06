@@ -59,9 +59,13 @@ type auditSession struct {
 	// PromptTimes holds, per turn, the time of the line that opened the turn,
 	// normalized to auditTimeLayout; a turn whose line has no time is absent.
 	PromptTimes map[int]string
-	First, Last string
-	Trace       traceReport
-	Turn        []int
+	// Notifications marks the turns a Claude Code task notification opened:
+	// the host's own message, which is neither a prompt nor an answer. The
+	// turns keep their numbers, so no criterion changes.
+	Notifications map[int]bool
+	First, Last   string
+	Trace         traceReport
+	Turn          []int
 	// ResultsUnavailable says why the tool results of a Grok 2.x session could
 	// not be read; every criterion then reports not_observed.
 	ResultsUnavailable string
@@ -80,6 +84,7 @@ type auditReport struct {
 	LastTimestamp   string                `json:"last_timestamp"`
 	Criteria        []criterionAssessment `json:"criteria"`
 	CardAnswers     cardAnswers           `json:"card_answers"`
+	GateAnswers     gateAnswers           `json:"gate_answers"`
 	MainThreadCost  mainThreadCost        `json:"main_thread_cost"`
 }
 
@@ -224,6 +229,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			Type, Timestamp, Cwd string
 			IsMeta, IsSidechain  bool
 			IsCompactSummary     bool
+			Origin               struct{ Kind string }
 			Message              struct{ Content json.RawMessage }
 		}
 		if json.Unmarshal(scan.Bytes(), &ev) != nil {
@@ -242,6 +248,12 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			starts = append(starts, line)
 			s.Prompts[len(starts)] = claudePromptText(ev.Message.Content)
 			s.setPromptTime(len(starts), times[line])
+			if ev.Origin.Kind == "task-notification" {
+				if s.Notifications == nil {
+					s.Notifications = map[int]bool{}
+				}
+				s.Notifications[len(starts)] = true
+			}
 		}
 	}
 	if err := scan.Err(); err != nil {
@@ -2297,7 +2309,7 @@ func auditSessionFile(path, host string, opts auditOptions) (auditReport, error)
 	}
 	return auditReport{
 		Host: host, File: path, Cwd: s.Cwd, Model: s.Model, ModelConfigured: s.ModelConfigured, Subagent: s.Subagent,
-		FirstTimestamp: s.First, LastTimestamp: s.Last, Criteria: criteria, CardAnswers: cardAnswersOf(s), MainThreadCost: s.Cost,
+		FirstTimestamp: s.First, LastTimestamp: s.Last, Criteria: criteria, CardAnswers: cardAnswersOf(s), GateAnswers: gateAnswersOf(s), MainThreadCost: s.Cost,
 	}, nil
 }
 
@@ -2322,6 +2334,7 @@ func summarizeAudit(rep auditReport) auditSummary {
 		}
 	}
 	rep.Criteria = flagged
+	rep.GateAnswers = rep.GateAnswers.withoutIdle()
 	return auditSummary{auditReport: rep, Counts: counts}
 }
 
