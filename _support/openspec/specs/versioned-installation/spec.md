@@ -135,6 +135,10 @@ With explicit `--source DIR` or `--rev REV`, the manager SHALL build an install 
 - **WHEN** the checkout's `.gitattributes` and Git configuration assign files to a smudge or process filter driver
 - **THEN** no driver runs while update archives the commit.
 
+#### Scenario: Filter driver name with `=`
+- **WHEN** the checkout's Git configuration defines a filter driver whose name contains `=`
+- **THEN** update fails before archiving, with an error that names the driver, and no driver runs.
+
 #### Scenario: Development binary without explicit source
 - **WHEN** a development binary receives bare `hive update`
 - **THEN** it explains the explicit source command without downloading or replacing itself.
