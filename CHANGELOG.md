@@ -12,8 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
-- «Candidate» now names only the built change that verify and deploy work on.
-  The close report calls work repeated without becoming a mechanism a
+- As a Hive term, «candidate» now names only the built change that verify and
+  deploy work on; plain-English uses and existing flags and fields keep the
+  word. The close report calls work repeated without becoming a mechanism a
   repetition: section «Repetitions», memory topic `repetition/<tool>-<target>`
   and the close reply «Turn a repetition into a mechanism». Records already
   saved under `candidate/` still count and keep their key, and the

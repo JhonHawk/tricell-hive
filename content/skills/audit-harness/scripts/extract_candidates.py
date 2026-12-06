@@ -3,7 +3,7 @@
 
 Reads the top-level Claude Code and Codex transcripts of the last N days whose
 session started in a project root, below it or above it, keeps each shell
-command that ran in a root, pairs it with its result, and prints compact JSON candidates for HIVE.local.md: commands that exited 0,
+command that ran in a root, pairs it with its result, and prints compact JSON rows for HIVE.local.md: commands that exited 0,
 commands found missing, ports, and cloud profiles and regions, each with how
 many sessions show it and when it was last seen. It masks every value that
 could be a secret before printing, reads only, and never runs a transcript
