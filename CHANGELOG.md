@@ -140,6 +140,13 @@ raise the minor or the patch version.
   configuration name, so no smudge or process command from the checkout runs
   and a failing required filter no longer stops the update. Its Git calls now
   stop after 2 minutes with `git timed out after 2m0s` instead of blocking.
+- create-prd's `render_pdf.py` no longer reports a complete PDF as a failure
+  (exit 4) under load. Headless Chrome made its own requests to Google hosts
+  during a render, and its shutdown then waited on the network until Chrome's
+  10-second teardown watchdog killed it with exit 2. The browser now sends
+  every request to a closed local port and runs with component updates off, so
+  it reaches no remote host unless a managed browser policy sets its proxy; a
+  test reads the browser's network log and fails on any remote contact.
 - `hive view work reconcile` reports `session_file_unreadable` when reading the
   tail of a Claude Code transcript larger than the read limit fails while it
   skips the cut first line, instead of reporting the session reconciled with no
