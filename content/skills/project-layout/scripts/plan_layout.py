@@ -1626,19 +1626,28 @@ class Planner:
             self.layout_lines.append({"root": i, "line": "Layout: " + " · ".join(parts)})
 
     # ---- rewrites ----------------------------------------------------------------
-    def new_location(self, i, rel):
-        """Where a file of root i will be after the plan: its row's destination, the
-        destination of a moving folder that holds it, or where it is."""
+    def moving_key(self, i, rel):
+        """The row whose move carries a file of root i: its own row, a moving folder that holds it, or None."""
         row = self.rows.get((i, rel))
         if row and row["destination"]:
-            return row["destination"]
+            return (i, rel)
         parent = os.path.dirname(rel)
         while parent:
             row = self.rows.get((i, parent))
             if row and row["destination"] and row["kind"] == "folder":
-                return os.path.join(row["destination"], os.path.relpath(rel, parent)).replace(os.sep, "/")
+                return (i, parent)
             parent = os.path.dirname(parent)
-        return rel
+        return None
+
+    def new_location(self, i, rel):
+        """Where a file of root i will be after the plan: its row's destination, the
+        destination of a moving folder that holds it, or where it is."""
+        key = self.moving_key(i, rel)
+        if key is None:
+            return rel
+        if key[1] == rel:
+            return self.rows[key]["destination"]
+        return os.path.join(self.rows[key]["destination"], os.path.relpath(rel, key[1])).replace(os.sep, "/")
 
     def new_abs(self, key):
         row = self.rows.get(key)
@@ -1711,12 +1720,14 @@ class Planner:
                         target = os.path.normpath(os.path.join(old_dir, path.split("*")[0].rstrip("/")))
                         if not os.path.lexists(target):
                             continue
-                        moved = self.new_location(i, os.path.relpath(target, root.path).replace(os.sep, "/")) \
-                            if target.startswith(root.path + os.sep) else None
+                        inside = target.startswith(root.path + os.sep)
+                        target_rel = os.path.relpath(target, root.path).replace(os.sep, "/") if inside else None
+                        moved = self.new_location(i, target_rel) if inside else None
                         final = root.abs(moved) if moved else target
                         new_path = self.render(path, "file", final, new_dir, root)
                         if new_path != path:
-                            self.add_rewrite(i, rel, number, col, line, path, new_path)
+                            key = self.moving_key(i, target_rel) if inside else None
+                            self.add_rewrite(i, rel, number, col, line, path, new_path, [key] if key else ())
 
     def prefix_destination(self, prefix, keys):
         base = None
@@ -1976,8 +1987,9 @@ def write_lines(path, lines):
 
 
 def save_undo(path, undo):
-    with open(path, "w", encoding="utf-8") as handle:
+    with open(path + ".tmp", "w", encoding="utf-8") as handle:
         json.dump(undo, handle, indent=2, sort_keys=True, ensure_ascii=False)
+    os.replace(path + ".tmp", path)  # whole or not at all: the record holds the only copy of index entries
 
 
 def validate(plan):
@@ -2345,6 +2357,8 @@ def cmd_undo(args):
             undo = json.load(handle)
     except OSError:
         return fail(f"no undo record at {undo_path}")
+    except ValueError as error:
+        return fail(f"the undo record at {undo_path} is unreadable: {error}")
     plan = load(args.plan)
     old = [m for m in undo["moves"] if m.get("untracked") and not m.get("index")]
     if old:
@@ -2376,7 +2390,7 @@ def cmd_undo(args):
                 conflicts.append(f"move back refused for {move['destination']}: {os.path.relpath(inner, root)} stays inside it")
                 stays.append(dest)
                 continue
-            if move.get("untracked") and not os.path.lexists(dest) and index_holds(root, move):
+            if move.get("untracked") and not os.path.lexists(dest) and os.path.lexists(source) and index_holds(root, move):
                 move["undone"] = "done"  # recorded before the files moved, and apply stopped first
                 save_undo(undo_path, undo)
                 continue

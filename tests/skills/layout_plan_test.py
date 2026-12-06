@@ -1231,6 +1231,8 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         real = os.replace
 
         def refuse(src, dst):
+            if str(dst).endswith(".undo.json"):
+                return real(src, dst)  # the record's own save
             raise OSError("no space left")
 
         module.os.replace = refuse
@@ -1478,6 +1480,25 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         again = self.run_cmd("undo", plan_file)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(again.stdout.strip(), "undid 1 moves and 0 line rewrites")
+
+    def test_undo_reports_a_destination_removed_while_the_index_still_tracks_its_source(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):  # the state apply leaves when it stops after moving the files, before untracking them
+            record = json.loads(Path(str(repo.parent / "plan.json") + ".undo.json").read_text())
+            entries = [m["index"] for m in record["moves"] if m["source"] == source][0]
+            subprocess.run(["git", "-C", str(repo), "update-index", "-z", "--index-info"], input=entries.encode(), check=True)
+            shutil.rmtree(repo / destination)
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+
+    def test_undo_refuses_an_unreadable_record_without_a_traceback(self):
+        repo, plan_file, result = self.undo_after(lambda repo: Path(str(repo.parent / "plan.json") + ".undo.json").write_text('{"moves": ['))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("undo record", result.stderr)
+        self.assertTrue((repo / self.UNDO_MOVES["sessions"][1]).exists(), "nothing moves")
 
     def test_undo_reports_a_destination_removed_after_apply_and_undoes_the_rest(self):
         source, destination = self.UNDO_MOVES["sessions"]
