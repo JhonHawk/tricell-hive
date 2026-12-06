@@ -312,7 +312,9 @@ func TestWorkQueueChild(t *testing.T) {
 		switch {
 		case point == "sent" && killAt > 0:
 			if sent++; sent == killAt {
-				syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+					panic(err)
+				}
 				// kill can return before the signal ends the process (another
 				// thread takes it), and the command would record the response.
 				// A raw read of a pipe this process never writes blocks this
@@ -321,8 +323,11 @@ func TestWorkQueueChild(t *testing.T) {
 				if err := syscall.Pipe(pipe[:]); err != nil {
 					panic(err)
 				}
-				syscall.Read(pipe[0], make([]byte, 1))
-				panic("SIGKILL did not end the process")
+				for {
+					if _, err := syscall.Read(pipe[0], make([]byte, 1)); err != syscall.EINTR {
+						panic(fmt.Sprintf("SIGKILL did not end the process; the read returned %v", err))
+					}
+				}
 			}
 		case point == "locked" && hold != "":
 			os.WriteFile(filepath.Join(hold, "locked"), nil, 0600)
@@ -346,6 +351,9 @@ func (q *queueCLI) child(env []string, args ...string) *exec.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	q.t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkQueueChild$")
+	// A child stopped at the deadline gets SIGQUIT, which dumps its goroutines,
+	// so killed never takes it for the checkpoint's SIGKILL.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGQUIT) }
 	// The fixture's serve switch would turn the test binary into the CLI.
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "HIVE_VIEW_TEST_SERVE=") {
