@@ -187,6 +187,7 @@ func TestSizeLimitBoundaries(t *testing.T) {
 		{"whole read", wholeReadProblem, wholeReadLimit, "split it by responsibility"},
 		{"entrypoint", entrypointProblem, skillEntrypointLimit, "move a situational section to a reference"},
 		{"language leaf", languageLeafProblem, languageLeafBudget, "raising the budget is the user's decision"},
+		{"global core", globalGuidanceSizeProblem, globalGuidanceLimit, "rule leaf"},
 	} {
 		if got := tc.problem("f.md", tc.limit); got != "" {
 			t.Errorf("%s: %d bytes must fit, got %q", tc.name, tc.limit, got)

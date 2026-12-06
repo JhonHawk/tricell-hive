@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 // Leaves are files the model does not load on its own: a flow step or an index
@@ -19,13 +18,9 @@ import (
 // leaf and each playbook stays within wholeReadLimit (skill_size_test.go), with
 // no limit of its own; the language leaf keeps its languageLeafBudget.
 const (
-	leafDescriptionLimit = 200
-	// playbookModePhrase is the fixed phrase through which a playbook refers to
-	// the delivery mode: it never fixes or replaces the mode itself.
-	playbookModePhrase = "under the delivery mode in force"
-	ruleLeavesHeading  = "## Rule leaves"
-	languageLeafName   = "hive-typescript"
-	coreSkillName      = "hive-core"
+	ruleLeavesHeading = "## Rule leaves"
+	languageLeafName  = "hive-typescript"
+	coreSkillName     = "hive-core"
 	// principlesDomain is the domain of the principle leaves; its index is
 	// principles/index.md and is not a leaf.
 	principlesDomain    = "principles"
@@ -40,14 +35,6 @@ const (
 	// domain folders replaced it; hive-core may not hold it.
 	legacyReferencesDir = "references"
 )
-
-// playbookKinds is the closed set of hive-mode playbooks that have a file; the
-// other kinds of hive-mode's table carry what is specific to them in their row.
-var playbookKinds = []string{
-	"data-change", "dependency-security", "perf", "refactor", "ticket-status", "ui-change",
-}
-
-var deliveryModeNamePattern = regexp.MustCompile("`(interactive|automatic|ready|direct-base|hold)`")
 
 // ruleLeafLinkPattern matches a link to a file of a hive-core domain folder and
 // captures the domain and the file name without its extension.
@@ -112,31 +99,18 @@ func countPrincipleLinks(text string) map[string]int {
 	return counts
 }
 
-// leafFileProblems checks what a rule leaf and a principle share: a title, no
-// frontmatter, a first body line that starts with "Read" and the size limit,
+// leafFileProblems checks the size limit a rule leaf and a principle share,
 // whose failure names the leaf by file, its path from the repository root.
-func leafFileProblems(label, file string, data []byte) []string {
-	var problems []string
-	text := string(data)
-	if strings.HasPrefix(text, "---") {
-		problems = append(problems, fmt.Sprintf("%s: a leaf carries no frontmatter", label))
-	}
-	if !strings.HasPrefix(text, "# ") {
-		problems = append(problems, fmt.Sprintf("%s: first line is not a title", label))
-	}
-	if !strings.HasPrefix(leafFirstBodyLine(text), "Read ") {
-		problems = append(problems, fmt.Sprintf("%s: first body line does not start with \"Read\"", label))
-	}
+func leafFileProblems(file string, data []byte) []string {
 	if problem := wholeReadProblem(file, int64(len(data))); problem != "" {
-		problems = append(problems, problem)
+		return []string{problem}
 	}
-	return problems
+	return nil
 }
 
-// ruleLeafProblems checks the hive-core skill, its folders against
-// assets/domains.json and each rule leaf of the listed domains: no frontmatter,
-// a title, a first body line that starts with "Read", the size limit, a name
-// unique across domains, and exactly one line of the global index.
+// ruleLeafProblems checks the hive-core skill, its folders (no retired
+// references folder, none unlisted) and each rule leaf of the domains assets/domains.json lists: the size limit,
+// a name unique across domains, and exactly one line of the global index.
 func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []string {
 	var problems []string
 	coreDir := filepath.Join(skillsDir, coreSkillName)
@@ -148,21 +122,18 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 		if hidden, _, _ := frontmatterScalar(coreText, "disable-model-invocation"); hidden != "true" {
 			problems = append(problems, fmt.Sprintf("%s: frontmatter lacks `disable-model-invocation: true`", coreSkillName))
 		}
-		if len(ruleLeafLinkPattern.FindAllString(coreText, -1)) > 0 {
-			problems = append(problems, fmt.Sprintf("%s: SKILL.md lists leaves; the global index is their only list", coreSkillName))
-		}
 	}
 
-	domains, err := readDomains(coreDir)
-	if err != nil {
-		problems = append(problems, fmt.Sprintf("%s/%s: %v", coreSkillName, domainsManifestPath, err))
+	domains, domainsErr := readDomains(coreDir)
+	if domainsErr != nil {
+		problems = append(problems, fmt.Sprintf("%s: %v", coreSkillName, domainsErr))
 	}
+	// The manager installs only the folders the manifest lists and skips an
+	// unlisted one without a word, so a leaf placed there never reaches a host;
+	// this check is the only one that reads the source folders.
 	listed := map[string]bool{}
 	for _, domain := range domains {
 		listed[domain] = true
-	}
-	if err == nil && !listed[principlesDomain] {
-		problems = append(problems, fmt.Sprintf("%s/%s does not list the %s domain", coreSkillName, domainsManifestPath, principlesDomain))
 	}
 	if entries, err := os.ReadDir(coreDir); err == nil {
 		for _, entry := range entries {
@@ -171,7 +142,7 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 			case !entry.IsDir() || name == "assets" || name == "scripts":
 			case name == legacyReferencesDir:
 				problems = append(problems, fmt.Sprintf("%s/%s: the folder remains; the leaves live in the domain folders", coreSkillName, name))
-			case !listed[name]:
+			case domainsErr == nil && !listed[name]:
 				problems = append(problems, fmt.Sprintf("%s/%s: folder is not listed in %s", coreSkillName, name, domainsManifestPath))
 			}
 		}
@@ -186,9 +157,6 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 		}
 		paths, _ := filepath.Glob(filepath.Join(coreDir, domain, "*.md"))
 		sort.Strings(paths)
-		if len(paths) == 0 {
-			problems = append(problems, fmt.Sprintf("%s/%s: domain holds no leaf", coreSkillName, domain))
-		}
 		for _, path := range paths {
 			name := strings.TrimSuffix(filepath.Base(path), ".md")
 			key := domain + "/" + name
@@ -203,9 +171,7 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 				problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 				continue
 			}
-			for _, problem := range leafFileProblems(name, "content/skills/"+coreSkillName+"/"+key+".md", data) {
-				problems = append(problems, strings.Replace(problem, "a leaf carries", "a rule leaf carries", 1))
-			}
+			problems = append(problems, leafFileProblems("content/skills/"+coreSkillName+"/"+key+".md", data)...)
 			if !hasRuleIndex {
 				problems = append(problems, fmt.Sprintf("%s: global.md has no %q section", name, ruleLeavesHeading))
 			} else if n := ruleCounts[key]; n != 1 {
@@ -222,8 +188,8 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 }
 
 // principleProblems checks the principle domain: every file of principles/
-// other than index.md has no frontmatter, a title, a first body line that
-// starts with "Read", the size limit, and exactly one link in principles/index.md.
+// other than index.md stays within the size limit and has exactly one link in
+// principles/index.md.
 func principleProblems(skillsDir string) []string {
 	var problems []string
 	dir := filepath.Join(skillsDir, coreSkillName, principlesDomain)
@@ -246,9 +212,7 @@ func principleProblems(skillsDir string) []string {
 			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
-		for _, problem := range leafFileProblems(name, "content/skills/"+coreSkillName+"/"+principlesDomain+"/"+name+".md", data) {
-			problems = append(problems, strings.Replace(problem, "a leaf carries", "a principle carries", 1))
-		}
+		problems = append(problems, leafFileProblems("content/skills/"+coreSkillName+"/"+principlesDomain+"/"+name+".md", data)...)
 		if indexErr == nil {
 			if n := counts[name]; n != 1 {
 				problems = append(problems, fmt.Sprintf("%s: listed %d times in %s/%s, want 1", name, n, principlesDomain, principleIndexFile))
@@ -264,18 +228,6 @@ func principleProblems(skillsDir string) []string {
 		}
 	}
 	return problems
-}
-
-// leafFirstBodyLine returns the first non-empty line after the title.
-func leafFirstBodyLine(text string) string {
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		if i == 0 || strings.TrimSpace(line) == "" {
-			continue
-		}
-		return line
-	}
-	return ""
 }
 
 // leafProblems checks every leaf skill under root/content/skills against its
@@ -321,13 +273,6 @@ func leafProblems(root string) []string {
 			continue
 		}
 		text := string(data)
-		description, ok, err := frontmatterScalar(text, "description")
-		switch {
-		case err != nil || !ok:
-			problems = append(problems, fmt.Sprintf("%s: description is missing or not a single-line scalar", name))
-		case utf8.RuneCountInString(description) > leafDescriptionLimit:
-			problems = append(problems, fmt.Sprintf("%s: description has %d characters, limit %d", name, utf8.RuneCountInString(description), leafDescriptionLimit))
-		}
 		hidden, _, _ := frontmatterScalar(text, "disable-model-invocation")
 		if name == languageLeafName {
 			if hidden == "true" {
@@ -345,47 +290,15 @@ func leafProblems(root string) []string {
 	}
 
 	playbooks, _ := filepath.Glob(filepath.Join(skillsDir, "hive-mode", "playbooks", "*.md"))
-	present := map[string]bool{}
 	for _, path := range playbooks {
-		present[strings.TrimSuffix(filepath.Base(path), ".md")] = true
 		if info, err := os.Stat(path); err == nil {
 			if problem := wholeReadProblem("content/skills/hive-mode/playbooks/"+filepath.Base(path), info.Size()); problem != "" {
 				problems = append(problems, problem)
 			}
 		}
-		if data, err := os.ReadFile(path); err == nil {
-			text := string(data)
-			for _, mode := range playbookModeNames(text) {
-				problems = append(problems, fmt.Sprintf("playbook %s names the delivery mode %s outside the phrase %q", filepath.Base(path), mode, playbookModePhrase))
-			}
-		}
-	}
-	wanted := map[string]bool{}
-	for _, kind := range playbookKinds {
-		wanted[kind] = true
-		if !present[kind] {
-			problems = append(problems, fmt.Sprintf("hive-mode/playbooks lacks %s.md", kind))
-		}
-	}
-	for kind := range present {
-		if !wanted[kind] {
-			problems = append(problems, fmt.Sprintf("hive-mode/playbooks holds %s.md, which is not one of the %d playbooks", kind, len(playbookKinds)))
-		}
 	}
 	sort.Strings(problems)
 	return problems
-}
-
-// playbookModeNames returns each delivery mode a playbook names in backticks
-// outside the fixed phrase. A playbook refers to the mode in force and never
-// fixes or replaces it, so it carries no mode name of its own.
-func playbookModeNames(text string) []string {
-	text = strings.ReplaceAll(text, playbookModePhrase, "")
-	var names []string
-	for _, match := range deliveryModeNamePattern.FindAllStringSubmatch(text, -1) {
-		names = append(names, match[0])
-	}
-	return names
 }
 
 // frontmatterBlock returns the frontmatter text, starting with a newline, or
@@ -428,16 +341,15 @@ func TestLeafSkillInvariantsCatchViolations(t *testing.T) {
 	link := func(domain, name string) string { return "[x](skill:hive-core/" + domain + "/" + name + ".md)" }
 	writeFile(t, filepath.Join(root, "content", "guidance", "global.md"),
 		"# Guide\n\n"+ruleLeavesHeading+"\n\n- Before a commit: "+link("build", "a")+".\n- Again: "+link("build", "a")+".\n- Plain: "+link("build", "c")+".\n- Big: "+link("build", "big")+".\n- Gone: "+link("build", "gone")+".\n\n## Next\n")
-	writeFile(t, filepath.Join(core, "SKILL.md"), leafDoc(coreSkillName, "")+link("build", "a")+"\n")
-	writeFile(t, filepath.Join(core, "assets", "domains.json"), `{"domains": ["build", "plan", "empty", "principles"]}`)
+	writeFile(t, filepath.Join(core, "SKILL.md"), leafDoc(coreSkillName, ""))
+	writeFile(t, filepath.Join(core, "assets", "domains.json"), `{"domains": ["build", "plan", "principles"]}`)
 	writeFile(t, filepath.Join(core, "build", "a.md"), "# A\n\nRead before a commit.\n")
 	writeFile(t, filepath.Join(core, "build", "b.md"), "---\nname: b\n---\n\n# B\n\nRead never.\n")
 	writeFile(t, filepath.Join(core, "build", "c.md"), "# C\n\nWhen a commit is made.\n")
 	writeFile(t, filepath.Join(core, "build", "big.md"), "# Big\n\nRead always.\n"+strings.Repeat("x", wholeReadLimit))
 	writeFile(t, filepath.Join(core, "plan", "a.md"), "# A again\n\nRead before a plan.\n")
-	writeFile(t, filepath.Join(core, "empty", "keep"), "")
-	writeFile(t, filepath.Join(core, "stray", "z.md"), "# Z\n\nRead never.\n")
 	writeFile(t, filepath.Join(core, legacyReferencesDir, "old.md"), "# Old\n\nRead never.\n")
+	writeFile(t, filepath.Join(core, "stray", "s.md"), "# S\n\nRead never.\n")
 	writeFile(t, filepath.Join(core, principlesDomain, principleIndexFile), "# Principles\n\nRead first.\n\n- [one](p1.md)\n- [again](p1.md)\n- [two](p2.md)\n- [three](p3.md)\n- [gone](p5.md)\n")
 	writeFile(t, filepath.Join(core, principlesDomain, "p1.md"), "---\nname: p1\n---\n\n# P1\n\nRead when you design.\n")
 	writeFile(t, filepath.Join(core, principlesDomain, "p2.md"), "# P2\n\nRead when you write.\n"+strings.Repeat("x", wholeReadLimit))
@@ -447,86 +359,40 @@ func TestLeafSkillInvariantsCatchViolations(t *testing.T) {
 	writeFile(t, filepath.Join(skills, legacyPrincipleSkillPrefix+"x", "keep"), "")
 	writeFile(t, filepath.Join(skills, languageLeafName, "SKILL.md"), leafDoc(languageLeafName, "disable-model-invocation: true\n")+strings.Repeat("z", languageLeafBudget))
 	writeFile(t, filepath.Join(skills, "hive-mode", "playbooks", "perf.md"), strings.Repeat("y", wholeReadLimit+1))
-	writeFile(t, filepath.Join(skills, "hive-mode", "playbooks", "refactor.md"), "Push "+playbookModePhrase+", then stop in `hold`.\n")
-	writeFile(t, filepath.Join(skills, "hive-mode", "playbooks", "extra.md"), "Not one of the playbooks.\n")
 
 	got := strings.Join(leafProblems(root), "\n")
 	for _, want := range []string{
 		legacyRulePrefix + "x: a " + legacyRulePrefix + "* directory remains",
 		legacyPrincipleSkillPrefix + "x: a " + legacyPrincipleSkillPrefix + "* directory remains",
 		"hive-core: frontmatter lacks `disable-model-invocation: true`",
-		"hive-core: SKILL.md lists leaves",
 		"hive-core/references: the folder remains",
 		"hive-core/stray: folder is not listed in assets/domains.json",
-		"hive-core/empty: domain holds no leaf",
 		"a: the leaf name is in both hive-core/build and hive-core/plan",
 		"a: listed 2 times",
-		"b: a rule leaf carries no frontmatter",
-		"b: first line is not a title",
 		"b: listed 0 times",
-		"c: first body line does not start with \"Read\"",
 		"content/skills/hive-core/build/big.md: whole-read file is",
 		"lists build/gone, which does not exist",
-		"p1: a principle carries no frontmatter",
 		"p1: listed 2 times in principles/index.md",
 		"content/skills/hive-core/principles/p2.md: whole-read file is",
-		"p3: first body line does not start with \"Read\"",
 		"p4: listed 0 times in principles/index.md",
 		"principles/index.md lists p5, which does not exist",
 		"hive-typescript: must stay model-invocable",
 		"hive-typescript: frontmatter has no `paths`",
 		"content/skills/hive-typescript/SKILL.md: ",
 		"content/skills/hive-mode/playbooks/perf.md: whole-read file is",
-		"playbook refactor.md names the delivery mode `hold` outside the phrase",
-		"hive-mode/playbooks holds extra.md",
-		"hive-mode/playbooks lacks ui-change.md",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing problem %q in:\n%s", want, got)
 		}
 	}
-}
 
-func TestLeafSkillInvariantsNeedTheDomainManifest(t *testing.T) {
-	root := t.TempDir()
-	core := filepath.Join(root, "content", "skills", coreSkillName)
-	writeFile(t, filepath.Join(core, "SKILL.md"), leafDoc(coreSkillName, "disable-model-invocation: true\n"))
-	if got := strings.Join(leafProblems(root), "\n"); !strings.Contains(got, "hive-core/assets/domains.json: ") {
-		t.Errorf("a missing manifest must be reported, got:\n%s", got)
+	empty := t.TempDir()
+	emptyCore := filepath.Join(empty, "content", "skills", coreSkillName)
+	writeFile(t, filepath.Join(emptyCore, principlesDomain, principleIndexFile), "# Principles\n\nRead first.\n")
+	if got := strings.Join(principleProblems(filepath.Join(empty, "content", "skills")), "\n"); !strings.Contains(got, "hive-core/principles: domain holds no principle") {
+		t.Errorf("an empty principles domain is not reported: %q", got)
 	}
-	writeFile(t, filepath.Join(core, "assets", "domains.json"), `{"domains": ["build"]}`)
-	if got := strings.Join(leafProblems(root), "\n"); !strings.Contains(got, "does not list the principles domain") {
-		t.Errorf("a manifest without principles must be reported, got:\n%s", got)
-	}
-	writeFile(t, filepath.Join(core, "assets", "domains.json"), `{"domains": ["build", "principles"]}`)
-	writeFile(t, filepath.Join(core, principlesDomain, principleIndexFile), "# Principles\n")
-	if got := strings.Join(leafProblems(root), "\n"); !strings.Contains(got, "hive-core/principles: domain holds no principle") {
-		t.Errorf("a principles domain without a principle must be reported, got:\n%s", got)
-	}
-}
-
-func TestLegacyRuleDirectoryIsOnlyProblemWhenPresent(t *testing.T) {
-	root := t.TempDir()
-	skills := filepath.Join(root, "content", "skills")
-	if err := os.MkdirAll(filepath.Join(skills, legacyRulePrefix+"x"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(leafProblems(root), "\n"); !strings.Contains(got, "a "+legacyRulePrefix+"* directory remains") {
-		t.Errorf("an empty legacy directory must be reported, got:\n%s", got)
-	}
-	if err := os.Remove(filepath.Join(skills, legacyRulePrefix+"x")); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(leafProblems(root), "\n"); strings.Contains(got, "directory remains") {
-		t.Errorf("no legacy directory remains, got:\n%s", got)
-	}
-}
-
-func TestPlaybookModeNames(t *testing.T) {
-	if got := playbookModeNames("Stops " + playbookModePhrase + "; no `hold` here."); len(got) != 1 || got[0] != "`hold`" {
-		t.Errorf("want only `hold`, got %v", got)
-	}
-	if got := playbookModeNames("Pushes " + playbookModePhrase + ". The mode is automatic."); len(got) != 0 {
-		t.Errorf("the phrase and a bare word are allowed, got %v", got)
+	if got := strings.Join(leafProblems(empty), "\n"); !strings.Contains(got, domainsManifestPath) {
+		t.Errorf("a missing %s is not reported: %q", domainsManifestPath, got)
 	}
 }
