@@ -73,6 +73,15 @@ raise the minor or the patch version.
 
 ### Added
 
+- The status report of `hive-mode` (its ticket-status playbook) shows a
+  stability line from the new `stability.py`: over the last 90 days of the base
+  branch, how many integrations were reverted after merge and how many fix
+  integrations reworked files another integration changed up to 7 days earlier,
+  beside the same share for the previous 90 days. A merge, a squashed pull
+  request or a run of direct commits pushed together counts as one integration.
+  It reads only local Git history. Reverts whose target had not reached the
+  base before their own integration, or that name no commit Git can find, are
+  counted apart. `--full` lists each pair.
 - The `audit-harness` skill has a prose pruning mode. It counts which guidance files Claude Code and Codex
   sessions opened (`guidance_reads.py`, over the new shared
   `transcripts.py`), classifies each claim of the agent prose, offers a pruning
