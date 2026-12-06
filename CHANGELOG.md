@@ -104,6 +104,10 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- The scripts that read an audited project's Git state (`local_instructions.py`,
+  `check_layout.py`, `plan_layout.py`) no longer run a command the project's
+  `core.fsmonitor` setting names, and the prose budget check rejects a budget of
+  16 or more digits instead of passing the file.
 - The `project-layout` planner no longer rewrites a path written after a git
   ref (`archive/<tag>:<path>` or `<commit>:<path>`). Replanning after a
   citation was repointed to the archive tag turned it into a path the tag does
