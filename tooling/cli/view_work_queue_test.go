@@ -333,14 +333,14 @@ func TestWorkQueueChild(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(hold, "locked"), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			for n := 0; n < 600; n++ {
+			// A release that never comes ends at the deadline the parent gave
+			// this child, which stops it with SIGQUIT and a goroutine dump.
+			for {
 				if _, err := os.Stat(filepath.Join(hold, "release")); err == nil {
 					return
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			// Running the command now would let the parent see the work free.
-			t.Fatal("never released")
 		}
 	}
 	var out bytes.Buffer
@@ -435,16 +435,22 @@ func TestWorkLocksArePerWork(t *testing.T) {
 	release := func() {
 		if !released {
 			released = true
-			os.WriteFile(filepath.Join(hold, "release"), nil, 0600)
+			if err := os.WriteFile(filepath.Join(hold, "release"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	defer release()
-	for n := 0; ; n++ {
+	// A child that stalls before the lock ends at its deadline, so waiting for
+	// it to end covers both a crash and a stall.
+	for {
 		if _, err := os.Stat(filepath.Join(hold, "locked")); err == nil {
 			break
 		}
-		if n > 600 {
-			t.Fatal("the child never took the lock")
+		select {
+		case err := <-done:
+			t.Fatalf("the child ended before it took the lock: %v\n%s", err, holderOut.String())
+		default:
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
