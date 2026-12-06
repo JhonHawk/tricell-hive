@@ -1098,8 +1098,6 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 					if strings.HasPrefix(evil, "userinfo") && strings.Contains(res.stderr, "@") {
 						t.Errorf("the message repeats the userinfo:\n%s", res.stderr)
 					}
-					// A refused hop is never requested: no request reaches a hop
-					// behind it, another host or port, or carries credentials.
 					if slices.ContainsFunc(e.srv.reqs(), func(r string) bool { return strings.Contains(r, " /hop/") }) {
 						t.Errorf("a request reached the hop behind the refused redirect: %v", e.srv.reqs())
 					}
