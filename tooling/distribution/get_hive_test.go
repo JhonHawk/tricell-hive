@@ -1117,7 +1117,7 @@ func TestGetHiveRejectsDisallowedRedirectHosts(t *testing.T) {
 
 func TestGetHiveFollowsRedirectToAllowedHost(t *testing.T) {
 	ghEachShell(t, func(t *testing.T, shell string) {
-		for _, form := range []string{"relative", "relative with @ in the query", "absolute with @ in the query", "five hops"} {
+		for _, form := range []string{"relative", "relative with @ in the query", "absolute with @ in the query", "brackets in the query", "five hops"} {
 			t.Run(form, func(t *testing.T) {
 				e := newGhEnv(t)
 				// Each /hop/ prefix adds one redirect; "five hops" is the first
@@ -1133,6 +1133,10 @@ func TestGetHiveFollowsRedirectToAllowedHost(t *testing.T) {
 						path += "?via=a@b"
 					case "absolute with @ in the query":
 						path = e.srv.URL + path + "?via=a@b"
+					case "brackets in the query":
+						// curl expands [1-3] into three requests unless globbing
+						// is off; the URL checked must be the one requested.
+						path += "?n=[1-3]"
 					}
 					return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, path, http.StatusFound) }
 				}

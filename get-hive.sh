@@ -122,8 +122,10 @@ host_allowed() {
 # Every request goes through this one helper so no call can miss a restriction.
 # -q must be the first argument so a user's ~/.curlrc is never read. curl never
 # follows a redirect itself: request_chain checks each hop before requesting it.
+# --globoff keeps curl from expanding [..] and {..} in a redirect URL into
+# several requests, so the URL checked is the one requested.
 safe_curl() {
-  curl -q --fail --silent --show-error \
+  curl -q --fail --silent --show-error --globoff \
     --proto "$proto_restriction" \
     --connect-timeout 20 "$@" </dev/null
 }
