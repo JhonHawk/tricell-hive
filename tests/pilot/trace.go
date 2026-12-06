@@ -57,6 +57,10 @@ type traceEvent struct {
 	// the audit could not pair a JSON result with it. Only the reading of
 	// stage packets uses it.
 	CellOutput string `json:"-"`
+	// Time is the time of the transcript line that produced the event,
+	// normalized to auditTimeLayout; empty when the transcript carries none.
+	// Only the session audit sets it, from its own loaders.
+	Time string `json:"-"`
 }
 type traceReport struct {
 	Model, ModelAtInit                        string
