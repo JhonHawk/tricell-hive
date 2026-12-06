@@ -19,11 +19,12 @@ type leafLink struct {
 }
 
 // leafLinks lists the leaf links a rule's incident justifies (naming-language,
-// 0af323ce; form-validation, 7a6a7289): the files that link the leaf at the
-// step where its rule applies. A rule leaf is named by its file name without
-// its domain folder; the principle index by its path under hive-core; the
-// language leaf and a flow skill by their skill name. A reference or playbook
-// that no file links at all is TestReferencesAndPlaybooksHaveAnInboundLink's.
+// 0af323ce; form-validation, 7a6a7289; first-view, 84ea0449): the files that
+// link the leaf at the step where its rule applies. A rule leaf is named by its
+// file name without its domain folder; the principle index by its path under
+// hive-core; a skill's reference by its path under that skill; the language
+// leaf and a flow skill by their skill name. A reference or playbook that no
+// file links at all is TestReferencesAndPlaybooksHaveAnInboundLink's.
 var leafLinks = []leafLink{
 	{"principles/naming-language", "content/skills/flow-verify/SKILL.md"},
 	{"principles/naming-language", "content/skills/flow-plan/SKILL.md"},
@@ -33,6 +34,7 @@ var leafLinks = []leafLink{
 	{"form-validation", "content/skills/flow-plan/SKILL.md"},
 	{"form-validation", "content/skills/hive-core/ui/ui-plan.md"},
 	{"form-validation", "content/agents/development/hive-build-backend.md"},
+	{"references/first-view", "content/skills/flow-build/SKILL.md"},
 }
 
 // leafLinkPatternFor returns the pattern a file must match to link the leaf: a
