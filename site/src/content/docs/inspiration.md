@@ -51,6 +51,10 @@ written in Hive's own words.
   the number. Each comes from pstack's principle skill of the same subject.
 - The TypeScript rules, from its `typescript-best-practices` skill.
 - The prose rules: pattern cutting and the layered technical-writing standard.
+- The prose pruning mode of the harness audit: inventory the agent prose,
+  classify each claim, move what can be enforced out of prose, and prune the
+  rest, from its `no-prose` skill. Hive adds the count of files sessions open
+  and a byte budget in CI.
 - The blast-radius check: the one fact the change is safe because of, proven by
   running real code.
 - The comment pass: remove narrating comments, test each comment kept, and offer

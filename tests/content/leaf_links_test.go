@@ -137,6 +137,9 @@ var leafLinks = []leafLink{
 	{"infra-naming", "content/skills/hive-mode/SKILL.md"},
 	{"infra-naming", "content/agents/ops/hive-build-infra.md"},
 	{"infra-naming", "content/agents/design/hive-design-architecture.md"},
+	{"cleanup-audit", "content/skills/audit-comments/SKILL.md"},
+	{"cleanup-audit", "content/skills/audit-tests/SKILL.md"},
+	{"cleanup-audit", "content/skills/audit-harness/references/prose.md"},
 }
 
 // leafLinkPatternFor returns the pattern a file must match to link the leaf: a
