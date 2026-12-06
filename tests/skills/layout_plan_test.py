@@ -508,6 +508,27 @@ class ApplyLayoutTest(Fixture, unittest.TestCase):
         self.assertEqual(self.state(repo), before)
         self.assertIn("echo other session", ci.read_text())
 
+    def test_undo_removes_a_folder_a_nested_move_created_in_a_moved_folder(self):
+        for case, docs, tracked in (("tracked", "_support/docs", True), ("other case", "_support/DOCS", True),
+                                    ("untracked", "_support/docs", False)):
+            with self.subTest(case):
+                repo = monorepo(self.tmp() / "shop")
+                if not tracked:
+                    git(repo, "rm", "-r", "-q", "--cached", "_support/contracts")
+                    git(repo, "commit", "-q", "-m", "untrack contracts")
+                before = self.state(repo)
+                tree = sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.relative_to(repo).parts[0] != ".git")
+                plan_file = self.planned(repo, "--override", f"_support/scripts/backfill-users.sh={docs}/contracts/sub/backfill-users.sh")
+                rows = {r["source"]: r for r in json.loads(plan_file.read_text())["rows"]}
+                self.assertEqual((rows["_support/contracts"]["kind"], rows["_support/contracts"]["destination"],
+                                  rows["_support/contracts"]["tracked"]), ("folder", "_support/docs/contracts", tracked))
+                self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+                result = self.run_cmd("undo", plan_file)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*")
+                                        if p.relative_to(repo).parts[0] != ".git"), tree)
+                self.assertEqual(self.state(repo), before)
+
 
 def small_repo(repo):
     repo.mkdir(parents=True)

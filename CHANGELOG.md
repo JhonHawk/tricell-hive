@@ -129,6 +129,9 @@ raise the minor or the patch version.
   (`task_not_found`) or a task with no segment in the declared stage
   (`task_segment_not_found`) before it writes anything; it used to write the
   stage first.
+- `project-layout` undo no longer leaves an empty folder behind when a plan moved
+  a folder and another row into a new subfolder of its destination: the folder
+  apply created is removed wherever undoing the outer move carried it.
 - The scripts that read an audited project's Git state (`local_instructions.py`,
   `check_layout.py`, `plan_layout.py`) no longer run a command the project's
   `core.fsmonitor` setting names, and the prose budget check rejects a budget of
