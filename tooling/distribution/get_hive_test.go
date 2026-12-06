@@ -354,6 +354,9 @@ type ghRun struct {
 	pathOnly     string
 	signal       syscall.Signal
 	signalMarker string
+	// signalRelease is created once the signal is sent, to let a fake command
+	// that holds the script still finish only after the signal is pending.
+	signalRelease string
 }
 
 type ghResult struct {
@@ -400,19 +403,27 @@ func (e *ghEnv) run(r ghRun) ghResult {
 		e.t.Fatal(err)
 	}
 	if r.signal != 0 {
+		release := func() {
+			if r.signalRelease != "" {
+				mustWriteFile(e.t, r.signalRelease, nil, 0o644)
+			}
+		}
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			if _, err := os.Stat(r.signalMarker); err == nil {
 				break
 			}
 			if time.Now().After(deadline) {
+				release()
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
 				e.t.Fatalf("marker %s never appeared; stderr:\n%s", r.signalMarker, stderr.String())
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if err := cmd.Process.Signal(r.signal); err != nil {
+		err := cmd.Process.Signal(r.signal)
+		release()
+		if err != nil {
 			e.t.Fatal(err)
 		}
 	}
@@ -1184,14 +1195,22 @@ func TestGetHiveReplacesAnExistingPackage(t *testing.T) {
 
 func ghFakeMv(t *testing.T, e *ghEnv) {
 	t.Helper()
-	e.fakeBin("mv", `n=$(cat "$HIVE_TEST_MV_COUNT" 2>/dev/null || echo 0)
+	e.fakeBin("mv", `wait_release() {
+  i=0
+  while [ ! -e "$HIVE_TEST_MV_RELEASE" ]; do
+    i=$((i + 1))
+    if [ "$i" -gt 600 ]; then echo "fake mv: release never came" >&2; return; fi
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+}
+n=$(cat "$HIVE_TEST_MV_COUNT" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$HIVE_TEST_MV_COUNT"
 if [ "$n" -eq "${HIVE_TEST_MV_FAIL_AT:-0}" ]; then
   case ${HIVE_TEST_MV_MODE:-fail} in
     fail) echo "fake mv: failing call $n" >&2; exit 1 ;;
-    hangafter) trap '' INT TERM HUP; "$HIVE_TEST_REAL_MV" "$@" || exit 1; : > "$HIVE_TEST_MV_MARKER"; sleep 1; exit 0 ;;
-    hang) trap '' INT TERM HUP; : > "$HIVE_TEST_MV_MARKER"; sleep 1; echo "fake mv: failing call $n" >&2; exit 1 ;;
+    hangafter) trap '' INT TERM HUP; "$HIVE_TEST_REAL_MV" "$@" || exit 1; : > "$HIVE_TEST_MV_MARKER"; wait_release; exit 0 ;;
+    hang) trap '' INT TERM HUP; : > "$HIVE_TEST_MV_MARKER"; wait_release; echo "fake mv: failing call $n" >&2; exit 1 ;;
   esac
 fi
 if [ "$n" -eq "${HIVE_TEST_MV_SQUAT_AT:-0}" ]; then
@@ -1210,6 +1229,7 @@ func ghMvEnv(t *testing.T, e *ghEnv, extra ...string) []string {
 	return append([]string{
 		"HIVE_TEST_MV_COUNT=" + filepath.Join(e.out, "mv-count"),
 		"HIVE_TEST_MV_MARKER=" + filepath.Join(e.out, "mv-marker"),
+		"HIVE_TEST_MV_RELEASE=" + filepath.Join(e.out, "mv-release"),
 		"HIVE_TEST_REAL_MV=" + ghRealTool(t, "mv"),
 	}, extra...)
 }
@@ -1239,7 +1259,7 @@ func TestGetHiveRestoresThePreviousPackageOnSignals(t *testing.T) {
 				res := e.run(ghRun{
 					shell: shell, script: e.script(e.tty), args: []string{"--version", ghVersion},
 					env:    ghMvEnv(t, e, "HIVE_TEST_MV_FAIL_AT=2", "HIVE_TEST_MV_MODE=hang"),
-					signal: sig, signalMarker: marker,
+					signal: sig, signalMarker: marker, signalRelease: filepath.Join(e.out, "mv-release"),
 				})
 				e.assertRejected(res, before)
 				if want := 128 + int(sig); res.code != want {
@@ -1692,7 +1712,7 @@ func TestGetHiveRestoresWhenInterruptedRightAfterTheFirstMove(t *testing.T) {
 				res := e.run(ghRun{
 					shell: shell, script: e.script(e.tty), args: []string{"--version", ghVersion},
 					env:    ghMvEnv(t, e, "HIVE_TEST_MV_FAIL_AT=1", "HIVE_TEST_MV_MODE=hangafter"),
-					signal: sig, signalMarker: filepath.Join(e.out, "mv-marker"),
+					signal: sig, signalMarker: filepath.Join(e.out, "mv-marker"), signalRelease: filepath.Join(e.out, "mv-release"),
 				})
 				// A signal exit prints nothing, so assertRejected's message check does not apply.
 				ghEqualTrees(t, ghSnapshot(t, e.packagesDir()), before, "packages folder")
@@ -1721,7 +1741,7 @@ func TestGetHiveKeepsTheNewPackageWhenInterruptedRightAfterTheSecondMove(t *test
 				res := e.run(ghRun{
 					shell: shell, script: e.script(e.tty), args: []string{"--version", ghVersion},
 					env:    ghMvEnv(t, e, "HIVE_TEST_MV_FAIL_AT=2", "HIVE_TEST_MV_MODE=hangafter"),
-					signal: sig, signalMarker: filepath.Join(e.out, "mv-marker"),
+					signal: sig, signalMarker: filepath.Join(e.out, "mv-marker"), signalRelease: filepath.Join(e.out, "mv-release"),
 				})
 				if want := 128 + int(sig); res.code != want {
 					t.Errorf("exit %d, want %d", res.code, want)
