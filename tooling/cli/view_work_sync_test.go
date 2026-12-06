@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -214,6 +215,197 @@ func TestWorkSyncRejectsAnUnusableTaskBeforeAnyWrite(t *testing.T) {
 				t.Fatalf("the rejected declaration wrote: version %d -> %d", before.Version, after.Version)
 			}
 		})
+	}
+}
+
+const syncBlock = `"block":{"reason":"Waiting for access","steps":["Ask the owner"],"owner":"Maintainer","resume_when":"Access granted"}`
+
+// syncWorkState is what a rejected declaration must leave as it was: the work's
+// version, the declared stage's latest occurrence, and the journal's bytes.
+type syncWorkState struct {
+	version int64
+	stage   string
+	journal string
+}
+
+func (s *syncCLI) state(workID, stage string) syncWorkState {
+	s.t.Helper()
+	w := s.session(workID)
+	got := syncWorkState{version: w.Version}
+	if latest := workLifecycleStage(w, stage); latest != nil {
+		got.stage = latest.EventID + " " + string(latest.StageState)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.f.stateDir, "publisher", "v1", "journal.json"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	got.journal = string(raw)
+	return got
+}
+
+// collaborator accepts a second producer into the work, the way a lead accepts
+// an assignee, and returns its source.
+func (s *syncCLI) collaborator(workID string) viewWorkSource {
+	s.t.Helper()
+	w := s.session(workID)
+	scenario := &timelineScenario{t: s.t, f: s.f, input: filepath.Join(s.t.TempDir(), "request.json"), id: workID, actor: viewer.TimelineActor{Kind: "native_producer", ProducerID: w.ForegroundProducerID}}
+	source := viewWorkSource{Host: "claude-code", NativeSessionID: "sync-collaborator"}
+	joined := scenario.result([]string{"producer", "request", workID}, viewer.TimelineJoinRequestInput{SchemaVersion: 3, OperationID: "sync-join", Source: viewer.TimelineSource{Host: source.Host, NativeSessionID: source.NativeSessionID, ProjectRoot: s.project}, ExpectedSessionVersion: w.Version, Reason: "Accept collaborator"})
+	scenario.result([]string{"producer", "accept", workID}, viewer.TimelineProducerAcceptRequest{TimelineNativeOperation: scenario.base("sync-accept"), RequestID: joined.RequestID})
+	return source
+}
+
+// syncAs runs a declaration as another accepted producer of the work.
+func (s *syncCLI) syncAs(source viewWorkSource, workID, stage, state, tasks string) error {
+	s.t.Helper()
+	c := viewWorkCommand{Action: "sync", Options: management.Options{Scope: "user", StateDir: s.f.stateDir}, Host: string(source.Host), NativeSessionID: source.NativeSessionID, WorkID: workID, Stage: stage, State: state, Reason: "Declare"}
+	if err := json.Unmarshal([]byte(tasks), &c.SyncTasks); err != nil {
+		s.t.Fatal(err)
+	}
+	var out bytes.Buffer
+	return executeViewWork(c, &out)
+}
+
+// A declaration that a later step would reject is rejected before sync writes
+// anything, with the code that step gives: the work keeps its version, the
+// stage its state and the journal its bytes. Each case writes something first
+// without the validation sync runs before its first write.
+func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
+	type declare func(s *syncCLI, workID string) error
+	sync := func(stage, state, tasks string, extra ...string) declare {
+		return func(s *syncCLI, workID string) error {
+			_, err := s.run(tasks, append([]string{"sync", "--work-id", workID, "--stage", stage, "--state", state, "--reason", "Declare", "--tasks", "-"}, extra...)...)
+			return err
+		}
+	}
+	started := func(s *syncCLI, workID string) {
+		s.must(`[{"key":"T1","title":"First"},{"key":"T2","title":"Second"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Start", "--tasks", "-")
+	}
+	completed := func(s *syncCLI, workID string) {
+		started(s, workID)
+		s.must(`[{"key":"T1","state":"completed"},{"key":"T2","state":"completed"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
+	}
+	// T1 is assigned to a collaborator, T2 stays with the lead.
+	shared := func(s *syncCLI, workID string) viewWorkSource {
+		started(s, workID)
+		source := s.collaborator(workID)
+		image := testPNG(s.t, s.t.TempDir(), "capture.png", color.RGBA{R: 200, A: 255})
+		evidence := decodeEvidence(s.t, s.must("", "evidence", "--work-id", workID, "--stage", "build", "--view-title", "Build", "--image", image, "--candidate", "abc123", "--branch", "feature", "--base", "development"))
+		assignee, _ := json.Marshal(source)
+		s.must(`{"stage":"build","assignee":`+string(assignee)+`,"decision_reference":"`+evidence.EventID+`"}`, "task", "update", "--work-id", workID, "--key", "T1", "--reason", "Hand over", "--json", "-")
+		return source
+	}
+	for _, tc := range []struct {
+		name, want string
+		change     bool
+		setup      func(s *syncCLI, workID string) declare
+	}{
+		{"a blocked task moved without a resolution", "resolution", false, func(s *syncCLI, workID string) declare {
+			s.must(`[{"key":"T1","title":"First","state":"blocked",`+syncBlock+`}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Blocked", "--tasks", "-")
+			return sync("build", "in_review", `[{"key":"T1","state":"completed"}]`)
+		}},
+		{"a segment assigned to another producer", "segment_assignee_required", false, func(s *syncCLI, workID string) declare {
+			source := shared(s, workID)
+			return func(s *syncCLI, workID string) error {
+				return s.syncAs(source, workID, "build", "completed", `[{"key":"T1","state":"in_progress"},{"key":"T2","state":"in_progress"}]`)
+			}
+		}},
+		{"a new task in a work with a plan", "confirmed_plan_revision_required", true, func(s *syncCLI, workID string) declare {
+			return sync("build", "in_progress", `[{"key":"T1","title":"First"}]`)
+		}},
+		{"more tasks than the work holds", "limit", false, func(s *syncCLI, workID string) declare {
+			var tasks []string
+			for n := 1; n <= viewer.TimelineMaxTasks; n++ {
+				tasks = append(tasks, fmt.Sprintf(`{"key":"T%d","title":"Task %d"}`, n, n))
+			}
+			if _, err := s.run("["+strings.Join(tasks, ",")+"]", "sync", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Start", "--tasks", "-"); err != nil {
+				s.t.Fatal(err)
+			}
+			return sync("build", "in_review", `[{"key":"T101","title":"One too many"}]`)
+		}},
+		{"a stage ended by a producer that is not the lead", "lead_required", false, func(s *syncCLI, workID string) declare {
+			source := shared(s, workID)
+			return func(s *syncCLI, workID string) error {
+				return s.syncAs(source, workID, "build", "completed", `[{"key":"T1","state":"in_progress"}]`)
+			}
+		}},
+		{"a finished stage declared with the other end state", "stage_start_required", false, func(s *syncCLI, workID string) declare {
+			completed(s, workID)
+			return sync("build", "failed", `[{"key":"T3","title":"Third"}]`)
+		}},
+		{"an active stage declared as a re-entry", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			started(s, workID)
+			stage := workLifecycleStage(s.session(workID), "build")
+			return sync("build", "completed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", stage.EventID)
+		}},
+		{"a re-entry closed in the same declaration", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			completed(s, workID)
+			stage := workLifecycleStage(s.session(workID), "build")
+			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", stage.EventID, "--close", "completed")
+		}},
+		{"a task moved in a finished stage", "active_stage_required", false, func(s *syncCLI, workID string) declare {
+			completed(s, workID)
+			return sync("build", "completed", `[{"key":"T3","title":"Third"},{"key":"T1","state":"in_progress"}]`)
+		}},
+		{"a new task in a finished stage", "active_stage_required", false, func(s *syncCLI, workID string) declare {
+			completed(s, workID)
+			return sync("build", "completed", `[{"key":"T3","title":"Third"}]`)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSyncCLI(t)
+			args := []string{"open", "--project", s.project, "--key", "all-or-nothing", "--title", "All or nothing", "--summary", "A rejected declaration writes nothing"}
+			if tc.change {
+				args = append(args, "--change", filepath.Join(s.project, "A"))
+			}
+			open := decodeSync(t, s.must("", args...))
+			declaration := tc.setup(s, open.WorkID)
+			before := s.state(open.WorkID, "build")
+			err := declaration(s, open.WorkID)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+			if after := s.state(open.WorkID, "build"); after != before {
+				t.Fatalf("the rejected declaration wrote: version %d -> %d, stage %q -> %q, journal changed %v", before.version, after.version, before.stage, after.stage, before.journal != after.journal)
+			}
+		})
+	}
+}
+
+// A valid declaration writes what it wrote before sync validated it whole: the
+// same stage, tasks, states and bindings, in the same number of writes.
+func TestWorkSyncValidDeclarationWritesAsBefore(t *testing.T) {
+	s := newSyncCLI(t)
+	open := decodeSync(t, s.must("", "open", "--project", s.project, "--key", "as-before", "--title", "As before", "--summary", "A valid declaration"))
+	var versions []int64
+	for _, step := range []struct {
+		tasks string
+		args  []string
+	}{
+		{`[{"key":"T1","title":"First","state":"blocked",` + syncBlock + `},{"key":"T2","title":"Second"}]`, []string{"--stage", "build", "--state", "in_progress"}},
+		{`[{"key":"T1","state":"in_review","resolution":"Access granted"},{"key":"T2","state":"completed"},{"key":"T3","title":"Third","state":"in_progress"}]`, []string{"--stage", "build", "--state", "in_review"}},
+		{`[{"key":"T1","state":"completed"},{"key":"T3","state":"completed"}]`, []string{"--stage", "build", "--state", "completed", "--close", "completed"}},
+	} {
+		r := decodeSync(t, s.must(step.tasks, append([]string{"sync", "--work-id", open.WorkID, "--reason", "Declare", "--tasks", "-"}, step.args...)...))
+		versions = append(versions, r.SessionVersion)
+	}
+	work := s.session(open.WorkID)
+	stage := workLifecycleStage(work, "build")
+	if work.State != viewer.TimelineClosed || stage == nil || stage.StageState != "completed" {
+		t.Fatalf("work %s, stage %+v", work.State, stage)
+	}
+	for _, key := range []string{"T1", "T2", "T3"} {
+		task := workLifecycleTask(work, key)
+		if task == nil {
+			t.Fatalf("%s missing", key)
+		}
+		segment := workLifecycleSegment(task, "build")
+		if segment == nil || segment.State != "completed" || segment.DisplayStageEventID != stage.EventID {
+			t.Fatalf("%s segment %+v", key, segment)
+		}
+	}
+	if want := []int64{7, 15, 19}; fmt.Sprint(versions) != fmt.Sprint(want) {
+		t.Fatalf("versions after each declaration %v, want %v", versions, want)
 	}
 }
 

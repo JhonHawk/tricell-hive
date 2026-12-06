@@ -156,6 +156,21 @@ raise the minor or the patch version.
   (`task_not_found`) or a task with no segment in the declared stage
   (`task_segment_not_found`) before it writes anything; it used to write the
   stage first.
+- `hive view work sync` runs every step of a declaration first on a copy of the
+  work in memory, with the checks the real step runs, and writes nothing when
+  one rejects it. A blocked task moved without a resolution, a segment assigned
+  to another producer (`segment_assignee_required`), a new task in a work with a
+  plan (`confirmed_plan_revision_required`), the 100-task limit, and a stage end
+  rejected with `lead_required`, `stage_start_required`,
+  `previous_stage_only_for_reentry` or `active_stage_required` used to arrive
+  after the stage, new tasks or earlier task moves were written; each keeps its
+  code. A new task declared in a stage whose latest occurrence is finished,
+  without `--previous-stage`, is now rejected with `active_stage_required`
+  instead of being registered and failing the read-back with
+  `readback_mismatch`; a queued declaration of that kind is archived as
+  rejected instead of blocking the queue. Rules only the viewer server applies,
+  such as `reentry_binding_required` and event capacity, are still checked when
+  the step is sent.
 - `project-layout` undo no longer leaves an empty folder behind when a plan moved
   a folder and another row into a new subfolder of its destination: the folder
   apply created is removed wherever undoing the outer move carried it.
