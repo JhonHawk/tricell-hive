@@ -18,15 +18,14 @@ import (
 // repository's AGENTS.md. Repositories are real `git init` results in
 // t.TempDir(); nothing here reads the developer's repositories.
 
-// gitNoAutoMaintenance turns off the maintenance a commit starts in the
-// background (`git maintenance run --auto` since Git 2.29, `git gc --auto`
-// before it). It keeps writing under .git after the command returns, which a
-// test comparing or removing the repository's files would race.
-var gitNoAutoMaintenance = []string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}
-
-// gitIn runs git in dir with the inherited repository variables removed, so a
-// test started from a Git hook still builds its own repository.
-func gitIn(t *testing.T, dir string, args ...string) string {
+// testGitCommand builds git in dir for a test repository: the inherited
+// repository variables are removed, so a test started from a Git hook still
+// builds its own repository; the developer's global and system configuration
+// are not read; the identity is fixed. Automatic maintenance is off: the
+// maintenance a commit starts in the background (`git maintenance run --auto`
+// since Git 2.29, `git gc --auto` before it) keeps writing under .git after the
+// command returns, which a test comparing or removing the files would race.
+func testGitCommand(t *testing.T, dir string, args ...string) *exec.Cmd {
 	t.Helper()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -36,11 +35,19 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(gitPath, slices.Concat([]string{"-C", dir}, gitNoAutoMaintenance, args)...)
+	cmd := exec.Command(gitPath, slices.Concat([]string{"-C", dir, "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args)...)
 	cmd.Env = append(env,
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	return cmd
+}
+
+// gitIn runs git in dir as testGitCommand builds it and returns its trimmed
+// standard output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := testGitCommand(t, dir, args...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
