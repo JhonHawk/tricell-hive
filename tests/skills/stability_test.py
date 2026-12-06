@@ -54,9 +54,9 @@ class Repo:
                  days_ago=days_ago)
 
 
-def run(repo, *args):
+def run(repo, *args, env=None):
     return subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(repo), *args],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=env)
 
 
 class StabilityTest(unittest.TestCase):
@@ -122,6 +122,77 @@ class StabilityTest(unittest.TestCase):
         proc = run(repo.path, "--base", "main")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("rework not measured (no fix/ branch or fix: subject)", proc.stdout)
+
+    def test_an_older_committer_date_does_not_end_the_window(self):
+        repo = Repo(Path(self.tmp.name) / "dates")
+        repo.commit("chore: start", ["README.md"], days_ago=400)
+        repo.merge("feat/a", [("feat: a", ["a.txt"])], days_ago=30)
+        repo.merge("feat/b", [("feat: b", ["b.txt"])], days_ago=20)
+        repo.commit("chore: rebased long ago", ["old.txt"], days_ago=200)
+        repo.merge("fix/c", [("fix: c", ["c.txt"])], days_ago=2)
+        proc = run(repo.path, "--base", "main")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("3 integrations", proc.stdout)
+
+    def test_a_window_without_fixes_reports_zero_when_the_repository_marks_fixes(self):
+        repo = Repo(Path(self.tmp.name) / "zero")
+        repo.commit("chore: start", ["README.md"], days_ago=400)
+        repo.merge("feat/a", [("feat: a", ["a.txt"])], days_ago=120)
+        repo.merge("fix/a", [("fix: a", ["a.txt"])], days_ago=118)
+        repo.merge("feat/b", [("feat: b", ["b.txt"])], days_ago=20)
+        repo.merge("feat/c", [("feat: c", ["c.txt"])], days_ago=10)
+        proc = run(repo.path, "--base", "main")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("0 rework (0.0%; previous 90 days 50.0%)", proc.stdout)
+
+    def test_a_previous_window_without_fixes_is_not_measured(self):
+        repo = Repo(Path(self.tmp.name) / "nobaseline")
+        repo.commit("chore: start", ["README.md"], days_ago=400)
+        repo.merge("feat/a", [("feat: a", ["a.txt"])], days_ago=150)
+        repo.merge("feat/b", [("feat: b", ["b.txt"])], days_ago=20)
+        repo.merge("fix/b", [("fix: b", ["b.txt"])], days_ago=18)
+        proc = run(repo.path, "--base", "main")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("1 rework (50.0%; previous 90 days: not measured)", proc.stdout)
+
+    def test_a_revert_dated_before_the_window_counts_with_its_integration(self):
+        repo = Repo(Path(self.tmp.name) / "longbranch")
+        repo.commit("chore: start", ["README.md"], days_ago=400)
+        repo.git("switch", "-q", "-c", "feat/long")
+        repo.commit("feat: early", ["early.txt"], days_ago=210)
+        repo.git("revert", "--no-edit", "HEAD", days_ago=200)
+        repo.git("switch", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "feat/long", "-m", "Merge pull request #2 from org/feat/long",
+                 days_ago=10)
+        proc = run(repo.path, "--base", "main")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("1 integration ·", proc.stdout)
+        self.assertIn("1 in-branch revert", proc.stdout)
+
+    def test_a_commit_message_that_is_not_utf8_does_not_break_the_line(self):
+        repo = Repo(Path(self.tmp.name) / "latin1")
+        repo.commit("chore: start", ["README.md"], days_ago=400)
+        message = Path(self.tmp.name) / "message.txt"
+        message.write_bytes(b"fix: caf\xe9\n")
+        (repo.path / "README.md").write_text("y\n")
+        repo.git("add", "README.md")
+        repo.git("commit", "-q", "-F", str(message), days_ago=3)
+        repo.git("config", "i18n.logOutputEncoding", "ISO-8859-1")
+        proc = run(repo.path, "--base", "main")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("1 integration ·", proc.stdout)
+
+    def test_the_environment_neither_redirects_nor_breaks_the_measure(self):
+        repo, _ = self.known_history()
+        other = Repo(Path(self.tmp.name) / "other")
+        other.commit("chore: start", ["README.md"], days_ago=5)
+        expected = run(repo.path, "--base", "main").stdout
+        redirected = run(repo.path, "--base", "main",
+                         env=dict(os.environ, GIT_DIR=str(other.path / ".git")))
+        self.assertEqual(redirected.stdout, expected)
+        no_git = run(repo.path, "--base", "main", env=dict(os.environ, PATH=""))
+        self.assertEqual(no_git.returncode, 2, no_git.stderr)
+        self.assertEqual(no_git.stdout.strip(), "Stability: not measured (git not found)")
 
     def test_unmeasurable_repositories_exit_2(self):
         empty = Path(self.tmp.name) / "empty"

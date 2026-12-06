@@ -53,8 +53,17 @@ class NotMeasured(Exception):
     pass
 
 
-def git(repo, *args, check=True):
-    proc = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+def git(repo, *args, check=True, stdin=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", repo, *args],
+                              capture_output=True, encoding="utf-8", errors="replace", env=env,
+                              timeout=120, input=stdin)
+    except FileNotFoundError:
+        raise NotMeasured("git not found")
+    except subprocess.TimeoutExpired:
+        raise NotMeasured(f"git {args[0]} timed out")
     if check and proc.returncode != 0:
         raise NotMeasured(f"git {args[0]} failed: {proc.stderr.strip()[:200]}")
     return proc
@@ -71,16 +80,21 @@ def base_ref(repo, base):
     raise NotMeasured(f"base branch {base} not found")
 
 
-def first_parent_ids(repo, ref, since, until=None):
-    args = ["log", "--first-parent", f"--since={since}.days", "--format=%H"]
-    if until is not None:
-        args.append(f"--until={until}.days")
-    return [line for line in git(repo, *args, ref).stdout.split() if line]
-
-
 def integrations(repo, ref, since):
-    out = git(repo, "log", "--first-parent", "--diff-merges=first-parent", "--name-only",
-              f"--since={since}.days", "--format=%x00%H%x1f%P%x1f%ct%x1f%s", ref).stdout
+    """Return the first-parent commits of ref committed in the last `since` days, newest first.
+
+    Filters by each commit's own date: a `--since` walk stops at the first older commit.
+    """
+    cutoff = time.time() - since * DAY
+    chosen = []
+    for line in git(repo, "log", "--first-parent", "--format=%H %ct", ref).stdout.splitlines():
+        sha, _, stamp = line.partition(" ")
+        if stamp and int(stamp) >= cutoff:
+            chosen.append(sha)
+    if not chosen:
+        return {}
+    out = git(repo, "log", "--no-walk=unsorted", "--stdin", "--diff-merges=first-parent", "--name-only",
+              "--format=%x00%H%x1f%P%x1f%ct%x1f%s", stdin="\n".join(chosen) + "\n").stdout
     found = {}
     for record in out.split("\0")[1:]:
         header, _, files = record.partition("\n")
@@ -117,7 +131,7 @@ def is_common(name, frequent):
 
 
 def rework(window, everything, rework_days):
-    """Return (fix count, [(fix, earlier, shared files)])."""
+    """Return [(fix, earlier integration, shared files)]."""
     frequent = common_files(window)
     fixes = [item for item in window if is_fix(item)]
     pairs = []
@@ -130,11 +144,12 @@ def rework(window, everything, rework_days):
             if shared:
                 pairs.append((fix, item, shared))
                 break
-    return len(fixes), pairs
+    return pairs
 
 
-def revert_commits(repo, ref, since):
-    out = git(repo, "log", f"--since={since}.days", "--format=%x00%H%x1f%s%x1f%b", ref).stdout
+def revert_commits(repo, ref, stop):
+    """Return the revert commits ref holds that stop does not: those the window's integrations brought."""
+    out = git(repo, "log", "--format=%x00%H%x1f%s%x1f%b", ref, *([f"^{stop}"] if stop else [])).stdout
     found = []
     for record in out.split("\0")[1:]:
         sha, subject, body = record.split("\x1f", 2)
@@ -159,9 +174,9 @@ def integration_of(repo, ref, sha, known):
     return holders[-1] if holders else None
 
 
-def classify_reverts(repo, ref, everything):
+def classify_reverts(repo, ref, everything, stop):
     found = []
-    for revert in revert_commits(repo, ref, max_days_of(everything)):
+    for revert in revert_commits(repo, ref, stop):
         integration = integration_of(repo, ref, revert["sha"], everything)
         if integration not in everything or not everything[integration]["parents"]:
             continue
@@ -182,13 +197,6 @@ def classify_reverts(repo, ref, everything):
     return found
 
 
-def max_days_of(everything):
-    oldest = min((i["time"] for i in everything.values()), default=None)
-    if oldest is None:
-        return 0
-    return int((time.time() - oldest) / DAY) + 2
-
-
 def plural(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
@@ -199,22 +207,26 @@ def percent(part, whole):
 
 def report(repo, base, days, rework_days, full):
     ref = base_ref(repo, base)
-    current_ids = first_parent_ids(repo, ref, days)
-    previous_ids = first_parent_ids(repo, ref, 2 * days, days)
     everything = integrations(repo, ref, 2 * days + rework_days)
-    current = [everything[s] for s in current_ids if s in everything]
-    previous = [everything[s] for s in previous_ids if s in everything]
-    in_window = set(current_ids)
-    reverts = [r for r in classify_reverts(repo, ref, everything) if r["integration"] in in_window]
+    start = time.time() - days * DAY
+    current = [i for i in everything.values() if i["time"] >= start]
+    previous = [i for i in everything.values() if start - days * DAY <= i["time"] < start]
+    in_window = {i["sha"] for i in current}
+    reverts = []
+    if current:
+        stop = current[-1]["parents"][0] if current[-1]["parents"] else None
+        reverts = [r for r in classify_reverts(repo, ref, everything, stop) if r["integration"] in in_window]
 
-    fixes, pairs = rework(current, everything, rework_days)
-    previous_fixes, previous_pairs = rework(previous, everything, rework_days)
-    if not current or not fixes:
+    pairs = rework(current, everything, rework_days)
+    previous_pairs = rework(previous, everything, rework_days)
+    if not current:
+        rework_part = "rework not measured (no integrations)"
+    elif not any(is_fix(i) for i in everything.values()):
         rework_part = "rework not measured (no fix/ branch or fix: subject)"
     else:
         if not previous:
             before = f"previous {days} days: no integrations"
-        elif not previous_fixes:
+        elif not any(is_fix(i) for i in previous):
             before = f"previous {days} days: not measured"
         else:
             before = f"previous {days} days {percent(len(previous_pairs), len(previous))}"
