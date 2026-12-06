@@ -86,6 +86,19 @@ func parseUpdateFlags(args []string) (updateFlags, error) {
 	return f, nil
 }
 
+// updateSignalContext returns the context source update plans under, ended
+// by the signals that would otherwise stop hive: Ctrl-C, SIGTERM and the
+// SIGHUP of a closed terminal. Git runs in its own session (ownProcessGroup),
+// where none of them reaches it, so ending this context is what stops it.
+// Tests replace it.
+var updateSignalContext = func() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+// errUpdateInterrupted is returned when a signal arrives while update plans:
+// it neither saves nor applies the plan, even once Git is done.
+var errUpdateInterrupted = errors.New("interrupted; nothing was saved or applied")
+
 // update implements `hive update`. It is testable with injected stdin,
 // stdout and an interactive flag, following how install (install.go) is
 // structured.
@@ -101,12 +114,14 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 		return updateRelease(f, in, out, interactive)
 	}
 	terminal := installTerminal{reader: bufio.NewReader(in), out: out, interactive: interactive}
-	// Git runs in its own session (ownProcessGroup), out of reach of the
-	// terminal's Ctrl-C, so the signal cancels its context instead; it is
-	// caught only while Git runs, never at a prompt.
-	planCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	p, sourceLine, unchanged, err := planUpdate(planCtx, f)
-	stopSignals()
+	// The signals are caught from planning until the plan is saved or
+	// applied, except at a prompt, where they end hive as usual.
+	sig, stopSignals := updateSignalContext()
+	defer func() { stopSignals() }()
+	p, sourceLine, unchanged, err := planUpdate(sig, f)
+	if sig.Err() != nil {
+		return errUpdateInterrupted
+	}
 	if err != nil {
 		return err
 	}
@@ -119,6 +134,7 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 	}
 	var preview onboardingPreview
 	if len(offers) > 0 {
+		stopSignals()
 		requests, ok, err := terminal.SelectProviders(offers)
 		if err != nil {
 			return err
@@ -127,9 +143,11 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 			fmt.Fprintln(out, "Cancelled. No changes applied.")
 			return nil
 		}
-		choiceCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		p, unchanged, preview, err = finishUpdateChoice(choiceCtx, f, p, unchanged, adapter, offers, requests)
-		stopSignals()
+		sig, stopSignals = updateSignalContext()
+		p, unchanged, preview, err = finishUpdateChoice(sig, f, p, unchanged, adapter, offers, requests)
+		if sig.Err() != nil {
+			return errUpdateInterrupted
+		}
 		if err != nil {
 			return err
 		}
@@ -143,6 +161,9 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 	if f.DryRun {
 		fmt.Fprintln(out, "Preview: installation was not changed.")
 		return nil
+	}
+	if sig.Err() != nil {
+		return errUpdateInterrupted
 	}
 	if f.Out != "" {
 		if err := management.SavePlan(f.Out, p); err != nil {
@@ -170,6 +191,7 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 	if !interactive {
 		return fmt.Errorf("an interactive terminal is required to confirm; use --dry-run to preview or --out FILE to save a plan for hive apply")
 	}
+	stopSignals()
 	decision, err := terminal.Confirm("Apply these changes?", false)
 	if err != nil {
 		return err

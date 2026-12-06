@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -682,6 +685,139 @@ func TestUpdateSourceReturnsWhenGitHangs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// interruptingWriter runs interrupt at its first write: update writes the
+// summary once planning is done, after its last Git call.
+type interruptingWriter struct {
+	bytes.Buffer
+	interrupt func()
+	once      sync.Once
+}
+
+func (w *interruptingWriter) Write(b []byte) (int, error) {
+	w.once.Do(w.interrupt)
+	return w.Buffer.Write(b)
+}
+
+// TestUpdateSourceStopsWhenInterruptedAfterGit covers a signal that arrives
+// once the last Git call is done, while update extracts or plans: update must
+// neither save the plan (--out) nor apply it, which on the no-change path
+// would record the commit.
+func TestUpdateSourceStopsWhenInterruptedAfterGit(t *testing.T) {
+	requireGit(t)
+	for _, tc := range []struct {
+		name string
+		out  bool
+	}{{name: "out", out: true}, {name: "unchanged"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newUpdateEnv(t)
+			writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+			gitInitLocal(t, env.repo)
+			commit1 := gitCommitAll(t, env.repo, "init")
+			installFromCommit(t, env.home, env.stateDir, env.repo, commit1, []string{"claude"})
+			putCharacterization(t, filepath.Join(env.repo, "README.md"), "notes outside the catalogue\n")
+			commit2 := gitCommitAll(t, env.repo, "unrelated change")
+
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			old := updateSignalContext
+			updateSignalContext = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
+			t.Cleanup(func() { updateSignalContext = old })
+			planFile := filepath.Join(t.TempDir(), "update.plan")
+			args := env.args()
+			if tc.out {
+				args = env.args("--out", planFile)
+			}
+
+			out := &interruptingWriter{interrupt: cancel}
+			err := update(args, strings.NewReader(""), out, false)
+			if err == nil {
+				t.Errorf("update returned no error after the interrupt\noutput:\n%s", out.String())
+			}
+			if _, statErr := os.Stat(planFile); statErr == nil {
+				t.Error("update saved the plan after the interrupt")
+			}
+			entries, err := management.Releases(management.Options{Scope: "user", Home: env.home, StateDir: env.stateDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if slices.Contains(entry.Commits, commit2) {
+					t.Errorf("update recorded commit %s after the interrupt", commit2)
+				}
+			}
+		})
+	}
+}
+
+// TestUpdateSourceStopsGitOnSIGHUP runs hive update as its own process with a
+// fake git that hangs through a child, then sends hive SIGHUP, as closing its
+// terminal does: neither git nor its child may outlive hive, although Git
+// runs in its own session and the terminal's SIGHUP no longer reaches it.
+func TestUpdateSourceStopsGitOnSIGHUP(t *testing.T) {
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	installDirect(t, env.home, env.stateDir, env.repo, []string{"claude"})
+	bin := t.TempDir()
+	gitPIDFile := filepath.Join(bin, "git.pid")
+	childPIDFile := filepath.Join(bin, "child.pid")
+	script := "#!/bin/sh\ncase \"$*\" in\n*--local-env-vars*) ;;\n*' rev-parse '*) echo $$ > \"$GIT_PIDFILE.tmp\"; mv \"$GIT_PIDFILE.tmp\" \"$GIT_PIDFILE\"; sleep 30 & echo $! > \"$CHILD_PIDFILE.tmp\"; mv \"$CHILD_PIDFILE.tmp\" \"$CHILD_PIDFILE\"; wait;;\n*) exit 2;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	readPID := func(path string) int {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return 0
+		}
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		return pid
+	}
+	t.Cleanup(func() {
+		for _, path := range []string{gitPIDFile, childPIDFile} {
+			if pid := readPID(path); pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+
+	cmd := exec.Command(os.Args[0], "update", "--source", env.repo, "--rev", "HEAD", "--dry-run", "--home", env.home, "--state-dir", env.stateDir)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "HIVE_VIEW_TEST_SERVE=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "HIVE_VIEW_TEST_SERVE=1", "PATH="+bin+string(os.PathListSeparator)+"/usr/bin:/bin", "GIT_PIDFILE="+gitPIDFile, "CHILD_PIDFILE="+childPIDFile)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	for deadline := time.Now().Add(10 * time.Second); readPID(childPIDFile) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fake git never started its child\noutput:\n%s", output.String())
+		}
+	}
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hive did not exit after SIGHUP")
+	}
+	for _, path := range []string{gitPIDFile, childPIDFile} {
+		pid := readPID(path)
+		for deadline := time.Now().Add(2 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("process %d (%s) is still running after hive exited on SIGHUP", pid, filepath.Base(path))
+			}
+		}
 	}
 }
 
