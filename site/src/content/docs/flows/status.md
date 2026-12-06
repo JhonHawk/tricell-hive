@@ -25,12 +25,18 @@ Nothing. The report is never replaced by a question card, and the flow is read-o
 - The tickets in every non-terminal state, as short summaries.
 - Unfinished local work: the current branch, uncommitted changes, branches not yet merged, worktrees, open pull requests, and plan files under `workspace/` in any checkout or worktree whose `Status` is not `Completed`.
 - The work left open on purpose: the `Pending:` records [Close](/flows/close/) keeps in persistent memory, each marked ready to resume when everything that unblocks it is resolved. Status never deletes a record; a close does.
+- The local Git history of each repository's base branch, without fetching, to measure its stability.
 
 ## What the report holds
 
 One block, in this order:
 
-1. A summary line: open tickets, how many wait for each promotion, how many are in progress.
+1. A summary line: open tickets, how many wait for each promotion, how many are in progress. Under it, a stability line per repository for the last 90 days of its base branch:
+   - **reverted after merge**: reverts of work that had already reached the base;
+   - **rework**: fix integrations that change files another integration changed up to 7 days earlier, as a share of all integrations, beside the same share for the previous 90 days;
+   - **in-branch** and **unresolved** reverts, counted apart: reverts of work that never reached the base, and reverts that name no commit Git can find.
+
+   A rising rework share or any revert after merge says integrated work is being redone. When the history cannot be read, such as in a shallow clone, the line says it was not measured and why.
 2. The tickets grouped by product module or by relation, never as a flat list.
 3. The unfinished local work and the work left open on purpose, each item with the action it needs.
 4. Numbered recommendations, ordered by priority: production bugs, then security or data integrity, then promotion blockers, then debt. A ticket another session has in progress is never recommended.
