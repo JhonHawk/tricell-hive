@@ -148,6 +148,18 @@ raise the minor or the patch version.
   deadline, up to 9.3 s in all, only when `child.pid` is missing after the
   timeout; the fake `mv` of the signal tests waits for a release file instead of
   exiting after a fixed second (#276).
+- The `hive doctor` project test that checks the repository's files are left
+  unchanged no longer fails under load. The test repositories of `tooling/cli`
+  and `tests/pilot` turn off Git's automatic maintenance, which a commit (and,
+  in `tests/pilot`, a push to a fixture remote) started in the background and
+  which kept writing under `.git` while a test compared or removed the files,
+  and their git no longer reads the developer's global Git configuration.
+- The `hive view work` tests that kill a command mid-send no longer fail under
+  load. Their test child sends `SIGKILL` to itself, which on macOS can return
+  before the process ends, and the child went on to record the viewer's
+  response; the child now blocks until the signal ends it. A child stopped at
+  its deadline no longer counts as killed. `hive view work` itself is
+  unchanged: its publisher journal was already written before each request.
 - `get-hive.sh` refuses a redirect whose URL carries userinfo (`user@host`) on
   any hop, also on Linux, where curl 8.5 drops it from the final URL the script
   checked, and in an intermediate hop, which no `curl` reported. It reads the

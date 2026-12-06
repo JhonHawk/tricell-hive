@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ func workEngineFixture(t *testing.T) (*viewFixture, viewWorkCommand) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = exec.Command("git", "-C", root, "init", "-q").Run(); err != nil {
+	if err = testGitCommand(t, root, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.mustView("register", "--dir", root)
@@ -348,7 +347,7 @@ func TestWorkEngineFailedOpenNamesTheCommandThatContinuesIt(t *testing.T) {
 	f, c := workEngineFixture(t)
 	git := func(args ...string) {
 		t.Helper()
-		if out, err := exec.Command("git", append([]string{"-C", c.Project}, args...)...).CombinedOutput(); err != nil {
+		if out, err := testGitCommand(t, c.Project, args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}

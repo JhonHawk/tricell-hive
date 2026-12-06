@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -482,7 +481,7 @@ func TestWorkOpenRegistersTheProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = exec.Command("git", "-C", root, "init", "-q").Run(); err != nil {
+	if err = testGitCommand(t, root, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.mustView("start") // the root is deliberately not registered

@@ -33,7 +33,7 @@ func requireGit(t *testing.T) string {
 
 func gitRun(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := testGitCommand(t, dir, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -41,14 +41,12 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// gitInitLocal initializes dir as a Git repository with a commit identity
-// set locally in that repository only (never global), per the worktree
-// brief.
+// gitInitLocal initializes dir as a Git repository. Its commits go through
+// gitRun, whose testGitCommand fixes the identity and reads no global
+// configuration.
 func gitInitLocal(t *testing.T, dir string) {
 	t.Helper()
 	gitRun(t, dir, "init", "-q")
-	gitRun(t, dir, "config", "user.name", "hive-update-test")
-	gitRun(t, dir, "config", "user.email", "hive-update-test@example.invalid")
 }
 
 func gitCommitAll(t *testing.T, dir, message string) string {

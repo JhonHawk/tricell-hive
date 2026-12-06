@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,7 +70,7 @@ func TestDoctorCommandPrintsFindingsAndExitsZero(t *testing.T) {
 func TestDoctorCommandProjectFlagChecksThatRepository(t *testing.T) {
 	f := newCharacterizationFixture(t)
 	repo := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+	if out, err := testGitCommand(t, repo, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
 	}
 	var runErr error
