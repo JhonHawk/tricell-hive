@@ -87,15 +87,22 @@ func (e *viewWorkEngine) lifecycleGate(s viewer.TimelineSession, c viewWorkComma
 	if err != nil {
 		return viewer.TimelineActor{}, err
 	}
+	if err = e.lifecycleOpen(s, c); err != nil {
+		return viewer.TimelineActor{}, err
+	}
+	return actor, nil
+}
+
+func (e *viewWorkEngine) lifecycleOpen(s viewer.TimelineSession, c viewWorkCommand) error {
 	if s.State == viewer.TimelineClosed || s.State == "failed" {
-		return viewer.TimelineActor{}, workStateError("session_closed")
+		return workStateError("session_closed")
 	}
 	for _, pending := range e.journal.Pending {
 		if pending.WorkID == c.WorkID {
-			return viewer.TimelineActor{}, &viewWorkError{Code: "pending_operation", Pending: pending.ID, Next: "resume the original intent before another lifecycle operation"}
+			return &viewWorkError{Code: "pending_operation", Pending: pending.ID, Next: "resume the original intent before another lifecycle operation"}
 		}
 	}
-	return actor, nil
+	return nil
 }
 
 func (e *viewWorkEngine) lifecycle(c viewWorkCommand) (viewWorkResult, error) {
@@ -107,35 +114,75 @@ func (e *viewWorkEngine) lifecycle(c viewWorkCommand) (viewWorkResult, error) {
 	if err != nil {
 		return viewWorkResult{}, err
 	}
-	var bindings []viewWorkLifecycleBinding
-	// Prevalidate the entire batch, including remote collisions and accepted
-	// assignees, before saving an intent or creating its first task.
-	if c.Action == "tasks register" {
-		if err := validateViewWorkTasks(c.Tasks); err != nil {
-			return viewWorkResult{}, err
-		}
-		// A work without a change folder or a published plan has no revision to
-		// confirm; any other registers against a confirmed one.
-		if (c.PlanRevision != "" || e.workHasPlan(s)) && !workLifecyclePlan(s, c.PlanRevision) {
-			return viewWorkResult{}, workStateError("confirmed_plan_revision_required")
-		}
-		if c.Reason == "" {
-			c.Reason = "Register declared plan tasks"
-		}
-		for n := range c.Tasks {
-			for m := range c.Tasks[n].Segments {
-				if c.Tasks[n].Segments[m].Assignee == nil {
-					for _, p := range s.Producers {
-						if p.ProducerID == s.ForegroundProducerID {
-							source := viewWorkSource{Host: p.Source.Host, NativeSessionID: p.Source.NativeSessionID}
-							c.Tasks[n].Segments[m].Assignee = &source
-						}
+	p, err := e.planLifecycle(s, actor, c)
+	if err != nil {
+		return viewWorkResult{}, err
+	}
+	if p.method == "" {
+		return viewWorkResult{WorkID: c.WorkID, Result: "unchanged", SessionVersion: s.Version}, nil
+	}
+	context := viewWorkLifecycleContext{Command: p.command, Bindings: p.bindings, PrimaryStage: p.primaryStage, FirstStep: &viewWorkStep{Method: p.method, Path: p.path, ContentType: "application/json", Body: p.body}}
+	i, err := e.prepareIntent(c.Action, c.WorkID, workLifecycleSource(s, actor), context)
+	if err != nil {
+		return viewWorkResult{}, err
+	}
+	if _, err = e.appendStep(i, p.method, p.path, "application/json", p.body); err != nil {
+		return viewWorkResult{}, err
+	}
+	return e.resumeLifecycle(i)
+}
+
+// viewWorkLifecyclePlan is what a lifecycle operation will do, validated and
+// not yet written: the command as it will run, the stage bindings that follow
+// its first step, and that first step, empty when nothing changes.
+type viewWorkLifecyclePlan struct {
+	command      viewWorkCommand
+	bindings     []viewWorkLifecycleBinding
+	primaryStage bool
+	method, path string
+	body         []byte
+}
+
+// prepareLifecycleRegistration validates a whole task registration, including
+// remote collisions and accepted assignees, before saving an intent or
+// creating its first task, and returns it with its default reason and
+// assignees. It reads only the session and the journal in memory.
+func (e *viewWorkEngine) prepareLifecycleRegistration(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) (viewWorkCommand, error) {
+	if err := validateViewWorkTasks(c.Tasks); err != nil {
+		return c, err
+	}
+	// A work without a change folder or a published plan has no revision to
+	// confirm; any other registers against a confirmed one.
+	if (c.PlanRevision != "" || e.workHasPlan(s)) && !workLifecyclePlan(s, c.PlanRevision) {
+		return c, workStateError("confirmed_plan_revision_required")
+	}
+	if c.Reason == "" {
+		c.Reason = "Register declared plan tasks"
+	}
+	for n := range c.Tasks {
+		for m := range c.Tasks[n].Segments {
+			if c.Tasks[n].Segments[m].Assignee == nil {
+				for _, p := range s.Producers {
+					if p.ProducerID == s.ForegroundProducerID {
+						source := viewWorkSource{Host: p.Source.Host, NativeSessionID: p.Source.NativeSessionID}
+						c.Tasks[n].Segments[m].Assignee = &source
 					}
 				}
 			}
 		}
-		if err := e.validateLifecycleRegistration(s, actor, c); err != nil {
-			return viewWorkResult{}, err
+	}
+	return c, e.validateLifecycleRegistration(s, actor, c)
+}
+
+// planLifecycle validates a lifecycle operation against the session and builds
+// its first step without writing anything, so invalid transitions and missing
+// prerequisites do not leave a blocking intent.
+func (e *viewWorkEngine) planLifecycle(s viewer.TimelineSession, actor viewer.TimelineActor, c viewWorkCommand) (viewWorkLifecyclePlan, error) {
+	var bindings []viewWorkLifecycleBinding
+	if c.Action == "tasks register" {
+		var err error
+		if c, err = e.prepareLifecycleRegistration(s, actor, c); err != nil {
+			return viewWorkLifecyclePlan{}, err
 		}
 		for _, task := range c.Tasks {
 			for _, segment := range task.Segments {
@@ -153,11 +200,9 @@ func (e *viewWorkEngine) lifecycle(c viewWorkCommand) (viewWorkResult, error) {
 		}
 		c.Tasks = missing
 	}
-	// Build and validate the first mutation before creating durable pending state.
-	// Invalid transitions and missing prerequisites do not leave a blocking intent.
 	method, path, body, _, err := e.nextLifecycleStep(s, actor, c)
 	if err != nil {
-		return viewWorkResult{}, err
+		return viewWorkLifecyclePlan{}, err
 	}
 	primaryStage := c.Action == "stage" && method != ""
 	if c.Action == "stage" && c.State != "completed" && c.State != "failed" {
@@ -175,23 +220,11 @@ func (e *viewWorkEngine) lifecycle(c viewWorkCommand) (viewWorkResult, error) {
 		}
 	}
 	if method == "" {
-		method, path, body, err = e.nextLifecycleBinding(s, actor, c.Reason, bindings, 0)
-		if err != nil {
-			return viewWorkResult{}, err
+		if method, path, body, err = e.nextLifecycleBinding(s, actor, c.Reason, bindings, 0); err != nil {
+			return viewWorkLifecyclePlan{}, err
 		}
 	}
-	if method == "" {
-		return viewWorkResult{WorkID: c.WorkID, Result: "unchanged", SessionVersion: s.Version}, nil
-	}
-	context := viewWorkLifecycleContext{Command: c, Bindings: bindings, PrimaryStage: primaryStage, FirstStep: &viewWorkStep{Method: method, Path: path, ContentType: "application/json", Body: body}}
-	i, err := e.prepareIntent(c.Action, c.WorkID, workLifecycleSource(s, actor), context)
-	if err != nil {
-		return viewWorkResult{}, err
-	}
-	if _, err = e.appendStep(i, method, path, "application/json", body); err != nil {
-		return viewWorkResult{}, err
-	}
-	return e.resumeLifecycle(i)
+	return viewWorkLifecyclePlan{command: c, bindings: bindings, primaryStage: primaryStage, method: method, path: path, body: body}, nil
 }
 
 func (e *viewWorkEngine) lifecycleRequest(s viewer.TimelineSession, kind, object, method, path string, request any) (string, string, []byte, error) {
