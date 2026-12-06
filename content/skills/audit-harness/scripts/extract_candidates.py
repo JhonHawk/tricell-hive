@@ -11,15 +11,30 @@ command.
 """
 
 import argparse
-import datetime
+import importlib.util
 import json
 import os
 import re
 import shlex
 import sys
 import time
-import urllib.parse
 from pathlib import Path
+
+
+def _load_transcripts():
+    path = Path(__file__).resolve().parent / "transcripts.py"
+    spec = importlib.util.spec_from_file_location("transcripts", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+TRANSCRIPTS = _load_transcripts()
+as_path, in_roots, near_roots, day, read_jsonl, text_of = (
+    TRANSCRIPTS.as_path, TRANSCRIPTS.in_roots, TRANSCRIPTS.near_roots, TRANSCRIPTS.day,
+    TRANSCRIPTS.read_jsonl, TRANSCRIPTS.text_of)
 
 DEFAULT_LIMIT = 25
 FULL_LIMIT = 60
@@ -176,13 +191,6 @@ def mask_tokens(tokens):
             if out[-1] == token and SECRET_FLAG.search(token) and len(out) > 1:
                 pending = "hide"  # a word that names a secret, such as aws_secret_access_key, precedes its value
     return out
-
-
-def as_path(cwd):
-    """Codex records a command's directory as a file:// URL."""
-    if isinstance(cwd, str) and cwd.startswith("file://"):
-        return urllib.parse.unquote(urllib.parse.urlparse(cwd).path)
-    return cwd if isinstance(cwd, str) else ""
 
 
 def cd_target(args, cwd):
@@ -376,15 +384,6 @@ class Collector:
         return out
 
 
-def in_roots(cwd, roots):
-    return bool(cwd) and any(cwd == r or cwd.startswith(r + "/") for r in roots)
-
-
-def near_roots(cwd, roots):
-    """A session started in a root, below one, or in a folder above one may run commands in a root."""
-    return in_roots(cwd, roots) or any(bool(cwd) and r.startswith(cwd.rstrip("/") + "/") for r in roots)
-
-
 def where(cwd, roots):
     """The first folder below the matching root, or "." for the root itself and hidden worktree folders."""
     root = max((r for r in roots if cwd == r or cwd.startswith(r + "/")), key=len)
@@ -394,98 +393,35 @@ def where(cwd, roots):
     return REDACTED if secret_like(first) else first
 
 
-def day(stamp, path):
-    if isinstance(stamp, str) and len(stamp) >= 10:
-        return stamp[:10]
-    return datetime.date.fromtimestamp(path.stat().st_mtime).isoformat()
-
-
-def read_jsonl(path):
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            try:
-                yield json.loads(line)
-            except ValueError:
-                continue
-
-
-def text_of(content):
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(i.get("text", "") for i in content if isinstance(i, dict))
-    return ""
-
-
-def first_cwd(path, field):
-    for n, record in enumerate(read_jsonl(path)):
-        cwd = field(record)
-        if cwd:
-            return cwd
-        if n > 200:
-            return ""
-    return ""
-
-
 def scan_claude(home, roots, cutoff, collector, stats):
-    projects = home / "projects"
-    if not projects.is_dir():
-        return
-    for folder in projects.iterdir():
-        if not folder.is_dir():
-            continue
-        for path in folder.glob("*.jsonl"):
-            try:
-                if path.stat().st_mtime < cutoff:
-                    continue
-                start = first_cwd(path, lambda r: r.get("cwd"))
-                if not near_roots(start, roots):
-                    continue
-            except OSError:
-                stats["unreadable"] += 1
+    for path, start, _ in TRANSCRIPTS.claude_sessions(home, roots, cutoff, stats):
+        session = ("claude-code", path.stem)
+        uses = {}
+        for record in read_jsonl(path):
+            content = (record.get("message") or {}).get("content")
+            if not isinstance(content, list):
                 continue
-            stats["read"] += 1
-            session = ("claude-code", path.stem)
-            uses = {}
-            for record in read_jsonl(path):
-                content = (record.get("message") or {}).get("content")
-                if not isinstance(content, list):
+            for item in content:
+                if not isinstance(item, dict):
                     continue
-                for item in content:
-                    if not isinstance(item, dict):
-                        continue
-                    if item.get("type") == "tool_use" and item.get("name") == "Bash":
-                        tool_input = item.get("input") or {}
-                        uses[item.get("id")] = (tool_input.get("command", ""), bool(tool_input.get("run_in_background")),
-                                                day(record.get("timestamp"), path), record.get("cwd") or start)
-                    elif item.get("type") == "tool_result" and item.get("tool_use_id") in uses:
-                        command, background, date, cwd = uses.pop(item["tool_use_id"])
-                        if item.get("is_error"):
-                            collector.failed(command, text_of(item.get("content")), None, session, date, cwd)
-                        elif not background:  # a background command reports success when it starts
-                            output = text_of(item.get("content"))
-                            missing = missing_programs(output)
-                            collector.worked(command, session, date, cwd, missing)
-                            if missing:
-                                collector.failed(command, output, None, session, date, cwd, invoked_only=True)
+                if item.get("type") == "tool_use" and item.get("name") == "Bash":
+                    tool_input = item.get("input") or {}
+                    uses[item.get("id")] = (tool_input.get("command", ""), bool(tool_input.get("run_in_background")),
+                                            day(record.get("timestamp"), path), record.get("cwd") or start)
+                elif item.get("type") == "tool_result" and item.get("tool_use_id") in uses:
+                    command, background, date, cwd = uses.pop(item["tool_use_id"])
+                    if item.get("is_error"):
+                        collector.failed(command, text_of(item.get("content")), None, session, date, cwd)
+                    elif not background:  # a background command reports success when it starts
+                        output = text_of(item.get("content"))
+                        missing = missing_programs(output)
+                        collector.worked(command, session, date, cwd, missing)
+                        if missing:
+                            collector.failed(command, output, None, session, date, cwd, invoked_only=True)
 
 
 def scan_codex(home, roots, cutoff, collector, stats):
-    sessions = home / "sessions"
-    if not sessions.is_dir():
-        return
-    for path in sessions.rglob("rollout-*.jsonl"):
-        try:
-            if path.stat().st_mtime < cutoff:
-                continue
-            meta = next((r.get("payload") or {} for r in read_jsonl(path) if r.get("type") == "session_meta"), {})
-        except OSError:
-            stats["unreadable"] += 1
-            continue
-        source = meta.get("source")
-        if not near_roots(as_path(meta.get("cwd")), roots) or (isinstance(source, dict) and "subagent" in source):
-            continue
-        stats["read"] += 1
+    for path, meta, _ in TRANSCRIPTS.codex_sessions(home, roots, cutoff, stats):
         session = ("codex", path.stem)
         for record in read_jsonl(path):
             payload = record.get("payload") or {}
