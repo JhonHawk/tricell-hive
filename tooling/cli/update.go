@@ -17,9 +17,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 	"tricell-hive/integrations/target"
 	"tricell-hive/tooling/distribution"
@@ -98,9 +100,13 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 	if !f.SourceMode {
 		return updateRelease(f, in, out, interactive)
 	}
-	ctx := context.Background()
 	terminal := installTerminal{reader: bufio.NewReader(in), out: out, interactive: interactive}
-	p, sourceLine, unchanged, err := planUpdate(ctx, f)
+	// Git runs in its own session (ownProcessGroup), out of reach of the
+	// terminal's Ctrl-C, so the signal cancels its context instead; it is
+	// caught only while Git runs, never at a prompt.
+	planCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	p, sourceLine, unchanged, err := planUpdate(planCtx, f)
+	stopSignals()
 	if err != nil {
 		return err
 	}
@@ -121,7 +127,10 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 			fmt.Fprintln(out, "Cancelled. No changes applied.")
 			return nil
 		}
-		if p, unchanged, preview, err = finishUpdateChoice(ctx, f, p, unchanged, adapter, offers, requests); err != nil {
+		choiceCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		p, unchanged, preview, err = finishUpdateChoice(choiceCtx, f, p, unchanged, adapter, offers, requests)
+		stopSignals()
+		if err != nil {
 			return err
 		}
 	}
@@ -369,7 +378,9 @@ func filteredGitEnv(ctx context.Context, gitPath string) ([]string, error) {
 	cmd := exec.CommandContext(ctx, gitPath, "rev-parse", "--local-env-vars")
 	cmd.Dir = os.TempDir()
 	cmd.WaitDelay = gitReadWaitDelay
+	ownProcessGroup(cmd)
 	listed, err := cmd.Output()
+	killProcessGroup(cmd)
 	if ctx.Err() != nil {
 		return nil, context.Cause(ctx)
 	}
@@ -388,6 +399,21 @@ func filteredGitEnv(ctx context.Context, gitPath string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// ownProcessGroup starts cmd in its own session, so the context's end kills
+// every process Git started and not only Git, as the agent-browser and pi
+// runners do; killProcessGroup, called once the command returns, stops any
+// process Git left behind.
+func ownProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+}
+
+func killProcessGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // ESRCH when nothing is left
+	}
 }
 
 // gitReadWaitDelay is how long a Git read waits, once its context ends or Git
@@ -414,10 +440,13 @@ func newGitReadCommand(ctx context.Context, gitPath string, env []string, dir st
 // keeps rev from being read as an option even before Git parses it.
 func resolveCommit(ctx context.Context, gitPath string, env []string, source, rev string) (string, error) {
 	cmd := newGitReadCommand(ctx, gitPath, env, source, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	ownProcessGroup(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	killProcessGroup(cmd)
+	if err != nil {
 		if ctx.Err() != nil {
 			return "", context.Cause(ctx)
 		}
@@ -460,6 +489,7 @@ func archiveGitCommit(ctx context.Context, gitPath string, env []string, source,
 		return nil, err
 	}
 	cmd := newGitReadCommand(ctx, gitPath, env, source, append(overrides, "archive", "--format=tar", "--prefix="+prefix+"/", commit)...)
+	ownProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -472,6 +502,7 @@ func archiveGitCommit(ctx context.Context, gitPath string, env []string, source,
 		}
 		return nil, err
 	}
+	defer killProcessGroup(cmd)
 	// A child of Git can keep the pipe open after Git is killed, so the read
 	// ends with the context rather than at the pipe's end of file.
 	stopClose := context.AfterFunc(ctx, func() { _ = stdout.Close() })
@@ -512,11 +543,14 @@ func archiveGitCommit(ctx context.Context, gitPath string, env []string, source,
 // section also fails the update, since a driver missed there would run.
 func filterOverrideArgs(ctx context.Context, gitPath string, env []string, source string) ([]string, error) {
 	cmd := newGitReadCommand(ctx, gitPath, env, source, "config", "--null", "--name-only", "--get-regexp", `^filter\.`)
+	ownProcessGroup(cmd)
 	out := &cappedBuffer{limit: gitMaxOutput}
 	var stderr bytes.Buffer
 	cmd.Stdout = out
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	killProcessGroup(cmd)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}

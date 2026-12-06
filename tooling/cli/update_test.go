@@ -617,7 +617,8 @@ func TestArchiveGitCommitReadsFilterConfigStrictly(t *testing.T) {
 // TestUpdateSourceReturnsWhenGitHangs runs hive update --source with a fake
 // git that hangs, once in rev-parse and once in archive, each time through a
 // child that keeps the command's stdout and stderr open: update must stop
-// Git once the deadline passes and report it.
+// Git once the deadline passes and report it, and no process Git started may
+// outlive it.
 func TestUpdateSourceReturnsWhenGitHangs(t *testing.T) {
 	env := newUpdateEnv(t)
 	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
@@ -666,6 +667,19 @@ func TestUpdateSourceReturnsWhenGitHangs(t *testing.T) {
 			}
 			if _, err := os.Stat(marker); (err == nil) != tc.wantArchive {
 				t.Fatalf("git archive reached = %v, want %v", err == nil, tc.wantArchive)
+			}
+			raw, err := os.ReadFile(pidFile)
+			if err != nil {
+				t.Fatalf("the fake git never started its child: %v", err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(2 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("process %d that git started is still running after the deadline", pid)
+				}
 			}
 		})
 	}
