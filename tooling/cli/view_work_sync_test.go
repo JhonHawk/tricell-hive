@@ -670,3 +670,20 @@ func TestViewWorkContractDocumentsTheSemanticCommands(t *testing.T) {
 		t.Errorf("contract is %d bytes: shorten the advanced part, not the new commands", len(viewWorkContract))
 	}
 }
+
+// A re-entry declared in a state that does not end the stage, with --close,
+// writes the new occurrence and then completes it as it closes the work.
+func TestWorkSyncReentryClosedInTheSameDeclaration(t *testing.T) {
+	s := newSyncCLI(t)
+	open := decodeSync(t, s.must("", "open", "--project", s.project, "--key", "reentry-close", "--title", "Re-entry closed", "--summary", "Re-open, review and close"))
+	s.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
+	first := workLifecycleStage(s.session(open.WorkID), "build")
+	if _, err := s.run(`[{"key":"T1","state":"in_review"}]`, "sync", "--work-id", open.WorkID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first.EventID, "--close", "completed", "--tasks", "-"); err != nil {
+		t.Fatalf("re-entry with --close: %v", err)
+	}
+	work := s.session(open.WorkID)
+	stage := workLifecycleStage(work, "build")
+	if work.State != viewer.TimelineClosed || stage == nil || stage.EventID == first.EventID || stage.StageState != "completed" {
+		t.Fatalf("work %s, latest build occurrence %+v, first %s", work.State, stage, first.EventID)
+	}
+}

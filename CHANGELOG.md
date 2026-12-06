@@ -170,6 +170,9 @@ raise the minor or the patch version.
   `readback_mismatch`. Rules only the viewer server applies, such as
   `reentry_binding_required` and event capacity, are still checked when the step
   is sent.
+- `hive view work sync` with `--previous-stage`, a state that does not end the
+  stage and `--close` now writes the new occurrence and completes it as it closes
+  the work; it was always rejected with `previous_stage_only_for_reentry`.
 - `project-layout` undo no longer leaves an empty folder behind when a plan moved
   a folder and another row into a new subfolder of its destination: the folder
   apply created is removed wherever undoing the outer move carried it.
