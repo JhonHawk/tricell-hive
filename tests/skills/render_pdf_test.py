@@ -137,6 +137,7 @@ def missing_net_log_names(log):
     missing = [name for name in REMOTE_CONTACT_EVENTS if name not in constants.get("logEventTypes", {})]
     if "QUIC_SESSION" not in constants.get("logSourceType", {}):
         missing.append("QUIC_SESSION")
+    missing += [name for name in ("PHASE_BEGIN", "PHASE_END") if name not in constants.get("logEventPhase", {})]
     return missing
 
 
@@ -165,7 +166,7 @@ def remote_contacts(log):
             if not is_loopback(address_host(peer)):
                 contacts.append("UDP datagrams with %s" % peer)
         elif name == "HOST_RESOLVER_MANAGER_JOB" and "host" in params:
-            host = urllib.parse.urlsplit(params["host"]).hostname or params["host"]
+            host = urllib.parse.urlsplit(params["host"]).hostname or address_host(params["host"])
             if not is_loopback(host):
                 contacts.append("DNS lookup of %s" % host)
         elif name == "HTTP_TRANSACTION_READ_RESPONSE_HEADERS":
@@ -173,10 +174,10 @@ def remote_contacts(log):
     return sorted(set(contacts))
 
 
-def proxies(log):
-    """The proxy of each proxy configuration the browser applied, or None for the system's own."""
+def proxy_configs(log):
+    """Each proxy configuration the browser applied; {"from_system": true} is the system's own."""
     names = {number: name for name, number in log["constants"]["logEventTypes"].items()}
-    return [(event.get("params") or {}).get("new_config", {}).get("single_proxy")
+    return [(event.get("params") or {}).get("new_config")
             for event in log["events"] if names.get(event["type"]) == "PROXY_CONFIG_CHANGED"]
 
 
@@ -504,11 +505,11 @@ class RealBrowser(unittest.TestCase):
         self.assertEqual(result.returncode, 0, "%s\nremote contacts: %s" % (result.stderr, contacts))
         self.assertTrue((tmp / "prd.pdf").is_file())
         self.assertEqual(contacts, [], "the browser reached a remote host")
-        applied = proxies(log)
+        applied = proxy_configs(log)
         self.assertTrue(applied, "the net-log records no proxy configuration")
-        for proxy in applied:
-            self.assertTrue(proxy and all(is_loopback(address_host(p[1:-1] if p.startswith("[") else p)) for p in proxy),
-                            "a request could leave through the system's own proxy settings: %s" % applied)
+        closed_port = {"bypass_list": ["<-loopback>"], "single_proxy": ["[127.0.0.1:9]"]}
+        self.assertEqual(applied, [closed_port] * len(applied),
+                         "a request could leave through another proxy configuration")
 
 
 if __name__ == "__main__":
