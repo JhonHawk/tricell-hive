@@ -12,6 +12,7 @@ raise the minor or the patch version.
 
 ### Changed
 
+- create-design draws one invalid input frame per form, plus a frame for each field whose value shows or hides other fields or changes the layout, and its rule cards leave off the field limits reused from the ticket, a spec, the storage or an existing field.
 - Viewer guidance keeps independent views or flows in separate capture
   histories, even when they share a screen. When the browser can be inspected,
   the agent checks access to the requested work before reporting it open.
@@ -72,6 +73,15 @@ raise the minor or the patch version.
 
 ### Added
 
+- The status report of `hive-mode` (its ticket-status playbook) shows a
+  stability line from the new `stability.py`: over the last 90 days of the base
+  branch, how many integrations were reverted after merge and how many fix
+  integrations reworked files another integration changed up to 7 days earlier,
+  beside the same share for the previous 90 days. A merge, a squashed pull
+  request or a run of direct commits pushed together counts as one integration.
+  It reads only local Git history. Reverts whose target had not reached the
+  base before their own integration, or that name no commit Git can find, are
+  counted apart. `--full` lists each pair.
 - `go run ./tests/pilot --audit-session` reports `gate_answers`: per kind of
   stop (delivery, review, security review, validation, effects, findings,
   decision, route, other), how many questions were asked, answered with an
