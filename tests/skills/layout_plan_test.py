@@ -546,6 +546,27 @@ class ApplyLayoutTest(Fixture, unittest.TestCase):
                                         if p.relative_to(repo).parts[0] != ".git"), tree)
                 self.assertEqual(self.state(repo), before)
 
+    def test_undo_holds_the_rewrites_inside_a_moved_file_that_stays(self):
+        repo = monorepo(self.tmp() / "shop")
+        write(repo, "_support/contracts/guide.md", "see [runbook](../docs/runbook.md)\n")
+        commit(repo)
+        before = self.state(repo)
+        plan_file = self.planned(repo)
+        self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+        moved = repo / "_support/docs/contracts/guide.md"
+        self.assertEqual(moved.read_text(), "see [runbook](../runbook.md)\n")
+        shutil.copytree(repo / "_support/docs/contracts", repo / "_support/contracts")  # another work's copy at the old path
+        result = self.run_cmd("undo", plan_file)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual((repo / "_support/contracts/guide.md").read_text(), "see [runbook](../runbook.md)\n",
+                         "undo wrote into the copy at the old path")
+        shutil.rmtree(repo / "_support/contracts")
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual((repo / "_support/contracts/guide.md").read_text(), "see [runbook](../docs/runbook.md)\n")
+        self.assertEqual(self.state(repo), before)
+
     def test_undo_keeps_a_moved_folder_that_holds_a_row_it_cannot_move_back(self):
         repo = monorepo(self.tmp() / "shop")
         before = self.state(repo)
@@ -1492,6 +1513,34 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
 
         repo, plan_file, result = self.undo_after(change)
         self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes into a read-only folder")
+    def test_undo_reports_a_record_it_cannot_save_without_a_traceback(self):
+        def lock_the_plan_folder(repo):
+            repo.parent.chmod(0o555)
+            self.addCleanup(repo.parent.chmod, 0o755)
+
+        repo, plan_file, result = self.undo_after(lock_the_plan_folder)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("saving the undo record failed", result.stderr)
+
+    def test_undo_says_which_source_still_holds_the_files_of_a_row_apply_never_moved(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):  # apply stopped before moving this row, and the source was edited and staged since
+            record = json.loads(Path(str(repo.parent / "plan.json") + ".undo.json").read_text())
+            entries = [m["index"] for m in record["moves"] if m["source"] == source][0]
+            shutil.move(repo / destination, repo / source)
+            subprocess.run(["git", "-C", str(repo), "update-index", "-z", "--index-info"], input=entries.encode(), check=True)
+            write(repo, f"{source}/a.md", "# session, edited\n")
+            git(repo, "add", "--", f"{source}/a.md")
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{source} still holds", result.stderr)
+        self.assertNotIn(f"{source} exists", result.stderr)
+        self.assertEqual((repo / source / "a.md").read_text(), "# session, edited\n")
 
     def test_undo_refuses_an_unreadable_record_without_a_traceback(self):
         repo, plan_file, result = self.undo_after(lambda repo: Path(str(repo.parent / "plan.json") + ".undo.json").write_text('{"moves": ['))
