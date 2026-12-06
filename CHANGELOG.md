@@ -190,6 +190,12 @@ raise the minor or the patch version.
   the work. It used to write the new occurrence and the task moves and then fail
   at the close with `previous_stage_only_for_reentry`, leaving the occurrence
   open: such a work is finished with `hive view work close`.
+- Retrying a `hive view work sync --previous-stage <id> --close` whose process
+  died after it wrote the new occurrence now goes on from that occurrence and
+  closes the work, from the command line and from the queue. The retry used to
+  fail with `previous_stage_only_for_reentry`, or with
+  `explicit_stage_predecessor_required` once the close had completed the
+  occurrence, and the queue dropped it as rejected, so the work never closed.
 - `project-layout` undo no longer leaves an empty folder behind when a plan moved
   a folder and another row into a new subfolder of its destination: the folder
   apply created is removed wherever undoing the outer move carried it.

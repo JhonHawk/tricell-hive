@@ -231,12 +231,24 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	if err != nil {
 		return false, err
 	}
+	reentry := c.PreviousStage != ""
+	latest := workLifecycleStage(s, c.Stage)
+	terminal := latest != nil && (latest.StageState == "completed" || latest.StageState == "failed")
+	// A re-entry whose occurrence an earlier run of this declaration already
+	// started, before its process died, goes on from that occurrence: while it
+	// is active, once it is in the declared state, or once the close completed
+	// it. In that last case the stage step is skipped.
+	skipStage := false
+	if reentry && latest != nil && latest.RelatedEventID == c.PreviousStage {
+		closedByThis := latest.StageState == "completed" && c.CloseOutcome != "" && c.State != "completed" && c.State != "failed"
+		if !terminal || string(latest.StageState) == c.State || closedByThis {
+			c.PreviousStage, skipStage = "", closedByThis
+		}
+	}
 	stage := c
 	stage.Action = "stage"
 	// A stage starts in progress. Declaring it in another state starts it first,
 	// when this declaration is the one that starts an occurrence.
-	latest := workLifecycleStage(s, c.Stage)
-	terminal := latest != nil && (latest.StageState == "completed" || latest.StageState == "failed")
 	if c.State != "in_progress" && (latest == nil && c.PreviousStage == "" || terminal && c.PreviousStage != "") {
 		start := stage
 		start.State = "in_progress"
@@ -248,7 +260,7 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	// Ending the stage waits for the task states: a task moves only in an
 	// active stage.
 	ending := c.State == "completed" || c.State == "failed"
-	if !ending {
+	if !ending && !skipStage {
 		if err = apply(run.lifecycle(stage)); err != nil {
 			return false, err
 		}

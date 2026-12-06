@@ -292,6 +292,72 @@ func TestWorkQueueRejectsADeclarationTheStageMovedPast(t *testing.T) {
 	}
 }
 
+// A queued re-entry whose occurrence already exists when the queue is sent, as
+// after a process that died mid-declaration, goes on from it and closes the
+// work instead of being reported rejected.
+func TestWorkQueueRetriesAnInterruptedReentry(t *testing.T) {
+	const reviewT1 = `[{"key":"T1","state":"in_review"}]`
+	reopen := func(first string, extra ...string) []string {
+		return append([]string{"sync", "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--tasks", "-"}, extra...)
+	}
+	for _, tc := range []struct {
+		name string
+		// interrupt leaves the queued declaration partly applied.
+		interrupt func(q *queueCLI, first string)
+	}{
+		{"queued after a partial write", func(q *queueCLI, first string) {
+			q.must(reviewT1, reopen(first)...)
+			q.f.mustView("stop")
+			decodeQueued(q.t, q.must(reviewT1, reopen(first, "--close", "completed")...))
+			q.f.mustView("start")
+		}},
+		{"killed while the close completes the occurrence", func(q *queueCLI, first string) {
+			q.f.mustView("stop")
+			decodeQueued(q.t, q.must(reviewT1, reopen(first, "--close", "completed")...))
+			q.f.mustView("start")
+			// The close's completion of the occurrence is the sixth request the
+			// declaration sends, after the occurrence's start and state and T1's
+			// moves; the check below fails when that count changes.
+			q.killed([]string{"HIVE_TEST_QUEUE_KILL_AT=6"}, "sync", "--stage", "build", "--state", "in_review", "--reason", "Declare")
+			j := q.journal()
+			if len(j.Queue) != 1 || j.Queue[0].State != "started" || len(j.Pending) != 1 {
+				q.t.Fatalf("after the kill: queue %d pending %d", len(j.Queue), len(j.Pending))
+			}
+			var context struct {
+				Command viewWorkCommand `json:"command"`
+			}
+			if err := json.Unmarshal(j.Pending[0].Context, &context); err != nil || context.Command.Action != "stage" || context.Command.State != "completed" {
+				q.t.Fatalf("the kill hit %+v (%v), want the occurrence's completion", context.Command, err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newQueueCLI(t)
+			workID := decodeSync(t, q.open("reentry-retry")).WorkID
+			q.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
+			first := workLifecycleStage(q.session(workID), "build").EventID
+			tc.interrupt(q, first)
+
+			out, err := q.run(reviewT1, append(reopen(first, "--close", "completed"), "--work-id", workID)...)
+			if err != nil {
+				t.Fatalf("the retried re-entry: %v", err)
+			}
+			r := decodeSync(t, out)
+			if r.Queue == nil || r.Queue.Sent != 1 || len(r.Queue.Rejected) != 0 || r.State != "closed" {
+				t.Fatalf("retry: %+v queue %+v", r, r.Queue)
+			}
+			work := q.session(workID)
+			stage := workLifecycleStage(work, "build")
+			if work.State != viewer.TimelineClosed || stageEvents(work, "build") != 2 || stage.RelatedEventID != first || stage.StageState != "completed" {
+				t.Fatalf("work %s, %d build occurrences, latest %+v", work.State, stageEvents(work, "build"), stage)
+			}
+			if j := q.journal(); len(j.Queue) != 0 || len(j.Pending) != 0 {
+				t.Fatalf("queue %d pending %d", len(j.Queue), len(j.Pending))
+			}
+		})
+	}
+}
+
 // queueChild is the process the tests kill or hold: it runs one command with a
 // checkpoint that kills it at the Nth transmitted request, or holds the work
 // lock until released.

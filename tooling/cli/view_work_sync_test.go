@@ -284,6 +284,15 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 		started(s, workID)
 		s.must(`[{"key":"T1","state":"completed"},{"key":"T2","state":"completed"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
 	}
+	// reentered leaves a second occurrence of build, related to the first and
+	// completed, and returns the first.
+	reentered := func(s *syncCLI, workID string) string {
+		completed(s, workID)
+		first := workLifecycleStage(s.session(workID), "build").EventID
+		s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first)
+		s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Done again")
+		return first
+	}
 	shared := func(s *syncCLI, workID string) viewWorkSource {
 		started(s, workID)
 		source := s.collaborator(workID)
@@ -335,6 +344,18 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 			started(s, workID)
 			stage := workLifecycleStage(s.session(workID), "build")
 			return sync("build", "completed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", stage.EventID)
+		}},
+		{"a re-entry naming an occurrence that ended in another state, without a close", "explicit_stage_predecessor_required", false, func(s *syncCLI, workID string) declare {
+			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", reentered(s, workID))
+		}},
+		{"a re-entry naming an occurrence the active one does not follow", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			first := reentered(s, workID)
+			second := workLifecycleStage(s.session(workID), "build").EventID
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open again", "--previous-stage", second)
+			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", first)
+		}},
+		{"a failed re-entry with a close naming an occurrence that ended completed", "explicit_stage_predecessor_required", false, func(s *syncCLI, workID string) declare {
+			return sync("build", "failed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", reentered(s, workID), "--close", "abandoned")
 		}},
 		{"a task moved in a finished stage", "active_stage_required", false, func(s *syncCLI, workID string) declare {
 			completed(s, workID)
@@ -695,5 +716,56 @@ func TestWorkSyncReentryClosedInTheSameDeclaration(t *testing.T) {
 	}
 	if segment := workLifecycleSegment(task, "build"); segment == nil || segment.DisplayStageEventID != stage.EventID {
 		t.Fatalf("T1 segment %+v, want it bound to %s", segment, stage.EventID)
+	}
+}
+
+// A re-entry whose process died after some of its writes, retried with the same
+// declaration, goes on from the occurrence it started and closes the work. Each
+// case stops at a point between two writes: the occurrence just started, the
+// declaration applied but for the close, and the occurrence completed by the
+// close.
+func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		partial func(s *syncCLI, workID, first string)
+	}{
+		{"after the occurrence started", func(s *syncCLI, workID, first string) {
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first)
+		}},
+		{"after the declaration but for the close", func(s *syncCLI, workID, first string) {
+			s.must(`[{"key":"T1","state":"in_review"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--tasks", "-")
+		}},
+		{"after the close completed the occurrence", func(s *syncCLI, workID, first string) {
+			s.must(`[{"key":"T1","state":"in_review"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--tasks", "-")
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Re-open")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSyncCLI(t)
+			open := decodeSync(t, s.must("", "open", "--project", s.project, "--key", "reentry-retry", "--title", "Re-entry retried", "--summary", "Re-open, die, retry"))
+			s.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
+			first := workLifecycleStage(s.session(open.WorkID), "build").EventID
+			tc.partial(s, open.WorkID, first)
+			declaration := []string{"sync", "--work-id", open.WorkID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--close", "completed", "--tasks", "-"}
+			out, err := s.run(`[{"key":"T1","state":"in_review"}]`, declaration...)
+			if err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			if r := decodeSync(t, out); r.State != "closed" {
+				t.Fatalf("retry: %+v", r)
+			}
+			work := s.session(open.WorkID)
+			stage := workLifecycleStage(work, "build")
+			if work.State != viewer.TimelineClosed || stageEvents(work, "build") != 2 || stage.RelatedEventID != first || stage.StageState != "completed" {
+				t.Fatalf("work %s, %d build occurrences, latest %+v", work.State, stageEvents(work, "build"), stage)
+			}
+			if segment := workLifecycleSegment(workLifecycleTask(work, "T1"), "build"); segment.State != "in_review" || segment.DisplayStageEventID != stage.EventID {
+				t.Fatalf("T1 segment %+v, want it in review on %s", segment, stage.EventID)
+			}
+			again := decodeSync(t, s.must(`[{"key":"T1","state":"in_review"}]`, declaration...))
+			if again.Result != "unchanged" || again.SessionVersion != work.Version {
+				t.Fatalf("repeat: %+v", again)
+			}
+		})
 	}
 }
