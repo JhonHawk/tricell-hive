@@ -9,6 +9,18 @@ import (
 	"tricell-hive/tooling/viewer"
 )
 
+// lead returns the identity of the work's lead, the producer sync runs as.
+func (s *syncCLI) lead(w viewer.TimelineSession) (string, string) {
+	s.t.Helper()
+	for _, p := range w.Producers {
+		if p.ProducerID == w.ForegroundProducerID {
+			return string(p.Source.Host), p.Source.NativeSessionID
+		}
+	}
+	s.t.Fatal("the work has no lead producer")
+	return "", ""
+}
+
 // syncDigest is what the viewer shows of a work that sync's checks read: each
 // stage occurrence and its state, the current one, the work's state, and each
 // task's segments with their state and the occurrence they are bound to.
@@ -54,11 +66,7 @@ func TestWorkSyncSimulationMatchesTheViewer(t *testing.T) {
 	} {
 		w := s.session(open.WorkID)
 		c := viewWorkCommand{Action: "sync", Options: management.Options{Scope: "user", StateDir: s.f.stateDir}, WorkID: open.WorkID, Stage: st.stage, State: st.state, Reason: "Declare", CloseOutcome: st.close}
-		for _, p := range w.Producers {
-			if p.ProducerID == w.ForegroundProducerID {
-				c.Host, c.NativeSessionID = string(p.Source.Host), p.Source.NativeSessionID
-			}
-		}
+		c.Host, c.NativeSessionID = s.lead(w)
 		if err := json.Unmarshal([]byte(st.tasks), &c.SyncTasks); err != nil {
 			t.Fatal(err)
 		}
@@ -92,19 +100,16 @@ func TestWorkSyncSimulationMatchesTheViewer(t *testing.T) {
 	}
 }
 
-// A stage that ends between the simulation and the real run stops the real run
-// before it registers the new task or closes the work.
+// When the real run finds the declared stage finished, as after a stage that
+// ended once the simulation passed, it stops before it registers the new task
+// or closes the work. The test runs the real steps alone on a finished stage.
 func TestWorkSyncRealRunStopsBeforeRegisteringInAFinishedStage(t *testing.T) {
 	s := newSyncCLI(t)
 	open := decodeSync(t, s.must("", "open", "--project", s.project, "--key", "raced", "--title", "Raced", "--summary", "The stage ended meanwhile"))
 	s.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
 	w := s.session(open.WorkID)
 	c := viewWorkCommand{Action: "sync", Options: management.Options{Scope: "user", StateDir: s.f.stateDir}, WorkID: open.WorkID, Stage: "build", State: "completed", Reason: "Declare", CloseOutcome: "completed", SyncTasks: []viewWorkSyncTask{{Key: "T2", Title: "Second"}}}
-	for _, p := range w.Producers {
-		if p.ProducerID == w.ForegroundProducerID {
-			c.Host, c.NativeSessionID = string(p.Source.Host), p.Source.NativeSessionID
-		}
-	}
+	c.Host, c.NativeSessionID = s.lead(w)
 	e, err := openViewWorkEngine(c)
 	if err != nil {
 		t.Fatal(err)
