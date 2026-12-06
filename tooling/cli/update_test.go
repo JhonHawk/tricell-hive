@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -733,8 +734,8 @@ func TestUpdateSourceStopsWhenInterruptedAfterGit(t *testing.T) {
 
 			out := &interruptingWriter{interrupt: cancel}
 			err := update(args, strings.NewReader(""), out, false)
-			if err == nil {
-				t.Errorf("update returned no error after the interrupt\noutput:\n%s", out.String())
+			if !errors.Is(err, errUpdateInterrupted) {
+				t.Errorf("update error = %v, want errUpdateInterrupted\noutput:\n%s", err, out.String())
 			}
 			if _, statErr := os.Stat(planFile); statErr == nil {
 				t.Error("update saved the plan after the interrupt")
@@ -818,6 +819,74 @@ func TestUpdateSourceStopsGitOnSIGHUP(t *testing.T) {
 				t.Fatalf("process %d (%s) is still running after hive exited on SIGHUP", pid, filepath.Base(path))
 			}
 		}
+	}
+}
+
+// TestUpdateSourceKeepsIgnoredSignalsIgnored runs hive update as its own
+// process started with SIGHUP or SIGINT ignored, as nohup or a shell's
+// background job does, and sends it that signal while Git runs: update must
+// leave the signal ignored and complete, not stop as interrupted.
+func TestUpdateSourceKeepsIgnoredSignalsIgnored(t *testing.T) {
+	realGit := requireGit(t)
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	gitInitLocal(t, env.repo)
+	commit := gitCommitAll(t, env.repo, "init")
+	installFromCommit(t, env.home, env.stateDir, env.repo, commit, []string{"claude"})
+	exe, err := management.HiveExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, trap string
+		sig        syscall.Signal
+	}{{name: "SIGHUP", trap: "HUP", sig: syscall.SIGHUP}, {name: "SIGINT", trap: "INT", sig: syscall.SIGINT}} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			started, resume := filepath.Join(bin, "started"), filepath.Join(bin, "resume")
+			script := "#!/bin/sh\ncase \"$*\" in\n*--verify*) touch \"$GIT_STARTED\"; while [ ! -e \"$GIT_RESUME\" ]; do sleep 0.05; done;;\nesac\nexec \"$REAL_GIT\" \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", "trap '' "+tc.trap+"; exec \"$0\" \"$@\"", os.Args[0], "update", "--source", env.repo, "--rev", "HEAD", "--dry-run", "--home", env.home, "--state-dir", env.stateDir)
+			for _, kv := range os.Environ() {
+				if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "HIVE_VIEW_TEST_SERVE=") {
+					cmd.Env = append(cmd.Env, kv)
+				}
+			}
+			cmd.Env = append(cmd.Env, "HIVE_VIEW_TEST_SERVE=1", "PATH="+bin+string(os.PathListSeparator)+"/usr/bin:/bin", "REAL_GIT="+realGit, "GIT_STARTED="+started, "GIT_RESUME="+resume, "HIVE_TEST_EXECUTABLE="+exe)
+			var output bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			t.Cleanup(func() { _ = cmd.Process.Kill() })
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(started); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("hive never reached git rev-parse\noutput:\n%s", output.String())
+				}
+			}
+			if err := cmd.Process.Signal(tc.sig); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(300 * time.Millisecond)
+			if err := os.WriteFile(resume, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-exited:
+				if err != nil || !strings.Contains(output.String(), "Preview: installation was not changed.") {
+					t.Fatalf("update with %s ignored did not complete: %v\noutput:\n%s", tc.name, err, output.String())
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("hive did not exit")
+			}
+		})
 	}
 }
 

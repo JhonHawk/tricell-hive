@@ -90,9 +90,17 @@ func parseUpdateFlags(args []string) (updateFlags, error) {
 // by the signals that would otherwise stop hive: Ctrl-C, SIGTERM and the
 // SIGHUP of a closed terminal. Git runs in its own session (ownProcessGroup),
 // where none of them reaches it, so ending this context is what stops it.
-// Tests replace it.
+// SIGINT and SIGHUP are caught only when hive did not start with them
+// ignored, as nohup and a shell's background job do: Notify would otherwise
+// stop ignoring them. Tests replace it.
 var updateSignalContext = func() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	sigs := []os.Signal{syscall.SIGTERM}
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+	return signal.NotifyContext(context.Background(), sigs...)
 }
 
 // errUpdateInterrupted is returned when a signal arrives while update plans:
