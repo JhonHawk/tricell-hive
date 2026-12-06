@@ -149,6 +149,14 @@ def fold(path):
     return path.casefold() if CASE_INSENSITIVE else path
 
 
+def same_path(a, b):
+    """Whether a and b name the same existing file or folder, whatever their spelling."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def fail(message):
     print(f"plan_layout.py: {message}", file=sys.stderr)
     return 1
@@ -2337,12 +2345,19 @@ def cmd_undo(args):
     conflicts = []
     for removed in reversed(undo["removed_dirs"]):
         os.makedirs(os.path.join(root_path(plan, removed["root"]), removed["dir"]), exist_ok=True)
+    created_dirs = [os.path.normpath(os.path.join(root_path(plan, created["root"]), created["dir"]))
+                    for created in undo["created_dirs"]]
     for move in reversed(undo["moves"]):
         root = root_path(plan, move["root"])
+        dest = os.path.normpath(os.path.join(root, move["destination"]))
+        depth = len(dest.split(os.sep))
+        carried = [k for k, path in enumerate(created_dirs)
+                   if fold(path).startswith(fold(dest) + os.sep) and same_path(os.sep.join(path.split(os.sep)[:depth]), dest)]
         if move["git"]:
             result = git(root, "mv", "--", move["destination"], move["source"])
             if result is None or result.returncode != 0:
                 conflicts.append(f"git mv back failed for {move['destination']}")
+                continue
         else:
             moved, back = os.path.join(root, move["destination"]), os.path.join(root, move["source"])
             if not os.path.lexists(moved) and os.path.lexists(back):
@@ -2350,8 +2365,10 @@ def cmd_undo(args):
             os.replace(moved, back)
             if move.get("untracked") and not restore_entries(root, move["index"]):
                 conflicts.append(f"restoring the index entries of {move['source']} failed")
-    for created in reversed(undo["created_dirs"]):
-        path = os.path.join(root_path(plan, created["root"]), created["dir"])
+        source = os.path.normpath(os.path.join(root, move["source"]))
+        for k in carried:  # a folder apply created inside the destination went back with it
+            created_dirs[k] = os.path.join(source, *created_dirs[k].split(os.sep)[depth:])
+    for path in reversed(created_dirs):
         try:
             if os.path.isdir(path) and not os.listdir(path):
                 os.rmdir(path)

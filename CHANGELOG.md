@@ -104,6 +104,9 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `project-layout` undo no longer leaves an empty folder behind when a plan moved
+  a folder and another row into a new subfolder of its destination: the folder
+  apply created is removed wherever undoing the outer move carried it.
 - The scripts that read an audited project's Git state (`local_instructions.py`,
   `check_layout.py`, `plan_layout.py`) no longer run a command the project's
   `core.fsmonitor` setting names, and the prose budget check rejects a budget of
