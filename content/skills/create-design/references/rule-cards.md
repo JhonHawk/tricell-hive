@@ -13,6 +13,8 @@ For each frame the work drew, take:
 
 Keep a rule only when its condition or its consequence is not written in the frame's visible text: leave out a rule that a label, a helper text or a message of the frame already says in full. Add each stated rule you keep to the record only when that screen has no line for it, as `rule: <the rule> · screen <name> · stated: <source> · found by drawer`.
 
+A field's limit, one of those [form validation](../../hive-core/build/form-validation.md) lists, goes on the card only when the user decides it, as a `proposed` row that becomes a decision once answered. Leave off the card a limit that form validation reuses from the ticket, a spec, the storage's capacity or an existing field holding the same data: the plan sets it from that same source, and a row per field would bury the rules the user has to answer.
+
 A frame with no rule to keep gets no card. A `scope` rule has stopped its screens, so it has no frame and no card. The 440 px frames of a web screen served on mobile share their screen's card: draw no second one. A rule that holds only on mobile, or a difference of behavior only the mobile frames show, goes on that card in a row whose origin line starts with «on mobile», added when the [mobile phase](approval.md#mobile-phase) draws those frames; a frame with no card gets one then. A screen drawn with alternatives gets one card per alternative.
 
 ## Draw the cards
