@@ -55,7 +55,7 @@ var homePhrases = []homePhrase{
 	{"receive changes only through the declared promotion path", "content/skills/hive-core/git/promotion-path.md"},
 	{"Resolve the work from its delivery receipt or checkpoint", "content/skills/hive-core/close/close-modes.md"},
 	{"A finding is a defect the work found but did not fix", "content/skills/hive-core/close/close-report.md"},
-	{"A candidate is a repetition the work did not turn into a mechanism", "content/skills/hive-core/close/close-report.md"},
+	{"A repetition is something the work repeated and did not turn into a mechanism","content/skills/hive-core/close/close-report.md"},
 	{"The flow that reaches the agreed result writes one Delivery", "content/skills/hive-core/close/close-report.md"},
 	{"Take the first rung that fully does what the task needs", "content/skills/hive-core/plan/reuse-before-writing.md"},
 	{"Name the realistic change to the code that would make it fail", "content/skills/hive-core/build/tests.md"},
