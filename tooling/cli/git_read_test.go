@@ -124,7 +124,9 @@ func TestCLIGitReadGuardCatchesPastMistakes(t *testing.T) {
 func TestGitReadCallersDisableFSMonitorLocksAndLazyFetch(t *testing.T) {
 	dir := t.TempDir()
 	fakeGit := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \"$*\" in *--local-env-vars*) exit 0;; esac\nprintf 'args=%s\\nlocks=%s\\nlazy=%s\\n' \"$*\" \"$GIT_OPTIONAL_LOCKS\" \"$GIT_NO_LAZY_FETCH\"\n"
+	configLog := filepath.Join(dir, "config.log")
+	report := "printf 'args=%s\\nlocks=%s\\nlazy=%s\\n' \"$*\" \"$GIT_OPTIONAL_LOCKS\" \"$GIT_NO_LAZY_FETCH\""
+	script := "#!/bin/sh\ncase \"$*\" in *--local-env-vars*) exit 0;; *' config '*) " + report + " > " + configLog + "; exit 1;; esac\n" + report + "\n"
 	if err := os.WriteFile(fakeGit, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -159,4 +161,9 @@ func TestGitReadCallersDisableFSMonitorLocksAndLazyFetch(t *testing.T) {
 		t.Fatalf("archiveGitCommit: %v", err)
 	}
 	check("archiveGitCommit", string(raw))
+	configOut, err := os.ReadFile(configLog)
+	if err != nil {
+		t.Fatalf("archiveGitCommit did not list the filter config: %v", err)
+	}
+	check("archiveGitCommit config", string(configOut))
 }

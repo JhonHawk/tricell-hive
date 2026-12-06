@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -433,7 +434,13 @@ var archiveSizeLimit = distribution.MaxPackageBytes
 // tar.gz, is requested so no repository-configured compressor
 // (tar.tar.gz.command) ever runs.
 func archiveGitCommit(gitPath string, env []string, source, commit, prefix string) ([]byte, error) {
-	cmd := newGitReadCommand(context.Background(), gitPath, env, source, "archive", "--format=tar", "--prefix="+prefix+"/", commit)
+	ctx := context.Background()
+	overrides, err := filterOverrideEnv(ctx, gitPath, env, source)
+	if err != nil {
+		return nil, err
+	}
+	cmd := newGitReadCommand(ctx, gitPath, env, source, "archive", "--format=tar", "--prefix="+prefix+"/", commit)
+	cmd.Env = append(cmd.Env, overrides...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -458,6 +465,61 @@ func archiveGitCommit(gitPath string, env []string, source, commit, prefix strin
 		return nil, fmt.Errorf("git archive %s: %s", commit, strings.TrimSpace(stderr.String()))
 	}
 	return data, nil
+}
+
+// filterOverrideEnv returns the environment entries that turn off every
+// filter driver the source's configuration defines. git archive runs a
+// driver's smudge or process command for each path .gitattributes assigns to
+// it, so an LFS or custom filter would execute during hive update; an empty
+// command makes Git apply no filter, and required=false keeps a required
+// driver from failing the archive. The names travel in GIT_CONFIG_KEY_n, not
+// -c, so a driver name holding "=" cannot change the setting. A listing that
+// fails, fills the read cap or holds a key outside the filter section fails
+// the update, since a driver missed there would run.
+func filterOverrideEnv(ctx context.Context, gitPath string, env []string, source string) ([]string, error) {
+	cmd := newGitReadCommand(ctx, gitPath, env, source, "config", "--null", "--name-only", "--get-regexp", `^filter\.`)
+	out := &cappedBuffer{limit: gitMaxOutput}
+	var stderr bytes.Buffer
+	cmd.Stdout = out
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && out.buf.Len() == 0 {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("git config --get-regexp filter in %s: %v %s", source, err, strings.TrimSpace(stderr.String()))
+	}
+	if out.buf.Len() >= gitMaxOutput {
+		return nil, fmt.Errorf("git config in %s lists more than %d bytes of filter settings", source, gitMaxOutput)
+	}
+	listed := strings.TrimSuffix(out.buf.String(), "\x00")
+	if listed == "" {
+		return nil, nil
+	}
+	var overrides []string
+	seen := map[string]bool{}
+	for _, key := range strings.Split(listed, "\x00") {
+		rest, ok := strings.CutPrefix(key, "filter.")
+		if !ok {
+			return nil, fmt.Errorf("git config in %s listed %q outside the filter section", source, key)
+		}
+		dot := strings.LastIndex(rest, ".")
+		if dot < 0 || seen[rest[:dot]] {
+			continue
+		}
+		name := rest[:dot]
+		seen[name] = true
+		for _, setting := range [][2]string{{"smudge", ""}, {"process", ""}, {"required", "false"}} {
+			n := len(overrides) / 2
+			overrides = append(overrides,
+				fmt.Sprintf("GIT_CONFIG_KEY_%d=filter.%s.%s", n, name, setting[0]),
+				fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, setting[1]))
+		}
+	}
+	if len(overrides) == 0 {
+		return nil, nil
+	}
+	return append(overrides, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(overrides)/2)), nil
 }
 
 // adaptGitArchive turns raw `git archive --format=tar` output into the

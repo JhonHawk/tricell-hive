@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -452,12 +453,100 @@ func TestAdaptGitArchivePassesThroughDistributionExtract(t *testing.T) {
 	}
 }
 
+// TestArchiveGitCommitRunsNoFilterDriver archives a commit whose
+// .gitattributes assigns files to a smudge driver and to a process driver
+// that the repository's config defines, both required and both leaving a
+// marker when they run: the archive must run neither and hold the committed
+// bytes.
+func TestArchiveGitCommitRunsNoFilterDriver(t *testing.T) {
+	gitPath := requireGit(t)
+	dir := t.TempDir()
+	markers := t.TempDir()
+	smudgeMarker := filepath.Join(markers, "smudge-ran")
+	processMarker := filepath.Join(markers, "process-ran")
+	gitInitLocal(t, dir)
+	for name, body := range map[string]string{".gitattributes": "*.s filter=mark\n*.p filter=proc\n", "a.s": "clean\n", "b.p": "clean\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := gitCommitAll(t, dir, "init")
+	gitRun(t, dir, "config", "filter.mark.smudge", "sh -c 'touch "+smudgeMarker+"; sed s/^/SMUDGED-/'")
+	gitRun(t, dir, "config", "filter.mark.required", "true")
+	gitRun(t, dir, "config", "filter.proc.process", "sh -c 'touch "+processMarker+"; exit 1'")
+	gitRun(t, dir, "config", "filter.proc.required", "true")
+	env := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+
+	raw, err := archiveGitCommit(gitPath, env, dir, commit, "hive-test")
+	for _, marker := range []string{smudgeMarker, processMarker} {
+		if _, statErr := os.Stat(marker); statErr == nil {
+			t.Errorf("filter driver ran during git archive: %s exists", filepath.Base(marker))
+		}
+	}
+	if err != nil {
+		t.Fatalf("archiveGitCommit: %v", err)
+	}
+	reader := tar.NewReader(bytes.NewReader(raw))
+	got := map[string]string{}
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[header.Name] = string(body)
+	}
+	for _, name := range []string{"hive-test/a.s", "hive-test/b.p"} {
+		if got[name] != "clean\n" {
+			t.Errorf("%s = %q, want the committed %q", name, got[name], "clean\n")
+		}
+	}
+}
+
+// TestArchiveGitCommitReadsFilterConfigStrictly covers the config listing
+// archiveGitCommit reads before archiving: a key outside the filter section
+// fails before git archive runs, and a filter key with no driver name lets
+// the archive run.
+func TestArchiveGitCommitReadsFilterConfigStrictly(t *testing.T) {
+	for _, tc := range []struct {
+		name, keys  string
+		wantArchive bool
+	}{
+		{name: "foreign key fails closed", keys: `core.fsmonitor\0`, wantArchive: false},
+		{name: "key without driver is skipped", keys: `filter.foo\0`, wantArchive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			marker := filepath.Join(dir, "archive-ran")
+			fake := filepath.Join(dir, "git")
+			script := "#!/bin/sh\ncase \"$*\" in\n*' config '*) printf '" + tc.keys + "'; exit 0;;\n*' archive '*) touch " + marker + "; printf tar; exit 0;;\nesac\nexit 2\n"
+			if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, err := archiveGitCommit(fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
+			_, statErr := os.Stat(marker)
+			if ran := statErr == nil; ran != tc.wantArchive {
+				t.Fatalf("git archive ran = %v, want %v (err %v)", ran, tc.wantArchive, err)
+			}
+			if (err == nil) != tc.wantArchive {
+				t.Fatalf("archiveGitCommit error = %v, want error %v", err, !tc.wantArchive)
+			}
+		})
+	}
+}
+
 // TestArchiveGitCommitFailsPastSizeLimit covers an archive larger than the
 // limit: the reader stops at the limit, so Git must be stopped rather than
 // left blocked on a full pipe while the command waits for it.
 func TestArchiveGitCommitFailsPastSizeLimit(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "git")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexec yes\n"), 0o700); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncase \"$*\" in *' config '*) exit 1;; esac\nexec yes\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	old := archiveSizeLimit
