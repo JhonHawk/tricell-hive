@@ -333,14 +333,21 @@ func TestWorkQueueChild(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(hold, "locked"), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			// A release that never comes ends at the deadline the parent gave
-			// this child, which stops it with SIGQUIT and a goroutine dump.
-			for {
+			// A release that never comes ends at the parent's deadline, which
+			// stops this child with SIGQUIT and a goroutine dump. The child's own
+			// limit, past that deadline and its WaitDelay, ends it when the
+			// parent died first and no one stops it.
+			limit, err := time.Parse(time.RFC3339Nano, os.Getenv("HIVE_TEST_QUEUE_LIMIT"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for time.Now().Before(limit) {
 				if _, err := os.Stat(filepath.Join(hold, "release")); err == nil {
 					return
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
+			t.Fatal("never released")
 		}
 	}
 	var out bytes.Buffer
@@ -353,7 +360,8 @@ func TestWorkQueueChild(t *testing.T) {
 // child ran past its deadline.
 func (q *queueCLI) child(env []string, args ...string) (*exec.Cmd, context.Context) {
 	raw, _ := json.Marshal(q.args(args...))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	deadline := time.Now().Add(2 * time.Minute)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	q.t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkQueueChild$")
 	// At the deadline SIGQUIT dumps the child's goroutines; WaitDelay bounds the
@@ -366,7 +374,8 @@ func (q *queueCLI) child(env []string, args ...string) (*exec.Cmd, context.Conte
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(append(cmd.Env, "HIVE_TEST_QUEUE_ARGS="+string(raw)), env...)
+	limit := deadline.Add(cmd.WaitDelay + 5*time.Second)
+	cmd.Env = append(append(cmd.Env, "HIVE_TEST_QUEUE_ARGS="+string(raw), "HIVE_TEST_QUEUE_LIMIT="+limit.Format(time.RFC3339Nano)), env...)
 	return cmd, ctx
 }
 
@@ -429,8 +438,9 @@ func TestWorkLocksArePerWork(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	var waitErr error
+	exited := make(chan struct{})
+	go func() { waitErr = cmd.Wait(); close(exited) }()
 	released := false
 	release := func() {
 		if !released {
@@ -440,7 +450,15 @@ func TestWorkLocksArePerWork(t *testing.T) {
 			}
 		}
 	}
-	defer release()
+	// When the test fails, the child is released and awaited before the
+	// temporary folders it writes are removed, and its output is shown.
+	t.Cleanup(func() {
+		release()
+		<-exited
+		if t.Failed() {
+			t.Logf("holder: %v\n%s", waitErr, holderOut.String())
+		}
+	})
 	// A child that stalls before the lock ends at its deadline, so waiting for
 	// it to end covers both a crash and a stall.
 	for {
@@ -448,8 +466,11 @@ func TestWorkLocksArePerWork(t *testing.T) {
 			break
 		}
 		select {
-		case err := <-done:
-			t.Fatalf("the child ended before it took the lock: %v\n%s", err, holderOut.String())
+		case <-exited:
+			if ctx.Err() != nil {
+				t.Fatal("the child ran past its deadline before it took the lock")
+			}
+			t.Fatal("the child ended before it took the lock")
 		default:
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -464,10 +485,11 @@ func TestWorkLocksArePerWork(t *testing.T) {
 		t.Fatalf("the same work was not busy: %v", err)
 	}
 	release()
-	if err := <-done; ctx.Err() != nil {
-		t.Fatalf("the holder ran past its deadline: %v\n%s", err, holderOut.String())
-	} else if err != nil {
-		t.Fatalf("the holder failed: %v\n%s", err, holderOut.String())
+	<-exited
+	if ctx.Err() != nil {
+		t.Fatal("the holder ran past its deadline")
+	} else if waitErr != nil {
+		t.Fatal("the holder failed")
 	}
 	if stageEvents(q.session(a.WorkID), "build") != 1 || stageEvents(q.session(b.WorkID), "build") != 1 {
 		t.Fatal("a stage is missing")

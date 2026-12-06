@@ -142,10 +142,10 @@ raise the minor or the patch version.
   exiting after a fixed second (#276).
 - The `hive doctor` project test that checks the repository's files are left
   unchanged no longer fails under load. The test repositories of `tooling/cli`
-  and `tests/pilot` turn off Git's automatic maintenance, which a commit or a
-  push started in the background and which kept writing under `.git` while a
-  test compared or removed the files, and their git no longer reads the
-  developer's global Git configuration.
+  and `tests/pilot` turn off Git's automatic maintenance, which a commit (and,
+  in `tests/pilot`, a push to a fixture remote) started in the background and
+  which kept writing under `.git` while a test compared or removed the files,
+  and their git no longer reads the developer's global Git configuration.
 - The `hive view work` tests that kill a command mid-send no longer fail under
   load. Their test child sends `SIGKILL` to itself, which on macOS can return
   before the process ends, and the child went on to record the viewer's
