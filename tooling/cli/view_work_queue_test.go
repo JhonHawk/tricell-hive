@@ -346,14 +346,17 @@ func TestWorkQueueChild(t *testing.T) {
 	}
 }
 
-func (q *queueCLI) child(env []string, args ...string) *exec.Cmd {
+// child returns the command and its context, whose error is set once the
+// child ran past its deadline.
+func (q *queueCLI) child(env []string, args ...string) (*exec.Cmd, context.Context) {
 	raw, _ := json.Marshal(q.args(args...))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	q.t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkQueueChild$")
-	// A child stopped at the deadline gets SIGQUIT, which dumps its goroutines,
-	// so killed never takes it for the checkpoint's SIGKILL.
+	// At the deadline SIGQUIT dumps the child's goroutines; WaitDelay bounds the
+	// wait when it does not exit or a process it started holds its output.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGQUIT) }
+	cmd.WaitDelay = 10 * time.Second
 	// The fixture's serve switch would turn the test binary into the CLI.
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "HIVE_VIEW_TEST_SERVE=") {
@@ -361,12 +364,18 @@ func (q *queueCLI) child(env []string, args ...string) *exec.Cmd {
 		}
 	}
 	cmd.Env = append(append(cmd.Env, "HIVE_TEST_QUEUE_ARGS="+string(raw)), env...)
-	return cmd
+	return cmd, ctx
 }
 
 func (q *queueCLI) killed(env []string, args ...string) {
 	q.t.Helper()
-	out, err := q.child(env, args...).CombinedOutput()
+	cmd, ctx := q.child(env, args...)
+	out, err := cmd.CombinedOutput()
+	// A child stopped at its deadline may still die of SIGKILL (after WaitDelay):
+	// that is not the checkpoint's kill.
+	if ctx.Err() != nil {
+		q.t.Fatalf("the process ran past its deadline: %v\n%s", err, out)
+	}
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		q.t.Fatalf("the process was not killed: %v\n%s", err, out)
@@ -411,7 +420,7 @@ func TestWorkLocksArePerWork(t *testing.T) {
 	a := decodeSync(t, q.open("work-a"))
 	b := decodeSync(t, q.open("work-b"))
 	hold := t.TempDir()
-	cmd := q.child([]string{"HIVE_TEST_QUEUE_HOLD=" + hold}, "sync", "--work-id", a.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Holding A")
+	cmd, _ := q.child([]string{"HIVE_TEST_QUEUE_HOLD=" + hold}, "sync", "--work-id", a.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Holding A")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
