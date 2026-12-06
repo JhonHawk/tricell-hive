@@ -14,7 +14,7 @@ text; the page emits no image or other remote resource and carries a content
 policy that forbids scripts and network loads; the browser runs with a
 temporary profile that is removed afterwards, with component updates off and
 every request it makes on its own sent to a closed local port, so it reaches
-no remote host.
+no remote host unless a managed browser policy sets its proxy.
 
 Exit codes: 0 PDF written (its path on stdout) · 2 usage or unreadable
 input · 3 no browser found (the printable page is left beside the Markdown
