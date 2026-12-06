@@ -1199,6 +1199,20 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
             module.untracked_entries(str(repo), "_support/sessions/2026-01-02-x")
         self.assertIn("UTF-8", str(caught.exception))
 
+    def test_index_read_runs_no_repository_fsmonitor_command(self):
+        base = self.tmp()
+        repo = legacy_repo(base)
+        marker = base / "ran"
+        hook = base / "fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        git(repo, "config", "core.fsmonitor", str(hook))
+        spec = importlib.util.spec_from_file_location("plan_layout_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.untracked_entries(str(repo), "_support/sessions/2026-01-02-x")
+        self.assertFalse(marker.exists())
+
     def test_apply_refuses_a_source_whose_index_flags_undo_cannot_restore(self):
         for flag in ("skip-worktree", "assume-unchanged", "intent-to-add"):
             with self.subTest(flag=flag):

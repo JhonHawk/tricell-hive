@@ -110,7 +110,7 @@ def git(root, *args, input=None):
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
         return subprocess.run(
-            ["git", "-C", root, *args], text=True, capture_output=True, env=env, timeout=60, input=input
+            ["git", "-c", "core.fsmonitor=false", "-C", root, *args], text=True, capture_output=True, env=env, timeout=60, input=input
         )
     except (OSError, subprocess.SubprocessError):
         return None
