@@ -7,7 +7,7 @@ Frames have no states to reach, so the brief gives:
 - the file, and the node and image of each frame drawn;
 - the nodes of the sibling screens it follows, with what they fix, as step 3 of [create-design](../SKILL.md) lists it;
 - the decisions recorded for the app, with the corrections read from the siblings' example records;
-- each frame's width, as [draw](draw.md#width) sets;
+- each frame's width, as [draw](draw.md#width) sets, and, for a form, the validation frames [draw](draw.md#validation-frames-of-a-form) gives it, so the reviewer asks for no frame per field;
 - the design library the stage bound, declared or not, or that it bound none, with the record's inventory and `candidate:` lines and whether the file could use it;
 - the request and research's decisions, as requirements.
 
