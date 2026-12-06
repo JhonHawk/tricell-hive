@@ -18,7 +18,10 @@ import (
 // t.TempDir(); nothing here reads the developer's repositories.
 
 // gitIn runs git in dir with the inherited repository variables removed, so a
-// test started from a Git hook still builds its own repository.
+// test started from a Git hook still builds its own repository. Automatic
+// maintenance is off: a commit otherwise starts a detached `git maintenance
+// run --auto` that keeps writing under .git after gitIn returns, which a test
+// comparing the repository's files before and after would read as a change.
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	gitPath, err := exec.LookPath("git")
@@ -29,7 +32,7 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(gitPath, append([]string{"-C", dir}, args...)...)
+	cmd := exec.Command(gitPath, append([]string{"-C", dir, "-c", "maintenance.auto=false"}, args...)...)
 	cmd.Env = append(env,
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
