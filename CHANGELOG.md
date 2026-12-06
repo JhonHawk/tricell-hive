@@ -142,8 +142,11 @@ raise the minor or the patch version.
   exiting after a fixed second (#276).
 - `get-hive.sh` refuses a redirect whose URL carries userinfo (`user@host`) on
   any hop, also on Linux, where curl 8.5 drops it from the final URL the script
-  checked, and in an intermediate hop, which no `curl` reported. It reads the
-  `Location` headers of each hop instead (#543).
+  checked, and in an intermediate hop, which no `curl` reported. It now follows
+  redirects one at a time and checks each hop's `Location` (HTTPS, an allowed
+  host, no userinfo) before requesting it, at most 5 redirects, so a refused
+  hop, including a disallowed host in the middle of the chain, never receives
+  a request, nor userinfo sent as `Authorization: Basic` (#543).
 - `hive view work sync` rejects a declaration that names a withdrawn task
   (`task_not_found`) or a task with no segment in the declared stage
   (`task_segment_not_found`) before it writes anything; it used to write the
