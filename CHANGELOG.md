@@ -135,6 +135,10 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `project-layout` undo no longer stops with a traceback, or overwrites what was
+  created at a moved row's old path after apply. A move it cannot reverse, a
+  folder it cannot recreate and a rewritten file it cannot write are reported as
+  conflicts, the undo record is kept, and the rest is undone.
 - The Pi timeout tests and the `get-hive.sh` signal tests no longer fail under
   the load of the full `go test ./...`. The Pi tests run again with a longer
   deadline, up to 9.3 s in all, only when `child.pid` is missing after the
