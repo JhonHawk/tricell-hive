@@ -5,7 +5,7 @@ description: Audit coding-agent instruction files (AGENTS.md and CLAUDE.md at ev
 
 # Harness audit
 
-When the user asks to create, bootstrap, review or prune `HIVE.local.md`, or to record how the project runs on this machine, but not one fact verified during other work, read [local instructions](references/local-instructions.md); when the user asks to define, change, sync, check or remove their own rules for every host, read [personal rules](references/personal-rules.md); when the user explicitly asks to initialize an Engram workspace identity or to diagnose why it is blocked, read [Engram workspace](references/engram-workspace.md). Each replaces the procedure below.
+When the user asks to create, bootstrap, review or prune `HIVE.local.md`, or to record how the project runs on this machine, but not one fact verified during other work, read [local instructions](references/local-instructions.md); when the user asks to define, change, sync, check or remove their own rules for every host, read [personal rules](references/personal-rules.md); when the user explicitly asks to initialize an Engram workspace identity or to diagnose why it is blocked, read [Engram workspace](references/engram-workspace.md). Each replaces the procedure below. When the user asks to prune, slim down or measure the agent prose of a project, read [prose pruning](references/prose.md), which adds to the procedure below.
 
 Audit what coding-agent hosts actually load and whether each instruction, skill or agent earns its place. Report findings with evidence, ask the decisions they need, and, after the user's answer, apply the accepted outcomes in the current project as [apply](references/apply.md) sets.
 
@@ -48,6 +48,7 @@ When the caller asks only to set up or update a repository's `## Hive` section, 
 | `relocate` | Content sits at the wrong level; move it, never copy it. |
 | `propose-global` | Belongs in a shared or personal global layer; report it for that layer's owner. |
 | `fix` | A skill or agent defect with a concrete correction. |
+| `budget` | The [prose pruning](references/prose.md) mode's byte budget for the files the answer accepted, with its CI step. |
 
 Report a file already at its floor as `already lean` (HA-IF-14).
 
