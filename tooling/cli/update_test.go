@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -783,6 +784,13 @@ func TestUpdateSourceStopsGitOnSIGHUP(t *testing.T) {
 			}
 		}
 	})
+
+	// Under nohup the test process inherits SIGHUP ignored. Catching it
+	// here stops ignoring it, and exec resets a caught signal to default,
+	// so the child still handles SIGHUP and covers H10.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
 
 	cmd := exec.Command(os.Args[0], "update", "--source", env.repo, "--rev", "HEAD", "--dry-run", "--home", env.home, "--state-dir", env.stateDir)
 	for _, kv := range os.Environ() {
