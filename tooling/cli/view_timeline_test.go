@@ -339,7 +339,7 @@ func TestTimelineCLIGitReaderDistinguishesMissingOriginFromFailure(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", repo, "init", "-q").Run(); err != nil {
+	if err := testGitCommand(t, repo, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	read := viewGitRemote(newGitRunner())
@@ -360,7 +360,7 @@ func TestTimelineCLIRealServerDocumentsStagesReplayAndTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", repo, "init", "-q").Run(); err != nil {
+	if err := testGitCommand(t, repo, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.mustView("register", "--dir", repo)
@@ -511,7 +511,7 @@ func TestTimelineCLIViewerRejectionNamesTheKindsThatAcceptAField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", repo, "init", "-q").Run(); err != nil {
+	if err := testGitCommand(t, repo, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.mustView("register", "--dir", repo)

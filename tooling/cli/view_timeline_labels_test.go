@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ func TestTimelineCLIStageContextRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = exec.Command("git", "-C", repo, "init", "-q").Run(); err != nil {
+	if err = testGitCommand(t, repo, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.mustView("register", "--dir", repo)
