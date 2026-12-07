@@ -57,6 +57,7 @@ var homePhrases = []homePhrase{
 	{"Only in the swarm mode, write the plan file and checkpoint of your assigned tickets", "content/agents/development/hive-ticket-owner.md"},
 	{"allows creating or changing it only through this mode", "content/skills/audit-harness/references/engram-workspace.md"},
 	{"copy into the brief of every child, builder or reviewer, each of its lines whose trigger applies", "content/skills/hive-core/delegation/child-brief.md"},
+	{"is reported as not verified among the omitted checks, with that environment and the cause", "content/skills/hive-core/close/close-report.md"},
 }
 
 // homeProblems returns one line per phrase whose files under
