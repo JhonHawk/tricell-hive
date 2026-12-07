@@ -35,6 +35,8 @@ var homePhrases = []homePhrase{
 	{"does not retry, with the same text or another, and returns the error with the ids already written", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"It returns only each write's id and link", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"a returned id is evidence only once that read shows it", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
+	{"nor the writes another rule gives the main thread by name", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
+	{"it says so before the first write and writes nothing", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"Measure each one with a read-only read", "content/skills/hive-core/plan/external-facts.md"},
 	{"run a project check only when its result would change an unresolved design choice", "content/skills/flow-plan/SKILL.md"},
 	{"A class the user approved is the user's instruction for each effect of that class", "content/skills/hive-core/plan/external-effects.md"},

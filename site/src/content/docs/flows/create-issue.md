@@ -3,7 +3,7 @@ title: Create issue
 description: Write a tracker ticket that someone who never saw your session can work, break larger work down into a parent ticket with children or into phases of a project, or check whether an existing ticket is ready.
 ---
 
-Create issue writes the ticket for work that will be done later, by someone else, or in another session. A ticket states what is needed, why, and how anyone will know it is done; [Plan](/flows/plan/) still settles how it is built. The skill covers three uses: one ticket, a set of children under a parent ticket or inside a project, and a check of a ticket that already exists. It runs in the main conversation, since helper agents never write to a tracker, and it changes no file of your repository.
+Create issue writes the ticket for work that will be done later, by someone else, or in another session. A ticket states what is needed, why, and how anyone will know it is done; [Plan](/flows/plan/) still settles how it is built. The skill covers three uses: one ticket, a set of children under a parent ticket or inside a project, and a check of a ticket that already exists. It runs in the main conversation, except the writes of an approved set, which a helper can make as described below, and it changes no file of your repository.
 
 ## When to use
 

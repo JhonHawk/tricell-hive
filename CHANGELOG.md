@@ -14,13 +14,13 @@ raise the minor or the patch version.
 
 - A child may now make a batch of three or more tracker writes that the
   main thread already decided, word for word: it decides nothing, writes
-  one item at a time and reads each back, stops at the first error without
-  retrying, and returns only each item's id and link, which the main thread
+  one item at a time and reads each back, stops at the first failed write
+  without retrying, and returns only each item's id and link, which the main thread
   checks with one short read. create-issue's breakdown and audit-issues'
   approved set use it, so the tracker's full responses (about 780 tokens
   per Linear ticket in the sessions of #289) no longer stay in the main
   thread. Reads by listing, and the writes another rule gives the main
-  thread, such as a ticket's state, stay out of it
+  thread, such as the moves of the work item's own ticket, stay out of it
   (`hive-core/delegation/delegated-tracker-writes.md`).
 
 - The delivery report lists an acceptance criterion whose `Observed in:`
