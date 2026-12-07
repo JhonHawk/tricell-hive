@@ -507,18 +507,20 @@ var updateGitTimeout = 2 * time.Minute
 // archiveSizeLimit is the most bytes read from git archive; tests lower it.
 var archiveSizeLimit = distribution.MaxPackageBytes
 
-// archiveGitCommit runs `git archive` for the resolved commit hash (never
-// the operator's own revision text) and reads it with a limit one byte past
-// distribution.MaxPackageBytes, the same ceiling Extract enforces, so an
-// oversized archive is rejected before it is fully buffered. tar, not
+// archiveGitCommit runs `git archive` for the tree of the resolved commit
+// hash (never the operator's own revision text) and reads it with a limit one
+// byte past distribution.MaxPackageBytes, the same ceiling Extract enforces,
+// so an oversized archive is rejected before it is fully buffered. tar, not
 // tar.gz, is requested so no repository-configured compressor
-// (tar.tar.gz.command) ever runs.
+// (tar.tar.gz.command) ever runs. Git expands export-subst placeholders only
+// when it archives a commit, so archiving the tree leaves them as committed
+// and no placeholder can make Git run a program, such as gpg.program.
 func archiveGitCommit(ctx context.Context, gitPath string, env []string, source, commit, prefix string) ([]byte, error) {
 	overrides, err := filterOverrideArgs(ctx, gitPath, env, source)
 	if err != nil {
 		return nil, err
 	}
-	cmd := newGitReadCommand(ctx, gitPath, env, source, append(overrides, "archive", "--format=tar", "--prefix="+prefix+"/", commit)...)
+	cmd := newGitReadCommand(ctx, gitPath, env, source, append(overrides, "archive", "--format=tar", "--prefix="+prefix+"/", commit+"^{tree}")...)
 	ownProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -625,8 +627,9 @@ func filterOverrideArgs(ctx context.Context, gitPath string, env []string, sourc
 // gzip-compressed form distribution.Extract accepts. Extract itself is the
 // archive-extraction security boundary and is left unchanged; this adapter only normalizes the two ways
 // Git's own tar output differs from what Extract requires:
-//   - it drops the pax_global_header entry (tar.TypeXGlobalHeader) Git
-//     writes with the commit hash in its comment;
+//   - it drops a pax_global_header entry (tar.TypeXGlobalHeader), which Git
+//     writes with the commit hash only when it archives a commit, not the
+//     tree archiveGitCommit archives;
 //   - it strips the trailing slash Git gives every directory name, which
 //     Extract's archivePath rejects.
 //

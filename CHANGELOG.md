@@ -12,6 +12,12 @@ raise the minor or the patch version.
 
 ### Changed
 
+- `hive update --source` no longer expands `export-subst`: it archives the
+  source commit's tree, so `$Format:…$` placeholders stay as committed in what
+  it installs, with or without `--dry-run`. A fork whose content relies on
+  `export-subst` gets the placeholders literally. Reason: export-subst could
+  invoke gpg.program. `export-ignore` still applies.
+
 - `go run ./tooling/checks full` runs `go test ./...` with `HIVE_CHECKS_FULL=1`,
   under which `TestAuditCommentsTemplate` fails, naming Node or the pinned
   parsers and the `npm ci --ignore-scripts --prefix
