@@ -448,6 +448,9 @@ func TestWorkStageReentryRetryGoesOnFromItsOccurrence(t *testing.T) {
 			}
 			q.must("", "resume", "--work-id", workID)
 		}, "in_progress", "", ""},
+		{"after the occurrence started with a summary", func(q *queueCLI, workID, first string) {
+			q.must("", append(reenter(workID, first, "in_progress"), "--summary", "Reopened")...)
+		}, "in_progress", "Reopened", ""},
 		{"the occurrence moved to another active state", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
 			move(q, workID, "in_review")

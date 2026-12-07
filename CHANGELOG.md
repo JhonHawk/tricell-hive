@@ -238,7 +238,7 @@ raise the minor or the patch version.
 - Retrying a `hive view work stage --previous-stage <id> --state in_progress`
   whose process died after it wrote the new occurrence now answers `unchanged`
   while the latest occurrence follows `<id>`, is in progress and keeps the
-  declared summary. It used to fail with `previous_stage_only_for_reentry`. The
+  declared summary, whichever session wrote that occurrence. It used to fail with `previous_stage_only_for_reentry`. The
   retry is still rejected when that occurrence is in another state or ended,
   when another occurrence followed it, or when its summary differs.
 - The close of a `hive view work sync` with `--previous-stage` records
