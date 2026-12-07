@@ -12,6 +12,14 @@ raise the minor or the patch version.
 
 ### Changed
 
+- The delivery report lists an acceptance criterion whose `Observed in:`
+  names a deployed environment where no functional walk of `flow-deploy`
+  ran among its omitted checks, with that environment and the cause, no
+  deploy walk ran, never among the criteria shown with evidence. It is not
+  pending work: that walk runs only when the project declares it or the
+  user asks, and a promotion not yet made keeps nothing. Before, no rule
+  placed such a criterion in the report (#437).
+
 - `--audit-session`'s `review_rounds_per_candidate` counts the rounds of each
   named branch, pull request or worktree apart, and reports a third round
   that follows a user answer, a prompt or a question-card answer, as
