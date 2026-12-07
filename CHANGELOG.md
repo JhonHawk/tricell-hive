@@ -12,6 +12,16 @@ raise the minor or the patch version.
 
 ### Changed
 
+- The build runs to delivery past technical doubts it can check. Criterion e
+  of the questions leaf now sends a decision to the user only when it rests
+  on a fact that needs an access the agent lacks, a person, production or
+  spend; any other fact is verified first, and the other criteria still
+  apply. A decision whose options no consequence separates is taken and
+  listed instead of asked. The build ends its turn for the user's decisions
+  only once no remaining task can go on without them, and shows the
+  decisions it took without asking in the first message that ends a turn,
+  the delivery report included, under «What I decided».
+
 - The delivery report lists an acceptance criterion whose `Observed in:`
   names a deployed environment where no functional walk of `flow-deploy`
   ran as not verified among its omitted checks, with that environment and
