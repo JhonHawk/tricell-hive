@@ -5,7 +5,7 @@ description: Audit a tracker's open tickets against the current code, proposing 
 
 # Audit open tickets
 
-Check each open ticket against the code as it is now, propose closing the ones that no longer apply, and group the rest under parent tickets so related work is planned and fixed together. The skill runs in the main thread, since a child never writes to a tracker; it changes no repository file and writes nothing to the tracker before step 6's approval. Read [checks](references/checks.md) before step 2: it holds the criterion of each verdict and group, the exclusions and the authorship rule. Read [tracker writes](references/tracker-writes.md) before step 5: it holds how each write is made in each tracker. The audit ends with its report, as [create-issue](../create-issue/SKILL.md) does, and starts no work on any ticket.
+Check each open ticket against the code as it is now, propose closing the ones that no longer apply, and group the rest under parent tickets so related work is planned and fixed together. The skill runs in the main thread, except step 7's writes that [delegated tracker writes](../hive-core/delegation/delegated-tracker-writes.md) hands to a child; it changes no repository file and writes nothing to the tracker before step 6's approval. Read [checks](references/checks.md) before step 2: it holds the criterion of each verdict and group, the exclusions and the authorship rule. Read [tracker writes](references/tracker-writes.md) before step 5: it holds how each write is made in each tracker. The audit ends with its report, as [create-issue](../create-issue/SKILL.md) does, and starts no work on any ticket.
 
 ## Pass
 
@@ -49,7 +49,7 @@ Check each open ticket against the code as it is now, propose closing the ones t
 
 ## Writes
 
-7. **Write the approved set** one ticket at a time, never in parallel, in this order: the new parents; each move under a parent; the relations (related, blocked by); each close, its evidence comment first; each comment for another author and each `covered by` comment. Make each write as [tracker writes](references/tracker-writes.md) sets, add its link to the list of what was written in the message, and read the ticket back, reporting a difference instead of writing again. When a write fails, stop as [breakdown](../create-issue/references/breakdown.md) «Writes» steps 4 and 5 set.
+7. **Write the approved set** one ticket at a time, never in parallel, in this order: the new parents; each move under a parent; the relations (related, blocked by); each close, its evidence comment first; each comment for another author and each `covered by` comment. Make each write as [tracker writes](references/tracker-writes.md) sets, add its link to the list of what was written in the message, and read the ticket back, reporting a difference instead of writing again. When a write fails, stop as [breakdown](../create-issue/references/breakdown.md) «Writes» steps 4 and 5 set. When [delegated tracker writes](../hive-core/delegation/delegated-tracker-writes.md) covers the set, a child makes the writes and their read-back in this order, with this file and [tracker writes](references/tracker-writes.md) in its brief, and the main thread lists the links it returns.
 
 ## Report
 

@@ -31,3 +31,4 @@ While [unattended delegation](../../unattended-delegation/SKILL.md) is active, c
 3. After each write, add the ticket's link to the list of what was created, in the message, and read the ticket back as the skill's step 8 sets.
 4. When a write fails, stop: write nothing more, delete nothing, and report the tickets created with their links and the ones still missing, then ask how to continue.
 5. Never repeat a write whose result you could not read. Search the tracker for the ticket by its title first, since it may have been created.
+6. When [delegated tracker writes](../../hive-core/delegation/delegated-tracker-writes.md) covers the set, a child makes steps 1 and 2's writes and step 3's read-back, with [trackers](trackers.md) in its brief; the main thread adds the links it returns to the message, and after a stop follows steps 4 and 5.
