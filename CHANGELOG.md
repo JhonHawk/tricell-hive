@@ -258,6 +258,12 @@ raise the minor or the patch version.
   declared summary, whichever session wrote that occurrence. It used to fail with `previous_stage_only_for_reentry`. The
   retry is still rejected when that occurrence is in another state or ended,
   when another occurrence followed it, or when its summary differs.
+- Retrying a `hive view work sync --previous-stage <id>` whose new occurrence
+  is still active but had its summary edited after the first run is now
+  rejected with `previous_stage_only_for_reentry` and writes nothing, as
+  `hive view work stage` does. It used to answer `updated` and write the
+  declared `--summary` over the edited one. A retry without `--summary`, or
+  with the summary the occurrence holds, still goes on from that occurrence.
 - The close of a `hive view work sync` with `--previous-stage` records
   `Work completed` or `Work abandoned` as the closure's summary and result,
   instead of the declaration's `--reason`, which says why the stage reopened.
