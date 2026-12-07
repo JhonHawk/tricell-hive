@@ -113,7 +113,7 @@ func newViewPaths(state string) viewPaths {
 type viewFlags struct {
 	port       int
 	portSet    bool // --port was given, so a busy port is an error
-	tokenStdin bool // serve reads the access token from stdin (restart)
+	tokenStdin bool
 	dir        string
 	sessionID  string
 	eventID    string
@@ -366,8 +366,6 @@ func viewStart(p viewPaths, f viewFlags, w io.Writer, deps viewDeps) error {
 	return nil
 }
 
-// waitViewReady waits until the server launched as pid has written
-// server.json and answers its health check, and returns that server.json.
 func waitViewReady(p viewPaths, pid int) (serverInfo, error) {
 	deadline := time.Now().Add(viewStartTimeout)
 	for {
@@ -502,16 +500,13 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	return result
 }
 
-// viewTokenLength is the length of a token newViewToken issues: 32 bytes as
-// hex. readViewToken reads at most a token, its newline and one byte more, to
-// tell a longer input apart.
+// readViewToken reads at most a token, its newline and one byte more, to tell
+// a longer input apart.
 const (
 	viewTokenLength = 64
 	viewTokenLimit  = viewTokenLength + 2
 )
 
-// readViewToken reads the access token restart hands to serve on stdin. Its
-// error never repeats what it read.
 func readViewToken(r io.Reader) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(r, viewTokenLimit))
 	if err != nil {
@@ -524,8 +519,7 @@ func readViewToken(r io.Reader) (string, error) {
 	return token, nil
 }
 
-// validViewToken reports whether s has the form newViewToken issues: 32
-// bytes as 64 lowercase hex characters.
+// validViewToken reports whether s has the form newViewToken issues.
 func validViewToken(s string) bool {
 	if len(s) != viewTokenLength {
 		return false
@@ -597,8 +591,7 @@ func viewStop(p viewPaths, w io.Writer) error {
 	return nil
 }
 
-// stopViewServer signals the server that info describes, whose health has
-// already matched, waits until it releases the lock and removes server.json.
+// stopViewServer signals info.PID: the caller has already matched its health.
 func stopViewServer(p viewPaths, info serverInfo) error {
 	if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil {
 		return fmt.Errorf("cannot signal pid %d: %w", info.PID, err)
@@ -622,7 +615,7 @@ func stopViewServer(p viewPaths, info serverInfo) error {
 
 // viewRestart stops the running server and starts it again with the same
 // port, state directory and access token, so tabs already open keep their
-// access. Everything it checks, it checks before the first signal.
+// access.
 func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 	if err := viewer.ValidateStateOptions(viewer.Options{StateDir: p.state, GitRemote: viewGitRemote(newGitRunner()), HiveProject: viewHiveProject}); err != nil {
 		return err
