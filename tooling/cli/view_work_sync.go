@@ -237,11 +237,14 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	// A re-entry whose occurrence an earlier run of this declaration already
 	// started, before its process died, goes on from that occurrence while it is
 	// in a state that run leaves: just started, in the declared state, or
-	// completed by the close. In that last case the stage step is skipped.
+	// completed by the close. In that last case the stage step is skipped. An
+	// active occurrence must also keep the declared summary, as stage requires:
+	// otherwise the stage step would write it over a later edit.
 	skipStage := false
 	if workReentryFollower(latest, c.PreviousStage) {
 		closedByThis := latest.StageState == "completed" && c.CloseOutcome != "" && c.State != "completed" && c.State != "failed"
-		if latest.StageState == "in_progress" || string(latest.StageState) == c.State || closedByThis {
+		keepsSummary := c.Summary == "" || c.Summary == latest.Summary
+		if (latest.StageState == "in_progress" || string(latest.StageState) == c.State) && (terminal || keepsSummary) || closedByThis {
 			c.PreviousStage, skipStage = "", closedByThis
 		}
 	}
