@@ -1119,6 +1119,7 @@ func reviewRoundsPerCandidate(s auditSession) criterionAssessment {
 	counted := map[string]bool{}
 	counts := map[string]*count{}
 	target := ""
+	aliases := worktreeBranches(events)
 	markAnswered := func() {
 		for _, k := range counts {
 			k.answered = true
@@ -1186,6 +1187,9 @@ func reviewRoundsPerCandidate(s auditSession) criterionAssessment {
 				counted[e.Message] = true
 			}
 			if named := reviewTarget(e); named != "" {
+				if branch, ok := aliases[named]; ok {
+					named = branch
+				}
 				if target == "" && counts[named] == nil {
 					counts[named] = counts[""]
 					delete(counts, "")
@@ -1231,14 +1235,41 @@ func questionAnswered(events []traceEvent, i int) bool {
 	return false
 }
 
-var reviewLevel = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "ultra": true}
+var (
+	reviewPullRequest = regexp.MustCompile(`^#?\d{1,6}$`)
+	reviewFile        = regexp.MustCompile(`\.[A-Za-z]{1,5}$`)
+	worktreeAdd       = regexp.MustCompile(`worktree add\b[^;&|\n]*`)
+	worktreeAddBranch = regexp.MustCompile(`(?:^|\s)-[bB]\s+(\S+)`)
+)
+
+// worktreeBranches maps the name of each worktree a session creates with
+// git worktree add -b <branch> .claude/worktrees/<name> to the last segment of
+// its branch, so a review that names the worktree and one that names the
+// branch count as one target (Claude Code 1940eec0, 2026-11).
+func worktreeBranches(events []traceEvent) map[string]string {
+	names := map[string]string{}
+	for _, e := range events {
+		if e.Tool != "Bash" {
+			continue
+		}
+		for _, add := range worktreeAdd.FindAllString(str(decodeInput(e)["command"]), -1) {
+			branch := worktreeAddBranch.FindStringSubmatch(add)
+			path := reviewWorktree.FindStringSubmatch(add)
+			if branch != nil && path != nil {
+				names[path[1]] = branch[1][strings.LastIndex(branch[1], "/")+1:]
+			}
+		}
+	}
+	return names
+}
 
 var reviewWorktree = regexp.MustCompile(`\.claude/worktrees/([^/\s"'\x60)\]]+)`)
 
 // reviewTarget names what a review launch reviews, or "" when it names
 // nothing: the last path segment of the word in the args of code-review that
-// is neither a flag, a level nor a commit range, such as a branch or a pull
-// request number, or of the worktree a hive-review-code child's prompt names, so a branch
+// is a branch with a "/" (not a commit range) or a pull request number of at
+// most six digits, so HEAD, a commit hash, a file path and a branch without a
+// "/" name none, or of the worktree a hive-review-code child's prompt names, so a branch
 // feat/x and a worktree x are one target. Only args of a level and a target
 // name one, flags aside: free-text args, such as a brief that cites test
 // files, name none (Claude Code b4730eff, 2026-12-06).
@@ -1259,7 +1290,7 @@ func reviewTarget(e traceEvent) string {
 			return ""
 		}
 		for _, word := range words {
-			if strings.Contains(word, "..") || reviewLevel[word] {
+			if strings.Contains(word, "..") || reviewFile.MatchString(word) || !(strings.Contains(word, "/") || reviewPullRequest.MatchString(word)) {
 				continue
 			}
 			name := strings.TrimRight(word, "/")
