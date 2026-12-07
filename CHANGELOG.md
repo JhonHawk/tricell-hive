@@ -12,6 +12,17 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A finding of the code review is confirmed only when the main thread
+  reproduces it itself, or, for a contradiction between documents,
+  instructions or project rules, or between the code and a project rule or
+  standard, cites the conflicting sources; a
+  reproduction the reviewer reports is rerun, not taken as confirmation.
+  Only a confirmed code finding enters the round of fixes or the ticket
+  proposal, and the others are listed. Findings at a security boundary, on
+  stored data or on a contract, and unfixed blocking ones, are still asked
+  confirmed or not. Reason: each host runs its own review, and their
+  quality differs (#744).
+
 - `hive update --source` no longer expands `export-subst`: it archives the
   source commit's tree, so `$Format:…$` placeholders stay as committed in what
   it installs, with or without `--dry-run`. A fork whose content relies on
