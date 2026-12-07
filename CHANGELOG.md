@@ -19,6 +19,13 @@ raise the minor or the patch version.
   full check no longer passes without running it. A plain `go test ./...` still
   skips it; `CONTRIBUTING.md` lists Node 24.11 and the parsers for the full check.
 
+- `TestLeavesAreLinkedWhereTheyApply` again fails when `flow-build`'s
+  `SKILL.md` stops linking `references/first-view.md`, through a row of its
+  link table instead of the phrase check removed for #588. The link is how a
+  build of a new or rearranged screen loads the first-view rule at its start
+  (84ea0449). The other files that link or name first-view are not pinned: the
+  rule loads from `flow-build` in a build that adds or rearranges a screen.
+
 - As a Hive term, «candidate» now names only the built change that verify and
   deploy work on; plain-English uses and existing flags and fields keep the
   word. The close report calls work repeated without becoming a mechanism a
