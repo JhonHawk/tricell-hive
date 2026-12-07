@@ -724,15 +724,17 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 // Startup pass. It reports nil when that server keeps the port and token, and
 // launch when the server lock was freed without one answering.
 func viewRestartStopFailed(p viewPaths, w io.Writer, old serverInfo, stopErr error) (launch bool, err error) {
-	if !errors.Is(stopErr, errViewServerReplaced) {
+	// A stop that timed out once the old pid had exited is a replacement
+	// the stop wait did not see in time.
+	if !errors.Is(stopErr, errViewServerReplaced) && syscall.Kill(old.PID, 0) != syscall.ESRCH {
 		if info, running, runErr := viewRunning(p); runErr == nil && running && info.PID != old.PID {
 			return false, viewRestartAdopt(w, old, info)
 		}
-		return false, stopErr
+		return false, fmt.Errorf("%w; tabs already open lose access once it exits: then run `hive view start`, then `hive view open`", stopErr)
 	}
 	info, freed, err := awaitViewReplacement(p, old, 0)
 	if err != nil {
-		return false, fmt.Errorf("pid %d stopped and another viewer server took the state directory, but %w", old.PID, err)
+		return false, fmt.Errorf("pid %d stopped and another process took the state directory; restart could not confirm a viewer server answers: %w", old.PID, err)
 	}
 	if freed {
 		return true, nil
@@ -791,9 +793,13 @@ func viewRestartAdopt(w io.Writer, old serverInfo, info serverInfo) error {
 // pass, tabs keep their access and that is success; its own child never
 // counts, since it may be shutting down.
 func viewRestartLost(p viewPaths, w io.Writer, old serverInfo, pid int, cause error) error {
-	if info, freed, err := awaitViewReplacement(p, old, pid); err == nil && !freed && info.Port == old.Port && info.Token == old.Token {
+	info, freed, err := awaitViewReplacement(p, old, pid)
+	if err == nil && !freed && info.Port == old.Port && info.Token == old.Token {
 		fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
 		return nil
+	}
+	if err != nil {
+		cause = fmt.Errorf("%v; then waiting for another viewer server: %v", cause, err)
 	}
 	return fmt.Errorf("the viewer stopped but did not start again on port %d (%v); tabs already open lost access: run `hive view start`, then `hive view open`", old.Port, cause)
 }

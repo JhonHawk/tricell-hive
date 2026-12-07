@@ -1477,3 +1477,30 @@ func slowViewLaunches(t *testing.T) {
 	viewReplacementFreeWindow = 30 * time.Second
 	t.Cleanup(func() { viewReplacementFreeWindow = saved })
 }
+
+func TestViewRestartWaitsAfterAStopTimeoutOnceTheOldPidIsGone(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		// The holder that outlasted the stop wait exits without serving.
+		time.Sleep(300 * time.Millisecond)
+		rival.Release()
+	}()
+	old := serverInfo{PID: exitedViewPID(t), Port: 1}
+	launch, err := viewRestartStopFailed(p, io.Discard, old, errors.New("pid did not release the server lock"))
+	if !launch || err != nil {
+		t.Fatalf("a stop timeout after the old pid exited: launch %v, %v", launch, err)
+	}
+
+	stuck := serverInfo{PID: os.Getpid(), Port: 1}
+	if _, err := viewRestartStopFailed(p, io.Discard, stuck, errors.New("pid did not release the server lock")); err == nil || !strings.Contains(err.Error(), "lose access once it exits") {
+		t.Fatalf("a server still running past the stop wait must say tabs lose access when it exits, got %v", err)
+	}
+}
