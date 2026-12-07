@@ -14,7 +14,8 @@ raise the minor or the patch version.
 
 - A finding of the code review is confirmed only when the main thread
   reproduces it itself, or, for a contradiction between documents,
-  instructions or project rules, cites the conflicting sources; a
+  instructions or project rules, or between the code and a project rule or
+  standard, cites the conflicting sources; a
   reproduction the reviewer reports is rerun, not taken as confirmation.
   Only a confirmed code finding enters the round of fixes or the ticket
   proposal, and the others are listed. Findings at a security boundary, on
