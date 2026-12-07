@@ -523,6 +523,7 @@ the service explicitly:
 hive view start      # 127.0.0.1:4483, or a free port if that port is busy
 hive view open
 hive view status     # service status without its access token
+hive view restart    # same port and access token: open tabs keep working
 hive view stop
 ```
 

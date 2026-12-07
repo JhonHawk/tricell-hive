@@ -31,14 +31,16 @@ import (
 // state itself lives in tooling/viewer; this file is the command line around
 // it and injects the readers that need cli helpers.
 
+// viewStartTimeout bounds how long start waits for its own server to answer.
+// Startup reads every stored work, so a viewer with dozens of works can take
+// several seconds; a shorter bound killed a healthy server. It is a variable
+// only so tests can shorten it.
+var viewStartTimeout = 60 * time.Second
+
 const (
-	// viewStartTimeout bounds how long start waits for its own server to
-	// answer. Startup reads every stored work, so a viewer with dozens of works
-	// can take several seconds; a shorter bound killed a healthy server.
-	viewStartTimeout = 60 * time.Second
-	viewHealthLimit  = 2 * time.Second
-	viewPollStep     = 50 * time.Millisecond
-	viewInfoLimit    = 64 << 10
+	viewHealthLimit = 2 * time.Second
+	viewPollStep    = 50 * time.Millisecond
+	viewInfoLimit   = 64 << 10
 
 	// viewTestServeEnv makes the test binary run as the server (see TestMain).
 	// Only while it is set does `serve` read viewPollIntervalEnv, so the poll
@@ -62,8 +64,9 @@ var viewShutdownTimeout = 5 * time.Second
 func viewStopWait() time.Duration { return viewShutdownTimeout + viewStopGrace }
 
 // viewLauncher starts the detached server process with the given arguments
-// (after the executable) and its output going to logPath, and returns its PID.
-type viewLauncher func(args []string, logPath string) (int, error)
+// (after the executable), stdin as its standard input when not nil and its
+// output going to logPath, and returns its PID.
+type viewLauncher func(args []string, logPath string, stdin []byte) (int, error)
 
 // viewOpener opens a URL with the system opener.
 type viewOpener func(url string) error
@@ -110,11 +113,12 @@ func newViewPaths(state string) viewPaths {
 // viewFlags are the flags beyond --home and --state-dir; each subcommand
 // registers the ones it accepts.
 type viewFlags struct {
-	port      int
-	portSet   bool // --port was given, so a busy port is an error
-	dir       string
-	sessionID string
-	eventID   string
+	port       int
+	portSet    bool // --port was given, so a busy port is an error
+	tokenStdin bool
+	dir        string
+	sessionID  string
+	eventID    string
 }
 
 func runView(args []string, w io.Writer, deps viewDeps) error {
@@ -130,7 +134,7 @@ func runView(args []string, w io.Writer, deps viewDeps) error {
 		return nil
 	}
 	if len(args) == 0 {
-		return errors.New("view requires start, stop, status, open, register or serve")
+		return errors.New("view requires start, stop, restart, status, open, register or serve")
 	}
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("view "+sub, flag.ContinueOnError)
@@ -138,13 +142,16 @@ func runView(args []string, w io.Writer, deps viewDeps) error {
 	switch sub {
 	case "start", "serve":
 		fs.IntVar(&f.port, "port", viewDefaultPort, "TCP port on 127.0.0.1; 0 picks a free port")
+		if sub == "serve" {
+			fs.BoolVar(&f.tokenStdin, "token-stdin", false, "read the access token from standard input instead of issuing a new one (used by restart)")
+		}
 	case "register":
 		fs.StringVar(&f.dir, "dir", "", "directory inside the repository to register (default: the current directory)")
 	case "status":
 	case "open":
 		fs.StringVar(&f.sessionID, "session-id", "", "target an API viewer session")
 		fs.StringVar(&f.eventID, "event-id", "", "target an event within --session-id")
-	case "stop":
+	case "stop", "restart":
 	default:
 		return fmt.Errorf("unknown view subcommand %q", sub)
 	}
@@ -172,6 +179,8 @@ func runView(args []string, w io.Writer, deps viewDeps) error {
 		return viewServe(p, f, w)
 	case "stop":
 		return viewStop(p, w)
+	case "restart":
+		return viewRestart(p, w, deps)
 	case "status":
 		return viewStatus(p, w)
 	case "open":
@@ -337,34 +346,42 @@ func viewStart(p viewPaths, f viewFlags, w io.Writer, deps viewDeps) error {
 	if f.portSet {
 		args = append(args, "--port", fmt.Sprint(f.port))
 	}
-	pid, err := deps.launch(args, p.log)
+	pid, err := deps.launch(args, p.log, nil)
 	if err != nil {
 		return fmt.Errorf("cannot launch the viewer: %w", err)
 	}
+	info, err := waitViewReady(p, pid)
+	if err != nil {
+		return err
+	}
+	index, readErr := viewIndex(info)
+	if readErr == nil && len(index.TimelineSessions) == 0 {
+		fmt.Fprintln(w, "Viewer v3 starts empty; previous viewer data is not imported.")
+	}
+	for _, e := range viewIdentityConflicts(index) {
+		fmt.Fprintf(w, "Identity conflict: %s\n", e.Reason)
+	}
+	if !f.portSet && info.Port != viewDefaultPort {
+		fmt.Fprintf(w, "The default port %d is busy, so the viewer took a free port.\n", viewDefaultPort)
+	}
+	fmt.Fprintf(w, "The viewer is running at %s (pid %d). Run `hive view open` to open it.\n", info.url(), info.PID)
+	return nil
+}
+
+func waitViewReady(p viewPaths, pid int) (serverInfo, error) {
 	deadline := time.Now().Add(viewStartTimeout)
 	for {
 		if info, err := readServerInfo(p.info); err == nil && (pid <= 0 || info.PID == pid) && viewHealth(info, p) == nil {
-			index, readErr := viewIndex(info)
-			if readErr == nil && len(index.TimelineSessions) == 0 {
-				fmt.Fprintln(w, "Viewer v3 starts empty; previous viewer data is not imported.")
-			}
-			for _, e := range viewIdentityConflicts(index) {
-				fmt.Fprintf(w, "Identity conflict: %s\n", e.Reason)
-			}
-			if !f.portSet && info.Port != viewDefaultPort {
-				fmt.Fprintf(w, "The default port %d is busy, so the viewer took a free port.\n", viewDefaultPort)
-			}
-			fmt.Fprintf(w, "The viewer is running at %s (pid %d). Run `hive view open` to open it.\n", info.url(), info.PID)
-			return nil
+			return info, nil
 		}
 		if pid > 0 && syscall.Kill(pid, 0) == syscall.ESRCH {
-			return fmt.Errorf("the viewer exited during startup; see %s", p.log)
+			return serverInfo{}, fmt.Errorf("the viewer exited during startup; see %s", p.log)
 		}
 		if time.Now().After(deadline) {
 			if pid > 0 {
 				_ = syscall.Kill(pid, syscall.SIGTERM) // our own child, never answered
 			}
-			return fmt.Errorf("the viewer did not answer within %s; see %s", viewStartTimeout, p.log)
+			return serverInfo{}, fmt.Errorf("the viewer did not answer within %s; see %s", viewStartTimeout, p.log)
 		}
 		time.Sleep(viewPollStep)
 	}
@@ -376,6 +393,13 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	}
 	if err := checkViewPort(f.port); err != nil {
 		return err
+	}
+	token := ""
+	if f.tokenStdin {
+		var err error
+		if token, err = readViewTokenPipe(os.Stdin); err != nil {
+			return err
+		}
 	}
 	if err := viewer.PrepareState(p.state); err != nil {
 		return err
@@ -419,9 +443,10 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	}
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
-	token, err := newViewToken()
-	if err != nil {
-		return err
+	if token == "" {
+		if token, err = newViewToken(); err != nil {
+			return err
+		}
 	}
 	revision, modified := viewBuildIdentity()
 	srv, err := viewer.NewServer(viewer.ServerOptions{Store: store, Token: token, Port: port, Version: version.Current, Revision: revision, Modified: modified})
@@ -462,10 +487,12 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	fmt.Fprintf(w, "viewer listening on %s (pid %d)\n", info.url(), info.PID)
 
 	var result error
+	pending := runDone
 	select {
 	case <-ctx.Done():
 	case result = <-serveErr:
 	case result = <-runDone:
+		pending = nil
 		if result == nil {
 			result = errors.New("the store loop stopped")
 		}
@@ -474,7 +501,72 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	shutdown, cancel := context.WithTimeout(context.Background(), viewShutdownTimeout)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
+	if err := awaitViewStore(shutdown, pending); err != nil {
+		runOpts.OnError(err)
+	}
 	return result
+}
+
+// awaitViewStore waits for the store loop to end before serve returns and
+// releases server.lock, so a server that restart starts next never runs its
+// Startup pass while this one still writes the state directory. ctx, the
+// shutdown timeout that stop's wait for the lock already covers, bounds it.
+func awaitViewStore(ctx context.Context, runDone <-chan error) error {
+	if runDone == nil {
+		return nil
+	}
+	select {
+	case err := <-runDone:
+		return err
+	default:
+	}
+	select {
+	case err := <-runDone:
+		return err
+	case <-ctx.Done():
+		return errors.New("the store loop did not stop within the shutdown timeout; releasing the server lock anyway")
+	}
+}
+
+// readViewToken reads at most a token, its newline and one byte more, to tell
+// a longer input apart.
+const (
+	viewTokenLength = 64
+	viewTokenLimit  = viewTokenLength + 2
+)
+
+// readViewTokenPipe reads the token restart writes to a pipe. A terminal, or
+// any character device, would block until EOF with nothing on screen.
+func readViewTokenPipe(f *os.File) (string, error) {
+	if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+		return "", errors.New("standard input is a terminal or another character device: --token-stdin reads the access token from the pipe `hive view restart` writes")
+	}
+	return readViewToken(f)
+}
+
+func readViewToken(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, viewTokenLimit))
+	if err != nil {
+		return "", errors.New("cannot read the access token from standard input")
+	}
+	token := strings.TrimSuffix(string(data), "\n")
+	if !validViewToken(token) {
+		return "", errors.New("standard input does not hold a valid access token")
+	}
+	return token, nil
+}
+
+// validViewToken reports whether s has the form newViewToken issues.
+func validViewToken(s string) bool {
+	if len(s) != viewTokenLength {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func newViewToken() (string, error) {
@@ -529,10 +621,27 @@ func viewStop(p viewPaths, w io.Writer) error {
 	if err := viewHealth(info, p); err != nil {
 		return fmt.Errorf("the server lock is held but pid %d from server.json did not confirm it is the viewer (%v); no signal was sent and nothing was removed", info.PID, err)
 	}
-	if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil {
+	if err := stopViewServer(p, info); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "The viewer stopped.")
+	return nil
+}
+
+// errViewServerReplaced reports that the server stopViewServer signalled has
+// exited while another process, such as the server of a concurrent restart,
+// holds server.lock.
+var errViewServerReplaced = errors.New("another viewer server now holds the state directory")
+
+// stopViewServer signals info.PID: the caller has already matched its health.
+func stopViewServer(p viewPaths, info serverInfo) error {
+	// ESRCH: the server exited after its health matched, such as under a
+	// concurrent stop or restart; waiting for the lock still decides.
+	if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return fmt.Errorf("cannot signal pid %d: %w", info.PID, err)
 	}
 	deadline := time.Now().Add(viewStopWait())
+	var gone time.Time
 	for {
 		held, err := viewLockHeld(p)
 		if err != nil {
@@ -540,14 +649,204 @@ func viewStop(p viewPaths, w io.Writer) error {
 		}
 		if !held {
 			_ = os.Remove(p.info)
-			fmt.Fprintln(w, "The viewer stopped.")
 			return nil
+		}
+		// A lock still held once info.PID is gone belongs to another process;
+		// start, stop and status probe it for an instant, so only a hold that
+		// lasts past their retry window means a replacement.
+		if syscall.Kill(info.PID, 0) == syscall.ESRCH {
+			if gone.IsZero() {
+				gone = time.Now()
+			} else if time.Since(gone) > viewLockRetryLimit {
+				return fmt.Errorf("pid %d exited, but %w; run `hive view status`", info.PID, errViewServerReplaced)
+			}
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("pid %d did not release the server lock within %s", info.PID, viewStopWait())
 		}
 		time.Sleep(viewPollStep)
 	}
+}
+
+// viewRestart stops the running server and starts it again with the same
+// port, state directory and access token, so tabs already open keep their
+// access.
+func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
+	if err := viewer.ValidateStateOptions(viewer.Options{StateDir: p.state, GitRemote: viewGitRemote(newGitRunner()), HiveProject: viewHiveProject}); err != nil {
+		return err
+	}
+	old, running, err := viewRestartTarget(p)
+	if err != nil {
+		return err
+	}
+	if !running {
+		if err := os.Remove(p.info); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		fmt.Fprintln(w, "The viewer is not running; nothing was restarted. Start it with `hive view start`.")
+		return nil
+	}
+	if !validViewToken(old.Token) || checkViewPort(old.Port) != nil || old.Port == 0 {
+		return errors.New("server.json holds no token and port that restart can reuse; nothing was stopped: run `hive view stop`, then `hive view start`")
+	}
+	if err := stopViewServer(p, old); err != nil {
+		launch, err := viewRestartStopFailed(p, w, old, err)
+		if !launch {
+			return err
+		}
+	}
+	args := []string{"view", "serve", "--state-dir", p.state, "--port", fmt.Sprint(old.Port), "--token-stdin"}
+	pid, err := deps.launch(args, p.log, []byte(old.Token+"\n"))
+	if err != nil {
+		return viewRestartLost(p, w, old, pid, fmt.Errorf("cannot launch the viewer: %w", err))
+	}
+	info, err := waitViewReady(p, pid)
+	if err == nil && (info.Token != old.Token || info.Port != old.Port || info.TTL != old.TTL) {
+		if pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGTERM) // our own child, not the server we stopped
+		}
+		err = errors.New("the new server does not match the one that stopped")
+	}
+	if err != nil {
+		return viewRestartLost(p, w, old, pid, err)
+	}
+	fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
+	return nil
+}
+
+// viewRestartTarget reads the server restart stops. A concurrent stop or
+// restart can leave the lock free for a moment between servers, or held by a
+// new server still in its Startup pass before it writes server.json, so it
+// reads again, never signalling: while the lock is held and server.json is
+// missing or names a pid that has exited, for as long as start waits for its
+// own server; while server.json names a live process that does not answer,
+// for the stop wait. running is false when server.lock stays free past the
+// probe window.
+func viewRestartTarget(p viewPaths) (info serverInfo, running bool, err error) {
+	began := time.Now()
+	var free time.Time
+	for {
+		held, err := viewLockHeld(p)
+		if err != nil {
+			return serverInfo{}, false, err
+		}
+		switch {
+		case held:
+			free = time.Time{}
+		case free.IsZero():
+			free = time.Now()
+		case time.Since(free) > viewReplacementFreeWindow:
+			return serverInfo{}, false, nil
+		}
+		info, readErr := readServerInfo(p.info)
+		var healthErr error
+		if readErr == nil {
+			if healthErr = viewHealth(info, p); healthErr == nil {
+				return info, true, nil
+			}
+		}
+		starting := errors.Is(readErr, os.ErrNotExist) || (readErr == nil && syscall.Kill(info.PID, 0) == syscall.ESRCH)
+		limit := viewStopWait()
+		if starting {
+			limit = viewStartTimeout
+		}
+		if held && time.Since(began) > limit {
+			switch {
+			case starting:
+				return serverInfo{}, false, fmt.Errorf("the server lock is held but no viewer server answered within %s; nothing was stopped", limit)
+			case readErr != nil:
+				return serverInfo{}, false, fmt.Errorf("the server lock is held but server.json is unreadable (%v); nothing was stopped", readErr)
+			default:
+				return serverInfo{}, false, fmt.Errorf("the server lock is held but pid %d from server.json did not confirm it is the viewer (%v); nothing was stopped", info.PID, healthErr)
+			}
+		}
+		time.Sleep(viewPollStep)
+	}
+}
+
+// viewRestartStopFailed decides what a failed stop means for restart: another
+// server, such as a concurrent restart's, may already serve or still be in its
+// Startup pass. It reports nil when that server keeps the port and token, and
+// launch when the server lock was freed without one answering.
+func viewRestartStopFailed(p viewPaths, w io.Writer, old serverInfo, stopErr error) (launch bool, err error) {
+	// A stop that timed out once the old pid had exited is a replacement
+	// the stop wait did not see in time.
+	if !errors.Is(stopErr, errViewServerReplaced) && syscall.Kill(old.PID, 0) != syscall.ESRCH {
+		if info, running, runErr := viewRunning(p); runErr == nil && running && info.PID != old.PID {
+			return false, viewRestartAdopt(w, old, info)
+		}
+		return false, fmt.Errorf("%w; tabs already open lose access once it exits: then run `hive view start`, then `hive view open`", stopErr)
+	}
+	info, freed, err := awaitViewReplacement(p, old, 0)
+	if err != nil {
+		return false, fmt.Errorf("pid %d stopped and another process took the state directory; restart could not confirm a viewer server answers: %w", old.PID, err)
+	}
+	if freed {
+		return true, nil
+	}
+	return false, viewRestartAdopt(w, old, info)
+}
+
+// viewReplacementFreeWindow is how long server.lock must stay free, with no
+// server answering, before awaitViewReplacement reports it freed: a server
+// that start or restart launches takes the lock within it.
+var viewReplacementFreeWindow = viewLockRetryLimit
+
+// awaitViewReplacement waits, as start waits for its own server, for a server
+// other than old and own to answer from the state directory. It reports freed
+// when server.lock stays free past viewReplacementFreeWindow with no server
+// answering.
+func awaitViewReplacement(p viewPaths, old serverInfo, own int) (info serverInfo, freed bool, err error) {
+	deadline := time.Now().Add(viewStartTimeout)
+	var free time.Time
+	for {
+		if info, err := readServerInfo(p.info); err == nil && info.PID != old.PID && (own <= 0 || info.PID != own) && viewHealth(info, p) == nil {
+			return info, false, nil
+		}
+		held, err := viewLockHeld(p)
+		if err != nil {
+			return serverInfo{}, false, err
+		}
+		switch {
+		case held:
+			free = time.Time{}
+		case free.IsZero():
+			free = time.Now()
+		case time.Since(free) > viewReplacementFreeWindow:
+			return serverInfo{}, true, nil
+		}
+		if time.Now().After(deadline) {
+			return serverInfo{}, false, fmt.Errorf("no viewer server answered within %s; see %s", viewStartTimeout, p.log)
+		}
+		time.Sleep(viewPollStep)
+	}
+}
+
+// viewRestartAdopt reports another server as the restarted viewer when it
+// serves the port and token that tabs already open hold.
+func viewRestartAdopt(w io.Writer, old serverInfo, info serverInfo) error {
+	if info.Port != old.Port || info.Token != old.Token {
+		return fmt.Errorf("pid %d stopped and another viewer server (pid %d) replaced it without its port and token; tabs already open lost access: run `hive view open`", old.PID, info.PID)
+	}
+	fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
+	return nil
+}
+
+// viewRestartLost reports a restart whose own server, pid, did not come up or
+// was stopped. When another server answers with the same port and token, such
+// as one a concurrent restart started and that may still be in its Startup
+// pass, tabs keep their access and that is success; its own child never
+// counts, since it may be shutting down.
+func viewRestartLost(p viewPaths, w io.Writer, old serverInfo, pid int, cause error) error {
+	info, freed, err := awaitViewReplacement(p, old, pid)
+	if err == nil && !freed && info.Port == old.Port && info.Token == old.Token {
+		fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
+		return nil
+	}
+	if err != nil {
+		cause = fmt.Errorf("%v; then waiting for another viewer server: %v", cause, err)
+	}
+	return fmt.Errorf("the viewer stopped but did not start again on port %d (%v); tabs already open lost access: run `hive view start`, then `hive view open`", old.Port, cause)
 }
 
 func viewStatus(p viewPaths, w io.Writer) error {
@@ -797,7 +1096,7 @@ func viewHiveProject(root string) (string, bool) {
 
 // defaultViewLauncher starts this executable detached in its own session so
 // the server outlives the terminal; its output goes to logPath.
-func defaultViewLauncher(args []string, logPath string) (int, error) {
+func defaultViewLauncher(args []string, logPath string, stdin []byte) (int, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return 0, err
@@ -808,8 +1107,25 @@ func defaultViewLauncher(args []string, logPath string) (int, error) {
 	}
 	defer logFile.Close()
 	cmd := exec.Command(exe, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, logFile, logFile
+	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if stdin != nil {
+		// The whole input goes into the pipe before the child starts, so the
+		// child reads it even if this process exits first.
+		r, pw, err := os.Pipe()
+		if err != nil {
+			return 0, err
+		}
+		defer r.Close()
+		_, err = pw.Write(stdin)
+		if closeErr := pw.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return 0, err
+		}
+		cmd.Stdin = r
+	}
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}

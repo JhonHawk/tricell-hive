@@ -162,11 +162,17 @@ go run ./tooling/cli view start [--port N] [--home DIR] [--state-dir DIR]
 go run ./tooling/cli view status [--home DIR] [--state-dir DIR]
 go run ./tooling/cli view open [--session-id ID [--event-id ID]] [--home DIR] [--state-dir DIR]
 go run ./tooling/cli view stop [--home DIR] [--state-dir DIR]
+go run ./tooling/cli view restart [--home DIR] [--state-dir DIR]
 go run ./tooling/cli view serve [--port N] [--home DIR] [--state-dir DIR]
 go run ./tooling/cli view contract [--operation NAME | --for FLOW | --list | --section rules | --full]
 ```
 
-The user starts and stops the service explicitly. Agents publish through
+The user starts and stops the service explicitly. `view restart` checks the
+running server's health, stops it and starts the current binary on the same port
+with the same access token, which it hands to `serve --token-stdin` on standard
+input, so tabs already open keep their access; with no running server it starts
+nothing, and a port taken in between ends it with an error and no fallback port.
+Each `start` issues a new token. Agents publish through
 [walkthrough](../../../content/skills/hive-core/ui/walkthrough.md); the offline
 `hive view contract [--operation NAME | --for FLOW | --list | --section rules | --full]`
 owns exact operations, schemas, authority, limits and examples (compact JSON;
