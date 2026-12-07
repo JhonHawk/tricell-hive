@@ -432,15 +432,14 @@ func TestWorkStageReentryRetryGoesOnFromItsOccurrence(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// partial leaves the work as the earlier run, and what followed it, left it.
-		partial func(q *queueCLI, workID, first string)
-		// state is the retried declaration's state.
-		state string
-		// rejected is the code the retry keeps; empty when it goes on.
+		partial  func(q *queueCLI, workID, first string)
+		state    string
+		summary  string
 		rejected string
 	}{
 		{"after the occurrence started", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
-		}, "in_progress", ""},
+		}, "in_progress", "", ""},
 		{"killed after the viewer created the occurrence", func(q *queueCLI, workID, first string) {
 			q.killed([]string{"HIVE_TEST_QUEUE_KILL_AT=1"}, reenter(workID, first, "in_progress")...)
 			var failure *viewWorkError
@@ -448,33 +447,37 @@ func TestWorkStageReentryRetryGoesOnFromItsOccurrence(t *testing.T) {
 				q.t.Fatalf("retry before resume: %v", err)
 			}
 			q.must("", "resume", "--work-id", workID)
-		}, "in_progress", ""},
+		}, "in_progress", "", ""},
 		{"the occurrence moved to another active state", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
 			move(q, workID, "in_review")
-		}, "in_progress", "previous_stage_only_for_reentry"},
+		}, "in_progress", "", "previous_stage_only_for_reentry"},
 		{"the occurrence ended", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
 			move(q, workID, "completed")
-		}, "in_progress", "explicit_stage_predecessor_required"},
+		}, "in_progress", "", "explicit_stage_predecessor_required"},
 		{"an active occurrence follows it", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
 			move(q, workID, "completed")
 			move(q, workID, "in_progress", latest(q, workID))
-		}, "in_progress", "previous_stage_only_for_reentry"},
+		}, "in_progress", "", "previous_stage_only_for_reentry"},
 		{"an ended occurrence follows it", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
 			move(q, workID, "completed")
 			move(q, workID, "in_progress", latest(q, workID))
 			move(q, workID, "completed")
-		}, "in_progress", "explicit_stage_predecessor_required"},
+		}, "in_progress", "", "explicit_stage_predecessor_required"},
+		{"its summary was edited after the run", func(q *queueCLI, workID, first string) {
+			q.must("", append(reenter(workID, first, "in_progress"), "--summary", "Reopened")...)
+			q.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Edit", "--summary", "Edited")
+		}, "in_progress", "Reopened", "previous_stage_only_for_reentry"},
 		{"declared in another active state than any run started", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
-		}, "in_review", "previous_stage_only_for_reentry"},
+		}, "in_review", "", "previous_stage_only_for_reentry"},
 		{"declared ended against the ended occurrence", func(q *queueCLI, workID, first string) {
 			q.must("", reenter(workID, first, "in_progress")...)
 			move(q, workID, "completed")
-		}, "completed", "stage_start_required"},
+		}, "completed", "", "stage_start_required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := newQueueCLI(t)
@@ -483,7 +486,11 @@ func TestWorkStageReentryRetryGoesOnFromItsOccurrence(t *testing.T) {
 			first := latest(q, workID)
 			tc.partial(q, workID, first)
 			before := q.session(workID)
-			out, err := q.run("", reenter(workID, first, tc.state)...)
+			retry := reenter(workID, first, tc.state)
+			if tc.summary != "" {
+				retry = append(retry, "--summary", tc.summary)
+			}
+			out, err := q.run("", retry...)
 			after := q.session(workID)
 			if tc.rejected != "" {
 				var failure *viewWorkError

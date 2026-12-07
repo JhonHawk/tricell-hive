@@ -753,8 +753,7 @@ func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
 		return append([]string{"sync", "--work-id", workID, "--stage", "build", "--state", state, "--reason", "Re-open", "--previous-stage", first, "--tasks", "-"}, extra...)
 	}
 	for _, tc := range []struct {
-		name string
-		// state is the declared stage and task state; close adds --close completed.
+		name    string
 		state   string
 		close   bool
 		partial func(s *syncCLI, workID, first string)
