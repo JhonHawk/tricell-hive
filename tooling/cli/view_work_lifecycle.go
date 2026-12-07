@@ -39,6 +39,13 @@ func workLifecycleStage(s viewer.TimelineSession, stage string) *viewer.Timeline
 	}
 	return latest
 }
+
+// workReentryFollower reports whether the stage's latest occurrence is the one
+// a re-entry from previousStage started: an earlier run of the same
+// re-entry, interrupted after it wrote that occurrence.
+func workReentryFollower(latest *viewer.TimelineEvent, previousStage string) bool {
+	return previousStage != "" && latest != nil && latest.RelatedEventID == previousStage
+}
 func workLifecycleTask(s viewer.TimelineSession, key string) *viewer.TimelineTask {
 	for n := range s.Tasks {
 		if s.Tasks[n].TaskKey == key {
@@ -262,6 +269,11 @@ func (e *viewWorkEngine) nextLifecycleStep(s viewer.TimelineSession, a viewer.Ti
 			return "", "", nil, "", err
 		}
 		latest := workLifecycleStage(s, c.Stage)
+		// A re-entry starts its occurrence in progress; repeated while that
+		// occurrence is still the latest and in progress, it changes nothing.
+		if workReentryFollower(latest, c.PreviousStage) && latest.StageState == "in_progress" && c.State == "in_progress" {
+			c.PreviousStage = ""
+		}
 		if latest != nil && string(latest.StageState) == c.State && c.PreviousStage == "" && (c.Summary == "" || c.Summary == latest.Summary) {
 			return "", "", nil, latest.EventID, nil
 		}

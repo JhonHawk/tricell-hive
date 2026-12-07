@@ -235,6 +235,12 @@ raise the minor or the patch version.
   fail with `previous_stage_only_for_reentry`, or with
   `explicit_stage_predecessor_required` once the close had completed the
   occurrence, and the queue dropped it as rejected, so the work never closed.
+- Retrying a `hive view work stage --previous-stage <id> --state in_progress`
+  whose process died after it wrote the new occurrence now answers `unchanged`
+  while that occurrence is still the latest and in progress. It used to fail
+  with `previous_stage_only_for_reentry`. A retry the work has moved past, such
+  as one whose occurrence changed state or ended, or another occurrence
+  followed, is still rejected.
 - The close of a `hive view work sync` with `--previous-stage` records
   `Work completed` or `Work abandoned` as the closure's summary and result,
   instead of the declaration's `--reason`, which says why the stage reopened.

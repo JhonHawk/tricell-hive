@@ -239,7 +239,7 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	// in a state that run leaves: just started, in the declared state, or
 	// completed by the close. In that last case the stage step is skipped.
 	skipStage := false
-	if reentry && latest != nil && latest.RelatedEventID == c.PreviousStage {
+	if workReentryFollower(latest, c.PreviousStage) {
 		closedByThis := latest.StageState == "completed" && c.CloseOutcome != "" && c.State != "completed" && c.State != "failed"
 		if latest.StageState == "in_progress" || string(latest.StageState) == c.State || closedByThis {
 			c.PreviousStage, skipStage = "", closedByThis
