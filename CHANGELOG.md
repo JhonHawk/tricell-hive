@@ -16,9 +16,10 @@ raise the minor or the patch version.
   names a deployed environment where no functional walk of `flow-deploy`
   ran as not verified among its omitted checks, with that environment and
   the cause, no deploy walk ran, not among the criteria shown with
-  evidence. Unless a plan task promotes to that environment, it is not
-  pending work, since a promotion not yet made is not pending work either.
-  Before, no rule placed such a criterion in the report (#437).
+  evidence. It is not pending work: that walk runs only when the project
+  declares it or the user asks, and a promotion not yet made is not
+  pending work either. Before, no rule placed such a criterion in the
+  report (#437).
 
 - `--audit-session`'s `review_rounds_per_candidate` counts the rounds of each
   named branch, pull request or worktree apart, and reports a third round
