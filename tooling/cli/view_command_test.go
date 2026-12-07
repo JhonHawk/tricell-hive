@@ -1354,3 +1354,28 @@ func TestViewStopServerToleratesAServerThatAlreadyExited(t *testing.T) {
 		t.Fatalf("stop of a server that already exited = %v", err)
 	}
 }
+
+func TestViewServeRefusesATerminalForTheStdinToken(t *testing.T) {
+	// /dev/null is a character device, as a terminal is.
+	device, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	if _, err := readViewTokenPipe(device); err == nil || !strings.Contains(err.Error(), "does not read a terminal") {
+		t.Fatalf("token read from a character device = %v", err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	wellFormed := strings.Repeat("0123456789abcdef", 4)
+	if _, err := w.WriteString(wellFormed + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if got, err := readViewTokenPipe(r); err != nil || got != wellFormed {
+		t.Fatalf("token read from a pipe: %v", err)
+	}
+}

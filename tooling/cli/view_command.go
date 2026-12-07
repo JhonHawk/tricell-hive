@@ -395,7 +395,7 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	token := ""
 	if f.tokenStdin {
 		var err error
-		if token, err = readViewToken(os.Stdin); err != nil {
+		if token, err = readViewTokenPipe(os.Stdin); err != nil {
 			return err
 		}
 	}
@@ -527,6 +527,15 @@ const (
 	viewTokenLength = 64
 	viewTokenLimit  = viewTokenLength + 2
 )
+
+// readViewTokenPipe reads the token restart writes to a pipe. A terminal, or
+// any character device, would block until EOF with nothing on screen.
+func readViewTokenPipe(f *os.File) (string, error) {
+	if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+		return "", errors.New("--token-stdin reads the access token from a pipe, as `hive view restart` writes it; it does not read a terminal")
+	}
+	return readViewToken(f)
+}
 
 func readViewToken(r io.Reader) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(r, viewTokenLimit))
