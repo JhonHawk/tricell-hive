@@ -24,7 +24,7 @@ raise the minor or the patch version.
   link table instead of the phrase check removed for #588. The link is how a
   build of a new or rearranged screen loads the first-view rule at its start
   (84ea0449). The other files that link or name first-view are not pinned: the
-  rule loads from `flow-build` in every build.
+  rule loads from `flow-build` in a build that adds or rearranges a screen.
 
 - As a Hive term, «candidate» now names only the built change that verify and
   deploy work on; plain-English uses and existing flags and fields keep the
