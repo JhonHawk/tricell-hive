@@ -12,6 +12,14 @@ raise the minor or the patch version.
 
 ### Changed
 
+- The build runs to delivery past technical doubts it can check: a fact it
+  can verify by reading, running or measuring is verified, not asked, and a
+  decision is asked only when it rests on a fact that needs an access the
+  agent lacks, a person, production or spend. The build ends its turn for
+  the decisions that are the user's only once no remaining task can go on
+  without them, asking them together, and lists the decisions it took
+  without asking in the delivery report under «What I decided».
+
 - `--audit-session`'s `review_rounds_per_candidate` counts the rounds of each
   named branch, pull request or worktree apart, and reports a third round
   that follows a user answer, a prompt or a question-card answer, as
