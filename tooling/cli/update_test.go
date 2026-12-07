@@ -427,13 +427,15 @@ func TestUpdateRecordsCommitWhenContentUnchanged(t *testing.T) {
 // with its pax global header and trailing-slash directory names, extracted
 // successfully by distribution.Extract once normalized.
 func TestAdaptGitArchivePassesThroughDistributionExtract(t *testing.T) {
-	gitPath := requireGit(t)
+	requireGit(t)
 	dir := t.TempDir()
 	writeUpdateCatalog(t, dir, skillBody("Preserve evidence.\n"))
 	gitInitLocal(t, dir)
 	commit := gitCommitAll(t, dir, "init")
 
-	raw, err := archiveGitCommit(t.Context(), gitPath, os.Environ(), dir, commit, "hive-test")
+	// A commit, not the tree archiveGitCommit archives, so the output holds
+	// the pax global header the adapter must drop.
+	raw, err := testGitCommand(t, dir, "archive", "--format=tar", "--prefix=hive-test/", commit).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,6 +618,224 @@ func TestArchiveGitCommitReadsFilterConfigStrictly(t *testing.T) {
 				t.Fatalf("archiveGitCommit error = %v, want error %v", err, !tc.wantArchive)
 			}
 		})
+	}
+}
+
+// signatureBlocks are fake signature blocks, one per format Git verifies
+// with its own program setting; Git picks the program from the block's
+// first line, whatever the block's content.
+var signatureBlocks = map[string]string{
+	"openpgp": "-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----",
+	"x509":    "-----BEGIN SIGNED MESSAGE-----\n\nAAAA\n-----END SIGNED MESSAGE-----",
+	"ssh":     "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----",
+}
+
+// writeSignedCommit commits dir's index as a commit carrying the format's
+// fake signature block, moves HEAD to it and returns its hash.
+func writeSignedCommit(t *testing.T, dir, format string) string {
+	t.Helper()
+	tree := strings.TrimSpace(gitRun(t, dir, "write-tree"))
+	signature := strings.ReplaceAll(signatureBlocks[format], "\n", "\n ")
+	object := "tree " + tree + "\n"
+	if parent, err := testGitCommand(t, dir, "rev-parse", "--verify", "--quiet", "HEAD").Output(); err == nil {
+		object += "parent " + strings.TrimSpace(string(parent)) + "\n"
+	}
+	object += "author t <t@example.com> 1 +0000\ncommitter t <t@example.com> 1 +0000\ngpgsig " + signature + "\n\nsigned\n"
+	cmd := testGitCommand(t, dir, "hash-object", "-t", "commit", "-w", "--stdin")
+	cmd.Stdin = strings.NewReader(object)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git hash-object: %v", err)
+	}
+	commit := strings.TrimSpace(string(out))
+	gitRun(t, dir, "update-ref", "HEAD", commit)
+	return commit
+}
+
+// signatureProgramConfig writes a global Git config file naming, for every
+// signature format, a program that leaves a marker named after the format,
+// and returns the file and the markers directory.
+func signatureProgramConfig(t *testing.T) (globalConfig, markers string) {
+	t.Helper()
+	bin, markers := t.TempDir(), t.TempDir()
+	allowedSigners := filepath.Join(bin, "allowed-signers")
+	if err := os.WriteFile(allowedSigners, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var config strings.Builder
+	config.WriteString("[gpg \"ssh\"]\n\tallowedSignersFile = " + allowedSigners + "\n")
+	for format, key := range map[string]string{"openpgp": "gpg.program", "x509": "gpg.x509.program", "ssh": "gpg.ssh.program"} {
+		program := filepath.Join(bin, format)
+		if err := os.WriteFile(program, []byte("#!/bin/sh\ntouch "+filepath.Join(markers, format)+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		section, name, _ := strings.Cut(strings.TrimSuffix(key, ".program"), ".")
+		if name == "" {
+			config.WriteString("[" + section + "]\n\tprogram = " + program + "\n")
+		} else {
+			config.WriteString("[" + section + " \"" + name + "\"]\n\tprogram = " + program + "\n")
+		}
+	}
+	globalConfig = filepath.Join(bin, "gitconfig")
+	if err := os.WriteFile(globalConfig, []byte(config.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return globalConfig, markers
+}
+
+// gitAtLeast reports whether the Git at gitPath is at least major.minor.
+func gitAtLeast(t *testing.T, gitPath string, major, minor int) bool {
+	t.Helper()
+	out, err := exec.Command(gitPath, "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) < 3 {
+		t.Fatalf("unexpected git version output %q", out)
+	}
+	parts := strings.SplitN(fields[2], ".", 3)
+	gotMajor, err1 := strconv.Atoi(parts[0])
+	gotMinor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		t.Fatalf("unexpected git version %q", fields[2])
+	}
+	return gotMajor > major || gotMajor == major && gotMinor >= minor
+}
+
+// requireSignatureCheck runs `git log --format=%G?` on commit with env and
+// fails the test unless the format's marker program ran, so a test that
+// expects no marker cannot pass because Git never tried to verify; it then
+// clears the markers.
+func requireSignatureCheck(t *testing.T, gitPath string, env []string, dir, commit, markers, format string) {
+	t.Helper()
+	cmd := exec.Command(gitPath, "-C", dir, "log", "-1", "--format=%G?", commit)
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git log --format=%%G?: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(markers, format)); err != nil {
+		t.Fatalf("test setup: git log did not run the %s signature program: %v", format, err)
+	}
+	if err := os.RemoveAll(markers); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(markers, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// signatureFormats lists the formats the installed Git verifies: SSH
+// signatures from Git 2.34.
+func signatureFormats(t *testing.T, gitPath string) []string {
+	t.Helper()
+	formats := []string{"openpgp", "x509"}
+	if gitAtLeast(t, gitPath, 2, 34) {
+		formats = append(formats, "ssh")
+	}
+	return formats
+}
+
+// TestArchiveGitCommitRunsNoSignatureProgram archives a signed commit whose
+// .gitattributes marks a file holding a signature placeholder export-subst,
+// with a signature program configured for every format in the global config
+// file: the archive must run none of them.
+func TestArchiveGitCommitRunsNoSignatureProgram(t *testing.T) {
+	gitPath := requireGit(t)
+	if !gitAtLeast(t, gitPath, 2, 32) {
+		t.Skip("GIT_CONFIG_GLOBAL needs Git 2.32")
+	}
+	for _, format := range signatureFormats(t, gitPath) {
+		t.Run(format, func(t *testing.T) {
+			dir := t.TempDir()
+			gitInitLocal(t, dir)
+			putCharacterization(t, filepath.Join(dir, ".gitattributes"), "f export-subst\n")
+			putCharacterization(t, filepath.Join(dir, "f"), "$Format:%G?$\n")
+			gitRun(t, dir, "add", "-A")
+			commit := writeSignedCommit(t, dir, format)
+			globalConfig, markers := signatureProgramConfig(t)
+			env := append(os.Environ(), "GIT_CONFIG_GLOBAL="+globalConfig, "GIT_CONFIG_SYSTEM=/dev/null")
+			requireSignatureCheck(t, gitPath, env, dir, commit, markers, format)
+
+			if _, err := archiveGitCommit(t.Context(), gitPath, env, dir, commit, "hive-test"); err != nil {
+				t.Fatalf("archiveGitCommit: %v", err)
+			}
+			if ran := ranDrivers(t, markers); len(ran) > 0 {
+				t.Fatalf("signature programs ran during git archive: %v", ran)
+			}
+		})
+	}
+}
+
+// TestUpdateSourceDryRunRunsNoSignatureProgram runs hive update --source
+// --dry-run on a checkout whose HEAD is a signed commit with an export-subst
+// signature placeholder, with a signature program configured for every format
+// in the global config file: the preview must run none of them.
+func TestUpdateSourceDryRunRunsNoSignatureProgram(t *testing.T) {
+	gitPath := requireGit(t)
+	if !gitAtLeast(t, gitPath, 2, 32) {
+		t.Skip("GIT_CONFIG_GLOBAL needs Git 2.32")
+	}
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	gitInitLocal(t, env.repo)
+	gitCommitAll(t, env.repo, "init")
+	installDirect(t, env.home, env.stateDir, env.repo, []string{"codex"})
+	putCharacterization(t, filepath.Join(env.repo, ".gitattributes"), "f export-subst\n")
+	putCharacterization(t, filepath.Join(env.repo, "f"), "$Format:%G?$\n")
+	gitRun(t, env.repo, "add", "-A")
+	commit := writeSignedCommit(t, env.repo, "openpgp")
+	globalConfig, markers := signatureProgramConfig(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	requireSignatureCheck(t, gitPath, os.Environ(), env.repo, commit, markers, "openpgp")
+
+	var out bytes.Buffer
+	if err := update(env.args("--dry-run"), strings.NewReader(""), &out, false); err != nil {
+		t.Fatalf("update --dry-run: %v\noutput:\n%s", err, out.String())
+	}
+	if ran := ranDrivers(t, markers); len(ran) > 0 {
+		t.Fatalf("signature programs ran during update --dry-run: %v", ran)
+	}
+}
+
+// TestArchiveGitCommitKeepsExportIgnoreAndFormat archives a commit whose
+// .gitattributes marks one path export-ignore and one file export-subst: the
+// ignored path stays out and the placeholder stays as committed.
+func TestArchiveGitCommitKeepsExportIgnoreAndFormat(t *testing.T) {
+	gitPath := requireGit(t)
+	dir := t.TempDir()
+	gitInitLocal(t, dir)
+	putCharacterization(t, filepath.Join(dir, ".gitattributes"), "hide export-ignore\nf export-subst\n")
+	putCharacterization(t, filepath.Join(dir, "hide"), "hidden\n")
+	putCharacterization(t, filepath.Join(dir, "f"), "$Format:%H$\n")
+	commit := gitCommitAll(t, dir, "init")
+
+	raw, err := archiveGitCommit(t.Context(), gitPath, os.Environ(), dir, commit, "hive-test")
+	if err != nil {
+		t.Fatalf("archiveGitCommit: %v", err)
+	}
+	got := map[string]string{}
+	reader := tar.NewReader(bytes.NewReader(raw))
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[header.Name] = string(body)
+	}
+	if _, ok := got["hive-test/hide"]; ok {
+		t.Error("hive-test/hide is in the archive, want it left out by export-ignore")
+	}
+	if got["hive-test/f"] != "$Format:%H$\n" {
+		t.Errorf("hive-test/f = %q, want the committed %q", got["hive-test/f"], "$Format:%H$\n")
 	}
 }
 
