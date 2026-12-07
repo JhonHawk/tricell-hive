@@ -39,6 +39,13 @@ func workLifecycleStage(s viewer.TimelineSession, stage string) *viewer.Timeline
 	}
 	return latest
 }
+
+// workReentryFollower reports whether the stage's latest occurrence follows
+// previousStage, as an interrupted run of a re-entry from it leaves the work.
+// It matches the predecessor only, not who declared the re-entry.
+func workReentryFollower(latest *viewer.TimelineEvent, previousStage string) bool {
+	return previousStage != "" && latest != nil && latest.RelatedEventID == previousStage
+}
 func workLifecycleTask(s viewer.TimelineSession, key string) *viewer.TimelineTask {
 	for n := range s.Tasks {
 		if s.Tasks[n].TaskKey == key {
@@ -262,6 +269,9 @@ func (e *viewWorkEngine) nextLifecycleStep(s viewer.TimelineSession, a viewer.Ti
 			return "", "", nil, "", err
 		}
 		latest := workLifecycleStage(s, c.Stage)
+		if workReentryFollower(latest, c.PreviousStage) && latest.StageState == "in_progress" && c.State == "in_progress" && (c.Summary == "" || c.Summary == latest.Summary) {
+			return "", "", nil, latest.EventID, nil
+		}
 		if latest != nil && string(latest.StageState) == c.State && c.PreviousStage == "" && (c.Summary == "" || c.Summary == latest.Summary) {
 			return "", "", nil, latest.EventID, nil
 		}

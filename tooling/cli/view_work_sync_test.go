@@ -749,19 +749,32 @@ func workClosure(w viewer.TimelineSession) *viewer.TimelineEvent {
 // declaration applied but for the close, and the occurrence completed by the
 // close.
 func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
+	reopen := func(workID, first, state string, extra ...string) []string {
+		return append([]string{"sync", "--work-id", workID, "--stage", "build", "--state", state, "--reason", "Re-open", "--previous-stage", first, "--tasks", "-"}, extra...)
+	}
 	for _, tc := range []struct {
 		name    string
+		state   string
+		close   bool
 		partial func(s *syncCLI, workID, first string)
 	}{
-		{"after the occurrence started", func(s *syncCLI, workID, first string) {
+		{"after the occurrence started", "in_review", true, func(s *syncCLI, workID, first string) {
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first)
 		}},
-		{"after the declaration but for the close", func(s *syncCLI, workID, first string) {
-			s.must(`[{"key":"T1","state":"in_review"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--tasks", "-")
+		{"after the declaration but for the close", "in_review", true, func(s *syncCLI, workID, first string) {
+			s.must(`[{"key":"T1","state":"in_review"}]`, reopen(workID, first, "in_review")...)
 		}},
-		{"after the close completed the occurrence", func(s *syncCLI, workID, first string) {
-			s.must(`[{"key":"T1","state":"in_review"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--tasks", "-")
+		{"after the close completed the occurrence", "in_review", true, func(s *syncCLI, workID, first string) {
+			s.must(`[{"key":"T1","state":"in_review"}]`, reopen(workID, first, "in_review")...)
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Re-open")
+		}},
+		// A re-entry declared completed ends its own occurrence: a retry once it
+		// ended goes on from it rather than starting a third one.
+		{"declared completed, after the declaration but for the close", "completed", true, func(s *syncCLI, workID, first string) {
+			s.must(`[{"key":"T1","state":"completed"}]`, reopen(workID, first, "completed")...)
+		}},
+		{"declared completed without a close, after the declaration", "completed", false, func(s *syncCLI, workID, first string) {
+			s.must(`[{"key":"T1","state":"completed"}]`, reopen(workID, first, "completed")...)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -770,23 +783,29 @@ func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
 			s.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
 			first := workLifecycleStage(s.session(open.WorkID), "build").EventID
 			tc.partial(s, open.WorkID, first)
-			declaration := []string{"sync", "--work-id", open.WorkID, "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--close", "completed", "--tasks", "-"}
-			out, err := s.run(`[{"key":"T1","state":"in_review"}]`, declaration...)
+			before := s.session(open.WorkID)
+			tasks := `[{"key":"T1","state":"` + tc.state + `"}]`
+			declaration := reopen(open.WorkID, first, tc.state)
+			if tc.close {
+				declaration = reopen(open.WorkID, first, tc.state, "--close", "completed")
+			}
+			out, err := s.run(tasks, declaration...)
 			if err != nil {
 				t.Fatalf("retry: %v", err)
 			}
-			if r := decodeSync(t, out); r.State != "closed" {
+			r := decodeSync(t, out)
+			if tc.close && r.State != "closed" || !tc.close && (r.Result != "unchanged" || r.SessionVersion != before.Version) {
 				t.Fatalf("retry: %+v", r)
 			}
 			work := s.session(open.WorkID)
 			stage := workLifecycleStage(work, "build")
-			if work.State != viewer.TimelineClosed || stageEvents(work, "build") != 2 || stage.RelatedEventID != first || stage.StageState != "completed" {
+			if (work.State == viewer.TimelineClosed) != tc.close || stageEvents(work, "build") != 2 || stage.RelatedEventID != first || stage.StageState != "completed" {
 				t.Fatalf("work %s, %d build occurrences, latest %+v", work.State, stageEvents(work, "build"), stage)
 			}
-			if segment := workLifecycleSegment(workLifecycleTask(work, "T1"), "build"); segment.State != "in_review" || segment.DisplayStageEventID != stage.EventID {
-				t.Fatalf("T1 segment %+v, want it in review on %s", segment, stage.EventID)
+			if segment := workLifecycleSegment(workLifecycleTask(work, "T1"), "build"); segment.State != tc.state || segment.DisplayStageEventID != stage.EventID {
+				t.Fatalf("T1 segment %+v, want it %s on %s", segment, tc.state, stage.EventID)
 			}
-			again := decodeSync(t, s.must(`[{"key":"T1","state":"in_review"}]`, declaration...))
+			again := decodeSync(t, s.must(tasks, declaration...))
 			if again.Result != "unchanged" || again.SessionVersion != work.Version {
 				t.Fatalf("repeat: %+v", again)
 			}
