@@ -654,7 +654,7 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 	args := []string{"view", "serve", "--state-dir", p.state, "--port", fmt.Sprint(old.Port), "--token-stdin"}
 	pid, err := deps.launch(args, p.log, []byte(old.Token+"\n"))
 	if err != nil {
-		return viewRestartLost(p, w, old, fmt.Errorf("cannot launch the viewer: %w", err))
+		return viewRestartLost(p, w, old, pid, fmt.Errorf("cannot launch the viewer: %w", err))
 	}
 	info, err := waitViewReady(p, pid)
 	if err == nil && (info.Token != old.Token || info.Port != old.Port || info.TTL != old.TTL) {
@@ -664,17 +664,18 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 		err = errors.New("the new server does not match the one that stopped")
 	}
 	if err != nil {
-		return viewRestartLost(p, w, old, err)
+		return viewRestartLost(p, w, old, pid, err)
 	}
 	fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
 	return nil
 }
 
-// viewRestartLost reports a restart whose own server did not come up. When a
-// healthy server answers with the same port and token, such as one a
-// concurrent restart started, tabs keep their access and that is success.
-func viewRestartLost(p viewPaths, w io.Writer, old serverInfo, cause error) error {
-	if info, running, err := viewRunning(p); err == nil && running && info.Port == old.Port && info.Token == old.Token {
+// viewRestartLost reports a restart whose own server, pid, did not come up or
+// was stopped. When another healthy server answers with the same port and
+// token, such as one a concurrent restart started, tabs keep their access and
+// that is success; its own child never counts, since it may be shutting down.
+func viewRestartLost(p viewPaths, w io.Writer, old serverInfo, pid int, cause error) error {
+	if info, running, err := viewRunning(p); err == nil && running && (pid <= 0 || info.PID != pid) && info.Port == old.Port && info.Token == old.Token {
 		fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
 		return nil
 	}
