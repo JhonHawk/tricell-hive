@@ -1307,6 +1307,7 @@ func TestViewStopServerReportsAReplacementOnceTheOldPidIsGone(t *testing.T) {
 }
 
 func TestViewRestartWaitsForAReplacementStillStarting(t *testing.T) {
+	slowViewLaunches(t)
 	f := newViewFixture(t)
 	f.mustView("start")
 	before := f.info()
@@ -1437,6 +1438,7 @@ func TestViewRestartAdoptsAServerAfterAStopTimeout(t *testing.T) {
 }
 
 func TestViewRestartLostWaitsForAServerStillStarting(t *testing.T) {
+	slowViewLaunches(t)
 	f := newViewFixture(t)
 	f.mustView("start")
 	before := f.info()
@@ -1465,4 +1467,13 @@ func TestViewRestartLostWaitsForAServerStillStarting(t *testing.T) {
 		t.Fatalf("output = %q", out.String())
 	}
 	f.mustView("stop")
+}
+
+// slowViewLaunches lets a test launch a server some time after the lock is
+// free without awaitViewReplacement reading that gap as a freed lock.
+func slowViewLaunches(t *testing.T) {
+	t.Helper()
+	saved := viewReplacementFreeWindow
+	viewReplacementFreeWindow = 30 * time.Second
+	t.Cleanup(func() { viewReplacementFreeWindow = saved })
 }

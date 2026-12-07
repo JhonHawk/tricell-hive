@@ -740,9 +740,15 @@ func viewRestartStopFailed(p viewPaths, w io.Writer, old serverInfo, stopErr err
 	return false, viewRestartAdopt(w, old, info)
 }
 
+// viewReplacementFreeWindow is how long server.lock must stay free, with no
+// server answering, before awaitViewReplacement reports it freed: a server
+// that start or restart launches takes the lock within it.
+var viewReplacementFreeWindow = viewLockRetryLimit
+
 // awaitViewReplacement waits, as start waits for its own server, for a server
 // other than old and own to answer from the state directory. It reports freed
-// when server.lock stays free past the probe window with no server answering.
+// when server.lock stays free past viewReplacementFreeWindow with no server
+// answering.
 func awaitViewReplacement(p viewPaths, old serverInfo, own int) (info serverInfo, freed bool, err error) {
 	deadline := time.Now().Add(viewStartTimeout)
 	var free time.Time
@@ -759,7 +765,7 @@ func awaitViewReplacement(p viewPaths, old serverInfo, own int) (info serverInfo
 			free = time.Time{}
 		case free.IsZero():
 			free = time.Now()
-		case time.Since(free) > viewLockRetryLimit:
+		case time.Since(free) > viewReplacementFreeWindow:
 			return serverInfo{}, true, nil
 		}
 		if time.Now().After(deadline) {
