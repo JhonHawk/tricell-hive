@@ -43,8 +43,14 @@ Repairing the local environment the work needs, such as reinstalling or relinkin
 
 When the user changes the work while it is open, classify the change as [scope changes](../hive-core/plan/scope-changes.md) sets. When a blocker or a failure stops a task, report it as [reasons and blockers](../hive-core/messages/reasons-and-blockers.md) sets.
 
-Between tasks, continue with the next tool call instead of ending the turn with a progress report. End the turn only to ask a question that must be asked now, at a validation stop, at a blocker that stops all remaining work, or when the user stops the work.
+Between tasks, continue with the next tool call instead of ending the turn with a progress report. Settle a fact the work needs as [questions](../hive-core/messages/questions.md) criterion e sets, instead of asking it. End the turn only:
+
+- to ask the decisions criteria a–f of [questions](../hive-core/messages/questions.md) send, in the rounds that leaf sets, once no remaining task can proceed without one of them; until then, continue with the tasks that do not depend on them;
+- to ask a round a step of this skill sets or that [questions](../hive-core/messages/questions.md) lists among the rounds other rules set, an effect the [effects round](../hive-core/plan/external-effects.md) does not let you take, or at a stop [first view](references/first-view.md) sets;
+- at a validation stop, at a blocker that stops all remaining work, or when the user stops the work.
+
+A decision the build takes without asking is listed as [questions](../hive-core/messages/questions.md) «Decide and list» sets, with the same lines, in the first message that ends a turn instead of the next message: a round, a validation stop, the next-step block when the user asked to stop after build, or the [delivery report](../hive-core/close/close-report.md#delivery). Record each in the checkpoint when you take it, and hand those not yet shown to `flow-verify` with the candidate.
 
 Before a change to stored data, read [stored data](../hive-core/build/stored-data.md); when the change touches a boundary that [security boundaries](../hive-core/build/security-boundaries.md) lists, read that.
 
-Reply: ends with [the same-turn continuation](../hive-core/messages/report-endings.md#same-turn-continuations) into `flow-verify`, handing it the candidate and its recorded check evidence; only when the user asked to stop after build does it end with [the next-step block](../hive-core/messages/report-endings.md#the-next-step-block) toward `flow-verify`.
+Reply: ends with [the same-turn continuation](../hive-core/messages/report-endings.md#same-turn-continuations) into `flow-verify`, handing it the candidate, its recorded check evidence and the decisions it took without asking and has not shown; only when the user asked to stop after build does it end with [the next-step block](../hive-core/messages/report-endings.md#the-next-step-block) toward `flow-verify`.
