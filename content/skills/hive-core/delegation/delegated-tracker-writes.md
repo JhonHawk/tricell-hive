@@ -4,7 +4,7 @@ Read before handing tracker writes to a child, in any flow, such as at [breakdow
 
 ## When it applies
 
-- The main thread has decided a batch of three or more tracker writes at one moment, such as an approved set of tickets. One write is one call that creates, edits, relates, moves, comments on or closes an item. A batch of one or two writes stays in the main thread.
+- The main thread has decided a batch of three or more tracker writes at one moment, such as an approved set of tickets. One write is one call that creates, edits, relates, moves, comments on or closes an item. A batch of one or two writes stays in the main thread. A covered batch goes to a child even when no reason of [delegation](delegation.md) applies.
 - It does not cover reads by listing, which [ticket status](../../hive-mode/playbooks/ticket-status.md) caps, nor the writes another rule gives the main thread by name: those the global guidance's «Scope and authorization» grants a work item, which [ticket state](../tracker/ticket-state.md) times (its tickets' moves, time, evidence comment and attachments, and the comment on what it leaves open), its business rules ([ticket write](../business/business-ticket.md)) and a comment on a neighbor ticket ([neighbor tickets](../tracker/neighbor-tickets.md)). A set's closes, moves and their comments, such as those of audit-issues step 7, are covered.
 
 ## The brief
@@ -25,5 +25,5 @@ The child is the host's generic child, since every Hive role excludes tracker wr
 
 ## What the main thread does
 
-- It checks the returned ids with one read of the batch's items, in any state, that returns the fewest fields the route [trackers](../tracker/trackers.md) sets allows, ideally the id, title, state and link, and compares them with what it decided: a returned id is evidence only once that read shows it. The other fields rest on the child's read-back. A difference is a failed write and has already stopped the batch.
+- It checks the returned ids with one read of the batch's items, in any state, that returns the fewest fields the route [trackers](../tracker/trackers.md) sets allows, ideally the id, title, state and link, and compares them with what it decided: a returned id is evidence only once that read shows it. The other fields rest on the child's read-back. A difference, in that read or in the child's read-back, is a failed write, handled as a stop below.
 - It adds the links to its message. After a stop, it continues as the calling flow sets for a failed write, such as [breakdown](../../create-issue/references/breakdown.md) «Writes» steps 4 and 5. When the host has no generic child, or the child could not reach the tracker, the main thread makes the writes itself.

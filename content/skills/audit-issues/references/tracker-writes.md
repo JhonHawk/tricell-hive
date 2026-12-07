@@ -58,4 +58,4 @@ A parent whose children would close with it is named in the set with that state,
 
 ## Read back
 
-After each write, read the ticket back and compare its state, parent, relations, project and the comment with what you sent, since a tracker can drop a field without an error. Report a difference in the list of what was written instead of writing again. When a write fails, or its result cannot be read, stop as create-issue's [breakdown](../../create-issue/references/breakdown.md) «Writes» steps 4 and 5 set.
+After each write, read the ticket back and compare its state, parent, relations, project and the comment with what you sent, since a tracker can drop a field without an error. Report a difference in the list of what was written instead of writing again. When a write fails, its result cannot be read or the read-back differs, stop as create-issue's [breakdown](../../create-issue/references/breakdown.md) «Writes» steps 4 and 5 set.
