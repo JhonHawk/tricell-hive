@@ -154,8 +154,9 @@ raise the minor or the patch version.
   `.go` code. It holds only judgment that the compiler, `go vet`, `gofmt`
   and staticcheck cannot check (error context and `%w`, sentinels or error
   types, interfaces declared by their consumer, context and goroutine
-  ownership, zero values, generics after the second type), and a
-  repository's `CODING_STANDARDS.md` and linter configuration win over it.
+  ownership, zero values, generics after the second type). A repository's
+  linter and formatter configuration and contributing docs win over it, and
+  so do the rules of its `CODING_STANDARDS.md` when it has one.
   The principles index and `hive-typescript` link it, and it keeps the same
   4,000-byte budget as `hive-typescript` (#553).
 

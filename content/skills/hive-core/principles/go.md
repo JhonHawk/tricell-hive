@@ -1,6 +1,6 @@
 # Go
 
-Read before writing or reviewing `.go` code. When the repository has a `CODING_STANDARDS.md`, its rules win over this leaf, and so do its linter configuration and the conventions of the surrounding code. It does not restate what the compiler, `go vet`, `gofmt` or staticcheck report: run them as the project does and fix what they flag. Each rule below is a judgment those tools cannot make.
+Read before writing or reviewing `.go` code. The repository's linter and formatter configuration and its contributing docs win over this leaf, and so do the rules of its `CODING_STANDARDS.md` when it has one. It does not restate what the compiler, `go vet`, `gofmt` or staticcheck report: run them as the project does and fix what they flag. Each rule below is a judgment those tools cannot make.
 
 1. **Errors carry the operation.** Add context where an error crosses a boundary its caller cannot see, such as a file, a request or a subprocess: `fmt.Errorf("read plan %s: %w", path, err)`. Use `%w` only when callers may match the cause, since it makes the cause part of the API, and `%v` to hide it. Do not wrap the same error again at every frame, and do not both log and return it: the code that handles it logs it once.
 2. **Sentinel or type by what the caller does.** Export a sentinel (`var ErrNotFound = errors.New("not found")`) when callers branch on the case, an error type when they need its fields, and neither when no caller branches. Callers match with `errors.Is` or `errors.As`, never by the message text.
