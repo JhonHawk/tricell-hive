@@ -10,7 +10,7 @@ A child does the work for the first of these reasons that applies; when none app
 2. **Cost: large work the session would carry.** What the main thread reads or writes rides along in each of its later calls; a fresh child returns a short summary. Delegate:
    - in research, each aspect as [hive-mode step 4](../../hive-mode/SKILL.md) sets;
    - in a build, a task that needs more than 5 large reads or edits more than 3 files, when its interface is settled and its writes do not overlap files another task in progress writes;
-   - in any other flow, a check or collection that needs more than 5 large reads.
+   - in any other flow, a check or collection that needs more than 5 large reads;
    - in any flow, a batch of tracker writes the main thread decided, as [delegated tracker writes](delegated-tracker-writes.md) sets.
 
    A large read is defined in the global guidance's «Proportionality». Work below these limits stays in the main thread unless reason 3 applies, and so does a task whose writes overlap files another task in progress writes. Drawing the frames of [create-design](../../create-design/SKILL.md) stays in the main thread whatever its size, as its step 5 sets; their review goes to a child under reason 1.

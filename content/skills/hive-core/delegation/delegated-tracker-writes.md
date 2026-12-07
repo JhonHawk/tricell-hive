@@ -5,7 +5,7 @@ Read before handing tracker writes to a child, in any flow, such as at [breakdow
 ## When it applies
 
 - The main thread has decided a batch of three or more tracker writes at one moment, such as an approved set of tickets. One write is one call that creates, edits, relates, moves, comments on or closes an item. A batch of one or two writes stays in the main thread.
-- It does not cover reads by listing, which [hive-mode](../../hive-mode/SKILL.md) step 4 caps, nor the writes another rule gives the main thread by name: a ticket's state ([ticket state](../tracker/ticket-state.md)), its business rules ([ticket write](../business/business-ticket.md)), a comment on a neighbor ticket ([neighbor tickets](../tracker/neighbor-tickets.md)) and the delivery's evidence comment.
+- It does not cover reads by listing, which [ticket status](../../hive-mode/playbooks/ticket-status.md) caps, nor the writes another rule gives the main thread by name: a ticket's state ([ticket state](../tracker/ticket-state.md)), its business rules ([ticket write](../business/business-ticket.md)), a comment on a neighbor ticket ([neighbor tickets](../tracker/neighbor-tickets.md)) and the delivery's evidence comment.
 
 ## The brief
 
