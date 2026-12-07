@@ -1320,8 +1320,9 @@ func TestViewRestartWaitsForAReplacementStillStarting(t *testing.T) {
 		launched <- err
 	}()
 	var out bytes.Buffer
-	if err := viewRestartReplaced(p, &out, before); err != nil {
-		t.Fatalf("restart replaced by a server still starting: %v", err)
+	replaced := fmt.Errorf("pid %d exited, but %w", before.PID, errViewServerReplaced)
+	if launch, err := viewRestartStopFailed(p, &out, before, replaced); launch || err != nil {
+		t.Fatalf("restart replaced by a server still starting: launch %v, %v", launch, err)
 	}
 	if err := <-launched; err != nil {
 		t.Fatal(err)
@@ -1336,7 +1337,7 @@ func TestViewRestartWaitsForAReplacementStillStarting(t *testing.T) {
 	rotated := before
 	otherHex := strings.Repeat("0", 64)
 	rotated.Token = otherHex
-	if err := viewRestartReplaced(p, &out, rotated); err == nil || !strings.Contains(err.Error(), "lost access") {
+	if _, err := viewRestartStopFailed(p, &out, rotated, replaced); err == nil || !strings.Contains(err.Error(), "lost access") {
 		t.Fatalf("a replacement with another token must report lost access, got %v", err)
 	}
 	f.mustView("stop")
@@ -1391,4 +1392,77 @@ func TestAwaitViewStorePrefersTheStoreResultOverTheBound(t *testing.T) {
 			t.Fatalf("a store loop that already ended lost to the expired bound: %v", err)
 		}
 	}
+}
+
+func TestViewRestartLaunchesItsOwnServerWhenTheReplacementLeaves(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		// The concurrent restart's server fails in Startup and frees the lock.
+		time.Sleep(300 * time.Millisecond)
+		rival.Release()
+	}()
+	zeroHex := strings.Repeat("0", 64)
+	old := serverInfo{PID: exitedViewPID(t), Port: 1}
+	old.Token = zeroHex
+	began := time.Now()
+	launch, err := viewRestartStopFailed(p, io.Discard, old, fmt.Errorf("pid %d exited, but %w", old.PID, errViewServerReplaced))
+	if !launch || err != nil {
+		t.Fatalf("a freed lock must send restart to its own launch: launch %v, %v", launch, err)
+	}
+	if waited := time.Since(began); waited > 5*time.Second {
+		t.Fatalf("waited %s for a replacement that had left", waited)
+	}
+}
+
+func TestViewRestartAdoptsAServerAfterAStopTimeout(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	running := f.info()
+	old := running
+	old.PID = exitedViewPID(t)
+	var out bytes.Buffer
+	launch, err := viewRestartStopFailed(newViewPaths(f.stateDir), &out, old, errors.New("pid did not release the server lock"))
+	if launch || err != nil || !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("a matching server after a stop timeout: launch %v, %v, %q", launch, err, out.String())
+	}
+	f.mustView("stop")
+}
+
+func TestViewRestartLostWaitsForAServerStillStarting(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	p := newViewPaths(f.stateDir)
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launched := make(chan error, 1)
+	go func() {
+		// A concurrent restart's server holds the lock through its Startup pass.
+		time.Sleep(500 * time.Millisecond)
+		rival.Release()
+		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(before.Port), "--token-stdin"}, p.log, []byte(before.Token+"\n"))
+		launched <- err
+	}()
+	var out bytes.Buffer
+	if err := viewRestartLost(p, &out, before, 0, errors.New("own server lost the lock")); err != nil {
+		t.Fatalf("restart whose rival was still starting: %v", err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("output = %q", out.String())
+	}
+	f.mustView("stop")
 }

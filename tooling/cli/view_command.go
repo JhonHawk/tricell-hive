@@ -695,10 +695,10 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 		return errors.New("server.json holds no token and port that restart can reuse; nothing was stopped: run `hive view stop`, then `hive view start`")
 	}
 	if err := stopViewServer(p, old); err != nil {
-		if errors.Is(err, errViewServerReplaced) {
-			return viewRestartReplaced(p, w, old)
+		launch, err := viewRestartStopFailed(p, w, old, err)
+		if !launch {
+			return err
 		}
-		return err
 	}
 	args := []string{"view", "serve", "--state-dir", p.state, "--port", fmt.Sprint(old.Port), "--token-stdin"}
 	pid, err := deps.launch(args, p.log, []byte(old.Token+"\n"))
@@ -719,16 +719,60 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 	return nil
 }
 
-// viewRestartReplaced handles a restart whose server was replaced during its
-// stop, such as by a concurrent restart: the replacement may still be in its
-// Startup pass, so it waits for it as start waits for its own server, and
-// succeeds when it serves the same port and token.
-func viewRestartReplaced(p viewPaths, w io.Writer, old serverInfo) error {
-	info, err := waitViewReady(p, 0)
-	if err != nil {
-		return fmt.Errorf("pid %d stopped and another viewer server took the state directory, but it did not answer: %w", old.PID, err)
+// viewRestartStopFailed decides what a failed stop means for restart: another
+// server, such as a concurrent restart's, may already serve or still be in its
+// Startup pass. It reports nil when that server keeps the port and token, and
+// launch when the server lock was freed without one answering.
+func viewRestartStopFailed(p viewPaths, w io.Writer, old serverInfo, stopErr error) (launch bool, err error) {
+	if !errors.Is(stopErr, errViewServerReplaced) {
+		if info, running, runErr := viewRunning(p); runErr == nil && running && info.PID != old.PID {
+			return false, viewRestartAdopt(w, old, info)
+		}
+		return false, stopErr
 	}
-	if info.PID == old.PID || info.Port != old.Port || info.Token != old.Token {
+	info, freed, err := awaitViewReplacement(p, old, 0)
+	if err != nil {
+		return false, fmt.Errorf("pid %d stopped and another viewer server took the state directory, but %w", old.PID, err)
+	}
+	if freed {
+		return true, nil
+	}
+	return false, viewRestartAdopt(w, old, info)
+}
+
+// awaitViewReplacement waits, as start waits for its own server, for a server
+// other than old and own to answer from the state directory. It reports freed
+// when server.lock stays free past the probe window with no server answering.
+func awaitViewReplacement(p viewPaths, old serverInfo, own int) (info serverInfo, freed bool, err error) {
+	deadline := time.Now().Add(viewStartTimeout)
+	var free time.Time
+	for {
+		if info, err := readServerInfo(p.info); err == nil && info.PID != old.PID && (own <= 0 || info.PID != own) && viewHealth(info, p) == nil {
+			return info, false, nil
+		}
+		held, err := viewLockHeld(p)
+		if err != nil {
+			return serverInfo{}, false, err
+		}
+		switch {
+		case held:
+			free = time.Time{}
+		case free.IsZero():
+			free = time.Now()
+		case time.Since(free) > viewLockRetryLimit:
+			return serverInfo{}, true, nil
+		}
+		if time.Now().After(deadline) {
+			return serverInfo{}, false, fmt.Errorf("no viewer server answered within %s; see %s", viewStartTimeout, p.log)
+		}
+		time.Sleep(viewPollStep)
+	}
+}
+
+// viewRestartAdopt reports another server as the restarted viewer when it
+// serves the port and token that tabs already open hold.
+func viewRestartAdopt(w io.Writer, old serverInfo, info serverInfo) error {
+	if info.Port != old.Port || info.Token != old.Token {
 		return fmt.Errorf("pid %d stopped and another viewer server (pid %d) replaced it without its port and token; tabs already open lost access: run `hive view open`", old.PID, info.PID)
 	}
 	fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
@@ -736,11 +780,12 @@ func viewRestartReplaced(p viewPaths, w io.Writer, old serverInfo) error {
 }
 
 // viewRestartLost reports a restart whose own server, pid, did not come up or
-// was stopped. When another healthy server answers with the same port and
-// token, such as one a concurrent restart started, tabs keep their access and
-// that is success; its own child never counts, since it may be shutting down.
+// was stopped. When another server answers with the same port and token, such
+// as one a concurrent restart started and that may still be in its Startup
+// pass, tabs keep their access and that is success; its own child never
+// counts, since it may be shutting down.
 func viewRestartLost(p viewPaths, w io.Writer, old serverInfo, pid int, cause error) error {
-	if info, running, err := viewRunning(p); err == nil && running && (pid <= 0 || info.PID != pid) && info.Port == old.Port && info.Token == old.Token {
+	if info, freed, err := awaitViewReplacement(p, old, pid); err == nil && !freed && info.Port == old.Port && info.Token == old.Token {
 		fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
 		return nil
 	}
