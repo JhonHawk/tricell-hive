@@ -224,10 +224,12 @@ func TestWorkSyncRejectsAnUnusableTaskBeforeAnyWrite(t *testing.T) {
 const syncBlock = `"block":{"reason":"Waiting for access","steps":["Ask the owner"],"owner":"Maintainer","resume_when":"Access granted"}`
 
 // syncWorkState is what a rejected declaration must leave as it was: the work's
-// version, the declared stage's latest occurrence, and the journal's bytes.
+// version, the declared stage's latest occurrence and its summary, and the
+// journal's bytes.
 type syncWorkState struct {
 	version int64
 	stage   string
+	summary string
 	journal string
 }
 
@@ -237,6 +239,7 @@ func (s *syncCLI) state(workID, stage string) syncWorkState {
 	got := syncWorkState{version: w.Version}
 	if latest := workLifecycleStage(w, stage); latest != nil {
 		got.stage = latest.EventID + " " + string(latest.StageState)
+		got.summary = latest.Summary
 	}
 	raw, err := os.ReadFile(filepath.Join(s.f.stateDir, "publisher", "v1", "journal.json"))
 	if err != nil {
@@ -364,6 +367,26 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "awaiting_validation", "--reason", "Validate")
 			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", first)
 		}},
+		{"a re-entry retry whose summary was edited after the run", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			completed(s, workID)
+			first := workLifecycleStage(s.session(workID), "build").EventID
+			retry := sync("build", "in_progress", `[{"key":"T1","state":"in_progress"}]`, "--previous-stage", first, "--summary", "Reopened")
+			if err := retry(s, workID); err != nil {
+				s.t.Fatal(err)
+			}
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Edit", "--summary", "Edited")
+			return retry
+		}},
+		{"a re-entry retry declared in another active state whose summary was edited after the run", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			completed(s, workID)
+			first := workLifecycleStage(s.session(workID), "build").EventID
+			retry := sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", first, "--summary", "Reopened")
+			if err := retry(s, workID); err != nil {
+				s.t.Fatal(err)
+			}
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_review", "--reason", "Edit", "--summary", "Edited")
+			return retry
+		}},
 		{"a failed re-entry with a close naming an occurrence that ended completed", "explicit_stage_predecessor_required", false, func(s *syncCLI, workID string) declare {
 			return sync("build", "failed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", reentered(s, workID), "--close", "abandoned")
 		}},
@@ -386,11 +409,13 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 			declaration := tc.setup(s, open.WorkID)
 			before := s.state(open.WorkID, "build")
 			err := declaration(s, open.WorkID)
+			after := s.state(open.WorkID, "build")
+			wrote := fmt.Sprintf("version %d -> %d, stage %q -> %q, summary %q -> %q, journal changed %v", before.version, after.version, before.stage, after.stage, before.summary, after.summary, before.journal != after.journal)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want %s", err, tc.want)
+				t.Fatalf("got %v, want %s; %s", err, tc.want, wrote)
 			}
-			if after := s.state(open.WorkID, "build"); after != before {
-				t.Fatalf("the rejected declaration wrote: version %d -> %d, stage %q -> %q, journal changed %v", before.version, after.version, before.stage, after.stage, before.journal != after.journal)
+			if after != before {
+				t.Fatalf("the rejected declaration wrote: %s", wrote)
 			}
 		})
 	}
@@ -756,25 +781,29 @@ func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
 		name    string
 		state   string
 		close   bool
+		summary string
 		partial func(s *syncCLI, workID, first string)
 	}{
-		{"after the occurrence started", "in_review", true, func(s *syncCLI, workID, first string) {
+		{"after the occurrence started", "in_review", true, "", func(s *syncCLI, workID, first string) {
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first)
 		}},
-		{"after the declaration but for the close", "in_review", true, func(s *syncCLI, workID, first string) {
+		{"after the declaration but for the close", "in_review", true, "", func(s *syncCLI, workID, first string) {
 			s.must(`[{"key":"T1","state":"in_review"}]`, reopen(workID, first, "in_review")...)
 		}},
-		{"after the close completed the occurrence", "in_review", true, func(s *syncCLI, workID, first string) {
+		{"after the close completed the occurrence", "in_review", true, "", func(s *syncCLI, workID, first string) {
 			s.must(`[{"key":"T1","state":"in_review"}]`, reopen(workID, first, "in_review")...)
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Re-open")
 		}},
 		// A re-entry declared completed ends its own occurrence: a retry once it
 		// ended goes on from it rather than starting a third one.
-		{"declared completed, after the declaration but for the close", "completed", true, func(s *syncCLI, workID, first string) {
+		{"declared completed, after the declaration but for the close", "completed", true, "", func(s *syncCLI, workID, first string) {
 			s.must(`[{"key":"T1","state":"completed"}]`, reopen(workID, first, "completed")...)
 		}},
-		{"declared completed without a close, after the declaration", "completed", false, func(s *syncCLI, workID, first string) {
+		{"declared completed without a close, after the declaration", "completed", false, "", func(s *syncCLI, workID, first string) {
 			s.must(`[{"key":"T1","state":"completed"}]`, reopen(workID, first, "completed")...)
+		}},
+		{"after the occurrence started with a summary", "in_review", true, "Reopened", func(s *syncCLI, workID, first string) {
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first, "--summary", "Reopened")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -788,6 +817,9 @@ func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
 			declaration := reopen(open.WorkID, first, tc.state)
 			if tc.close {
 				declaration = reopen(open.WorkID, first, tc.state, "--close", "completed")
+			}
+			if tc.summary != "" {
+				declaration = append(declaration, "--summary", tc.summary)
 			}
 			out, err := s.run(tasks, declaration...)
 			if err != nil {
