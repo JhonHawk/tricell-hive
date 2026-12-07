@@ -13,7 +13,7 @@ raise the minor or the patch version.
 ### Changed
 
 - `--audit-session`'s `review_rounds_per_candidate` counts the rounds of each
-  named branch or worktree apart, and reports a third round that follows a
+  named branch, pull request or worktree apart, and reports a third round that follows a
   user answer, a prompt or a question-card answer, as `review` instead of
   `fail`. Two sessions of 2026-12-06 with two candidates or requested rounds
   had been reported as `fail`.

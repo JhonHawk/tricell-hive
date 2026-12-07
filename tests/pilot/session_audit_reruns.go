@@ -1086,10 +1086,11 @@ func hasPipeOrBackground(command string) bool {
 // reviewRoundsPerCandidate fails when a main Claude Code session launches more
 // than two code review rounds of one candidate with no push, merge, new load of
 // flow-build or flow-plan, change of branch or answer of the user between
-// them. The launches of one message are one round. A launch that names a
-// target other than the last one named (a branch in the args of code-review, a
-// worktree path in the prompt of a hive-review-code child) starts a new count;
-// a launch that names none continues the current one. A round after one the
+// them. The launches of one message are one round. Each named target (a
+// branch or pull request in the args of code-review, a worktree path in the
+// prompt of a hive-review-code child) keeps its own count, and a launch that
+// names none adds to the last target named, or, before any, to the first
+// target named after it. A round after one the
 // user typed as /code-review, or one past the second that follows a typed
 // prompt of the user or the answer to a question card since the previous
 // round, is a review: the user may have asked for it.
@@ -1109,24 +1110,38 @@ func reviewRoundsPerCandidate(s auditSession) criterionAssessment {
 		line  int
 		typed bool
 	}
-	var rounds []round
+	type count struct {
+		rounds   []round
+		answered bool
+	}
 	var failed, review []string
 	seen := false
 	counted := map[string]bool{}
-	target, answered := "", false
+	counts := map[string]*count{}
+	target := ""
+	markAnswered := func() {
+		for _, k := range counts {
+			k.answered = true
+		}
+	}
 	add := func(r round, label string) {
 		seen = true
-		rounds = append(rounds, r)
-		wasAnswered := answered
-		answered = false
-		if len(rounds) <= 2 {
+		k := counts[target]
+		if k == nil {
+			k = &count{}
+			counts[target] = k
+		}
+		k.rounds = append(k.rounds, r)
+		wasAnswered := k.answered
+		k.answered = false
+		if len(k.rounds) <= 2 {
 			return
 		}
 		typed := false
-		for _, p := range rounds {
+		for _, p := range k.rounds {
 			typed = typed || p.typed
 		}
-		evidence := fmt.Sprintf("stdout.jsonl:%d %s round %d since the last push, merge, flow load, branch change or named target", r.line, label, len(rounds))
+		evidence := fmt.Sprintf("stdout.jsonl:%d %s round %d of one target since the last push, merge, flow load or branch change", r.line, label, len(k.rounds))
 		switch {
 		case typed:
 			review = append(review, evidence+", after a /code-review the user typed")
@@ -1141,20 +1156,20 @@ func reviewRoundsPerCandidate(s auditSession) criterionAssessment {
 		if s.Turn[i] != turn {
 			turn = s.Turn[i]
 			carried = false
-			if len(rounds) > 0 && userAnswerTurn(s, turn) {
-				answered = true
+			if userAnswerTurn(s, turn) {
+				markAnswered()
 			}
 			if typedReview.MatchString(s.Prompts[turn]) {
 				add(round{e.Line, true}, "typed /code-review")
 				carried = true
 			}
 		}
-		if len(rounds) > 0 && e.Kind == "question" && questionAnswered(events, i) {
-			answered = true
+		if e.Kind == "question" && questionAnswered(events, i) {
+			markAnswered()
 		}
 		switch {
 		case resets[i] || loadedFlow(e) == "flow-build" || loadedFlow(e) == "flow-plan":
-			rounds, carried, target, answered = nil, false, "", false
+			counts, carried, target = map[string]*count{}, false, ""
 		case reviewLaunch(e) && succeeded(events, i):
 			if carried {
 				// The first launch of the turn carries out the typed command.
@@ -1171,8 +1186,9 @@ func reviewRoundsPerCandidate(s auditSession) criterionAssessment {
 				counted[e.Message] = true
 			}
 			if named := reviewTarget(e); named != "" {
-				if target != "" && named != target {
-					rounds, answered = nil, false
+				if target == "" && counts[named] == nil {
+					counts[named] = counts[""]
+					delete(counts, "")
 				}
 				target = named
 			}
@@ -1186,15 +1202,27 @@ func reviewRoundsPerCandidate(s auditSession) criterionAssessment {
 }
 
 // userAnswerTurn reports whether a turn opens with something the user typed:
-// not a host task notification and not the summary of a compaction.
+// not a host task notification, not the summary of a compaction and not a
+// local command such as /context, whose prompt Claude Code opens with
+// <command-name> or <local-command- (a typed skill opens with
+// <command-message>).
 func userAnswerTurn(s auditSession, turn int) bool {
 	p := strings.TrimSpace(s.Prompts[turn])
-	return p != "" && !s.Notifications[turn] && !strings.HasPrefix(p, "This session is being continued")
+	for _, prefix := range []string{"This session is being continued", "<command-name>", "<local-command-"} {
+		if strings.HasPrefix(p, prefix) {
+			return false
+		}
+	}
+	return p != "" && !s.Notifications[turn]
 }
 
 // questionAnswered reports whether the question card at events[i] got an
-// answer: a result that is not a failure, such as a hook's denial.
+// answer: a result that is not a failure and not a card the user never saw,
+// such as one the card-format hook denied.
 func questionAnswered(events []traceEvent, i int) bool {
+	if cardNeverShown(events, i) {
+		return false
+	}
 	for j := i + 1; j < len(events); j++ {
 		if events[j].Kind == "tool_result" && events[j].ID == events[i].ID {
 			return events[j].Success == nil || *events[j].Success
@@ -1203,12 +1231,14 @@ func questionAnswered(events []traceEvent, i int) bool {
 	return false
 }
 
+var reviewLevel = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true, "ultra": true}
+
 var reviewWorktree = regexp.MustCompile(`\.claude/worktrees/([^/\s"'\x60)\]]+)`)
 
 // reviewTarget names what a review launch reviews, or "" when it names
-// nothing: the last path segment of the branch-like token in the args of
-// code-review (a token with a "/" that is neither a flag nor a commit range),
-// or of the worktree a hive-review-code child's prompt names, so a branch
+// nothing: the last path segment of the word in the args of code-review that
+// is neither a flag, a level nor a commit range, such as a branch or a pull
+// request number, or of the worktree a hive-review-code child's prompt names, so a branch
 // feat/x and a worktree x are one target. Only args of a level and a target
 // name one, flags aside: free-text args, such as a brief that cites test
 // files, name none (Claude Code b4730eff, 2026-12-06).
@@ -1229,7 +1259,7 @@ func reviewTarget(e traceEvent) string {
 			return ""
 		}
 		for _, word := range words {
-			if strings.Contains(word, "..") || !strings.Contains(word, "/") {
+			if strings.Contains(word, "..") || reviewLevel[word] {
 				continue
 			}
 			name := strings.TrimRight(word, "/")
