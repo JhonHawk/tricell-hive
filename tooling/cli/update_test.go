@@ -621,9 +621,7 @@ func TestArchiveGitCommitReadsFilterConfigStrictly(t *testing.T) {
 	}
 }
 
-// signatureBlocks are fake signature blocks, one per format Git verifies
-// with its own program setting; Git picks the program from the block's
-// first line, whatever the block's content.
+// signatureBlocks are fake signature blocks, one per signature format.
 var signatureBlocks = map[string]string{
 	"openpgp": "-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----",
 	"x509":    "-----BEGIN SIGNED MESSAGE-----\n\nAAAA\n-----END SIGNED MESSAGE-----",
@@ -695,6 +693,9 @@ func gitAtLeast(t *testing.T, gitPath string, major, minor int) bool {
 		t.Fatalf("unexpected git version output %q", out)
 	}
 	parts := strings.SplitN(fields[2], ".", 3)
+	if len(parts) < 2 {
+		t.Fatalf("unexpected git version %q", fields[2])
+	}
 	gotMajor, err1 := strconv.Atoi(parts[0])
 	gotMinor, err2 := strconv.Atoi(parts[1])
 	if err1 != nil || err2 != nil {
@@ -736,10 +737,8 @@ func signatureFormats(t *testing.T, gitPath string) []string {
 	return formats
 }
 
-// TestArchiveGitCommitRunsNoSignatureProgram archives a signed commit whose
-// .gitattributes marks a file holding a signature placeholder export-subst,
-// with a signature program configured for every format in the global config
-// file: the archive must run none of them.
+// TestArchiveGitCommitRunsNoSignatureProgram: with a signature program
+// configured for every format, archiving must run none of them.
 func TestArchiveGitCommitRunsNoSignatureProgram(t *testing.T) {
 	gitPath := requireGit(t)
 	if !gitAtLeast(t, gitPath, 2, 32) {
@@ -754,7 +753,7 @@ func TestArchiveGitCommitRunsNoSignatureProgram(t *testing.T) {
 			gitRun(t, dir, "add", "-A")
 			commit := writeSignedCommit(t, dir, format)
 			globalConfig, markers := signatureProgramConfig(t)
-			env := append(os.Environ(), "GIT_CONFIG_GLOBAL="+globalConfig, "GIT_CONFIG_SYSTEM=/dev/null")
+			env := append(testGitEnv(t, gitPath), "GIT_CONFIG_GLOBAL="+globalConfig, "GIT_CONFIG_SYSTEM=/dev/null")
 			requireSignatureCheck(t, gitPath, env, dir, commit, markers, format)
 
 			if _, err := archiveGitCommit(t.Context(), gitPath, env, dir, commit, "hive-test"); err != nil {
@@ -767,10 +766,8 @@ func TestArchiveGitCommitRunsNoSignatureProgram(t *testing.T) {
 	}
 }
 
-// TestUpdateSourceDryRunRunsNoSignatureProgram runs hive update --source
-// --dry-run on a checkout whose HEAD is a signed commit with an export-subst
-// signature placeholder, with a signature program configured for every format
-// in the global config file: the preview must run none of them.
+// TestUpdateSourceDryRunRunsNoSignatureProgram: with a signature program
+// configured, hive update --source --dry-run must not run it.
 func TestUpdateSourceDryRunRunsNoSignatureProgram(t *testing.T) {
 	gitPath := requireGit(t)
 	if !gitAtLeast(t, gitPath, 2, 32) {
@@ -788,7 +785,7 @@ func TestUpdateSourceDryRunRunsNoSignatureProgram(t *testing.T) {
 	globalConfig, markers := signatureProgramConfig(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
-	requireSignatureCheck(t, gitPath, os.Environ(), env.repo, commit, markers, "openpgp")
+	requireSignatureCheck(t, gitPath, testGitEnv(t, gitPath), env.repo, commit, markers, "openpgp")
 
 	var out bytes.Buffer
 	if err := update(env.args("--dry-run"), strings.NewReader(""), &out, false); err != nil {
@@ -811,7 +808,7 @@ func TestArchiveGitCommitKeepsExportIgnoreAndFormat(t *testing.T) {
 	putCharacterization(t, filepath.Join(dir, "f"), "$Format:%H$\n")
 	commit := gitCommitAll(t, dir, "init")
 
-	raw, err := archiveGitCommit(t.Context(), gitPath, os.Environ(), dir, commit, "hive-test")
+	raw, err := archiveGitCommit(t.Context(), gitPath, testGitEnv(t, gitPath), dir, commit, "hive-test")
 	if err != nil {
 		t.Fatalf("archiveGitCommit: %v", err)
 	}

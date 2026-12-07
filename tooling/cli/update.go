@@ -627,8 +627,9 @@ func filterOverrideArgs(ctx context.Context, gitPath string, env []string, sourc
 // gzip-compressed form distribution.Extract accepts. Extract itself is the
 // archive-extraction security boundary and is left unchanged; this adapter only normalizes the two ways
 // Git's own tar output differs from what Extract requires:
-//   - it drops the pax_global_header entry (tar.TypeXGlobalHeader) Git
-//     writes with the commit hash in its comment;
+//   - it drops a pax_global_header entry (tar.TypeXGlobalHeader), which Git
+//     writes with the commit hash only when it archives a commit, not the
+//     tree archiveGitCommit archives;
 //   - it strips the trailing slash Git gives every directory name, which
 //     Extract's archivePath rejects.
 //
