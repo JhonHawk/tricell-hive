@@ -142,6 +142,11 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `hive update --source` archives the commit without running the filter
+  drivers, such as Git LFS, that the checkout's `.gitattributes` and Git
+  configuration name, so no smudge or process command from the checkout runs
+  and a failing required filter no longer stops the update. Its Git calls now
+  stop after 2 minutes with `git timed out after 2m0s` instead of blocking.
 - create-prd's `render_pdf.py` no longer reports a complete PDF as a failure
   (exit 4) under load. Headless Chrome made its own requests to Google hosts
   during a render, and its shutdown then waited on the network until Chrome's

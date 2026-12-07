@@ -1,15 +1,23 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"tricell-hive/integrations/agents"
@@ -128,7 +136,7 @@ func installDirect(t *testing.T, home, stateDir, source string, hosts []string) 
 func installFromCommit(t *testing.T, home, stateDir, repo, commit string, hosts []string) {
 	t.Helper()
 	gitPath := requireGit(t)
-	raw, err := archiveGitCommit(gitPath, os.Environ(), repo, commit, "hive-baseline")
+	raw, err := archiveGitCommit(t.Context(), gitPath, os.Environ(), repo, commit, "hive-baseline")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +433,7 @@ func TestAdaptGitArchivePassesThroughDistributionExtract(t *testing.T) {
 	gitInitLocal(t, dir)
 	commit := gitCommitAll(t, dir, "init")
 
-	raw, err := archiveGitCommit(gitPath, os.Environ(), dir, commit, "hive-test")
+	raw, err := archiveGitCommit(t.Context(), gitPath, os.Environ(), dir, commit, "hive-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,12 +460,450 @@ func TestAdaptGitArchivePassesThroughDistributionExtract(t *testing.T) {
 	}
 }
 
+// filterDriver is one filter driver of a test repository: the file it is
+// assigned to through .gitattributes, its command kind, whether it is defined
+// in the repository's config or only in the global config file, and the
+// marker its command leaves when it runs.
+type filterDriver struct {
+	name, file, kind string
+	global           bool
+}
+
+// newFilteredRepo commits one file per driver holding "clean\n", assigns
+// each file to its driver, then defines each driver as required, with a
+// command that leaves a marker named after the driver and fails or rewrites
+// its input. It returns the repository, the commit, the environment for Git
+// (with the global config file) and the markers directory.
+func newFilteredRepo(t *testing.T, drivers []filterDriver) (dir, commit string, env []string, markers string) {
+	t.Helper()
+	dir, markers = t.TempDir(), t.TempDir()
+	gitInitLocal(t, dir)
+	var attributes strings.Builder
+	for _, d := range drivers {
+		fmt.Fprintf(&attributes, "%s filter=%s\n", d.file, d.name)
+		if err := os.WriteFile(filepath.Join(dir, d.file), []byte("clean\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte(attributes.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commit = gitCommitAll(t, dir, "init")
+	globalConfig := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(globalConfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range drivers {
+		marker := filepath.Join(markers, strings.NewReplacer("=", "_", ".", "_").Replace(d.name))
+		command := "sh -c 'touch " + marker + "; sed s/^/SMUDGED-/'"
+		if d.kind == "process" {
+			command = "sh -c 'touch " + marker + "; exit 1'"
+		}
+		config := []string{"config"}
+		if d.global {
+			config = append(config, "--file", globalConfig)
+		}
+		gitRun(t, dir, append(config, "filter."+d.name+"."+d.kind, command)...)
+		gitRun(t, dir, append(config, "filter."+d.name+".required", "true")...)
+	}
+	env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+globalConfig, "GIT_CONFIG_SYSTEM=/dev/null")
+	return dir, commit, env, markers
+}
+
+// ranDrivers lists the markers the drivers' commands left.
+func ranDrivers(t *testing.T, markers string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	for _, entry := range entries {
+		ran = append(ran, entry.Name())
+	}
+	return ran
+}
+
+// TestArchiveGitCommitRunsNoFilterDriver archives a commit whose
+// .gitattributes assigns files to required smudge and process drivers, one
+// with a dotted name and one defined only in the global config file: the
+// archive must run none of them and hold the committed bytes.
+func TestArchiveGitCommitRunsNoFilterDriver(t *testing.T) {
+	gitPath := requireGit(t)
+	drivers := []filterDriver{
+		{name: "mark", file: "a.s", kind: "smudge"},
+		{name: "proc", file: "b.p", kind: "process"},
+		{name: "a.b", file: "c.d", kind: "smudge"},
+		{name: "glob", file: "d.g", kind: "smudge", global: true},
+	}
+	dir, commit, env, markers := newFilteredRepo(t, drivers)
+
+	raw, err := archiveGitCommit(t.Context(), gitPath, env, dir, commit, "hive-test")
+	if ran := ranDrivers(t, markers); len(ran) > 0 {
+		t.Errorf("filter drivers ran during git archive: %v", ran)
+	}
+	if err != nil {
+		t.Fatalf("archiveGitCommit: %v", err)
+	}
+	reader := tar.NewReader(bytes.NewReader(raw))
+	got := map[string]string{}
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[header.Name] = string(body)
+	}
+	for _, d := range drivers {
+		if name := "hive-test/" + d.file; got[name] != "clean\n" {
+			t.Errorf("%s = %q, want the committed %q", name, got[name], "clean\n")
+		}
+	}
+}
+
+// TestArchiveGitCommitRejectsDriverNameWithEquals covers a driver whose name
+// holds "=", which a -c override cannot name: archiveGitCommit must fail
+// before git archive runs, naming the driver.
+func TestArchiveGitCommitRejectsDriverNameWithEquals(t *testing.T) {
+	gitPath := requireGit(t)
+	dir, commit, env, markers := newFilteredRepo(t, []filterDriver{
+		{name: "mark", file: "a.s", kind: "smudge"},
+		{name: "x=y", file: "b.e", kind: "smudge"},
+	})
+
+	_, err := archiveGitCommit(t.Context(), gitPath, env, dir, commit, "hive-test")
+	if ran := ranDrivers(t, markers); len(ran) > 0 {
+		t.Errorf("filter drivers ran: %v", ran)
+	}
+	if err == nil || !strings.Contains(err.Error(), `"x=y"`) {
+		t.Fatalf("archiveGitCommit error = %v, want one naming the driver \"x=y\"", err)
+	}
+}
+
+// TestArchiveGitCommitReadsFilterConfigStrictly covers the config listing
+// archiveGitCommit reads before archiving: a key outside the filter section
+// fails before git archive runs, and a filter key with no driver name lets
+// the archive run.
+func TestArchiveGitCommitReadsFilterConfigStrictly(t *testing.T) {
+	for _, tc := range []struct {
+		name, keys  string
+		wantArchive bool
+	}{
+		{name: "foreign key fails closed", keys: `core.fsmonitor\0`, wantArchive: false},
+		{name: "key without driver is skipped", keys: `filter.foo\0`, wantArchive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			marker := filepath.Join(dir, "archive-ran")
+			fake := filepath.Join(dir, "git")
+			script := "#!/bin/sh\ncase \"$*\" in\n*' config '*) printf '" + tc.keys + "'; exit 0;;\n*' archive '*) touch " + marker + "; printf tar; exit 0;;\nesac\nexit 2\n"
+			if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, err := archiveGitCommit(t.Context(), fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
+			_, statErr := os.Stat(marker)
+			if ran := statErr == nil; ran != tc.wantArchive {
+				t.Fatalf("git archive ran = %v, want %v (err %v)", ran, tc.wantArchive, err)
+			}
+			if (err == nil) != tc.wantArchive {
+				t.Fatalf("archiveGitCommit error = %v, want error %v", err, !tc.wantArchive)
+			}
+		})
+	}
+}
+
+// TestUpdateSourceReturnsWhenGitHangs runs hive update --source with a fake
+// git that hangs, once in rev-parse and once in archive, each time through a
+// child that keeps the command's stdout and stderr open: update must stop
+// Git once the deadline passes and report it, and no process Git started may
+// outlive it.
+func TestUpdateSourceReturnsWhenGitHangs(t *testing.T) {
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	installDirect(t, env.home, env.stateDir, env.repo, []string{"claude"})
+	hang := "sleep 30 & echo $! > \"$PIDFILE\"; wait"
+	for _, tc := range []struct {
+		name, script string
+		wantArchive  bool
+	}{
+		{name: "rev-parse", script: "*' rev-parse '*) " + hang + ";;\n"},
+		{name: "archive", wantArchive: true, script: "*' rev-parse '*) echo " + strings.Repeat("a", 40) + ";;\n*' config '*) exit 1;;\n*' archive '*) touch \"$ARCHIVE_MARKER\"; " + hang + ";;\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			pidFile := filepath.Join(bin, "sleep.pid")
+			marker := filepath.Join(bin, "archive-reached")
+			script := "#!/bin/sh\ncase \"$*\" in\n*--local-env-vars*) ;;\n" + tc.script + "*) exit 2;;\nesac\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if raw, err := os.ReadFile(pidFile); err == nil {
+					if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
+			})
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
+			t.Setenv("PIDFILE", pidFile)
+			t.Setenv("ARCHIVE_MARKER", marker)
+			old := updateGitTimeout
+			updateGitTimeout = time.Second
+			t.Cleanup(func() { updateGitTimeout = old })
+
+			done := make(chan error, 1)
+			go func() {
+				done <- update([]string{"--source", env.repo, "--rev", "HEAD", "--dry-run", "--home", env.home, "--state-dir", env.stateDir}, strings.NewReader(""), io.Discard, false)
+			}()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "git timed out after 1s") {
+					t.Fatalf("update error = %v, want git timed out after 1s", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("hive update did not return after its Git deadline")
+			}
+			if _, err := os.Stat(marker); (err == nil) != tc.wantArchive {
+				t.Fatalf("git archive reached = %v, want %v", err == nil, tc.wantArchive)
+			}
+			raw, err := os.ReadFile(pidFile)
+			if err != nil {
+				t.Fatalf("the fake git never started its child: %v", err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(2 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("process %d that git started is still running after the deadline", pid)
+				}
+			}
+		})
+	}
+}
+
+// interruptingWriter runs interrupt at its first write: update writes the
+// summary once planning is done, after its last Git call.
+type interruptingWriter struct {
+	bytes.Buffer
+	interrupt func()
+	once      sync.Once
+}
+
+func (w *interruptingWriter) Write(b []byte) (int, error) {
+	w.once.Do(w.interrupt)
+	return w.Buffer.Write(b)
+}
+
+// TestUpdateSourceStopsWhenInterruptedAfterGit covers a signal that arrives
+// once the last Git call is done, while update extracts or plans: update must
+// neither save the plan (--out) nor apply it, which on the no-change path
+// would record the commit.
+func TestUpdateSourceStopsWhenInterruptedAfterGit(t *testing.T) {
+	requireGit(t)
+	for _, tc := range []struct {
+		name string
+		out  bool
+	}{{name: "out", out: true}, {name: "unchanged"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newUpdateEnv(t)
+			writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+			gitInitLocal(t, env.repo)
+			commit1 := gitCommitAll(t, env.repo, "init")
+			installFromCommit(t, env.home, env.stateDir, env.repo, commit1, []string{"claude"})
+			putCharacterization(t, filepath.Join(env.repo, "README.md"), "notes outside the catalogue\n")
+			commit2 := gitCommitAll(t, env.repo, "unrelated change")
+
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			old := updateSignalContext
+			updateSignalContext = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
+			t.Cleanup(func() { updateSignalContext = old })
+			planFile := filepath.Join(t.TempDir(), "update.plan")
+			args := env.args()
+			if tc.out {
+				args = env.args("--out", planFile)
+			}
+
+			out := &interruptingWriter{interrupt: cancel}
+			err := update(args, strings.NewReader(""), out, false)
+			if !errors.Is(err, errUpdateInterrupted) {
+				t.Errorf("update error = %v, want errUpdateInterrupted\noutput:\n%s", err, out.String())
+			}
+			if _, statErr := os.Stat(planFile); statErr == nil {
+				t.Error("update saved the plan after the interrupt")
+			}
+			entries, err := management.Releases(management.Options{Scope: "user", Home: env.home, StateDir: env.stateDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if slices.Contains(entry.Commits, commit2) {
+					t.Errorf("update recorded commit %s after the interrupt", commit2)
+				}
+			}
+		})
+	}
+}
+
+// TestUpdateSourceStopsGitOnSIGHUP runs hive update as its own process with a
+// fake git that hangs through a child, then sends hive SIGHUP, as closing its
+// terminal does: neither git nor its child may outlive hive, although Git
+// runs in its own session and the terminal's SIGHUP no longer reaches it.
+func TestUpdateSourceStopsGitOnSIGHUP(t *testing.T) {
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	installDirect(t, env.home, env.stateDir, env.repo, []string{"claude"})
+	bin := t.TempDir()
+	gitPIDFile := filepath.Join(bin, "git.pid")
+	childPIDFile := filepath.Join(bin, "child.pid")
+	script := "#!/bin/sh\ncase \"$*\" in\n*--local-env-vars*) ;;\n*' rev-parse '*) echo $$ > \"$GIT_PIDFILE.tmp\"; mv \"$GIT_PIDFILE.tmp\" \"$GIT_PIDFILE\"; sleep 30 & echo $! > \"$CHILD_PIDFILE.tmp\"; mv \"$CHILD_PIDFILE.tmp\" \"$CHILD_PIDFILE\"; wait;;\n*) exit 2;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	readPID := func(path string) int {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return 0
+		}
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		return pid
+	}
+	t.Cleanup(func() {
+		for _, path := range []string{gitPIDFile, childPIDFile} {
+			if pid := readPID(path); pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+
+	// Under nohup the test process inherits SIGHUP ignored. Catching it
+	// here stops ignoring it, and exec resets a caught signal to default,
+	// so the child still handles SIGHUP and covers H10.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+
+	cmd := exec.Command(os.Args[0], "update", "--source", env.repo, "--rev", "HEAD", "--dry-run", "--home", env.home, "--state-dir", env.stateDir)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "HIVE_VIEW_TEST_SERVE=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "HIVE_VIEW_TEST_SERVE=1", "PATH="+bin+string(os.PathListSeparator)+"/usr/bin:/bin", "GIT_PIDFILE="+gitPIDFile, "CHILD_PIDFILE="+childPIDFile)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	for deadline := time.Now().Add(10 * time.Second); readPID(childPIDFile) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fake git never started its child\noutput:\n%s", output.String())
+		}
+	}
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hive did not exit after SIGHUP")
+	}
+	for _, path := range []string{gitPIDFile, childPIDFile} {
+		pid := readPID(path)
+		for deadline := time.Now().Add(2 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("process %d (%s) is still running after hive exited on SIGHUP", pid, filepath.Base(path))
+			}
+		}
+	}
+}
+
+// TestUpdateSourceKeepsIgnoredSignalsIgnored runs hive update as its own
+// process started with SIGHUP or SIGINT ignored, as nohup or a shell's
+// background job does, and sends it that signal while Git runs: update must
+// leave the signal ignored and complete, not stop as interrupted.
+func TestUpdateSourceKeepsIgnoredSignalsIgnored(t *testing.T) {
+	realGit := requireGit(t)
+	env := newUpdateEnv(t)
+	writeUpdateCatalog(t, env.repo, skillBody("Preserve evidence.\n"))
+	gitInitLocal(t, env.repo)
+	commit := gitCommitAll(t, env.repo, "init")
+	installFromCommit(t, env.home, env.stateDir, env.repo, commit, []string{"claude"})
+	exe, err := management.HiveExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, trap string
+		sig        syscall.Signal
+	}{{name: "SIGHUP", trap: "HUP", sig: syscall.SIGHUP}, {name: "SIGINT", trap: "INT", sig: syscall.SIGINT}} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			started, resume := filepath.Join(bin, "started"), filepath.Join(bin, "resume")
+			script := "#!/bin/sh\ncase \"$*\" in\n*--verify*) touch \"$GIT_STARTED\"; while [ ! -e \"$GIT_RESUME\" ]; do sleep 0.05; done;;\nesac\nexec \"$REAL_GIT\" \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", "trap '' "+tc.trap+"; exec \"$0\" \"$@\"", os.Args[0], "update", "--source", env.repo, "--rev", "HEAD", "--dry-run", "--home", env.home, "--state-dir", env.stateDir)
+			for _, kv := range os.Environ() {
+				if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "HIVE_VIEW_TEST_SERVE=") {
+					cmd.Env = append(cmd.Env, kv)
+				}
+			}
+			cmd.Env = append(cmd.Env, "HIVE_VIEW_TEST_SERVE=1", "PATH="+bin+string(os.PathListSeparator)+"/usr/bin:/bin", "REAL_GIT="+realGit, "GIT_STARTED="+started, "GIT_RESUME="+resume, "HIVE_TEST_EXECUTABLE="+exe)
+			var output bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			t.Cleanup(func() { _ = cmd.Process.Kill() })
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(started); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("hive never reached git rev-parse\noutput:\n%s", output.String())
+				}
+			}
+			if err := cmd.Process.Signal(tc.sig); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(300 * time.Millisecond)
+			if err := os.WriteFile(resume, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-exited:
+				if err != nil || !strings.Contains(output.String(), "Preview: installation was not changed.") {
+					t.Fatalf("update with %s ignored did not complete: %v\noutput:\n%s", tc.name, err, output.String())
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("hive did not exit")
+			}
+		})
+	}
+}
+
 // TestArchiveGitCommitFailsPastSizeLimit covers an archive larger than the
 // limit: the reader stops at the limit, so Git must be stopped rather than
 // left blocked on a full pipe while the command waits for it.
 func TestArchiveGitCommitFailsPastSizeLimit(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "git")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexec yes\n"), 0o700); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ncase \"$*\" in *' config '*) exit 1;; esac\nexec yes\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	old := archiveSizeLimit
@@ -466,7 +912,7 @@ func TestArchiveGitCommitFailsPastSizeLimit(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := archiveGitCommit(fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
+		_, err := archiveGitCommit(t.Context(), fake, os.Environ(), t.TempDir(), strings.Repeat("a", 40), "hive-x")
 		done <- err
 	}()
 	select {
@@ -485,7 +931,7 @@ func TestFilteredGitEnvDropsRepositoryOverrides(t *testing.T) {
 		t.Setenv(key, "/elsewhere")
 	}
 	t.Setenv("GIT_AUTHOR_NAME", "kept")
-	env, err := filteredGitEnv(gitPath)
+	env, err := filteredGitEnv(t.Context(), gitPath)
 	if err != nil {
 		t.Fatal(err)
 	}
