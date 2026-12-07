@@ -1274,3 +1274,70 @@ func TestAwaitViewStoreWaitsForTheStoreLoop(t *testing.T) {
 		t.Fatalf("a loop that already ended needs no wait, got %v", err)
 	}
 }
+
+// exitedViewPID returns the PID of a process that has exited and been reaped.
+func exitedViewPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestViewStopServerReportsAReplacementOnceTheOldPidIsGone(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rival.Release()
+	began := time.Now()
+	err = stopViewServer(p, serverInfo{PID: exitedViewPID(t)})
+	if !errors.Is(err, errViewServerReplaced) {
+		t.Fatalf("stop with the old pid gone and the lock held by another process = %v", err)
+	}
+	if waited := time.Since(began); waited >= viewStopWait() {
+		t.Fatalf("waited %s, the whole stop wait, before seeing the replacement", waited)
+	}
+}
+
+func TestViewRestartWaitsForAReplacementStillStarting(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	p := newViewPaths(f.stateDir)
+	launched := make(chan error, 1)
+	go func() {
+		// The replacement comes up after the stop wait of a short restart.
+		time.Sleep(500 * time.Millisecond)
+		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(before.Port), "--token-stdin"}, p.log, []byte(before.Token+"\n"))
+		launched <- err
+	}()
+	var out bytes.Buffer
+	if err := viewRestartReplaced(p, &out, before); err != nil {
+		t.Fatalf("restart replaced by a server still starting: %v", err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("output = %q", out.String())
+	}
+	if after := f.info(); after.Token != before.Token || after.Port != before.Port {
+		t.Fatal("the replacement does not keep the port and token")
+	}
+
+	rotated := before
+	otherHex := strings.Repeat("0", 64)
+	rotated.Token = otherHex
+	if err := viewRestartReplaced(p, &out, rotated); err == nil || !strings.Contains(err.Error(), "lost access") {
+		t.Fatalf("a replacement with another token must report lost access, got %v", err)
+	}
+	f.mustView("stop")
+}

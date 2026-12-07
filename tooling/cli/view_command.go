@@ -612,6 +612,11 @@ func viewStop(p viewPaths, w io.Writer) error {
 	return nil
 }
 
+// errViewServerReplaced reports that the server stopViewServer signalled has
+// exited while another process, such as the server of a concurrent restart,
+// holds server.lock.
+var errViewServerReplaced = errors.New("another viewer server now holds the state directory")
+
 // stopViewServer signals info.PID: the caller has already matched its health.
 func stopViewServer(p viewPaths, info serverInfo) error {
 	// ESRCH: the server exited after its health matched, such as under a
@@ -620,6 +625,7 @@ func stopViewServer(p viewPaths, info serverInfo) error {
 		return fmt.Errorf("cannot signal pid %d: %w", info.PID, err)
 	}
 	deadline := time.Now().Add(viewStopWait())
+	var gone time.Time
 	for {
 		held, err := viewLockHeld(p)
 		if err != nil {
@@ -628,6 +634,16 @@ func stopViewServer(p viewPaths, info serverInfo) error {
 		if !held {
 			_ = os.Remove(p.info)
 			return nil
+		}
+		// A lock still held once info.PID is gone belongs to another process;
+		// start, stop and status probe it for an instant, so only a hold that
+		// lasts past their retry window means a replacement.
+		if syscall.Kill(info.PID, 0) == syscall.ESRCH {
+			if gone.IsZero() {
+				gone = time.Now()
+			} else if time.Since(gone) > viewLockRetryLimit {
+				return fmt.Errorf("pid %d exited, but %w; run `hive view status`", info.PID, errViewServerReplaced)
+			}
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("pid %d did not release the server lock within %s", info.PID, viewStopWait())
@@ -665,11 +681,8 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 		return errors.New("server.json holds no token and port that restart can reuse; nothing was stopped: run `hive view stop`, then `hive view start`")
 	}
 	if err := stopViewServer(p, old); err != nil {
-		// A concurrent restart may have replaced the server first, taking the
-		// lock this wait expected to see released.
-		if info, running, runErr := viewRunning(p); runErr == nil && running && info.PID != old.PID && info.Port == old.Port && info.Token == old.Token {
-			fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
-			return nil
+		if errors.Is(err, errViewServerReplaced) {
+			return viewRestartReplaced(p, w, old)
 		}
 		return err
 	}
@@ -687,6 +700,22 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 	}
 	if err != nil {
 		return viewRestartLost(p, w, old, pid, err)
+	}
+	fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
+	return nil
+}
+
+// viewRestartReplaced handles a restart whose server was replaced during its
+// stop, such as by a concurrent restart: the replacement may still be in its
+// Startup pass, so it waits for it as start waits for its own server, and
+// succeeds when it serves the same port and token.
+func viewRestartReplaced(p viewPaths, w io.Writer, old serverInfo) error {
+	info, err := waitViewReady(p, 0)
+	if err != nil {
+		return fmt.Errorf("pid %d stopped and another viewer server took the state directory, but it did not answer: %w", old.PID, err)
+	}
+	if info.PID == old.PID || info.Port != old.Port || info.Token != old.Token {
+		return fmt.Errorf("pid %d stopped and another viewer server (pid %d) replaced it without its port and token; tabs already open lost access: run `hive view open`", old.PID, info.PID)
 	}
 	fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
 	return nil
