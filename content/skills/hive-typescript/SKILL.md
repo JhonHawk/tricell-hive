@@ -16,3 +16,5 @@ Applies when you read or edit `.ts` or `.tsx` files. Start from [type system dis
 6. **Tests and logs.** Write tests as [Tests](../hive-core/build/tests.md) sets; log through the project's structured logger with an identifier that lets you trace the case, leaving no `console.log` in shipped code.
 
 A lint or type-checker suppression (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`) is a defect to resolve, not a tool: read [suppression review](../hive-core/review/suppression-review.md) before adding one.
+
+For `.go` files, read [Go](../hive-core/principles/go.md) instead.

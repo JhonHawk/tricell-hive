@@ -61,6 +61,8 @@ var homePhrases = []homePhrase{
 	{"allows creating or changing it only through this mode", "content/skills/audit-harness/references/engram-workspace.md"},
 	{"copy into the brief of every child, builder or reviewer, each of its lines whose trigger applies", "content/skills/hive-core/delegation/child-brief.md"},
 	{"is reported as not verified among the omitted checks, with that environment and the cause", "content/skills/hive-core/close/close-report.md"},
+	{"The repository's linter and formatter configuration and its contributing docs win over this leaf, and so do the rules of its `CODING_STANDARDS.md` when it has one", "content/skills/hive-core/principles/go.md"},
+	{"It does not restate what the compiler, `go vet`, `gofmt` or staticcheck report", "content/skills/hive-core/principles/go.md"},
 }
 
 // homeProblems returns one line per phrase whose files under

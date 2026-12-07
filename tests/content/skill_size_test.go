@@ -33,10 +33,11 @@ func wholeReadProblem(label string, size int64) string {
 	return fmt.Sprintf("%s: whole-read file is %d bytes, over the %d-byte limit: split it by responsibility into files each linked with its read condition; do not raise the limit or trim a rule's text to fit", label, size, wholeReadLimit)
 }
 
-// languageLeafBudget is the largest size, in bytes, of the language leaf's
-// SKILL.md. A loading budget, not a host limit: its `paths` load it in every
-// session that edits a TypeScript file, so it changes only by the user's
-// decision.
+// languageLeafBudget is the largest size, in bytes, of a language leaf: the
+// hive-typescript SKILL.md, whose `paths` load it in every session that edits
+// a TypeScript file, and each language principle, read before every edit of
+// its language. A loading budget, not a host limit, so it changes only by the
+// user's decision.
 const languageLeafBudget = 4000
 
 // languageLeafProblem returns the failure for a language leaf of size bytes,
@@ -45,7 +46,7 @@ func languageLeafProblem(label string, size int64) string {
 	if size <= languageLeafBudget {
 		return ""
 	}
-	return fmt.Sprintf("%s: %d bytes, over the %d-byte budget of a leaf every TypeScript session loads: move what only some edits need to a reference the leaf links with its read condition; raising the budget is the user's decision", label, size, languageLeafBudget)
+	return fmt.Sprintf("%s: %d bytes, over the %d-byte budget of a language leaf, which every session that edits its language reads: move what only some edits need to a reference the leaf links with its read condition; raising the budget is the user's decision", label, size, languageLeafBudget)
 }
 
 // entrypointProblem returns the failure for a SKILL.md of size bytes, or ""
