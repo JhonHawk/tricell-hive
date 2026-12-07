@@ -174,7 +174,7 @@ test("a read whose headers fetch cannot send fails at once without a retry", asy
     failure instanceof TypeError,
     "the read did not fail before any backoff",
   );
-  assert.ok(calls <= 1, `the request was sent ${calls} times`);
+  assert.equal(calls, 0, "a request with headers fetch cannot send was sent");
   await read;
 });
 
