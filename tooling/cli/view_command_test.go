@@ -1111,6 +1111,7 @@ func TestViewRestartRefusesWithoutAMatchingServer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			shortViewStopWait(t)
+			shortViewStartWait(t)
 			f := newViewFixture(t)
 			if err := viewer.PrepareState(f.stateDir); err != nil {
 				t.Fatal(err)
@@ -1515,6 +1516,15 @@ func shortViewStopWait(t *testing.T) {
 	t.Cleanup(func() { viewShutdownTimeout = saved })
 }
 
+// shortViewStartWait shortens start's wait for its server, which restart also
+// spends while the lock is held and no server has written server.json.
+func shortViewStartWait(t *testing.T) {
+	t.Helper()
+	saved := viewStartTimeout
+	viewStartTimeout = time.Second
+	t.Cleanup(func() { viewStartTimeout = saved })
+}
+
 func TestViewRestartWaitsForAServerInTransition(t *testing.T) {
 	f := newViewFixture(t)
 	f.mustView("start")
@@ -1541,6 +1551,72 @@ func TestViewRestartWaitsForAServerInTransition(t *testing.T) {
 	}
 	if after := f.info(); after.PID == running.PID || after.Token != running.Token || after.Port != running.Port {
 		t.Fatal("restart did not restart the server with its port and token")
+	}
+	f.mustView("stop")
+}
+
+// launchViewServer starts a server with info's port and token after delay,
+// as a concurrent restart's launch does.
+func launchViewServer(f *viewFixture, info serverInfo, delay time.Duration) <-chan error {
+	launched := make(chan error, 1)
+	go func() {
+		time.Sleep(delay)
+		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(info.Port), "--token-stdin"}, newViewPaths(f.stateDir).log, []byte(info.Token+"\n"))
+		launched <- err
+	}()
+	return launched
+}
+
+func TestViewRestartWaitsOutTheGapBetweenAnotherRestartsServers(t *testing.T) {
+	slowViewLaunches(t)
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	// Another restart has stopped the server and its child has not yet taken
+	// the lock.
+	launched := launchViewServer(f, before, 300*time.Millisecond)
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, f.deps()); err != nil {
+		t.Fatalf("restart in another restart's gap: %v", err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("restart in another restart's gap reported %q", out.String())
+	}
+	f.mustView("stop")
+}
+
+func TestViewRestartWaitsForAServerStillInStartup(t *testing.T) {
+	slowViewLaunches(t)
+	shortViewStopWait(t)
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	p := newViewPaths(f.stateDir)
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The new server holds the lock through a Startup pass longer than the
+	// stop wait before it writes server.json.
+	go func() {
+		time.Sleep(viewStopWait() + 500*time.Millisecond)
+		rival.Release()
+	}()
+	launched := launchViewServer(f, before, viewStopWait()+500*time.Millisecond)
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, f.deps()); err != nil {
+		t.Fatalf("restart while another server was in Startup: %v", err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("output = %q", out.String())
 	}
 	f.mustView("stop")
 }

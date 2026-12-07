@@ -31,14 +31,16 @@ import (
 // state itself lives in tooling/viewer; this file is the command line around
 // it and injects the readers that need cli helpers.
 
+// viewStartTimeout bounds how long start waits for its own server to answer.
+// Startup reads every stored work, so a viewer with dozens of works can take
+// several seconds; a shorter bound killed a healthy server. It is a variable
+// only so tests can shorten it.
+var viewStartTimeout = 60 * time.Second
+
 const (
-	// viewStartTimeout bounds how long start waits for its own server to
-	// answer. Startup reads every stored work, so a viewer with dozens of works
-	// can take several seconds; a shorter bound killed a healthy server.
-	viewStartTimeout = 60 * time.Second
-	viewHealthLimit  = 2 * time.Second
-	viewPollStep     = 50 * time.Millisecond
-	viewInfoLimit    = 64 << 10
+	viewHealthLimit = 2 * time.Second
+	viewPollStep    = 50 * time.Millisecond
+	viewInfoLimit   = 64 << 10
 
 	// viewTestServeEnv makes the test binary run as the server (see TestMain).
 	// Only while it is set does `serve` read viewPollIntervalEnv, so the poll
@@ -673,23 +675,15 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 	if err := viewer.ValidateStateOptions(viewer.Options{StateDir: p.state, GitRemote: viewGitRemote(newGitRunner()), HiveProject: viewHiveProject}); err != nil {
 		return err
 	}
-	held, err := viewLockHeld(p)
-	if err != nil {
-		return err
-	}
-	if !held {
-		if err := os.Remove(p.info); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		fmt.Fprintln(w, "The viewer is not running; nothing was restarted. Start it with `hive view start`.")
-		return nil
-	}
 	old, running, err := viewRestartTarget(p)
 	if err != nil {
 		return err
 	}
 	if !running {
-		fmt.Fprintln(w, "The viewer stopped while restart waited for it; nothing was restarted. Start it with `hive view start`.")
+		if err := os.Remove(p.info); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		fmt.Fprintln(w, "The viewer is not running; nothing was restarted. Start it with `hive view start`.")
 		return nil
 	}
 	if !validViewToken(old.Token) || checkViewPort(old.Port) != nil || old.Port == 0 {
@@ -720,12 +714,16 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 	return nil
 }
 
-// viewRestartTarget reads the server restart stops. One that does not answer
-// as server.json says may be in the middle of a concurrent stop or restart, so
-// it reads again until the stop wait ends before refusing; it never signals.
-// running is false when server.lock stays free past the probe window.
+// viewRestartTarget reads the server restart stops. A concurrent stop or
+// restart can leave the lock free for a moment between servers, or held by a
+// new server still in its Startup pass before it writes server.json, so it
+// reads again, never signalling: while the lock is held and server.json is
+// missing or names a pid that has exited, for as long as start waits for its
+// own server; while server.json names a live process that does not answer,
+// for the stop wait. running is false when server.lock stays free past the
+// probe window.
 func viewRestartTarget(p viewPaths) (info serverInfo, running bool, err error) {
-	deadline := time.Now().Add(viewStopWait())
+	began := time.Now()
 	var free time.Time
 	for {
 		held, err := viewLockHeld(p)
@@ -747,11 +745,20 @@ func viewRestartTarget(p viewPaths) (info serverInfo, running bool, err error) {
 				return info, true, nil
 			}
 		}
-		if time.Now().After(deadline) {
-			if readErr != nil {
+		starting := errors.Is(readErr, os.ErrNotExist) || (readErr == nil && syscall.Kill(info.PID, 0) == syscall.ESRCH)
+		limit := viewStopWait()
+		if starting {
+			limit = viewStartTimeout
+		}
+		if held && time.Since(began) > limit {
+			switch {
+			case starting:
+				return serverInfo{}, false, fmt.Errorf("the server lock is held but no viewer server answered within %s; nothing was stopped", limit)
+			case readErr != nil:
 				return serverInfo{}, false, fmt.Errorf("the server lock is held but server.json is unreadable (%v); nothing was stopped", readErr)
+			default:
+				return serverInfo{}, false, fmt.Errorf("the server lock is held but pid %d from server.json did not confirm it is the viewer (%v); nothing was stopped", info.PID, healthErr)
 			}
-			return serverInfo{}, false, fmt.Errorf("the server lock is held but pid %d from server.json did not confirm it is the viewer (%v); nothing was stopped", info.PID, healthErr)
 		}
 		time.Sleep(viewPollStep)
 	}
