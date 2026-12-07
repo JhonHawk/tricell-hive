@@ -23,9 +23,7 @@ const (
 	coreSkillName     = "hive-core"
 	// principlesDomain is the domain of the principle leaves; its index is
 	// principles/index.md and is not a leaf.
-	principlesDomain = "principles"
-	// goLeafName is the language principle for Go files, which keeps the
-	// languageLeafBudget besides the whole-read limit.
+	principlesDomain    = "principles"
 	goLeafName          = "go"
 	principleIndexFile  = "index.md"
 	domainsManifestPath = "assets/domains.json"
