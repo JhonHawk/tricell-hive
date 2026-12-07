@@ -485,10 +485,12 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	fmt.Fprintf(w, "viewer listening on %s (pid %d)\n", info.url(), info.PID)
 
 	var result error
+	pending := runDone
 	select {
 	case <-ctx.Done():
 	case result = <-serveErr:
 	case result = <-runDone:
+		pending = nil
 		if result == nil {
 			result = errors.New("the store loop stopped")
 		}
@@ -497,7 +499,26 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 	shutdown, cancel := context.WithTimeout(context.Background(), viewShutdownTimeout)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
+	if err := awaitViewStore(shutdown, pending); err != nil {
+		runOpts.OnError(err)
+	}
 	return result
+}
+
+// awaitViewStore waits for the store loop to end before serve returns and
+// releases server.lock, so a server that restart starts next never runs its
+// Startup pass while this one still writes the state directory. ctx, the
+// shutdown timeout that stop's wait for the lock already covers, bounds it.
+func awaitViewStore(ctx context.Context, runDone <-chan error) error {
+	if runDone == nil {
+		return nil
+	}
+	select {
+	case err := <-runDone:
+		return err
+	case <-ctx.Done():
+		return errors.New("the store loop did not stop within the shutdown timeout; releasing the server lock anyway")
+	}
 }
 
 // readViewToken reads at most a token, its newline and one byte more, to tell

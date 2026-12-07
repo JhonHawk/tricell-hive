@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1239,5 +1240,37 @@ func TestViewServeRejectsAnInvalidStdinTokenWithoutRepeatingIt(t *testing.T) {
 	wellFormed := strings.Repeat("0123456789abcdef", 4)
 	if got, err := readViewToken(strings.NewReader(wellFormed + "\n")); err != nil || got != wellFormed {
 		t.Fatalf("valid token read as %v", err)
+	}
+}
+
+// The overlap this guards (the old server still in a store write while the
+// next one starts) cannot be produced on demand: it needs SIGTERM to land in
+// the Startup or maintenance pass. The test pins the order serve relies on:
+// the wait ends only when the store loop has ended, or at the shutdown bound.
+func TestAwaitViewStoreWaitsForTheStoreLoop(t *testing.T) {
+	runDone := make(chan error, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		runDone <- nil
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	began := time.Now()
+	if err := awaitViewStore(ctx, runDone); err != nil {
+		t.Fatalf("await: %v", err)
+	}
+	if waited := time.Since(began); waited < 150*time.Millisecond {
+		t.Fatalf("returned after %s, before the store loop ended", waited)
+	}
+
+	stuck, cancelStuck := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelStuck()
+	err := awaitViewStore(stuck, make(chan error))
+	if err == nil || !strings.Contains(err.Error(), "shutdown timeout") {
+		t.Fatalf("a loop that never ends must give up at the bound, got %v", err)
+	}
+
+	if err := awaitViewStore(ctx, nil); err != nil {
+		t.Fatalf("a loop that already ended needs no wait, got %v", err)
 	}
 }
