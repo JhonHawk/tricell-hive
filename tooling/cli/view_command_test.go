@@ -1341,3 +1341,16 @@ func TestViewRestartWaitsForAReplacementStillStarting(t *testing.T) {
 	}
 	f.mustView("stop")
 }
+
+func TestViewStopServerToleratesAServerThatAlreadyExited(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	// Its health matched, then a concurrent stop or restart ended it before
+	// this SIGTERM: the free lock, not the signal, says it stopped.
+	if err := stopViewServer(p, serverInfo{PID: exitedViewPID(t)}); err != nil {
+		t.Fatalf("stop of a server that already exited = %v", err)
+	}
+}
