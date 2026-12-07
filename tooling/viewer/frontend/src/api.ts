@@ -60,6 +60,27 @@ export class HttpError extends Error {
     super(`Viewer request failed (HTTP ${status})`);
   }
 }
+// A read the network refuses, as during `hive view restart`, is retried after
+// these waits (about four seconds in all) before the page reports the viewer
+// unreachable. The token stays: only a 403 drops it.
+const READ_RETRY_DELAYS = [250, 500, 1000, 2000];
+function wait(delay: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, delay);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
 export class AccessClient {
   token = "";
   private opening: Promise<void> | undefined;
@@ -114,7 +135,7 @@ export class AccessClient {
     if (method !== "GET") {
       await this.request("/api/health", "GET", undefined, signal);
     }
-    const response = await this.fetcher(path, {
+    const init: RequestInit = {
       method,
       ...(signal ? { signal } : {}),
       headers: {
@@ -126,7 +147,13 @@ export class AccessClient {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
       credentials: "same-origin",
-    });
+    };
+    const response = await this.send(
+      path,
+      init,
+      method === "GET" ? READ_RETRY_DELAYS : [],
+      signal,
+    );
     if (
       response.headers.get(TIMELINE_REVISION_HEADER) !==
       String(TIMELINE_CONTRACT_REVISION)
@@ -165,6 +192,24 @@ export class AccessClient {
       });
     }
     return responseJSON ? response.json() : undefined;
+  }
+  // fetch rejects with a TypeError when the network refuses the request; an
+  // HTTP answer, a 403 included, resolves and is never retried here.
+  private async send(
+    path: string,
+    init: RequestInit,
+    delays: readonly number[],
+    signal?: AbortSignal,
+  ) {
+    for (const delay of delays) {
+      try {
+        return await this.fetcher(path, init);
+      } catch (error) {
+        if (!(error instanceof TypeError) || signal?.aborted) throw error;
+      }
+      await wait(delay, signal);
+    }
+    return this.fetcher(path, init);
   }
 }
 export type NavigationEntry = {
