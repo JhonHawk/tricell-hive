@@ -537,7 +537,7 @@ const (
 // any character device, would block until EOF with nothing on screen.
 func readViewTokenPipe(f *os.File) (string, error) {
 	if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
-		return "", errors.New("--token-stdin reads the access token from a pipe, as `hive view restart` writes it; it does not read a terminal")
+		return "", errors.New("standard input is a terminal or another character device: --token-stdin reads the access token from the pipe `hive view restart` writes")
 	}
 	return readViewToken(f)
 }

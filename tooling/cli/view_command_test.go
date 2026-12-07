@@ -1363,7 +1363,7 @@ func TestViewServeRefusesATerminalForTheStdinToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	if _, err := readViewTokenPipe(device); err == nil || !strings.Contains(err.Error(), "does not read a terminal") {
+	if _, err := readViewTokenPipe(device); err == nil || !strings.Contains(err.Error(), "character device") {
 		t.Fatalf("token read from a character device = %v", err)
 	}
 	r, w, err := os.Pipe()
