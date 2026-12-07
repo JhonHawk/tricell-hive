@@ -106,6 +106,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - Before deciding whether a child does a piece of work: [delegation](skill:hive-core/delegation/delegation.md).
 - Before briefing or waiting for a child: [child brief](skill:hive-core/delegation/child-brief.md).
 - Before briefing a reviewing or verifying child: [reviewer brief](skill:hive-core/delegation/reviewer-brief.md).
+- Before handing tracker writes to a child: [delegated tracker writes](skill:hive-core/delegation/delegated-tracker-writes.md).
 - Before an effect in unattended work: [unattended effects](skill:hive-core/delegation/unattended-effects.md).
 
 ### UI
