@@ -1110,6 +1110,7 @@ func TestViewRestartRefusesWithoutAMatchingServer(t *testing.T) {
 		{"another process", bystanderInfo},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			shortViewStopWait(t)
 			f := newViewFixture(t)
 			if err := viewer.PrepareState(f.stateDir); err != nil {
 				t.Fatal(err)
@@ -1503,4 +1504,43 @@ func TestViewRestartWaitsAfterAStopTimeoutOnceTheOldPidIsGone(t *testing.T) {
 	if _, err := viewRestartStopFailed(p, io.Discard, stuck, errors.New("pid did not release the server lock")); err == nil || !strings.Contains(err.Error(), "lose access once it exits") {
 		t.Fatalf("a server still running past the stop wait must say tabs lose access when it exits, got %v", err)
 	}
+}
+
+// shortViewStopWait shortens the stop wait, which restart also spends reading
+// a server that does not answer before it refuses.
+func shortViewStopWait(t *testing.T) {
+	t.Helper()
+	saved := viewShutdownTimeout
+	viewShutdownTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { viewShutdownTimeout = saved })
+}
+
+func TestViewRestartWaitsForAServerInTransition(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	running := f.info()
+	// A concurrent restart is between servers: server.json does not yet name
+	// the server that answers.
+	transient := running
+	transient.PID = exitedViewPID(t)
+	data, err := json.Marshal(transient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.serverJSON(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		settled, _ := json.Marshal(running)
+		_ = os.WriteFile(f.serverJSON(), settled, 0o600)
+	}()
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, f.deps()); err != nil {
+		t.Fatalf("restart during another restart's transition: %v", err)
+	}
+	if after := f.info(); after.PID == running.PID || after.Token != running.Token || after.Port != running.Port {
+		t.Fatal("restart did not restart the server with its port and token")
+	}
+	f.mustView("stop")
 }

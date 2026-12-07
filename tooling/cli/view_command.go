@@ -684,12 +684,13 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 		fmt.Fprintln(w, "The viewer is not running; nothing was restarted. Start it with `hive view start`.")
 		return nil
 	}
-	old, err := readServerInfo(p.info)
+	old, running, err := viewRestartTarget(p)
 	if err != nil {
-		return fmt.Errorf("the server lock is held but server.json is unreadable (%v); nothing was stopped", err)
+		return err
 	}
-	if err := viewHealth(old, p); err != nil {
-		return fmt.Errorf("the server lock is held but pid %d from server.json did not confirm it is the viewer (%v); nothing was stopped", old.PID, err)
+	if !running {
+		fmt.Fprintln(w, "The viewer stopped while restart waited for it; nothing was restarted. Start it with `hive view start`.")
+		return nil
 	}
 	if !validViewToken(old.Token) || checkViewPort(old.Port) != nil || old.Port == 0 {
 		return errors.New("server.json holds no token and port that restart can reuse; nothing was stopped: run `hive view stop`, then `hive view start`")
@@ -717,6 +718,43 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 	}
 	fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
 	return nil
+}
+
+// viewRestartTarget reads the server restart stops. One that does not answer
+// as server.json says may be in the middle of a concurrent stop or restart, so
+// it reads again until the stop wait ends before refusing; it never signals.
+// running is false when server.lock stays free past the probe window.
+func viewRestartTarget(p viewPaths) (info serverInfo, running bool, err error) {
+	deadline := time.Now().Add(viewStopWait())
+	var free time.Time
+	for {
+		held, err := viewLockHeld(p)
+		if err != nil {
+			return serverInfo{}, false, err
+		}
+		switch {
+		case held:
+			free = time.Time{}
+		case free.IsZero():
+			free = time.Now()
+		case time.Since(free) > viewReplacementFreeWindow:
+			return serverInfo{}, false, nil
+		}
+		info, readErr := readServerInfo(p.info)
+		var healthErr error
+		if readErr == nil {
+			if healthErr = viewHealth(info, p); healthErr == nil {
+				return info, true, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			if readErr != nil {
+				return serverInfo{}, false, fmt.Errorf("the server lock is held but server.json is unreadable (%v); nothing was stopped", readErr)
+			}
+			return serverInfo{}, false, fmt.Errorf("the server lock is held but pid %d from server.json did not confirm it is the viewer (%v); nothing was stopped", info.PID, healthErr)
+		}
+		time.Sleep(viewPollStep)
+	}
 }
 
 // viewRestartStopFailed decides what a failed stop means for restart: another
