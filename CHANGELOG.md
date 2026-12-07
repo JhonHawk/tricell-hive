@@ -12,13 +12,15 @@ raise the minor or the patch version.
 
 ### Changed
 
-- The build runs to delivery past technical doubts it can check: a fact it
-  can verify by reading, running or measuring is verified, not asked, and a
-  decision is asked only when it rests on a fact that needs an access the
-  agent lacks, a person, production or spend. The build ends its turn for
-  the decisions that are the user's only once no remaining task can go on
-  without them, asking them together, and lists the decisions it took
-  without asking in the delivery report under «What I decided».
+- The build runs to delivery past technical doubts it can check. Criterion e
+  of the questions leaf now sends a decision to the user only when it rests
+  on a fact that needs an access the agent lacks, a person, production or
+  spend; any other fact is verified first, and the other criteria still
+  apply. A decision whose options no consequence separates is taken and
+  listed instead of asked. The build ends its turn for the user's decisions
+  only once no remaining task can go on without them, and shows the
+  decisions it took without asking in the first message that ends a turn,
+  the delivery report included, under «What I decided».
 
 - `--audit-session`'s `review_rounds_per_candidate` counts the rounds of each
   named branch, pull request or worktree apart, and reports a third round
