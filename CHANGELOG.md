@@ -12,6 +12,12 @@ raise the minor or the patch version.
 
 ### Changed
 
+- `--audit-session`'s `review_rounds_per_candidate` counts the rounds of each
+  named branch, pull request or worktree apart, and reports a third round
+  that follows a user answer, a prompt or a question-card answer, as
+  `review` instead of `fail`. Sessions with two candidates, or whose extra
+  round the user asked for, had been reported as `fail`.
+
 - A finding of the code review is confirmed only when the main thread
   reproduces it itself, or, for a contradiction between documents,
   instructions or project rules, or between the code and a project rule or
