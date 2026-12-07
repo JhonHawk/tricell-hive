@@ -99,8 +99,8 @@ test("direct writes require server revision acknowledgment and preserve the requ
 
 // A tab open across `hive view restart`: the server is briefly unreachable
 // and comes back with the same token.
-function openTab(fetcher: typeof fetch) {
-  const items = new Map([[TOKEN_KEY, "kept-access"]]);
+function openTab(fetcher: typeof fetch, stored = "kept-access") {
+  const items = new Map([[TOKEN_KEY, stored]]);
   const storage: StorageLike = {
     getItem: (key) => items.get(key) ?? null,
     setItem: (key, value) => void items.set(key, value),
@@ -153,6 +153,29 @@ test("a read stops retrying after about four seconds and still keeps the token",
   await read;
   assert.equal(calls, 5);
   assert.equal(items.get(TOKEN_KEY), "kept-access");
+});
+
+test("a read whose headers fetch cannot send fails at once without a retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0;
+  // Like fetch, the fetcher rejects with a TypeError for a header value
+  // outside Latin-1, such as one from an edited sessionStorage.
+  const { access } = openTab(async (path, options) => {
+    calls++;
+    return fetch(new Request(`http://127.0.0.1${String(path)}`, options));
+  }, "kept-acc\u20acss");
+  let failure: unknown;
+  const read = access.request("/api/index").catch((error: unknown) => {
+    failure = error;
+  });
+  await settle();
+  await settle();
+  assert.ok(
+    failure instanceof TypeError,
+    "the read did not fail before any backoff",
+  );
+  assert.ok(calls <= 1, `the request was sent ${calls} times`);
+  await read;
 });
 
 test("a 403 and a write are never retried", async (t) => {

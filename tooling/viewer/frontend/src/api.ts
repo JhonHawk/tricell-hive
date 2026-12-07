@@ -194,13 +194,17 @@ export class AccessClient {
     return responseJSON ? response.json() : undefined;
   }
   // fetch rejects with a TypeError when the network refuses the request; an
-  // HTTP answer, a 403 included, resolves and is never retried here.
+  // HTTP answer, a 403 included, resolves and is never retried here. fetch
+  // also rejects with a TypeError for headers it cannot send, such as a value
+  // outside Latin-1: building them first fails that request at once, so the
+  // TypeError the loop retries is the network's.
   private async send(
     path: string,
     init: RequestInit,
     delays: readonly number[],
     signal?: AbortSignal,
   ) {
+    new Headers(init.headers);
     for (const delay of delays) {
       try {
         return await this.fetcher(path, init);

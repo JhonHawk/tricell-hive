@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sourceDigest": "0a9f09aa93c7ab936d287deacba2a9c672f06381b21a1746a12c25f607261130",
+  "sourceDigest": "c143fc2b2090d608f58a2b541f3701f19fb9fd16bb65330a0fa3d79a458a3c0a",
   "entrypoint": "index.html",
   "files": [
     {
@@ -9,13 +9,13 @@
       "mime": "text/css; charset=utf-8"
     },
     {
-      "path": "assets/index-DddGTGHJ.js",
-      "sha256": "7ad85ff350561cc476f03775adc0d4eadf8356732335a116a73d398dc0a0ffbc",
+      "path": "assets/index-Y01DOvfD.js",
+      "sha256": "5077a8b7b620238aff7d8772f4078e3eff8de0e6d30a295eacaa306709099196",
       "mime": "text/javascript; charset=utf-8"
     },
     {
       "path": "index.html",
-      "sha256": "729179f2e00800087261bc797433fe546dad61ab3c8a1e4e2c10953650b53073",
+      "sha256": "76ea5e9e6039c6434e78abf91976d901836182c71f8deb186fc04954fb0bd721",
       "mime": "text/html; charset=utf-8"
     }
   ]
