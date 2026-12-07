@@ -150,6 +150,15 @@ raise the minor or the patch version.
 
 ### Added
 
+- A Go rule, `hive-core/principles/go.md`, read before writing or reviewing
+  `.go` code. It holds only judgment that the compiler, `go vet`, `gofmt`
+  and staticcheck cannot check (error context and `%w`, sentinels or error
+  types, interfaces declared by their consumer, context and goroutine
+  ownership, zero values, generics after the second type), and a
+  repository's `CODING_STANDARDS.md` and linter configuration win over it.
+  The principles index and `hive-typescript` link it, and it keeps the same
+  4,000-byte budget as `hive-typescript` (#553).
+
 - `hive view restart` restarts the local viewer on the same port and state
   directory with the same access token, so tabs already open keep working
   without `hive view open`; `hive view stop` followed by `hive view start`

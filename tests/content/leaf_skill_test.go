@@ -23,7 +23,10 @@ const (
 	coreSkillName     = "hive-core"
 	// principlesDomain is the domain of the principle leaves; its index is
 	// principles/index.md and is not a leaf.
-	principlesDomain    = "principles"
+	principlesDomain = "principles"
+	// goLeafName is the language principle for Go files, which keeps the
+	// languageLeafBudget besides the whole-read limit.
+	goLeafName          = "go"
 	principleIndexFile  = "index.md"
 	domainsManifestPath = "assets/domains.json"
 	// legacyRulePrefix and legacyPrincipleSkillPrefix are the directory
@@ -212,7 +215,13 @@ func principleProblems(skillsDir string) []string {
 			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
-		problems = append(problems, leafFileProblems("content/skills/"+coreSkillName+"/"+principlesDomain+"/"+name+".md", data)...)
+		file := "content/skills/" + coreSkillName + "/" + principlesDomain + "/" + name + ".md"
+		problems = append(problems, leafFileProblems(file, data)...)
+		if name == goLeafName {
+			if problem := languageLeafProblem(file, int64(len(data))); problem != "" {
+				problems = append(problems, problem)
+			}
+		}
 		if indexErr == nil {
 			if n := counts[name]; n != 1 {
 				problems = append(problems, fmt.Sprintf("%s: listed %d times in %s/%s, want 1", name, n, principlesDomain, principleIndexFile))
@@ -350,7 +359,8 @@ func TestLeafSkillInvariantsCatchViolations(t *testing.T) {
 	writeFile(t, filepath.Join(core, "plan", "a.md"), "# A again\n\nRead before a plan.\n")
 	writeFile(t, filepath.Join(core, legacyReferencesDir, "old.md"), "# Old\n\nRead never.\n")
 	writeFile(t, filepath.Join(core, "stray", "s.md"), "# S\n\nRead never.\n")
-	writeFile(t, filepath.Join(core, principlesDomain, principleIndexFile), "# Principles\n\nRead first.\n\n- [one](p1.md)\n- [again](p1.md)\n- [two](p2.md)\n- [three](p3.md)\n- [gone](p5.md)\n")
+	writeFile(t, filepath.Join(core, principlesDomain, principleIndexFile), "# Principles\n\nRead first.\n\n- [one](p1.md)\n- [again](p1.md)\n- [two](p2.md)\n- [three](p3.md)\n- [gone](p5.md)\n- [go]("+goLeafName+".md)\n")
+	writeFile(t, filepath.Join(core, principlesDomain, goLeafName+".md"), "# Go\n\nRead when you edit Go.\n"+strings.Repeat("g", languageLeafBudget))
 	writeFile(t, filepath.Join(core, principlesDomain, "p1.md"), "---\nname: p1\n---\n\n# P1\n\nRead when you design.\n")
 	writeFile(t, filepath.Join(core, principlesDomain, "p2.md"), "# P2\n\nRead when you write.\n"+strings.Repeat("x", wholeReadLimit))
 	writeFile(t, filepath.Join(core, principlesDomain, "p3.md"), "# P3\n\nWhen you review.\n")
@@ -374,6 +384,7 @@ func TestLeafSkillInvariantsCatchViolations(t *testing.T) {
 		"lists build/gone, which does not exist",
 		"p1: listed 2 times in principles/index.md",
 		"content/skills/hive-core/principles/p2.md: whole-read file is",
+		"content/skills/hive-core/principles/go.md: ",
 		"p4: listed 0 times in principles/index.md",
 		"principles/index.md lists p5, which does not exist",
 		"hive-typescript: must stay model-invocable",
