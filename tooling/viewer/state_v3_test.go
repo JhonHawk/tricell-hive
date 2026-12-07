@@ -577,3 +577,16 @@ func replaceWithHardlink(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestV3RunSkipsItsPassesOnceCancelled(t *testing.T) {
+	s, _, _ := newV3Fixture(t)
+	// A pass that ran would fail here: the state marker is gone.
+	if err := os.Remove(filepath.Join(s.vdir, stateMarker)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.Run(ctx, RunOptions{}); err != nil {
+		t.Fatalf("Run after cancellation still ran a pass: %v", err)
+	}
+}

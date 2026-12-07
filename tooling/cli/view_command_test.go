@@ -1379,3 +1379,16 @@ func TestViewServeRefusesATerminalForTheStdinToken(t *testing.T) {
 		t.Fatalf("token read from a pipe: %v", err)
 	}
 }
+
+func TestAwaitViewStorePrefersTheStoreResultOverTheBound(t *testing.T) {
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	loopErr := errors.New("store loop error")
+	for range 50 {
+		runDone := make(chan error, 1)
+		runDone <- loopErr
+		if err := awaitViewStore(ended, runDone); !errors.Is(err, loopErr) {
+			t.Fatalf("a store loop that already ended lost to the expired bound: %v", err)
+		}
+	}
+}

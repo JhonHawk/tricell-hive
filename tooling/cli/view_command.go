@@ -516,6 +516,11 @@ func awaitViewStore(ctx context.Context, runDone <-chan error) error {
 	select {
 	case err := <-runDone:
 		return err
+	default:
+	}
+	select {
+	case err := <-runDone:
+		return err
 	case <-ctx.Done():
 		return errors.New("the store loop did not stop within the shutdown timeout; releasing the server lock anyway")
 	}
