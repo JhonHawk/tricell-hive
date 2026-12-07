@@ -9,7 +9,7 @@ The [walkthrough](https://github.com/JhonHawk/tricell-hive/blob/master/content/s
 
 ## Start and stop
 
-Start the viewer explicitly with `hive view start`, then use `hive view open` to open it. Use `hive view status` to check the service and `hive view stop` to stop it. Retention is manual: stopping the service does not mean the stored timeline has been deleted.
+Start the viewer explicitly with `hive view start`, then use `hive view open` to open it. Use `hive view status` to check the service and `hive view stop` to stop it. `hive view restart` stops it and starts it again on the same port with the same access token, so tabs already open keep working, for example after updating Hive; `hive view stop` followed by `hive view start` issues a new token, and open tabs then need `hive view open`. Retention is manual: stopping the service does not mean the stored timeline has been deleted.
 
 Protocol 3 requires a fresh state directory when coming from an earlier storage format. For the timeline revision 3 update within protocol 3, update the CLI, viewer assets and server together, then reload the viewer. Keep a private backup of viewer state before the upgrade and retain it as evidence; the update preserves stored works and the publisher journal. A revision mismatch blocks timeline writes and asks for an update or reload. The [viewer publication procedure](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/ui/viewer.md) describes the producer's publication contract.
 
