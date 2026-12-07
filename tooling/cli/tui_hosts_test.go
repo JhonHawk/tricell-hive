@@ -65,6 +65,11 @@ func TestMain(m *testing.M) {
 	// command line instead of the suite (view_command_test.go).
 	if os.Getenv("HIVE_VIEW_TEST_SERVE") == "1" {
 		durable.DisableForTests()
+		// A test that runs a command which writes hooks names the checked-in
+		// executable, as the suite below does.
+		if exe := os.Getenv("HIVE_TEST_EXECUTABLE"); exe != "" {
+			management.HiveExecutable = func() (string, error) { return exe, nil }
+		}
 		if err := run(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "hive:", err)
 			os.Exit(1)

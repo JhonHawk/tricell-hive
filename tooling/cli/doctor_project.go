@@ -174,7 +174,9 @@ func newGitRunner() gitRunner {
 			if gitPath, setupErr = exec.LookPath("git"); setupErr != nil {
 				return
 			}
-			env, setupErr = filteredGitEnv(gitPath)
+			ctx, cancel := context.WithTimeoutCause(context.Background(), gitTimeout, fmt.Errorf("git timed out after %s", gitTimeout))
+			defer cancel()
+			env, setupErr = filteredGitEnv(ctx, gitPath)
 		})
 		if setupErr != nil {
 			return "", setupErr

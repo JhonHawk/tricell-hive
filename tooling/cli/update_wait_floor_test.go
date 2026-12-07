@@ -250,7 +250,7 @@ func TestUpdateDoesNotOfferTheWaitFloorWhenTheRecordIsForAnotherCodexHome(t *tes
 	recordWaitFloorFor(t, env.home, env.stateDir, []string{"claude", "codex"})
 	other := t.TempDir()
 	nativeFloorFactory(t, other)
-	p, _, _, err := planUpdate(updateFlags{Rev: "HEAD", Source: env.repo, Home: env.home, StateDir: env.stateDir})
+	p, _, _, err := planUpdate(t.Context(), updateFlags{Rev: "HEAD", Source: env.repo, Home: env.home, StateDir: env.stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestUpdateDoesNotOfferTheWaitFloorWithoutCodexRegistered(t *testing.T) {
 	installFromCommit(t, env.home, env.stateDir, env.repo, commit, []string{"claude", "pi"})
 	nativeFloorFactory(t, filepath.Join(env.home, ".codex"))
 	f := updateFlags{Rev: "HEAD", Source: env.repo, Home: env.home, StateDir: env.stateDir}
-	p, _, _, err := planUpdate(f)
+	p, _, _, err := planUpdate(t.Context(), f)
 	if err != nil {
 		t.Fatal(err)
 	}

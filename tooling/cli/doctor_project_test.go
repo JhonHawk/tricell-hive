@@ -49,7 +49,7 @@ func testGitEnv(t *testing.T, gitPath string) []string {
 	if env, ok := testGitEnvs.Load(key); ok {
 		return slices.Clone(env.([]string))
 	}
-	env, err := filteredGitEnv(gitPath)
+	env, err := filteredGitEnv(t.Context(), gitPath)
 	if err != nil {
 		t.Fatal(err)
 	}
