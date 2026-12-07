@@ -150,6 +150,13 @@ raise the minor or the patch version.
 
 ### Added
 
+- `hive view restart` restarts the local viewer on the same port and state
+  directory with the same access token, so tabs already open keep working
+  without `hive view open`; `hive view stop` followed by `hive view start`
+  still issues a new token. The viewer page retries a read that cannot reach
+  the server for about four seconds before reporting it unreachable, and drops
+  its token only on a 403 (#356).
+
 - The status report of `hive-mode` (its ticket-status playbook) shows a
   stability line from the new `stability.py`: over the last 90 days of the base
   branch, how many integrations were reverted after merge and how many fix

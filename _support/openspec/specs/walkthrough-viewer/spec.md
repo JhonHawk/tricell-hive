@@ -10,11 +10,15 @@ A user-controlled local server for shared work, native producers, declared stage
 
 ### Requirement: User-controlled walkthrough server
 
-The manager SHALL provide `hive view start`, `stop`, `status`, `open`, `serve` and `register`. The server SHALL bind only to 127.0.0.1, run until the user stops it, and never be started by register, status or open. The manager SHALL retain existing Git-root and `_support/workspace` registration resolution and SHALL additionally accept the exact non-Git input directory as a root when it contains valid explicit project configuration. It SHALL NOT infer parent membership or enroll children. Repeated registration of that root SHALL be idempotent and preserve added_at. Invalid explicit configuration SHALL provide an actionable failure for this new registration path without writing. Existing registrations SHALL not be removed when configuration later becomes invalid or absent.
+The manager SHALL provide `hive view start`, `stop`, `restart`, `status`, `open`, `serve` and `register`. The server SHALL bind only to 127.0.0.1, run until the user stops it, and never be started by register, status or open. The manager SHALL retain existing Git-root and `_support/workspace` registration resolution and SHALL additionally accept the exact non-Git input directory as a root when it contains valid explicit project configuration. It SHALL NOT infer parent membership or enroll children. Repeated registration of that root SHALL be idempotent and preserve added_at. Invalid explicit configuration SHALL provide an actionable failure for this new registration path without writing. Existing registrations SHALL not be removed when configuration later becomes invalid or absent.
 
 #### Scenario: Second start
 - WHEN a live server is recorded and hive view start runs
 - THEN it reports the running server without creating another process.
+
+#### Scenario: Restart keeps access
+- WHEN a live server is recorded and hive view restart runs
+- THEN it stops that server and starts one on the same port with the same access token, so a tab already open stays authorized, while hive view stop followed by hive view start issues a new token.
 
 #### Scenario: Legacy workspace entry
 - WHEN register names a folder inside <root>/_support/workspace and root is not Git
