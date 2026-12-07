@@ -593,7 +593,9 @@ func viewStop(p viewPaths, w io.Writer) error {
 
 // stopViewServer signals info.PID: the caller has already matched its health.
 func stopViewServer(p viewPaths, info serverInfo) error {
-	if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil {
+	// ESRCH: the server exited after its health matched, such as under a
+	// concurrent stop or restart; waiting for the lock still decides.
+	if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return fmt.Errorf("cannot signal pid %d: %w", info.PID, err)
 	}
 	deadline := time.Now().Add(viewStopWait())
@@ -642,6 +644,12 @@ func viewRestart(p viewPaths, w io.Writer, deps viewDeps) error {
 		return errors.New("server.json holds no token and port that restart can reuse; nothing was stopped: run `hive view stop`, then `hive view start`")
 	}
 	if err := stopViewServer(p, old); err != nil {
+		// A concurrent restart may have replaced the server first, taking the
+		// lock this wait expected to see released.
+		if info, running, runErr := viewRunning(p); runErr == nil && running && info.PID != old.PID && info.Port == old.Port && info.Token == old.Token {
+			fmt.Fprintf(w, "The viewer restarted at %s (pid %d); tabs already open keep their access.\n", info.url(), info.PID)
+			return nil
+		}
 		return err
 	}
 	args := []string{"view", "serve", "--state-dir", p.state, "--port", fmt.Sprint(old.Port), "--token-stdin"}

@@ -1049,6 +1049,9 @@ func TestViewRestartKeepsTokenPortAndStateDir(t *testing.T) {
 	if strings.Contains(out, before.Token) {
 		t.Fatal("restart printed the token")
 	}
+	if len(out) > defaultOutputCap {
+		t.Fatalf("restart printed %d bytes, over the %d-byte default output cap", len(out), defaultOutputCap)
+	}
 	if len(launched) != 2 || strings.Contains(strings.Join(launched[1], " "), before.Token) {
 		t.Fatalf("restart must launch one server without the token in its arguments (launches: %d)", len(launched))
 	}
