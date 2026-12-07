@@ -33,6 +33,7 @@ var homePhrases = []homePhrase{
 	{"The child decides nothing", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"makes one write at a time, in the brief's order, never in parallel, and reads each item back", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"does not retry, with the same text or another, and returns the error with the ids already written", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
+	{"or a read-back differs, it stops", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"It returns only each write's id and link", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"a returned id is evidence only once that read shows it", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"nor the writes another rule gives the main thread by name", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
