@@ -27,7 +27,7 @@ var homePhrases = []homePhrase{
 	{"A human reviewer holds the merge in every delivery mode", "content/skills/hive-core/git/merge-gate.md"},
 	{"receive changes only through the declared promotion path", "content/skills/hive-core/git/promotion-path.md"},
 	{"Wait for children with the host's wait tool", "content/skills/hive-core/delegation/child-brief.md"},
-	{"nor write trackers beyond a batch the main thread decided word for word", "content/guidance/global.md"},
+	{"write trackers or launch children except [delegated tracker writes](skill:hive-core/delegation/delegated-tracker-writes.md)", "content/guidance/global.md"},
 	{"has decided a batch of three or more tracker writes at one moment", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"It does not cover reads by listing", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"The child decides nothing", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
