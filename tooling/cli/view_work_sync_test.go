@@ -261,9 +261,12 @@ func (s *syncCLI) collaborator(workID string) viewWorkSource {
 	return source
 }
 
-func (s *syncCLI) syncAs(source viewWorkSource, workID, stage, state, tasks string) error {
+func (s *syncCLI) syncAs(source viewWorkSource, workID, stage, state, tasks string, edits ...func(*viewWorkCommand)) error {
 	s.t.Helper()
 	c := viewWorkCommand{Action: "sync", Options: management.Options{Scope: "user", StateDir: s.f.stateDir}, Host: string(source.Host), NativeSessionID: source.NativeSessionID, WorkID: workID, Stage: stage, State: state, Reason: "Declare"}
+	for _, edit := range edits {
+		edit(&c)
+	}
 	if err := json.Unmarshal([]byte(tasks), &c.SyncTasks); err != nil {
 		s.t.Fatal(err)
 	}
@@ -297,6 +300,19 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 		first := workLifecycleStage(s.session(workID), "build").EventID
 		s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first)
 		s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Done again")
+		return first
+	}
+	// reentryEdited leaves a re-entry from the first occurrence of build that an
+	// earlier run started with the summary "Reopened" and that was then edited to
+	// "Edited", completed when ended is set, and returns the first occurrence.
+	reentryEdited := func(s *syncCLI, workID string, ended bool) string {
+		completed(s, workID)
+		first := workLifecycleStage(s.session(workID), "build").EventID
+		s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first, "--summary", "Reopened")
+		s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Edit", "--summary", "Edited")
+		if ended {
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Done again")
+		}
 		return first
 	}
 	shared := func(s *syncCLI, workID string) viewWorkSource {
@@ -386,6 +402,21 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 			}
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_review", "--reason", "Edit", "--summary", "Edited")
 			return retry
+		}},
+		{"a re-entry retry declared in another active state while its occurrence is in progress with an edited summary", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			return sync("build", "in_review", `[{"key":"T1","state":"in_review"}]`, "--previous-stage", reentryEdited(s, workID, false), "--summary", "Reopened")
+		}},
+		{"a re-entry retry whose occurrence ended after its summary was edited", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
+			return sync("build", "completed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", reentryEdited(s, workID, true), "--summary", "Reopened")
+		}},
+		{"a re-entry retry by a producer that is not the lead, whose occurrence ended after its summary was edited", "lead_required", false, func(s *syncCLI, workID string) declare {
+			first := reentryEdited(s, workID, true)
+			source := s.collaborator(workID)
+			return func(s *syncCLI, workID string) error {
+				return s.syncAs(source, workID, "build", "completed", `[{"key":"T1","state":"completed"}]`, func(c *viewWorkCommand) {
+					c.PreviousStage, c.Summary = first, "Reopened"
+				})
+			}
 		}},
 		{"a failed re-entry with a close naming an occurrence that ended completed", "explicit_stage_predecessor_required", false, func(s *syncCLI, workID string) declare {
 			return sync("build", "failed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", reentered(s, workID), "--close", "abandoned")
@@ -805,6 +836,10 @@ func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
 		{"after the occurrence started with a summary", "in_review", true, "Reopened", func(s *syncCLI, workID, first string) {
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first, "--summary", "Reopened")
 		}},
+		{"after the occurrence started and its summary was edited", "in_review", true, "", func(s *syncCLI, workID, first string) {
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first, "--summary", "Reopened")
+			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Edit", "--summary", "Edited")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSyncCLI(t)
@@ -836,6 +871,9 @@ func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
 			}
 			if segment := workLifecycleSegment(workLifecycleTask(work, "T1"), "build"); segment.State != tc.state || segment.DisplayStageEventID != stage.EventID {
 				t.Fatalf("T1 segment %+v, want it %s on %s", segment, tc.state, stage.EventID)
+			}
+			if kept := workLifecycleStage(before, "build").Summary; stage.Summary != kept {
+				t.Fatalf("the retry changed the occurrence's summary %q to %q", kept, stage.Summary)
 			}
 			again := decodeSync(t, s.must(tasks, declaration...))
 			if again.Result != "unchanged" || again.SessionVersion != work.Version {

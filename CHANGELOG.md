@@ -312,6 +312,14 @@ raise the minor or the patch version.
   `hive view work stage` does. It used to answer `updated` and write the
   declared `--summary` over the occurrence's. A retry without `--summary`, or
   with the summary the occurrence holds, still goes on from that occurrence.
+- Retrying a `hive view work sync --previous-stage <id>` whose new occurrence
+  already ended in the declared state is also rejected with
+  `previous_stage_only_for_reentry`, and writes nothing, when its `--summary`
+  differs from the summary that occurrence holds. It used to fail with
+  `stage_start_required`. A session that is not the lead gets the rejection it
+  got before, such as `lead_required`. As before, a queued `sync` rejected when
+  sent sends none of its steps, its tasks and `--close` included: declare again
+  what still applies.
 - The close of a `hive view work sync` with `--previous-stage` records
   `Work completed` or `Work abandoned` as the closure's summary and result,
   instead of the declaration's `--reason`, which says why the stage reopened.

@@ -237,15 +237,25 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	// A re-entry whose occurrence an earlier run of this declaration already
 	// started, before its process died, goes on from that occurrence while it is
 	// in a state that run leaves: just started, in the declared state, or
-	// completed by the close. In that last case the stage step is skipped. An
-	// active occurrence must also keep the declared summary, as stage requires:
-	// otherwise the stage step would write it over a later edit.
+	// completed by the close. In that last case the stage step is skipped. The
+	// occurrence must also keep the declared summary, as stage requires: an
+	// active one whose summary differs is rejected by the stage step, which would
+	// otherwise write it over a later edit. For an ended one the lead gets that
+	// rejection here, before any step, where the ending stage step would answer
+	// stage_start_required; any other session goes on as before, so its own
+	// rejection, such as lead_required, comes first.
 	skipStage := false
 	if workReentryFollower(latest, c.PreviousStage) {
 		closedByThis := latest.StageState == "completed" && c.CloseOutcome != "" && c.State != "completed" && c.State != "failed"
 		keepsSummary := c.Summary == "" || c.Summary == latest.Summary
-		if (latest.StageState == "in_progress" || string(latest.StageState) == c.State) && (terminal || keepsSummary) || closedByThis {
-			c.PreviousStage, skipStage = "", closedByThis
+		leftByThisRun := latest.StageState == "in_progress" || string(latest.StageState) == c.State
+		switch {
+		case closedByThis:
+			c.PreviousStage, skipStage = "", true
+		case leftByThisRun && (keepsSummary || terminal && !e.updatesStage(s, c)):
+			c.PreviousStage = ""
+		case leftByThisRun && terminal:
+			return false, workStateError("previous_stage_only_for_reentry")
 		}
 	}
 	stage := c
@@ -342,6 +352,13 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 		return false, workStateError("active_stage_required")
 	}
 	return changed, nil
+}
+
+// updatesStage reports whether the session that sends c may update the work's
+// stage, by the authority check the stage step runs.
+func (e *viewWorkEngine) updatesStage(s viewer.TimelineSession, c viewWorkCommand) bool {
+	actor, err := e.actor(s, c)
+	return err == nil && viewer.ValidateTimelineAuthority(s, "stage_update", actor, "") == nil
 }
 
 // syncReceipt reads the declaration back from the viewer: the stage, and every
