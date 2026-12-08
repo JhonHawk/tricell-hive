@@ -168,9 +168,10 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// The ceiling is the union without git-commit and merge-gate on
 				// development at 15ee6597 (199044 B) plus 4000 B of headroom, about 2 %,
 				// so that growth below it needs no question; the user set it on
-				// 2026-12-04 (D1 A) and raised it to 203250 B on 2026-12-07 for the
-				// delegated tracker writes rule.
-				const planBuildReadingCeiling = 203250
+				// 2026-12-04 (D1 A), raised it to 203250 B on 2026-12-07 for the
+				// delegated tracker writes rule and to 203600 B on 2026-12-08 (D9 A)
+				// for the pointers to the waits rule.
+				const planBuildReadingCeiling = 203600
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if like >= planBuildReadingCeiling {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; ask the user for a new ceiling instead of raising it for this change", like, planBuildReadingCeiling)
