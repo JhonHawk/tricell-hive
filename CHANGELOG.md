@@ -219,6 +219,13 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `hive view stop` and `hive view restart` no longer signal the process ID in
+  `server.json`, which another process could reuse between the health check
+  and the signal. They ask the viewer to stop through `POST /api/shutdown`,
+  authenticated by the viewer token without a browser origin and naming that
+  process ID, so a server that replaced it refuses; when the request fails,
+  nothing is signalled. A viewer started by an earlier binary, which does not
+  announce the endpoint, still gets SIGTERM (#356).
 - `hive update --source` archives the commit without running the filter
   drivers, such as Git LFS, that the checkout's `.gitattributes` and Git
   configuration name, so no smudge or process command from the checkout runs
