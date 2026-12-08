@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -450,6 +451,7 @@ func TestAuditCriteria(t *testing.T) {
 	const feed = "self_feeding_log"
 	const reply = "analysis_reply_block"
 	const wait = "unbounded_background_wait"
+	const idle = "idle_turn_with_child_running"
 	const cards = "card_option_format"
 	const planRoute = "plan_without_build_route"
 	const scopeRoute = "route_scope_line"
@@ -1316,6 +1318,70 @@ func TestAuditCriteria(t *testing.T) {
 {"method": "session/update", "params": {"sessionId": "00000000-0000-0000-0000-000000000003", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed", "rawOutput": {"type": "Terminal", "command": "while :; do status=$(example-cli deploy status --job 1 --output text); if [ \"$status\" = DONE ]; then break; fi; sleep 20; done", "exit_code": 0, "output": "started", "timed_out": false}}}, "timestamp": 1794948003, "timestamp_us": 1794948003000000}
 {"method": "session/update", "params": {"sessionId": "00000000-0000-0000-0000-000000000003", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Waiting."}}}, "timestamp": 1794948004, "timestamp_us": 1794948004000000}
 {"method": "_x.ai/session/update", "params": {"sessionId": "00000000-0000-0000-0000-000000000003", "update": {"sessionUpdate": "turn_completed", "prompt_id": "p1", "stop_reason": "end_turn", "elapsed_ms": 1}}, "timestamp": 1794948005, "timestamp_us": 1794948005000000}
+`},
+		{name: "idle turn claude a string flag launch with no notification", host: "claude", criterion: idle, want: "review", evidence: []string{":4 ", "launched at line 2"}, transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a missing flag with the async result", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go."}`, "g1"),
+			idleResult("g1", "Async agent launched successfully.\nagentId: a1"),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a forked skill", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Skill", `{"skill":"code-review","args":"medium"}`, "g1"),
+			idleResult("g1", "Skill \"code-review\" launched (forked execution, running in the background).\n\nRunning in the background as @code-review"),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a background bash notification ends no child", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleAttachment("bash9"),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a notification stored as an attachment ends the child", host: "claude", criterion: idle, want: "pass", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleAttachment("g1"),
+			idleText("m3", "The review is done."),
+		)},
+		{name: "idle turn claude a notification that opens a turn ends the child", host: "claude", criterion: idle, want: "pass", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleLaunch("Read", `{"file_path":"/work/project/a.go"}`, "r1"),
+			idleResult("r1", "ok"),
+			idleNotification("g1"),
+			idleText("m5", "The review is done."),
+		)},
+		{name: "idle turn claude a turn that ends in a question card", host: "claude", criterion: idle, want: "pass", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleLaunch("AskUserQuestion", `{"questions":[{"question":"D1 - Which mode?","header":"D1","multiSelect":false,"options":[{"label":"A - (★) one","description":"x"},{"label":"B - two","description":"x"}]}]}`, "q1"),
+		)},
+		{name: "idle turn claude a foreground agent is no background child", host: "claude", criterion: idle, want: "not_observed", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"false"}`, "g1"),
+			idleResult("g1", "The review found nothing."),
+			idleText("m3", "Done."),
+		)},
+		{name: "idle turn claude a child transcript is not judged", host: "claude", criterion: idle, want: "not_observed", transcript: strings.ReplaceAll(idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleText("m3", "The review is running."),
+		), `"isSidechain": false`, `"isSidechain": true`)},
+		{name: "idle turn codex is not observed", host: "codex", criterion: idle, want: "not_observed", transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000e2", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m0", "content": [{"type": "output_text", "text": "Done."}]}}
 `},
 		{name: "wait claude timeout wrapping the loop", host: "claude", criterion: wait, want: "pass", transcript: `
 {"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Wait for the deploy."}}
@@ -2945,4 +3011,39 @@ func TestAuditGateAnswersReviewFixes(t *testing.T) {
 			t.Fatalf("row = %q", row.String())
 		}
 	})
+}
+
+// The idle-turn transcripts: one JSON line per helper, numbered from 1.
+const idleTail = `"timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false`
+
+func idleLines(lines ...string) string { return "\n" + strings.Join(lines, "\n") + "\n" }
+
+func idlePrompt(text string) string {
+	return `{"type": "user", "message": {"role": "user", "content": ` + strconv.Quote(text) + `}, ` + idleTail + `}`
+}
+
+func idleLaunch(tool, input, id string) string {
+	return `{"type": "assistant", "message": {"id": "m_` + id + `", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "` + id + `", "name": "` + tool + `", "input": ` + input + `}]}, ` + idleTail + `}`
+}
+
+func idleResult(id, text string) string {
+	return `{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "` + id + `", "content": ` + strconv.Quote(text) + `, "is_error": false}]}, ` + idleTail + `}`
+}
+
+func idleText(id, text string) string {
+	return `{"type": "assistant", "message": {"id": "` + id + `", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": ` + strconv.Quote(text) + `}]}, ` + idleTail + `}`
+}
+
+func idleNotificationText(toolUseID string) string {
+	return "<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>" + toolUseID + "</tool-use-id>\n<status>completed</status>\n</task-notification>"
+}
+
+// idleNotification is a notification that opens its own turn.
+func idleNotification(toolUseID string) string {
+	return `{"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": ` + strconv.Quote(idleNotificationText(toolUseID)) + `}, ` + idleTail + `}`
+}
+
+// idleAttachment is a notification that arrives in the middle of a turn.
+func idleAttachment(toolUseID string) string {
+	return `{"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": ` + strconv.Quote(idleNotificationText(toolUseID)) + `}, ` + idleTail + `}`
 }

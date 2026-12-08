@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -422,4 +423,101 @@ func peelLoopStarts(segs [][]string) [][]string {
 		}
 	}
 	return out
+}
+
+var (
+	// notificationToolUse names the call a task notification reports back.
+	notificationToolUse = regexp.MustCompile(`<tool-use-id>\s*([^<\s]+)\s*</tool-use-id>`)
+	// forkedSkillResult is the result of a Skill call that runs forked in the
+	// background, such as /code-review.
+	forkedSkillResult = regexp.MustCompile(`(?s)^\s*Skill\b.{0,200}?launched \(forked execution, running in the background\)`)
+)
+
+// backgroundChild reports whether the call at i started a Claude Code child
+// that runs apart from the turn: an Agent call whose run_in_background is true
+// or "true" (the host stores it as a string), or whose result begins "Async
+// agent launched" when the flag is missing, or a Skill call whose result says
+// it forked in the background.
+func backgroundChild(events []traceEvent, i int) bool {
+	e := events[i]
+	if e.ID == "" || !succeeded(events, i) {
+		return false
+	}
+	result := ""
+	for j := i + 1; j < len(events); j++ {
+		if events[j].Kind == "tool_result" && events[j].ID == e.ID {
+			result = events[j].Text
+			break
+		}
+	}
+	switch strings.ToLower(e.Tool) {
+	case "agent":
+		switch flag := decodeInput(e)["run_in_background"].(type) {
+		case bool:
+			return flag
+		case string:
+			if strings.EqualFold(flag, "true") {
+				return true
+			}
+		}
+		return strings.HasPrefix(strings.TrimSpace(result), "Async agent launched")
+	case "skill":
+		return forkedSkillResult.MatchString(result)
+	}
+	return false
+}
+
+// idleTurnWithChildRunning reviews each main-thread turn that ends in
+// assistant text while a background child launched earlier has not sent its
+// notification. A notification counts from its own line, so one that arrives
+// mid-turn as a queued_command attachment ends the child before a later text.
+// A turn that ends in a question card, or in a round written as text, is not
+// judged: the card waits for the user, and the reviewer judges whether
+// independent work remained. Only Claude Code marks background children; a
+// child transcript is not judged.
+func idleTurnWithChildRunning(s auditSession) criterionAssessment {
+	c := criterionAssessment{Criterion: "idle_turn_with_child_running", Status: "not_observed", Evidence: []string{}}
+	if s.Host != "claude" || child(s) {
+		return c
+	}
+	events := s.Trace.Events
+	type launch struct {
+		id   string
+		line int
+	}
+	var launched []launch
+	for i, e := range events {
+		if (e.Kind == "tool" || e.Kind == "skill_invocation") && backgroundChild(events, i) {
+			launched = append(launched, launch{e.ID, e.Line})
+		}
+	}
+	if len(launched) == 0 {
+		return c
+	}
+	var review []string
+	for i, e := range events {
+		last := i+1 >= len(events) || s.Turn[i+1] != s.Turn[i]
+		if !last || s.Turn[i] == 0 || e.Kind != "text" || e.Role != "assistant" || strings.TrimSpace(e.Text) == "" || isTextRound(e.Text) {
+			continue
+		}
+		running, first := 0, 0
+		for _, l := range launched {
+			done, notified := s.ChildDone[l.id]
+			if l.line < e.Line && (!notified || done > e.Line) {
+				if running == 0 {
+					first = l.line
+				}
+				running++
+			}
+		}
+		if running > 0 {
+			review = append(review, fmt.Sprintf("stdout.jsonl:%d text, %d background child(ren) running, first launched at line %d", e.Line, running, first))
+		}
+	}
+	if len(review) > 0 {
+		c.Status, c.Evidence = "review", review
+	} else {
+		c.Status = "pass"
+	}
+	return c
 }
