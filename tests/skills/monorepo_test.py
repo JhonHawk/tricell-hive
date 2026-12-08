@@ -1,0 +1,218 @@
+from pathlib import Path
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "content/skills/monorepo/scripts/monorepo.py"
+IDENTITY = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+OUTPUT_CAP = 8 * 1024
+
+FIXTURES = {
+    "web": {
+        "package.json": {"name": "web-root", "private": True, "workspaces": ["packages/*"], "dependencies": {"react": "^18.2.0"}},
+        "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+        "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+        "packages/ui/package.json": {"name": "@org/ui", "version": "1.0.0", "dependencies": {"web-root": "workspace:*"}},
+        ".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - run: echo ${{ secrets.NPM_TOKEN }} ${{ secrets['VERCEL_TOKEN'] }} ${{ secrets.GITHUB_TOKEN }}\n",
+    },
+    "admin": {
+        "package.json": {"name": "@org/ui", "version": "2.0.0", "dependencies": {"react": "^19.0.0"}},
+        "package-lock.json": "{}",
+    },
+    "shop": {
+        "package.json": {"name": "shop", "private": True, "packageManager": "yarn@4.5.0", "dependencies": {"react": "^18.2.0"}},
+        "yarn.lock": "# yarn\n",
+        ".gitlab-ci.yml": "test:\n  script: echo $DEPLOY_KEY\n",
+    },
+    "gosvc": {
+        "go.mod": "module github.com/org/gosvc\n\ngo 1.24\n\nrequire (\n\tgithub.com/pkg/errors v0.9.1\n\tgolang.org/x/text v0.3.0 // indirect\n)\n",
+    },
+    "api": {
+        "pyproject.toml": "[project]\nname = \"Org_API\"\ndependencies = [\"requests>=2.31\", \"pydantic==2.9.0\"]\n\n[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n",
+        "uv.lock": "version = 1\n",
+    },
+    "mobile": {
+        "pubspec.yaml": "name: mobile_app # the app\npublish_to: 'none'\n\nenvironment:\n  sdk: ^3.6.0\n\ndependencies:\n  flutter:\n    sdk: flutter\n  http: ^1.2.0\n  core:\n    path: ../core\n\ndev_dependencies:\n  lints:\n    version: ^5.0.0\n",
+        "packages/core/pubspec.yaml": "name: org_core\nenvironment:\n  sdk: ^3.6.0\ndependencies:\n  http: ^0.13.0\n",
+    },
+}
+
+
+def git(path, *args, check=True):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(IDENTITY)
+    return subprocess.run(["git", "-C", str(path), *args], text=True, capture_output=True, env=env, check=check)
+
+
+def snapshot(root):
+    out = {}
+    for dirpath, _, names in os.walk(root):
+        for name in names:
+            p = Path(dirpath) / name
+            out[str(p.relative_to(root))] = p.read_bytes()
+    return out
+
+
+def make_repo(path, files, remote=""):
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", "main")
+    for rel, content in files.items():
+        target = path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(content) if isinstance(content, dict) else content)
+    git(path, "add", "-A")
+    git(path, "commit", "-q", "-m", "first")
+    (path / "notes.txt").write_text(f"history of {path.name}\n")
+    git(path, "add", "notes.txt")
+    git(path, "commit", "-q", "-m", "second")
+    git(path, "tag", "v1.0.0")
+    if remote:
+        git(path, "remote", "add", "origin", remote)
+
+
+class MonorepoPlanTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.base = Path(d.name)
+        self.repos = {}
+        for name, files in FIXTURES.items():
+            folder = self.base / ("my web" if name == "web" else name)
+            make_repo(folder, files, "https://user:s3cret@github.com/org/gosvc.git" if name == "gosvc" else "")
+            self.repos[name] = folder
+
+    def run_script(self, *args):
+        return subprocess.run(["python3", "-I", str(SCRIPT), *args], text=True, capture_output=True)
+
+    def repo_args(self, dests=None):
+        dests = dests or {}
+        args = []
+        for name, folder in self.repos.items():
+            args += ["--repo", f"{folder}={dests.get(name, 'apps/' + name)}"]
+        return args
+
+    def plan_json(self, *extra):
+        result = self.run_script("plan", *self.repo_args(), "--json", *extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_inventory_of_six_ecosystems_writes_nothing(self):
+        before = {name: (snapshot(folder), git(folder, "for-each-ref").stdout) for name, folder in self.repos.items()}
+        (self.repos["admin"] / "draft.txt").write_text("wip\n")
+        before["admin"] = (snapshot(self.repos["admin"]), before["admin"][1])
+        report = self.plan_json()
+        after = {name: (snapshot(folder), git(folder, "for-each-ref").stdout) for name, folder in self.repos.items()}
+        self.assertEqual(after, before)
+        repos = {r["name"]: r for r in report["repos"]}
+        self.assertEqual({n: r["ecosystems"] for n, r in repos.items()}, {
+            "web": ["pnpm"], "admin": ["npm"], "shop": ["yarn"], "gosvc": ["go"], "api": ["uv"], "mobile": ["dart", "flutter"]})
+        self.assertTrue(repos["web"]["workspace"])
+        self.assertEqual(repos["admin"]["uncommitted"], 1)
+        self.assertEqual(repos["web"]["tags"], ["v1.0.0"])
+        self.assertEqual(repos["web"]["ci"]["secret_names"], ["NPM_TOKEN", "VERCEL_TOKEN"])
+        self.assertEqual(repos["shop"]["ci"]["gitlab"], [".gitlab-ci.yml"])
+        self.assertEqual(repos["gosvc"]["remote"], "https://github.com/org/gosvc.git")
+        self.assertNotIn("s3cret", json.dumps(report))
+        self.assertEqual(repos["gosvc"]["packages"][0]["deps"], {"github.com/pkg/errors": "v0.9.1"})
+        publishes = {p["name"]: p["publishes"] for r in report["repos"] for p in r["packages"]}
+        self.assertEqual(publishes, {"web-root": "", "@org/ui": "npm", "shop": "", "github.com/org/gosvc": "Go module path",
+                                     "org-api": "PyPI", "mobile_app": "", "org_core": "pub.dev"})
+
+    def test_collisions_between_repositories(self):
+        shared = self.plan_json()["across"]
+        self.assertEqual(shared["package_names"], [{"registry": "npm", "name": "@org/ui", "repos": ["admin", "web"]}])
+        self.assertEqual(shared["tags"], ["v1.0.0"])
+        ranges = {c["name"]: c["specs"] for c in shared["dependency_ranges"]}
+        self.assertEqual(ranges, {"react": {"admin": ["^19.0.0"], "shop": ["^18.2.0"], "web": ["^18.2.0"]}})
+
+    def test_viability_asks_what_files_cannot_show(self):
+        viability = self.plan_json()["viability"]
+        self.assertTrue(viability["same_writers"].startswith("ask the user"))
+        self.assertTrue(viability["path_deploys"].startswith("ask the user"))
+        self.assertIn("web 1", viability["path_deploys"])
+        self.assertTrue(viability["no_publication_contract"].startswith("fails"))
+        self.assertIn("not decided", viability["verdict"])
+        for name in ("web", "admin", "gosvc", "api", "mobile"):
+            shutil.rmtree(self.repos.pop(name))
+        clean = self.plan_json()["viability"]
+        self.assertTrue(clean["no_publication_contract"].startswith("no publication signal"))
+
+    def run_commands(self, report, target, scratch):
+        script = "set -euo pipefail\n" + "\n".join(report["commands"][1:]) + "\n"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(IDENTITY, MONO=str(target), SCRATCH=str(scratch))
+        return subprocess.run(["bash", "-c", script], text=True, capture_output=True, env=env)
+
+    def new_target(self):
+        target = self.base / "mono repo"
+        target.mkdir()
+        git(target, "init", "-q", "-b", "main")
+        git(target, "commit", "-q", "--allow-empty", "-m", "start")
+        return target
+
+    def test_keep_commands_import_history_with_prefixed_tags(self):
+        if not shutil.which("git-filter-repo"):
+            self.skipTest("git-filter-repo is not installed; keep walk skipped")
+        target, scratch = self.new_target(), self.base / "scratch"
+        report = self.plan_json("--history", "keep", "--target", str(target), "--scratch", str(scratch))
+        self.assertIn('MONO=', report["commands"][0])
+        result = self.run_commands(report, target, scratch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = git(target, "log", "--follow", "--format=%s", "--", "apps/gosvc/notes.txt").stdout.split()
+        self.assertEqual(log, ["second"])
+        tags = git(target, "tag").stdout.split()
+        self.assertEqual(sorted(tags), sorted(f"{n}-v1.0.0" for n in FIXTURES))
+        self.assertTrue((target / "apps/web/packages/ui/package.json").exists())
+
+    def test_copy_commands_extract_tree_and_print_provenance(self):
+        target = self.new_target()
+        report = self.plan_json("--history", "copy", "--target", str(target))
+        result = self.run_commands(report, target, self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name, folder in self.repos.items():
+            tracked = sorted(git(folder, "ls-files").stdout.split("\n")[:-1])
+            copied = sorted(str(p.relative_to(target / "apps" / name)) for p in (target / "apps" / name).rglob("*") if p.is_file())
+            self.assertEqual(copied, tracked)
+        commit = git(self.repos["gosvc"], "rev-parse", "HEAD").stdout.strip()
+        self.assertIn(f"- `apps/gosvc`: copied from https://github.com/org/gosvc.git at {commit}", "\n".join(report["provenance"]))
+
+    def test_default_output_fits_the_cap_at_realistic_volume(self):
+        for name, folder in self.repos.items():
+            head = git(folder, "rev-parse", "HEAD").stdout.strip()
+            refs = "".join(f"create refs/tags/{name}/v{i}.0.0 {head}\n" for i in range(300))
+            refs += "".join(f"create refs/heads/feature/{name}-{i} {head}\n" for i in range(40))
+            subprocess.run(["git", "-C", str(folder), "update-ref", "--stdin"], input=refs, text=True, check=True)
+        out = self.base / "full.json"
+        for history in ("keep", "copy"):
+            result = self.run_script("plan", *self.repo_args(), "--history", history, "--target", str(self.base / "mono"),
+                                     "--scratch", str(self.base / "scratch"), "--out", str(out))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertLessEqual(len(result.stdout.encode()), OUTPUT_CAP, result.stdout)
+            self.assertIn("other branches 40", result.stdout)
+            full = json.loads(out.read_text())
+            self.assertEqual(len(full["repos"][0]["tags"]), 301)
+            self.assertEqual(len(full["repos"][0]["other_branches"]), 40)
+
+    def test_bad_destinations_are_refused(self):
+        folder = str(self.repos["admin"])
+        cases = {"../out": "destination must be", "-x": "destination must be", "a/.git": "destination must be"}
+        for dest, message in cases.items():
+            result = self.run_script("plan", "--repo", f"{folder}={dest}")
+            self.assertEqual(result.returncode, 1, dest)
+            self.assertIn(message, result.stderr)
+        same = self.run_script("plan", "--repo", f"{folder}=apps/x", "--repo", f"{self.repos['shop']}=packages/x")
+        self.assertIn("same name", same.stderr)
+        nested = self.run_script("plan", "--repo", f"{folder}=apps", "--repo", f"{self.repos['shop']}=apps/shop")
+        self.assertIn("overlap", nested.stderr)
+        default = self.run_script("plan", "--repo", str(self.repos["web"]))
+        self.assertEqual(default.returncode, 1)
+        self.assertIn("destination must be", default.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
