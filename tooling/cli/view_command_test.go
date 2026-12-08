@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -1619,4 +1621,270 @@ func TestViewRestartWaitsForAServerStillInStartup(t *testing.T) {
 		t.Fatalf("output = %q", out.String())
 	}
 	f.mustView("stop")
+}
+
+// fakeShutdown is how a fakeViewer answers POST /api/shutdown.
+type fakeShutdown int
+
+const (
+	fakeAccepts       fakeShutdown = iota // 202, then frees server.lock
+	fakeConflicts                         // 409: another server took the port
+	fakeForbids                           // 403
+	fakeDrops                             // closes the connection without an answer
+	fakeRedirects                         // 307 to a path that would accept
+	fakeLacksShutdown                     // an older viewer: no capability; frees server.lock once the bystander exits
+)
+
+// fakeViewer answers on 127.0.0.1 as the viewer of a state directory would,
+// with server.json naming a bystander process: its pid stands for the pid of
+// a viewer that exited and was reused by another process of the same user.
+type fakeViewer struct {
+	t         *testing.T
+	p         viewPaths
+	mode      fakeShutdown
+	info      serverInfo
+	healthPID int
+	exited    chan struct{} // closed when the bystander exits
+	release   func()
+
+	mu         sync.Mutex
+	shutdowns  []fakeShutdownRequest
+	redirected bool
+}
+
+type fakeShutdownRequest struct {
+	pid    int
+	origin string
+	token  bool
+}
+
+func newFakeViewer(t *testing.T, state string, mode fakeShutdown) *fakeViewer {
+	t.Helper()
+	p := newViewPaths(state)
+	if err := viewer.PrepareState(state); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { _ = lock.Release() }) }
+	t.Cleanup(release)
+	bystander := exec.Command("sleep", "60")
+	if err := bystander.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = bystander.Wait(); close(exited) }()
+	t.Cleanup(func() { _ = bystander.Process.Kill(); <-exited })
+	fv := &fakeViewer{t: t, p: p, mode: mode, healthPID: bystander.Process.Pid, exited: exited, release: release}
+	srv := httptest.NewServer(http.HandlerFunc(fv.serve))
+	t.Cleanup(srv.Close)
+	fakeToken := strings.Repeat("ab", 32)
+	fv.info = serverInfo{PID: bystander.Process.Pid, Port: srv.Listener.Addr().(*net.TCPAddr).Port, Token: fakeToken, StateDir: state}
+	if err := writeServerInfo(p, fv.info); err != nil {
+		t.Fatal(err)
+	}
+	if mode == fakeLacksShutdown {
+		go func() { <-exited; release() }()
+	}
+	return fv
+}
+
+func (fv *fakeViewer) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Hive-Token") != fv.info.Token {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	switch r.URL.Path {
+	case "/api/health":
+		capabilities := []string{"local_actions_cli", "host_events", "shutdown"}
+		if fv.mode == fakeLacksShutdown {
+			capabilities = capabilities[:2]
+		}
+		fv.mu.Lock()
+		pid := fv.healthPID
+		fv.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"pid": pid, "state_dir": fv.p.state, "capabilities": capabilities})
+	case "/api/shutdown":
+		if fv.mode == fakeLacksShutdown {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			PID int `json:"pid"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		fv.mu.Lock()
+		fv.shutdowns = append(fv.shutdowns, fakeShutdownRequest{pid: body.PID, origin: r.Header.Get("Origin"), token: true})
+		fv.mu.Unlock()
+		switch fv.mode {
+		case fakeAccepts:
+			w.WriteHeader(http.StatusAccepted)
+			fv.release()
+		case fakeConflicts:
+			http.Error(w, "this server has another pid", http.StatusConflict)
+		case fakeForbids:
+			http.Error(w, "forbidden", http.StatusForbidden)
+		case fakeDrops:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close()
+			}
+		case fakeRedirects:
+			http.Redirect(w, r, "/api/shutdown-elsewhere", http.StatusTemporaryRedirect)
+		}
+	case "/api/shutdown-elsewhere":
+		fv.mu.Lock()
+		fv.redirected = true
+		fv.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		fv.release()
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// requireAlive fails when the bystander exited, which only a signal from the
+// command under test can cause.
+func (fv *fakeViewer) requireAlive() {
+	fv.t.Helper()
+	select {
+	case <-fv.exited:
+		fv.t.Fatalf("pid %d from server.json was signalled, though another process may hold it", fv.info.PID)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func (fv *fakeViewer) requests() []fakeShutdownRequest {
+	fv.mu.Lock()
+	defer fv.mu.Unlock()
+	return slices.Clone(fv.shutdowns)
+}
+
+func TestViewStopAsksTheServerToShutDownInsteadOfSignalling(t *testing.T) {
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeAccepts)
+	out, err := f.view("stop")
+	if err != nil || !strings.Contains(out, "The viewer stopped.") {
+		t.Fatalf("stop = %q, %v", out, err)
+	}
+	fv.requireAlive()
+	if got := fv.requests(); len(got) != 1 || got[0].pid != fv.info.PID || got[0].origin != "" || !got[0].token {
+		t.Fatalf("shutdown requests = %+v, want one with pid %d, the token and no Origin", got, fv.info.PID)
+	}
+	if _, err := os.Stat(f.serverJSON()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("server.json after stop: %v", err)
+	}
+}
+
+func TestViewStopNeverSignalsWhenTheShutdownRequestFails(t *testing.T) {
+	shortViewStopWait(t)
+	for _, c := range []struct {
+		name     string
+		mode     fakeShutdown
+		replaced bool
+	}{
+		{"another server answers 409", fakeConflicts, true},
+		{"the server refuses with 403", fakeForbids, false},
+		{"the connection drops", fakeDrops, false},
+		{"the server redirects", fakeRedirects, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newViewFixture(t)
+			fv := newFakeViewer(t, f.stateDir, c.mode)
+			_, err := f.view("stop")
+			if err == nil {
+				t.Fatal("stop succeeded though the server did not accept the shutdown")
+			}
+			if errors.Is(err, errViewServerReplaced) != c.replaced {
+				t.Fatalf("stop error %v: replaced = %v, want %v", err, !c.replaced, c.replaced)
+			}
+			if strings.Contains(err.Error(), fv.info.Token) {
+				t.Fatal("the error repeats the token")
+			}
+			fv.requireAlive()
+			fv.mu.Lock()
+			redirected := fv.redirected
+			fv.mu.Unlock()
+			if redirected {
+				t.Fatal("stop followed a redirect with the token")
+			}
+		})
+	}
+}
+
+func TestViewStopServerNeverSignalsAPidWhoseHealthNoLongerMatches(t *testing.T) {
+	shortViewStopWait(t)
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeAccepts)
+	// The viewer that server.json names exited after the caller's health
+	// matched, and a server for another pid answers on its port now.
+	other := exitedViewPID(t)
+	fv.mu.Lock()
+	fv.healthPID = other
+	fv.mu.Unlock()
+	if err := stopViewServer(fv.p, fv.info); err == nil {
+		t.Fatal("stop succeeded though no server matching server.json answered")
+	}
+	fv.requireAlive()
+	if got := fv.requests(); len(got) != 0 {
+		t.Fatalf("stop asked a server that did not match server.json to shut down: %+v", got)
+	}
+}
+
+func TestViewStopSignalsAnOlderServerWithoutTheShutdownCapability(t *testing.T) {
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeLacksShutdown)
+	if out, err := f.view("stop"); err != nil || !strings.Contains(out, "The viewer stopped.") {
+		t.Fatalf("stop of an older server = %q, %v", out, err)
+	}
+	select {
+	case <-fv.exited:
+	case <-time.After(viewStopWait()):
+		t.Fatal("an older server without the shutdown capability was not signalled")
+	}
+	if got := fv.requests(); len(got) != 0 {
+		t.Fatalf("stop sent a shutdown request to a server that did not announce it: %+v", got)
+	}
+}
+
+func TestViewServeShutsDownOnAnAuthorizedRequest(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	info := f.info()
+	code, body := f.get("/api/health", true)
+	var h struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !slices.Contains(h.Capabilities, "shutdown") {
+		t.Fatalf("health = %d %s, want the shutdown capability", code, body)
+	}
+	req, err := http.NewRequest(http.MethodPost, info.url()+"/api/shutdown", strings.NewReader(fmt.Sprintf(`{"pid":%d}`, info.PID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Hive-Token", info.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("shutdown = %d", resp.StatusCode)
+	}
+	p := newViewPaths(f.stateDir)
+	for deadline := time.Now().Add(viewStopWait()); ; time.Sleep(viewPollStep) {
+		held, err := viewLockHeld(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, statErr := os.Stat(p.info); !held && errors.Is(statErr, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server did not stop after an authorized shutdown request")
+		}
+	}
 }
