@@ -191,27 +191,40 @@ def pep508(requirement):
     return re.sub(r"[-_.]+", "-", match.group(1)).lower(), match.group(2).strip() or "*"
 
 
-def js_manager(files, root_pkg):
-    if "pnpm-lock.yaml" in files or "pnpm-workspace.yaml" in files:
-        return "pnpm"
-    if "yarn.lock" in files:
-        return "yarn"
-    if "package-lock.json" in files:
-        return "npm"
-    declared = str(root_pkg.get("packageManager", "")).split("@", 1)[0]
-    return declared if declared in ("pnpm", "yarn", "npm") else "npm"
+def folders_up(where):
+    """where, then each folder above it up to the repository root ('')."""
+    parts = [] if where == "." else where.split("/")
+    return ["/".join(parts[:depth]) for depth in range(len(parts), -1, -1)]
+
+
+def nearest(files, where, names):
+    """The name among names found in where or the closest folder above it, or None."""
+    for folder in folders_up(where):
+        for name in names:
+            if (f"{folder}/{name}" if folder else name) in files:
+                return name
+    return None
+
+
+def js_manager(top, files, where):
+    lock = nearest(files, where, ("pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "package-lock.json"))
+    if lock:
+        return {"pnpm-lock.yaml": "pnpm", "pnpm-workspace.yaml": "pnpm", "yarn.lock": "yarn"}.get(lock, "npm")
+    for folder in folders_up(where):
+        rel = f"{folder}/package.json" if folder else "package.json"
+        if rel not in files:
+            continue
+        try:
+            declared = json.loads(read_text(os.path.join(top, rel)) or "{}").get("packageManager", "")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(declared, str) and declared.split("@", 1)[0] in ("pnpm", "yarn", "npm"):
+            return declared.split("@", 1)[0]
+    return "npm"
 
 
 def read_packages(top, files, remote, warnings):
     packages, workspace = [], "pnpm-workspace.yaml" in files or "go.work" in files
-    root_pkg = {}
-    if "package.json" in files:
-        try:
-            root_pkg = json.loads(read_text(os.path.join(top, "package.json")) or "{}")
-        except ValueError:
-            root_pkg = {}
-    manager = js_manager(files, root_pkg if isinstance(root_pkg, dict) else {})
-    python = "uv" if "uv.lock" in files else "python"
     for rel in sorted(files):
         parts = rel.split("/")
         if parts[-1] not in MANIFESTS or SKIPPED_DIRS.intersection(parts[:-1]):
@@ -233,7 +246,7 @@ def read_packages(top, files, remote, warnings):
                     deps.update({k: v for k, v in data[field].items() if isinstance(v, str)})
             name = data.get("name") if isinstance(data.get("name"), str) else ""
             publishes = "npm" if name and data.get("private") is not True else ""
-            packages.append({"ecosystem": manager, "name": name, "path": where, "publishes": publishes, "deps": deps})
+            packages.append({"ecosystem": js_manager(top, files, where), "name": name, "path": where, "publishes": publishes, "deps": deps})
         elif parts[-1] == "go.mod":
             module, deps = read_go_mod(text)
             base = remote_path(remote)
@@ -257,6 +270,7 @@ def read_packages(top, files, remote, warnings):
                     deps[name] = spec
             name = pep508(str(project.get("name", "")))[0] or ""
             publishes = "PyPI" if project and "build-system" in data else ""
+            python = "uv" if nearest(files, where, ("uv.lock",)) else "python"
             packages.append({"ecosystem": python, "name": name, "path": where, "publishes": publishes, "deps": deps})
         else:
             top_keys, deps, flutter = read_pubspec(text)

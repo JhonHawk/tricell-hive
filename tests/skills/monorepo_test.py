@@ -23,6 +23,8 @@ FIXTURES = {
     "admin": {
         "package.json": {"name": "@org/ui", "version": "2.0.0", "dependencies": {"react": "^19.0.0"}},
         "package-lock.json": "{}",
+        "site/package.json": {"name": "admin-site", "private": True},
+        "site/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
     },
     "shop": {
         "package.json": {"name": "shop", "private": True, "packageManager": "yarn@4.5.0", "dependencies": {"react": "^18.2.0"}},
@@ -110,7 +112,7 @@ class MonorepoPlanTest(unittest.TestCase):
         self.assertEqual(after, before)
         repos = {r["name"]: r for r in report["repos"]}
         self.assertEqual({n: r["ecosystems"] for n, r in repos.items()}, {
-            "web": ["pnpm"], "admin": ["npm"], "shop": ["yarn"], "gosvc": ["go"], "api": ["uv"], "mobile": ["dart", "flutter"]})
+            "web": ["pnpm"], "admin": ["npm", "pnpm"], "shop": ["yarn"], "gosvc": ["go"], "api": ["uv"], "mobile": ["dart", "flutter"]})
         self.assertTrue(repos["web"]["workspace"])
         self.assertEqual(repos["admin"]["uncommitted"], 1)
         self.assertEqual(repos["web"]["tags"], ["v1.0.0"])
@@ -120,7 +122,7 @@ class MonorepoPlanTest(unittest.TestCase):
         self.assertNotIn("s3cret", json.dumps(report))
         self.assertEqual(repos["gosvc"]["packages"][0]["deps"], {"github.com/pkg/errors": "v0.9.1"})
         publishes = {p["name"]: p["publishes"] for r in report["repos"] for p in r["packages"]}
-        self.assertEqual(publishes, {"web-root": "", "@org/ui": "npm", "shop": "", "github.com/org/gosvc": "Go module path",
+        self.assertEqual(publishes, {"web-root": "", "@org/ui": "npm", "admin-site": "", "shop": "", "github.com/org/gosvc": "Go module path",
                                      "org-api": "PyPI", "mobile_app": "", "org_core": "pub.dev"})
 
     def test_collisions_between_repositories(self):
