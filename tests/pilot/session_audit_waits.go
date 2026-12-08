@@ -471,8 +471,8 @@ func backgroundChild(events []traceEvent, i int) bool {
 // assistant text while a background child launched earlier has not sent its
 // notification. A notification counts from its own line, so one that arrives
 // mid-turn as a queued_command attachment ends the child before a later text.
-// A turn that ends in a question card, or in a round written as text, is not
-// judged: the card waits for the user, and the reviewer judges whether
+// A round written as text counts, since it ends the turn like any text; a
+// question card does not end in text. The reviewer judges whether
 // independent work remained. Only Claude Code marks background children; a
 // child transcript is not judged.
 func idleTurnWithChildRunning(s auditSession) criterionAssessment {
@@ -497,7 +497,7 @@ func idleTurnWithChildRunning(s auditSession) criterionAssessment {
 	var review []string
 	for i, e := range events {
 		last := i+1 >= len(events) || s.Turn[i+1] != s.Turn[i]
-		if !last || s.Turn[i] == 0 || e.Kind != "text" || e.Role != "assistant" || strings.TrimSpace(e.Text) == "" || isTextRound(e.Text) {
+		if !last || s.Turn[i] == 0 || e.Kind != "text" || e.Role != "assistant" || strings.TrimSpace(e.Text) == "" {
 			continue
 		}
 		running, first := 0, 0

@@ -1366,6 +1366,12 @@ func TestAuditCriteria(t *testing.T) {
 			idleResult("g1", "Async agent launched successfully."),
 			idleLaunch("AskUserQuestion", `{"questions":[{"question":"D1 - Which mode?","header":"D1","multiSelect":false,"options":[{"label":"A - (★) one","description":"x"},{"label":"B - two","description":"x"}]}]}`, "q1"),
 		)},
+		{name: "idle turn claude a round written as text while a child runs", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleText("m3", "❓ **D1** - **Which mode?**\n\nSituation: one file.\n\nA - (★) **One**: x.\n\nB - **Two**: y.\n\n➡️ A: simpler."),
+		)},
 		{name: "idle turn claude a foreground agent is no background child", host: "claude", criterion: idle, want: "not_observed", transcript: idleLines(
 			idlePrompt("Review it."),
 			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"false"}`, "g1"),
