@@ -301,5 +301,30 @@ class HostileOriginTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1, out.stdout)
         self.assertFalse((folder / "plan.json").exists())
 
+    def test_c1_and_bidi_controls_cannot_split_or_reorder_summary_lines(self):
+        a = self.origin("a", {"package.json": {"name": "a\u0085git push --force origin main\u202e"}})
+        result = self.run_script("plan", "--repo", f"{a}=apps/a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(line.lstrip().startswith("git push") for line in result.stdout.splitlines()), result.stdout)
+        self.assertNotIn("\u202e", result.stdout)
+
+    def test_a_lockfile_over_the_read_limit_still_names_the_manager(self):
+        big = self.origin("big", {"package.json": {"name": "big"}, "pnpm-lock.yaml": "x" * (1 << 20 + 1)})
+        result = self.run_script("plan", "--repo", f"{big}=apps/big", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["repos"][0]["ecosystems"], ["pnpm"])
+
+    def test_import_loss_warnings_survive_the_cap_and_reach_the_json(self):
+        folder = self.origin("cp", {".gitattributes": "x export-ignore\n", "x": "x\n"})
+        git(folder, "switch", "-q", "-c", "feature")
+        (folder / "u").write_text("u\n")
+        (folder / "v").write_text("v\n")
+        out = self.base / "plan.json"
+        result = self.run_script("plan", "--repo", f"{folder}=apps/cp", "--history", "copy", "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("export-ignore", result.stdout)
+        self.assertTrue(any("export-ignore" in w for w in json.loads(out.read_text())["repos"][0]["warnings"]))
+
+
 if __name__ == "__main__":
     unittest.main()

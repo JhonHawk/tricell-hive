@@ -55,23 +55,24 @@ def git_out(path, *args):
 
 
 def tree_files(top, commit):
-    """Each regular file of the commit's tree with its blob id; symlinks, submodules and files over MAX_READ are left out."""
+    """Each regular file of the commit's tree with its blob id, None for a file over MAX_READ; symlinks and submodules are left out."""
     files = {}
     for entry in git_out(top, "ls-tree", "-r", "-l", "-z", "--full-tree", commit).split("\0"):
         meta, _, rel = entry.partition("\t")
         fields = meta.split()
-        if len(fields) == 4 and fields[0] in ("100644", "100755") and fields[3].isdigit() and int(fields[3]) <= MAX_READ:
-            files[rel] = fields[2]
+        if len(fields) == 4 and fields[0] in ("100644", "100755") and fields[3].isdigit():
+            files[rel] = fields[2] if int(fields[3]) <= MAX_READ else None
     return files
 
 
 def blob_reader(top, files):
-    return lambda rel: git_out(top, "cat-file", "blob", files[rel]) if rel in files else ""
+    return lambda rel: git_out(top, "cat-file", "blob", files[rel]) if files.get(rel) else ""
 
 
 def clean(text, limit=160):
     """Origin text as one printable line: control characters escaped, long values cut."""
-    text = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]", lambda m: f"\\x{ord(m.group(0)):02x}", str(text))
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]",
+                  lambda m: f"\\x{ord(m.group(0)):02x}" if ord(m.group(0)) < 0x100 else f"\\u{ord(m.group(0)):04x}", str(text))
     return text if len(text) <= limit else text[:limit] + "…"
 
 
@@ -470,14 +471,15 @@ def prefixed_tag_clashes(repos):
 
 
 def repo_warnings(repo, history):
-    warnings = list(repo["warnings"])
+    """The inventory's warnings after those for what the import leaves behind, which the summary's cap must not hide."""
+    warnings = []
     if repo["submodules"]:
         warnings.append("submodules " + sample(repo["submodules"]) + (": git archive leaves them out" if history == "copy" else ": only their pointers are imported"))
     if repo["lfs"]:
         warnings.append("Git LFS: objects move separately (references/import.md)")
     if history == "copy" and repo["export_ignore"]:
         warnings.append("export-ignore attributes: git archive drops those paths")
-    return warnings
+    return warnings + repo["warnings"]
 
 
 def summary(report):
@@ -496,7 +498,7 @@ def summary(report):
             f" · submodules {len(repo['submodules'])} · LFS {'yes' if repo['lfs'] else 'no'}",
             f"  CI: GitHub {len(ci['github'])}, GitLab {len(ci['gitlab'])} · secret names: {sample(ci['secret_names'], 5) or 'none'}",
         ]
-        warnings = repo_warnings(repo, report["history"])
+        warnings = repo["warnings"]
         out += [f"  warn: {w}" for w in warnings[:SAMPLE]]
         if len(warnings) > SAMPLE:
             out.append(f"  warn: {len(warnings) - SAMPLE} more in the --out detail")
@@ -528,6 +530,8 @@ def summary(report):
 def cmd_plan(args):
     specs = parse_repo_args(args.repo or [])
     repos = [inventory(spec) for spec in specs]
+    for repo in repos:
+        repo["warnings"] = repo_warnings(repo, args.history or "")
     if args.out:
         refuse_inside_origin(os.path.abspath(os.path.expanduser(args.out)), repos, "--out")
     if args.history == "keep" and prefixed_tag_clashes(repos):
