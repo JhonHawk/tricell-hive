@@ -409,7 +409,6 @@ func TestWorkSyncRejectsBeforeAnyWrite(t *testing.T) {
 		{"a re-entry retry whose occurrence ended after its summary was edited", "previous_stage_only_for_reentry", false, func(s *syncCLI, workID string) declare {
 			return sync("build", "completed", `[{"key":"T1","state":"completed"}]`, "--previous-stage", reentryEdited(s, workID, true), "--summary", "Reopened")
 		}},
-		// The lead's authority on the stage is checked before the summary.
 		{"a re-entry retry by a producer that is not the lead, whose occurrence ended after its summary was edited", "lead_required", false, func(s *syncCLI, workID string) declare {
 			first := reentryEdited(s, workID, true)
 			source := s.collaborator(workID)
@@ -837,7 +836,6 @@ func TestWorkSyncReentryRetryClosesTheWork(t *testing.T) {
 		{"after the occurrence started with a summary", "in_review", true, "Reopened", func(s *syncCLI, workID, first string) {
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first, "--summary", "Reopened")
 		}},
-		// A retry without --summary leaves a summary edited after the first run.
 		{"after the occurrence started and its summary was edited", "in_review", true, "", func(s *syncCLI, workID, first string) {
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Re-open", "--previous-stage", first, "--summary", "Reopened")
 			s.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Edit", "--summary", "Edited")
