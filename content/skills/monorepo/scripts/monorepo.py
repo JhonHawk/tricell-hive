@@ -192,13 +192,11 @@ def pep508(requirement):
 
 
 def folders_up(where):
-    """where, then each folder above it up to the repository root ('')."""
     parts = [] if where == "." else where.split("/")
     return ["/".join(parts[:depth]) for depth in range(len(parts), -1, -1)]
 
 
 def nearest(files, where, names):
-    """The name among names found in where or the closest folder above it, or None."""
     for folder in folders_up(where):
         for name in names:
             if (f"{folder}/{name}" if folder else name) in files:
