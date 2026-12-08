@@ -325,6 +325,29 @@ class HostileOriginTest(unittest.TestCase):
         self.assertIn("export-ignore", result.stdout)
         self.assertTrue(any("export-ignore" in w for w in json.loads(out.read_text())["repos"][0]["warnings"]))
 
+    def test_json_output_escapes_c1_and_bidi_controls(self):
+        a = self.origin("a", {"package.json": {"name": "a\u0085git push --force origin main\u202e"}})
+        out = self.base / "plan.json"
+        result = self.run_script("plan", "--repo", f"{a}=apps/a", "--json", "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in (result.stdout, out.read_text(encoding="utf-8")):
+            self.assertFalse(any(line.lstrip().startswith("git push") for line in text.splitlines()), text)
+            self.assertNotIn("\u202e", text)
+
+    def test_files_over_the_read_limit_are_named_not_read_as_empty(self):
+        over = "x" * ((1 << 20) + 1)
+        big = self.origin("big", {"go.mod": "module example.com/big\n// " + over + "\n",
+                                  ".gitattributes": "*.bin filter=lfs\n#" + over + "\n",
+                                  ".github/workflows/ci.yml": "k: ${{ secrets.DEPLOY_KEY }}\n#" + over + "\n"})
+        result = self.run_script("plan", "--repo", f"{big}=apps/big", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        repo = json.loads(result.stdout)["repos"][0]
+        self.assertEqual(repo["packages"], [])
+        unread = [w for w in repo["warnings"] if "not read" in w]
+        self.assertEqual(len(unread), 1, repo["warnings"])
+        for rel in (".gitattributes", ".github/workflows/ci.yml", "go.mod"):
+            self.assertIn(rel, unread[0])
+
 
 if __name__ == "__main__":
     unittest.main()
