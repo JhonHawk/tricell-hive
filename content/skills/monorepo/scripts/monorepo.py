@@ -255,7 +255,7 @@ def read_packages(read, files, remote, warnings):
     packages, workspace = [], "pnpm-workspace.yaml" in files or "go.work" in files
     for rel in sorted(files):
         parts = rel.split("/")
-        if parts[-1] not in MANIFESTS or SKIPPED_DIRS.intersection(parts[:-1]):
+        if parts[-1] not in MANIFESTS or SKIPPED_DIRS.intersection(parts[:-1]) or files[rel] is None:
             continue
         text = read(rel)
         where = "/".join(parts[:-1]) or "."
@@ -311,6 +311,13 @@ def read_packages(read, files, remote, warnings):
     return packages, workspace
 
 
+def inspected(rel):
+    parts = rel.split("/")
+    if rel == ".gitlab-ci.yml" or rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml")):
+        return True
+    return parts[-1] in MANIFESTS + (".gitmodules", ".gitattributes") and not SKIPPED_DIRS.intersection(parts[:-1])
+
+
 def read_ci(read, files):
     github = sorted(f for f in files if f.startswith(".github/workflows/") and f.endswith((".yml", ".yaml")))
     gitlab = [f for f in (".gitlab-ci.yml",) if f in files]
@@ -355,6 +362,10 @@ def inventory(repo):
         warnings.append(f"{uncommitted} uncommitted or untracked paths: the import takes committed {base} only")
     files = tree_files(top, commit)
     read = blob_reader(top, files)
+    unread = sorted(rel for rel, blob in files.items() if blob is None and inspected(rel))
+    if unread:
+        warnings.insert(0, f"over the {MAX_READ >> 20} MiB read limit, not read: {', '.join(clean(r, 80) for r in unread[:10])}"
+                           f"{f' and {len(unread) - 10} more' if len(unread) > 10 else ''}; check their packages, CI secrets, LFS and submodules by hand")
     submodules = re.findall(r"^\s*path\s*=\s*(.+?)\s*$", read(".gitmodules"), re.M)
     attributes = "\n".join(read(f) for f in sorted(files) if f.split("/")[-1] == ".gitattributes")
     packages, workspace = read_packages(read, files, remote, warnings)
@@ -541,10 +552,10 @@ def cmd_plan(args):
     report["commands"], report["provenance"] = commands(repos, args.history, target["path"], args.scratch) if args.history else ([], [])
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
-            json.dump(report, handle, indent=2, ensure_ascii=False)
+            json.dump(report, handle, indent=2, ensure_ascii=True)
             handle.write("\n")
     if args.json:
-        json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
+        json.dump(report, sys.stdout, indent=2, ensure_ascii=True)
         sys.stdout.write("\n")
     else:
         sys.stdout.write(summary(report))
