@@ -61,6 +61,10 @@ type ServerOptions struct {
 	Version  string
 	Revision string
 	Modified bool
+	// Shutdown, when set, is called once after POST /api/shutdown is accepted,
+	// and /api/health then announces the "shutdown" capability. It must not
+	// block, since the handler calls it before returning.
+	Shutdown func()
 }
 
 // Server is the HTTP face of a Store: the viewer page, its assets and the
@@ -79,6 +83,9 @@ type Server struct {
 	accessMu    sync.Mutex
 	accessCodes map[string]time.Time
 	accessNow   func() time.Time
+
+	onShutdown   func()
+	shutdownOnce sync.Once
 }
 
 // NewServer validates the options and returns the handler.
@@ -110,6 +117,7 @@ func NewServer(o ServerOptions) (*Server, error) {
 		pid:         os.Getpid(),
 		accessCodes: make(map[string]time.Time),
 		accessNow:   time.Now,
+		onShutdown:  o.Shutdown,
 	}, nil
 }
 
@@ -165,6 +173,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.health(w, r)
 	case p == "/api/host-events":
 		s.hostEvents(w, r)
+	case p == "/api/shutdown":
+		s.shutdown(w, r)
 	case p == "/api/index":
 		s.index(w, r)
 	case p == "/api/timeline/sessions" || strings.HasPrefix(p, "/api/timeline/sessions/"):
@@ -265,6 +275,10 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodGet) || !s.authorize(w, r, false) {
 		return
 	}
+	capabilities := []string{"local_actions_cli", "host_events"}
+	if s.onShutdown != nil {
+		capabilities = append(capabilities, "shutdown")
+	}
 	writeJSON(w, struct {
 		PID             int    `json:"pid"`
 		StateDir        string `json:"state_dir"`
@@ -277,7 +291,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		// Capabilities lets the CLI tell a viewer that accepts the declared
 		// local_viewer origin from an older one before it sends anything.
 		Capabilities []string `json:"capabilities"`
-	}{s.pid, filepath.Dir(s.store.Dir()), s.version, s.store.TTL().String(), "manual", TimelineSchemaVersion, s.revision, s.modified, []string{"local_actions_cli", "host_events"}})
+	}{s.pid, filepath.Dir(s.store.Dir()), s.version, s.store.TTL().String(), "manual", TimelineSchemaVersion, s.revision, s.modified, capabilities})
 }
 
 type indexView struct {

@@ -347,9 +347,17 @@ Access setup uses `POST /api/access-codes` with `X-Hive-Token`, explicit same-or
 The server binds only to 127.0.0.1, on 4483 by default; an explicit port selects
 that port and port 0 selects a free one. Without an explicit port, a busy default
 falls back to a free port. `start` launches `serve` detached and waits for
-matching health; `serve` holds the state-directory lock. `stop` validates
-storage and server identity before signaling. The browser opens through a
-one-use code, never a token URL.
+matching health; `serve` holds the state-directory lock. `stop` and `restart`
+validate storage and server identity, then stop the server without signaling
+it: `POST /api/shutdown`, authenticated by the viewer token without a browser
+origin, with the body `{"pid": <pid from server.json>}`. The server answers 202
+with its pid and state directory and shuts down as on SIGTERM; another pid
+gets 409 and nothing stops, since a server that replaced it after a restart
+holds the same token. `/api/health` announces the `shutdown` capability; a
+server without it, started by an earlier binary, is signaled with SIGTERM
+after its health matches again. A refused or redirected request fails with no
+signal, and one that gets no answer waits for the lock to be released. The
+browser opens through a one-use code, never a token URL.
 
 The React shell reads only the protocol3 index and work records. The timeline
 is ascending with declared stage containers, a derived Start marker and a

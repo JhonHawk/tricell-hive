@@ -20,6 +20,10 @@ The manager SHALL provide `hive view start`, `stop`, `restart`, `status`, `open`
 - WHEN a live server is recorded and hive view restart runs
 - THEN it stops that server and starts one on the same port with the same access token, so a tab already open stays authorized, while hive view stop followed by hive view start issues a new token.
 
+#### Scenario: Stop without signaling a reused process ID
+- WHEN hive view stop or restart stops a server whose health announces the shutdown capability
+- THEN it sends POST /api/shutdown with the viewer token, no Origin and the process ID from server.json, sends no signal to that process ID, and fails without a signal when the server refuses or answers for another process ID; only a server without the capability is stopped with SIGTERM.
+
 #### Scenario: Legacy workspace entry
 - WHEN register names a folder inside <root>/_support/workspace and root is not Git
 - THEN it records root and retains the existing project name fallback; explicit presentation grouping applies only when configured.
