@@ -60,8 +60,8 @@ const (
 // signal. It is a variable only so tests can shorten it.
 var viewShutdownTimeout = 5 * time.Second
 
-// viewStopWait is how long stop waits for the lock after SIGTERM: the whole
-// server shutdown plus a margin for the process to exit.
+// viewStopWait is how long stop waits for the lock after the shutdown request
+// or SIGTERM: the whole server shutdown plus a margin for the process to exit.
 func viewStopWait() time.Duration { return viewShutdownTimeout + viewStopGrace }
 
 // viewLauncher starts the detached server process with the given arguments
@@ -291,7 +291,7 @@ func viewHealthCapabilities(info serverInfo, p viewPaths) ([]string, error) {
 		return nil, err
 	}
 	req.Header.Set("X-Hive-Token", info.Token)
-	resp, err := viewClient.Do(req)
+	resp, err := viewClientNoRedirect().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -326,9 +326,7 @@ func requestViewShutdown(info serverInfo) error {
 	}
 	req.Header.Set("X-Hive-Token", info.Token)
 	req.Header.Set("Content-Type", "application/json")
-	client := *viewClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	resp, err := viewClientNoRedirect().Do(req)
 	if err != nil {
 		return &viewShutdownTransportError{err}
 	}
@@ -339,8 +337,20 @@ func requestViewShutdown(info serverInfo) error {
 	case http.StatusConflict:
 		return fmt.Errorf("the viewer on port %d is no longer pid %d, so %w; no signal was sent: run `hive view status`", info.Port, info.PID, errViewServerReplaced)
 	default:
-		return fmt.Errorf("the viewer refused to shut down (%s); no signal was sent", resp.Status)
+		return fmt.Errorf("the viewer refused to shut down (status %d); %w", resp.StatusCode, errViewShutdownRefused)
 	}
+}
+
+// errViewShutdownRefused reports a shutdown request the server answered
+// without accepting it: the server keeps running.
+var errViewShutdownRefused = errors.New("no signal was sent")
+
+// viewClientNoRedirect is viewClient refusing redirects, which would carry
+// the token to wherever a listener on the port points.
+func viewClientNoRedirect() *http.Client {
+	client := *viewClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &client
 }
 
 type viewShutdownTransportError struct{ err error }
@@ -681,7 +691,7 @@ func viewStop(p viewPaths, w io.Writer) error {
 	return nil
 }
 
-// errViewServerReplaced reports that the server stopViewServer signalled has
+// errViewServerReplaced reports that the server stopViewServer stopped has
 // exited while another process, such as the server of a concurrent restart,
 // holds server.lock.
 var errViewServerReplaced = errors.New("another viewer server now holds the state directory")
@@ -695,15 +705,16 @@ var errViewServerReplaced = errors.New("another viewer server now holds the stat
 // exited, such as under a concurrent stop or restart, and waiting for the
 // lock still decides.
 func stopViewServer(p viewPaths, info serverInfo) error {
-	var unanswered error
+	var cause error
 	capabilities, healthErr := viewHealthCapabilities(info, p)
 	switch {
 	case healthErr != nil:
+		cause = fmt.Errorf("its health no longer matched server.json (%v), so no shutdown request or signal was sent", healthErr)
 	case slices.Contains(capabilities, viewShutdownCapability):
 		err := requestViewShutdown(info)
 		var transport *viewShutdownTransportError
 		if errors.As(err, &transport) {
-			unanswered = err
+			cause = err
 		} else if err != nil {
 			return err
 		}
@@ -735,8 +746,8 @@ func stopViewServer(p viewPaths, info serverInfo) error {
 			}
 		}
 		if time.Now().After(deadline) {
-			if unanswered != nil {
-				return fmt.Errorf("pid %d did not release the server lock within %s (%v)", info.PID, viewStopWait(), unanswered)
+			if cause != nil {
+				return fmt.Errorf("pid %d did not release the server lock within %s (%v)", info.PID, viewStopWait(), cause)
 			}
 			return fmt.Errorf("pid %d did not release the server lock within %s", info.PID, viewStopWait())
 		}
@@ -845,6 +856,9 @@ func viewRestartTarget(p viewPaths) (info serverInfo, running bool, err error) {
 // Startup pass. It reports nil when that server keeps the port and token, and
 // launch when the server lock was freed without one answering.
 func viewRestartStopFailed(p viewPaths, w io.Writer, old serverInfo, stopErr error) (launch bool, err error) {
+	if errors.Is(stopErr, errViewShutdownRefused) {
+		return false, fmt.Errorf("%w; the viewer keeps running and nothing was restarted", stopErr)
+	}
 	// A stop that timed out once the old pid had exited is a replacement
 	// the stop wait did not see in time.
 	if !errors.Is(stopErr, errViewServerReplaced) && syscall.Kill(old.PID, 0) != syscall.ESRCH {
@@ -1003,9 +1017,7 @@ func viewIndex(info serverInfo) (viewIndexSnapshot, error) {
 	}
 	req.Header.Set("X-Hive-Token", info.Token)
 	req.Header.Set(viewer.TimelineRevisionHeader, viewer.TimelineRevisionValue)
-	client := *viewClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	resp, err := viewClientNoRedirect().Do(req)
 	if err != nil {
 		return v, errors.New("cannot read viewer index")
 	}
@@ -1063,9 +1075,7 @@ func viewAccessCode(info serverInfo) (string, error) {
 	}
 	req.Header.Set("X-Hive-Token", info.Token)
 	req.Header.Set("Origin", info.url())
-	client := *viewClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	resp, err := viewClientNoRedirect().Do(req)
 	if err != nil {
 		return "", errors.New("cannot request viewer access; run `hive view open` to try again")
 	}

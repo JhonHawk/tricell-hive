@@ -1627,12 +1627,13 @@ func TestViewRestartWaitsForAServerStillInStartup(t *testing.T) {
 type fakeShutdown int
 
 const (
-	fakeAccepts       fakeShutdown = iota // 202, then frees server.lock
-	fakeConflicts                         // 409: another server took the port
-	fakeForbids                           // 403
-	fakeDrops                             // closes the connection without an answer
-	fakeRedirects                         // 307 to a path that would accept
-	fakeLacksShutdown                     // an older viewer: no capability; frees server.lock once the bystander exits
+	fakeAccepts         fakeShutdown = iota // 202, then frees server.lock
+	fakeConflicts                           // 409: another server took the port
+	fakeForbids                             // 403
+	fakeDrops                               // closes the connection without an answer
+	fakeRedirects                           // 307 to a path that would accept
+	fakeLacksShutdown                       // an older viewer: no capability; frees server.lock once the bystander exits
+	fakeHealthRedirects                     // health answers 307 to a path that would match; shutdown accepts
 )
 
 // fakeViewer answers on 127.0.0.1 as the viewer of a state directory would,
@@ -1653,9 +1654,9 @@ type fakeViewer struct {
 }
 
 type fakeShutdownRequest struct {
-	pid    int
-	origin string
-	token  bool
+	pid        int
+	origin     string
+	authorized bool
 }
 
 func newFakeViewer(t *testing.T, state string, mode fakeShutdown) *fakeViewer {
@@ -1693,12 +1694,24 @@ func newFakeViewer(t *testing.T, state string, mode fakeShutdown) *fakeViewer {
 }
 
 func (fv *fakeViewer) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-Hive-Token") != fv.info.Token {
+	withToken := r.Header.Get("X-Hive-Token") == fv.info.Token
+	if !withToken && r.URL.Path != "/api/shutdown" {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	switch r.URL.Path {
 	case "/api/health":
+		if fv.mode == fakeHealthRedirects {
+			http.Redirect(w, r, "/api/health-elsewhere", http.StatusTemporaryRedirect)
+			return
+		}
+		fallthrough
+	case "/api/health-elsewhere":
+		if r.URL.Path == "/api/health-elsewhere" {
+			fv.mu.Lock()
+			fv.redirected = true
+			fv.mu.Unlock()
+		}
 		capabilities := []string{"local_actions_cli", "host_events", "shutdown"}
 		if fv.mode == fakeLacksShutdown {
 			capabilities = capabilities[:2]
@@ -1717,10 +1730,14 @@ func (fv *fakeViewer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		fv.mu.Lock()
-		fv.shutdowns = append(fv.shutdowns, fakeShutdownRequest{pid: body.PID, origin: r.Header.Get("Origin"), token: true})
+		fv.shutdowns = append(fv.shutdowns, fakeShutdownRequest{pid: body.PID, origin: r.Header.Get("Origin"), authorized: withToken})
 		fv.mu.Unlock()
+		if !withToken {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		switch fv.mode {
-		case fakeAccepts:
+		case fakeAccepts, fakeHealthRedirects:
 			w.WriteHeader(http.StatusAccepted)
 			fv.release()
 		case fakeConflicts:
@@ -1771,7 +1788,7 @@ func TestViewStopAsksTheServerToShutDownInsteadOfSignalling(t *testing.T) {
 		t.Fatalf("stop = %q, %v", out, err)
 	}
 	fv.requireAlive()
-	if got := fv.requests(); len(got) != 1 || got[0].pid != fv.info.PID || got[0].origin != "" || !got[0].token {
+	if got := fv.requests(); len(got) != 1 || got[0].pid != fv.info.PID || got[0].origin != "" || !got[0].authorized {
 		t.Fatalf("shutdown requests = %+v, want one with pid %d, the token and no Origin", got, fv.info.PID)
 	}
 	if _, err := os.Stat(f.serverJSON()); !errors.Is(err, os.ErrNotExist) {
@@ -1790,6 +1807,7 @@ func TestViewStopNeverSignalsWhenTheShutdownRequestFails(t *testing.T) {
 		{"the server refuses with 403", fakeForbids, false},
 		{"the connection drops", fakeDrops, false},
 		{"the server redirects", fakeRedirects, false},
+		{"health redirects", fakeHealthRedirects, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newViewFixture(t)
@@ -1825,8 +1843,9 @@ func TestViewStopServerNeverSignalsAPidWhoseHealthNoLongerMatches(t *testing.T) 
 	fv.mu.Lock()
 	fv.healthPID = other
 	fv.mu.Unlock()
-	if err := stopViewServer(fv.p, fv.info); err == nil {
-		t.Fatal("stop succeeded though no server matching server.json answered")
+	err := stopViewServer(fv.p, fv.info)
+	if err == nil || !strings.Contains(err.Error(), "no shutdown request or signal was sent") {
+		t.Fatalf("stop with a health that no longer matches = %v, want an error saying nothing was sent", err)
 	}
 	fv.requireAlive()
 	if got := fv.requests(); len(got) != 0 {
@@ -1886,5 +1905,18 @@ func TestViewServeShutsDownOnAnAuthorizedRequest(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the server did not stop after an authorized shutdown request")
 		}
+	}
+}
+
+func TestViewRestartRefusedByTheViewerSaysItKeepsRunning(t *testing.T) {
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeForbids)
+	_, err := f.view("restart")
+	if err == nil || strings.Contains(err.Error(), "once it exits") || !strings.Contains(err.Error(), "keeps running") {
+		t.Fatalf("restart refused by the viewer = %v, want an error saying it keeps running", err)
+	}
+	fv.requireAlive()
+	if len(f.launched) != 0 {
+		t.Fatal("restart launched a server though the viewer refused to stop")
 	}
 }

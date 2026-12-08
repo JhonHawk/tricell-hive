@@ -51,6 +51,8 @@ func TestServerShutdownNeedsTheTokenNoOriginAndItsOwnPid(t *testing.T) {
 		{"an unknown field", http.MethodPost, reqOpts{token: testToken, body: strings.NewReader(fmt.Sprintf(`{"pid":%d,"force":true}`, own))}, http.StatusBadRequest},
 		{"no pid", http.MethodPost, reqOpts{token: testToken, body: strings.NewReader(`{}`)}, http.StatusBadRequest},
 		{"trailing data", http.MethodPost, reqOpts{token: testToken, body: strings.NewReader(fmt.Sprintf(`{"pid":%d}{}`, own))}, http.StatusBadRequest},
+		{"a trailing closing brace", http.MethodPost, reqOpts{token: testToken, body: strings.NewReader(fmt.Sprintf(`{"pid":%d}}`, own))}, http.StatusBadRequest},
+		{"a trailing closing bracket", http.MethodPost, reqOpts{token: testToken, body: strings.NewReader(fmt.Sprintf(`{"pid":%d}]`, own))}, http.StatusBadRequest},
 		{"an oversized body", http.MethodPost, reqOpts{token: testToken, body: strings.NewReader(fmt.Sprintf(`{"pid":%d}`, own) + strings.Repeat(" ", 2048))}, http.StatusBadRequest},
 		{"another pid", http.MethodPost, reqOpts{token: testToken, body: shutdownBody(own + 1)}, http.StatusConflict},
 	} {

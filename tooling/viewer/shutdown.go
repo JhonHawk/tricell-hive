@@ -35,7 +35,7 @@ func (s *Server) shutdown(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
-		if err = dec.Decode(&req); err == nil && dec.More() {
+		if err = dec.Decode(&req); err == nil && dec.Decode(new(any)) != io.EOF {
 			err = io.ErrUnexpectedEOF
 		}
 	}
