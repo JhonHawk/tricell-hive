@@ -20,16 +20,16 @@ A workflow skipped by its `on.<event>.paths` filter reports nothing, and a requi
 
 A third-party action that computes the changed paths is a dependency: pin it to a commit SHA and check it before adding it.
 
-Source: GitHub Docs, [Troubleshooting required status checks: handling skipped but required checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/troubleshooting-required-status-checks#handling-skipped-but-required-checks), [Workflow syntax: jobs.<job_id>.if](https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#jobsjob_idif) and [Events that trigger workflows: merge_group](https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows#merge_group), read 2026-12-08.
+Source: GitHub Docs, [Troubleshooting required status checks: handling skipped but required checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks), [Workflow syntax: jobs.<job_id>.if](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idif) and [Events that trigger workflows: merge_group](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group), read 2026-12-08.
 
 ## GitLab CI
 
-Each job lists its paths under `rules: - changes:`, with `paths:` and `compare_to:` naming the base branch, such as `refs/heads/main`, so a branch pipeline compares against the base instead of the previous push. A job its rules leave out is not added to the pipeline; keep at least one job without `changes:`, such as a lint, so every merge request has a pipeline for its merge check.
+Each job lists its paths under `rules: - changes:`, with `paths:` and `compare_to:` naming the base branch, such as `refs/heads/main`, so a branch pipeline compares against the base instead of the previous push; `compare_to` needs GitLab 15.3 or later. A job its rules leave out is not added to the pipeline; keep at least one job without `changes:`, such as a lint, so every merge request has a pipeline for its merge check.
 
 Source: GitLab Docs, [CI/CD YAML syntax reference: rules:changes and rules:changes:compare_to](https://docs.gitlab.com/ci/yaml/#ruleschanges), read 2026-12-08.
 
 ## Deployments and releases
 
 - A deploy job runs for its application's paths and its dependencies' paths, on the base branch or the environment branch the project already uses, keeping each origin's environments and approvals.
-- A package that publishes is published from the monorepo only after its publishing is registered for the monorepo's workflow, as [retire](retire.md) sets, since registries that trust a CI identity name the repository and the workflow file.
+- A package that publishes is published from the monorepo only after its publishing is registered for the monorepo, as [retire](retire.md#register-publishing) sets, since registries that trust a CI identity name the repository: pub.dev with a tag pattern, npm also with the workflow file.
 - A task runner chosen in step 2, such as Turborepo or Nx, can replace the changed-paths job with its own affected-package filter; the aggregate check stays.
