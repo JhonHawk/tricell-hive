@@ -14,7 +14,7 @@ The plan script only reads: `python3 -I <monorepo-dir>/scripts/monorepo.py plan 
    - monorepo, or a workspace through [workspace-repo](../workspace-repo/SKILL.md), when the test fails or is undecided;
    - the history, for each repository: `keep` imports it with its Git history, so `git log --follow` and blame reach the origin's commits and its tags arrive with the prefix `<name>-`; `copy` brings the current state with its provenance, leaving the history in the archived origin. Recommend `keep` unless the user wants a clean start or the history holds what must not enter the monorepo, such as a committed secret;
    - each repository's directory, recommending `apps/` for what deploys and `packages/` for what other packages import;
-   - the monorepo: a new repository, or one of the origins that grows into it and keeps its history at the root, the others merging in under their directories;
+   - the monorepo: a new repository, or one of the origins that grows into it and keeps its history at the root, the others merging in under their directories. For that origin, keep the run of step 1, which includes it, for the collisions, and plan the commands with `--target` set to it and only the others as `--repo`;
    - each package name found in two or more repositories: which one is renamed;
    - for each dependency whose ranges differ, its version policy, as [workspaces](references/workspaces.md#versions-that-differ) sets;
    - a task runner: none by default; Turborepo or Nx only when the build order or a cache across packages matters, checked with [check_package.py](../flow-build/scripts/check_package.py) before it is added.

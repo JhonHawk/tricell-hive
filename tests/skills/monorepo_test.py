@@ -216,5 +216,90 @@ class MonorepoPlanTest(unittest.TestCase):
         self.assertIn("destination must be", default.stderr)
 
 
+class HostileOriginTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.base = Path(os.path.realpath(d.name))
+
+    def run_script(self, *args):
+        return subprocess.run(["python3", "-I", str(SCRIPT), *args], text=True, capture_output=True)
+
+    def origin(self, name, files, remote=""):
+        folder = self.base / name
+        make_repo(folder, files, remote)
+        return folder
+
+    def test_a_base_branch_that_reads_as_an_option_is_refused(self):
+        upstream = self.origin("up", {"a.txt": "a\n"})
+        branch = "--upload-pack=touch${IFS}PWNED;git-upload-pack"
+        git(upstream, "update-ref", f"refs/heads/{branch}", "HEAD")
+        git(upstream, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+        subprocess.run(["git", "clone", "-q", str(upstream), str(self.base / "o")], check=True, capture_output=True)
+        result = self.run_script("plan", "--repo", f"{self.base / 'o'}=apps/o", "--history", "keep")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("base branch", result.stderr)
+
+    def test_inventory_reads_the_base_commit_not_the_checkout(self):
+        outside = self.base / "outside.yaml"
+        outside.write_text("name: TOPSECRET-OUTSIDE-VALUE\n")
+        folder = self.origin("r", {"package.json": {"name": "on-main", "private": True}})
+        os.symlink(outside, folder / "pubspec.yaml")
+        git(folder, "add", "pubspec.yaml")
+        git(folder, "commit", "-q", "-m", "link")
+        git(folder, "checkout", "-q", "-b", "feature")
+        (folder / "x").mkdir()
+        (folder / "x/package.json").write_text(json.dumps({"name": "feature-only"}))
+        git(folder, "add", "x/package.json")
+        git(folder, "commit", "-q", "-m", "feature")
+        result = self.run_script("plan", "--repo", f"{folder}=apps/r", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        names = [p["name"] for p in report["repos"][0]["packages"]]
+        self.assertEqual(names, ["on-main"])
+        self.assertNotIn("TOPSECRET", result.stdout)
+        self.assertTrue(any("checked-out" in w for w in report["repos"][0]["warnings"]), report["repos"][0]["warnings"])
+
+    def test_origin_text_cannot_add_lines_and_secrets_in_urls_are_dropped(self):
+        a = self.origin("a", {"package.json": {"name": "a\ngit push --force origin main", "dependencies": {"lib": "git+https://bob:FAKE_TOKEN_123@example.com/o/lib.git"}}})
+        b = self.origin("b", {"package.json": {"name": "b", "dependencies": {"lib": "^1.0.0"}}},
+                        "https://user:p@ss@example.com/o/b.git?view=QUERY_VALUE_456")
+        result = self.run_script("plan", "--repo", f"{a}=apps/a", "--repo", f"{b}=apps/b", "--history", "copy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(line.lstrip().startswith("git push") for line in result.stdout.splitlines()), result.stdout)
+        for fragment in ("FAKE_TOKEN", "bob", "ss@", "QUERY_VALUE"):
+            self.assertNotIn(fragment, result.stdout)
+        self.assertIn("https://example.com/o/b.git", result.stdout)
+
+    def test_unpushed_base_commits_are_warned(self):
+        upstream = self.origin("up", {"a.txt": "a\n"})
+        subprocess.run(["git", "clone", "-q", str(upstream), str(self.base / "o")], check=True, capture_output=True)
+        (self.base / "o/b.txt").write_text("b\n")
+        git(self.base / "o", "add", "b.txt")
+        git(self.base / "o", "commit", "-q", "-m", "local only")
+        result = self.run_script("plan", "--repo", f"{self.base / 'o'}=apps/o")
+        self.assertIn("ahead of origin/main", result.stdout)
+
+    def test_names_that_collide_after_the_prefix_or_by_case_are_refused(self):
+        api = self.origin("api", {"a.txt": "a\n"})
+        git(api, "tag", "v2-1.0")
+        api_v2 = self.origin("api-v2", {"b.txt": "b\n"})
+        git(api_v2, "tag", "1.0")
+        result = self.run_script("plan", "--repo", f"{api}=apps/api", "--repo", f"{api_v2}=apps/api-v2", "--history", "keep")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("api-v2-1.0", result.stderr)
+        cased = self.run_script("plan", "--repo", f"{api}=apps/Web", "--repo", f"{api_v2}=apps/web")
+        self.assertEqual(cased.returncode, 1, cased.stdout)
+
+    def test_target_and_out_inside_an_origin_are_refused_through_a_symlink(self):
+        folder = self.origin("r", {"a.txt": "a\n"})
+        link = self.base / "link"
+        os.symlink(folder, link)
+        target = self.run_script("plan", "--repo", f"{folder}=apps/r", "--target", str(link / "sub"))
+        self.assertEqual(target.returncode, 1, target.stdout)
+        out = self.run_script("plan", "--repo", f"{folder}=apps/r", "--out", str(link / "plan.json"))
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertFalse((folder / "plan.json").exists())
+
 if __name__ == "__main__":
     unittest.main()

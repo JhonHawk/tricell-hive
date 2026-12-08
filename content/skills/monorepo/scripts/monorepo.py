@@ -9,7 +9,6 @@ pushes, or changes a repository. --out FILE writes the full detail as JSON;
 """
 
 import argparse
-import datetime
 import json
 import os
 import re
@@ -55,23 +54,43 @@ def git_out(path, *args):
     return result.stdout if result.returncode == 0 else ""
 
 
-def read_text(path):
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            return handle.read(MAX_READ)
-    except OSError:
-        return ""
+def tree_files(top, commit):
+    """Each regular file of the commit's tree with its blob id; symlinks, submodules and files over MAX_READ are left out."""
+    files = {}
+    for entry in git_out(top, "ls-tree", "-r", "-l", "-z", "--full-tree", commit).split("\0"):
+        meta, _, rel = entry.partition("\t")
+        fields = meta.split()
+        if len(fields) == 4 and fields[0] in ("100644", "100755") and fields[3].isdigit() and int(fields[3]) <= MAX_READ:
+            files[rel] = fields[2]
+    return files
+
+
+def blob_reader(top, files):
+    return lambda rel: git_out(top, "cat-file", "blob", files[rel]) if rel in files else ""
+
+
+def clean(text, limit=160):
+    """Origin text as one printable line: control characters escaped, long values cut."""
+    text = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]", lambda m: f"\\x{ord(m.group(0)):02x}", str(text))
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 def sample(items, n=SAMPLE):
     items = list(items)
-    text = ", ".join(items[:n])
+    text = ", ".join(clean(item, 80) for item in items[:n])
     return text + (f", … (+{len(items) - n})" if len(items) > n else "")
 
 
 def redact_url(url):
-    """Drop user and password from a URL so a token in a remote never reaches the output."""
-    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1", url.strip())
+    """Drop user, password and query from a URL so a token in a remote never reaches the output."""
+    url = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@", r"\1", url.strip())
+    return re.sub(r"[?#].*$", "", url) if "://" in url else url
+
+
+def redact_spec(spec):
+    """Drop user, password and query from each URL inside a dependency spec, keeping a #ref."""
+    spec = re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@", r"\1", spec)
+    return re.sub(r"(://[^?\s#]*)\?[^#\s]*", r"\1", spec)
 
 
 def remote_path(url):
@@ -92,6 +111,8 @@ def parse_repo_args(items):
         if not sep:
             src, dest = item, ""
         src = os.path.abspath(os.path.expanduser(src))
+        if clean(src, len(src)) != src:
+            raise Failure(f"repository path holds a control character: {clean(src)}")
         if not os.path.isdir(src):
             raise Failure(f"repository directory not found: {src}")
         dest = dest.strip().strip("/") or os.path.basename(src.rstrip(os.sep))
@@ -101,23 +122,31 @@ def parse_repo_args(items):
         name = parts[-1]
         if not NAME_RE.match(name):
             raise Failure(f"the last part of a destination names the repository and its tag prefix; it must match {NAME_RE.pattern}: {dest}")
-        if name in names:
-            raise Failure(f"two repositories end in the same name '{name}' ({names[name]}, {dest}); their tag prefixes would collide")
+        if name.lower() in names:
+            raise Failure(f"two repositories end in the same name '{name}' ({names[name.lower()]}, {dest}), ignoring case; their folders or tag prefixes would collide")
         for other in dests:
-            if dest == other or dest.startswith(other + "/") or other.startswith(dest + "/"):
-                raise Failure(f"destinations overlap: {other} and {dest}")
-        names[name], dests[dest] = dest, src
+            low, other_low = dest.lower(), other.lower()
+            if low == other_low or low.startswith(other_low + "/") or other_low.startswith(low + "/"):
+                raise Failure(f"destinations overlap, ignoring case: {other} and {dest}")
+        names[name.lower()], dests[dest] = dest, src
         repos.append({"src": src, "dest": dest, "name": name})
     if not repos:
         raise Failure("pass at least one --repo <path>=<dest>")
     return repos
 
 
-def default_branch(top):
+def default_branch(top, warnings):
     head = git_out(top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
     if head.startswith("origin/"):
-        return head[len("origin/"):]
-    return git_out(top, "symbolic-ref", "--short", "HEAD").strip() or "HEAD"
+        base = head[len("origin/"):]
+    else:
+        current = git_out(top, "symbolic-ref", "--short", "HEAD").strip()
+        known = [b for b in ("main", "master") if git(top, "rev-parse", "--verify", "-q", f"refs/heads/{b}").returncode == 0]
+        base = known[0] if known else current
+        warnings.append(f"origin/HEAD is not set: the base is taken as {base or 'none'}; confirm it or run git remote set-head origin --auto")
+    if not base or base.startswith("-") or git(top, "check-ref-format", "--branch", base).returncode != 0:
+        raise Failure(f"{top}: the base branch name {clean(base)!r} is not a valid branch name; refusing to print commands with it")
+    return base
 
 
 def strip_yaml_comment(line):
@@ -204,7 +233,7 @@ def nearest(files, where, names):
     return None
 
 
-def js_manager(top, files, where):
+def js_manager(read, files, where):
     lock = nearest(files, where, ("pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "package-lock.json"))
     if lock:
         return {"pnpm-lock.yaml": "pnpm", "pnpm-workspace.yaml": "pnpm", "yarn.lock": "yarn"}.get(lock, "npm")
@@ -213,7 +242,7 @@ def js_manager(top, files, where):
         if rel not in files:
             continue
         try:
-            declared = json.loads(read_text(os.path.join(top, rel)) or "{}").get("packageManager", "")
+            declared = json.loads(read(rel) or "{}").get("packageManager", "")
         except (ValueError, AttributeError):
             continue
         if isinstance(declared, str) and declared.split("@", 1)[0] in ("pnpm", "yarn", "npm"):
@@ -221,13 +250,13 @@ def js_manager(top, files, where):
     return "npm"
 
 
-def read_packages(top, files, remote, warnings):
+def read_packages(read, files, remote, warnings):
     packages, workspace = [], "pnpm-workspace.yaml" in files or "go.work" in files
     for rel in sorted(files):
         parts = rel.split("/")
         if parts[-1] not in MANIFESTS or SKIPPED_DIRS.intersection(parts[:-1]):
             continue
-        text = read_text(os.path.join(top, rel))
+        text = read(rel)
         where = "/".join(parts[:-1]) or "."
         if parts[-1] == "package.json":
             try:
@@ -244,7 +273,7 @@ def read_packages(top, files, remote, warnings):
                     deps.update({k: v for k, v in data[field].items() if isinstance(v, str)})
             name = data.get("name") if isinstance(data.get("name"), str) else ""
             publishes = "npm" if name and data.get("private") is not True else ""
-            packages.append({"ecosystem": js_manager(top, files, where), "name": name, "path": where, "publishes": publishes, "deps": deps})
+            packages.append({"ecosystem": js_manager(read, files, where), "name": name, "path": where, "publishes": publishes, "deps": deps})
         elif parts[-1] == "go.mod":
             module, deps = read_go_mod(text)
             base = remote_path(remote)
@@ -276,15 +305,17 @@ def read_packages(top, files, remote, warnings):
             name = top_keys.get("name", "")
             publishes = "pub.dev" if name and top_keys.get("publish_to", "") != "none" else ""
             packages.append({"ecosystem": "flutter" if flutter else "dart", "name": name, "path": where, "publishes": publishes, "deps": deps})
+    for package in packages:
+        package["deps"] = {name: redact_spec(spec) for name, spec in package["deps"].items()}
     return packages, workspace
 
 
-def read_ci(top, files):
+def read_ci(read, files):
     github = sorted(f for f in files if f.startswith(".github/workflows/") and f.endswith((".yml", ".yaml")))
     gitlab = [f for f in (".gitlab-ci.yml",) if f in files]
     secrets = set()
     for rel in github:
-        text = read_text(os.path.join(top, rel))
+        text = read(rel)
         for pattern in SECRET_RES:
             secrets.update(pattern.findall(text))
     secrets.discard("GITHUB_TOKEN")
@@ -298,7 +329,7 @@ def inventory(repo):
     top = os.path.abspath(top)
     warnings = []
     remote = git_out(top, "config", "--get", "remote.origin.url").strip()
-    base = default_branch(top)
+    base = default_branch(top, warnings)
     commit = git_out(top, "rev-parse", "--verify", "-q", f"refs/heads/{base}^{{commit}}").strip()
     if not commit:
         commit = git_out(top, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{base}^{{commit}}").strip()
@@ -309,6 +340,11 @@ def inventory(repo):
         counts = git_out(top, "rev-list", "--left-right", "--count", f"refs/heads/{base}...refs/remotes/origin/{base}").split()
         if len(counts) == 2 and counts[1] != "0":
             warnings.append(f"local {base} is {counts[1]} commits behind origin/{base} as of the last fetch: update it before importing")
+        if len(counts) == 2 and counts[0] != "0":
+            warnings.append(f"local {base} is {counts[0]} commits ahead of origin/{base}: push or drop them before importing, so the origin holds what the monorepo imports")
+    current = git_out(top, "symbolic-ref", "--short", "HEAD").strip()
+    if current and current != base:
+        warnings.append(f"the checked-out branch {current} is not the base: this plan reads and imports {base}")
     refs = git_out(top, "for-each-ref", "--format=%(refname)").splitlines()
     heads = {r[len("refs/heads/"):] for r in refs if r.startswith("refs/heads/")}
     remotes = {r[len("refs/remotes/origin/"):] for r in refs if r.startswith("refs/remotes/origin/")} - {"HEAD"}
@@ -316,18 +352,17 @@ def inventory(repo):
     uncommitted = len([l for l in git_out(top, "status", "--porcelain").splitlines() if l.strip()])
     if uncommitted:
         warnings.append(f"{uncommitted} uncommitted or untracked paths: the import takes committed {base} only")
-    files = {f for f in git_out(top, "ls-files", "-z").split("\0") if f}
-    submodules = []
-    if ".gitmodules" in files:
-        submodules = re.findall(r"^\s*path\s*=\s*(.+?)\s*$", read_text(os.path.join(top, ".gitmodules")), re.M)
-    attributes = "\n".join(read_text(os.path.join(top, f)) for f in sorted(files) if f.split("/")[-1] == ".gitattributes")
-    packages, workspace = read_packages(top, files, remote, warnings)
+    files = tree_files(top, commit)
+    read = blob_reader(top, files)
+    submodules = re.findall(r"^\s*path\s*=\s*(.+?)\s*$", read(".gitmodules"), re.M)
+    attributes = "\n".join(read(f) for f in sorted(files) if f.split("/")[-1] == ".gitattributes")
+    packages, workspace = read_packages(read, files, remote, warnings)
     return {
         "name": repo["name"], "src": top, "dest": repo["dest"], "remote": redact_url(remote), "base": base,
         "commit": commit, "commit_date": git_out(top, "log", "-1", "--format=%cs", commit).strip(),
         "other_branches": sorted((heads | remotes) - {base}), "tags": tags, "uncommitted": uncommitted,
         "submodules": submodules, "lfs": "filter=lfs" in attributes, "export_ignore": "export-ignore" in attributes,
-        "ci": read_ci(top, files), "ecosystems": sorted({p["ecosystem"] for p in packages}),
+        "ci": read_ci(read, files), "ecosystems": sorted({p["ecosystem"] for p in packages}),
         "workspace": workspace, "packages": packages, "warnings": warnings,
     }
 
@@ -368,13 +403,19 @@ def viability(repos):
     }
 
 
+def refuse_inside_origin(path, repos, what):
+    real = os.path.realpath(path)
+    for repo in repos:
+        src = os.path.realpath(repo["src"])
+        if real == src or real.startswith(src + os.sep):
+            raise Failure(f"{what} must not be inside a source repository: {repo['src']}")
+
+
 def target_state(target, repos):
     if not target:
         return {"path": "", "exists": False, "notes": ["no --target: commands use the placeholder <monorepo>"]}
     path = os.path.abspath(os.path.expanduser(target))
-    for repo in repos:
-        if path == repo["src"] or path.startswith(repo["src"] + os.sep):
-            raise Failure(f"the target must not be inside a source repository: {repo['src']}")
+    refuse_inside_origin(path, repos, "the target")
     if not os.path.isdir(path):
         return {"path": path, "exists": False, "notes": ["target does not exist: create it with git init and a first commit before the first merge"]}
     top = git_out(path, "rev-parse", "--show-toplevel").strip()
@@ -398,7 +439,6 @@ def target_state(target, repos):
 def commands(repos, history, target, scratch):
     lines = [f"MONO={shlex.quote(target or '<monorepo>')} SCRATCH={shlex.quote(scratch or '<scratch>')}"]
     provenance = []
-    today = datetime.date.today().isoformat()
     for repo in repos:
         name, dest, src, base = repo["name"], repo["dest"], shlex.quote(repo["src"]), shlex.quote(repo["base"])
         lines.append(f"# {name} -> {dest}")
@@ -408,7 +448,7 @@ def commands(repos, history, target, scratch):
                 f"git clone --no-local --branch {base} -- {src} {clone}",
                 f"git -C {clone} filter-repo --to-subdirectory-filter {dest} --tag-rename :{name}-",
                 f'git -C "$MONO" fetch --tags {clone}',
-                f'git -C "$MONO" fetch {clone} {base}',
+                f'git -C "$MONO" fetch {clone} {shlex.quote("refs/heads/" + repo["base"])}',
                 f'git -C "$MONO" merge --allow-unrelated-histories --no-edit -m "Import {name} into {dest}" FETCH_HEAD',
             ]
         else:
@@ -416,8 +456,17 @@ def commands(repos, history, target, scratch):
                 f'mkdir -p "$MONO/{dest}"',
                 f'git -C {src} archive --format=tar {repo["commit"]} | tar -x -C "$MONO/{dest}"',
             ]
-            provenance.append(f"- `{dest}`: copied from {repo['remote'] or repo['src']} at {repo['commit']} ({repo['commit_date']}) on {today}")
+            origin = repo["remote"] or f"a local clone without a remote ({os.path.basename(repo['src'])})"
+            provenance.append(f"- `{dest}`: copied from {origin} at {repo['commit']} ({repo['commit_date']}) on <date of the copy>")
     return lines, provenance
+
+
+def prefixed_tag_clashes(repos):
+    owners = defaultdict(set)
+    for repo in repos:
+        for tag in repo["tags"]:
+            owners[f"{repo['name']}-{tag}"].add(repo["name"])
+    return sorted(tag for tag, names in owners.items() if len(names) > 1)
 
 
 def repo_warnings(repo, history):
@@ -447,7 +496,10 @@ def summary(report):
             f" · submodules {len(repo['submodules'])} · LFS {'yes' if repo['lfs'] else 'no'}",
             f"  CI: GitHub {len(ci['github'])}, GitLab {len(ci['gitlab'])} · secret names: {sample(ci['secret_names'], 5) or 'none'}",
         ]
-        out += [f"  warn: {w}" for w in repo_warnings(repo, report["history"])]
+        warnings = repo_warnings(repo, report["history"])
+        out += [f"  warn: {w}" for w in warnings[:SAMPLE]]
+        if len(warnings) > SAMPLE:
+            out.append(f"  warn: {len(warnings) - SAMPLE} more in the --out detail")
     shared = report["across"]
     out += ["", "Across repositories",
             "  package names in two or more: " + (sample(f"{c['name']} [{c['registry']}] ({', '.join(c['repos'])})" for c in shared["package_names"]) or "none"),
@@ -461,7 +513,8 @@ def summary(report):
             f"  3 no publication contract: {v['no_publication_contract']}", f"  verdict: {v['verdict']}"]
     out += ["", "Target: " + (report["target"]["path"] or "not given")] + [f"  note: {n}" for n in report["target"]["notes"]]
     if report["history"]:
-        out += ["", f"Commands (history {report['history']}), in order, one merge per repository:"] + [f"  {c}" for c in report["commands"]]
+        order = "one merge per repository" if report["history"] == "keep" else "one folder per repository"
+        out += ["", f"Commands (history {report['history']}), in order, {order}:"] + [f"  {c}" for c in report["commands"]]
         if report["history"] == "keep":
             out.append("  needs git-filter-repo; check it with flow-build's check_package.py before installing it")
         if report["provenance"]:
@@ -469,12 +522,16 @@ def summary(report):
     else:
         out += ["", "No commands: choose --history keep (with Git history) or copy (current state with provenance)."]
     out.append("Full detail: --out FILE writes it as JSON.")
-    return "\n".join(out) + "\n"
+    return "\n".join(clean(line, len(line)) for line in out) + "\n"
 
 
 def cmd_plan(args):
     specs = parse_repo_args(args.repo or [])
     repos = [inventory(spec) for spec in specs]
+    if args.out:
+        refuse_inside_origin(os.path.abspath(os.path.expanduser(args.out)), repos, "--out")
+    if args.history == "keep" and prefixed_tag_clashes(repos):
+        raise Failure("with the <name>- prefix, two repositories would import the same tag: " + sample(prefixed_tag_clashes(repos)) + "; rename one destination's last folder")
     target = target_state(args.target, repos)
     report = {"history": args.history or "", "repos": repos, "across": across(repos), "viability": viability(repos), "target": target}
     report["commands"], report["provenance"] = commands(repos, args.history, target["path"], args.scratch) if args.history else ([], [])
