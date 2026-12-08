@@ -282,8 +282,6 @@ func viewHealth(info serverInfo, p viewPaths) error {
 // POST /api/shutdown.
 const viewShutdownCapability = "shutdown"
 
-// viewHealthCapabilities is viewHealth that also returns the capabilities
-// the server announces.
 func viewHealthCapabilities(info serverInfo, p viewPaths) ([]string, error) {
 	if info.Port <= 0 || info.PID <= 0 || info.Token == "" {
 		return nil, errors.New("server.json is incomplete")
@@ -345,7 +343,6 @@ func requestViewShutdown(info serverInfo) error {
 	}
 }
 
-// viewShutdownTransportError is a shutdown request that got no answer.
 type viewShutdownTransportError struct{ err error }
 
 func (e *viewShutdownTransportError) Error() string {
@@ -500,8 +497,8 @@ func viewServe(p viewPaths, f viewFlags, w io.Writer) error {
 			return err
 		}
 	}
-	// POST /api/shutdown cancels ctx as SIGINT and SIGTERM do; cancel never
-	// blocks, so the handler returns and Shutdown below can finish.
+	// requestShutdown never blocks, so the handler that calls it returns and
+	// httpSrv.Shutdown below can finish.
 	signals, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	ctx, requestShutdown := context.WithCancel(signals)
