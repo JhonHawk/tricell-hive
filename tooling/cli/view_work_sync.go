@@ -240,9 +240,10 @@ func (e *viewWorkEngine) syncSteps(c viewWorkCommand, run viewWorkSyncRunner) (b
 	// completed by the close. In that last case the stage step is skipped. The
 	// occurrence must also keep the declared summary, as stage requires: an
 	// active one whose summary differs is rejected by the stage step, which would
-	// otherwise write it over a later edit, and an ended one here, before any
-	// step, since no stage step runs on it. A session that may not update the
-	// stage goes on, so the stage step rejects it with lead_required first.
+	// otherwise write it over a later edit. For an ended one the lead gets that
+	// rejection here, before any step, where the ending stage step would answer
+	// stage_start_required; any other session goes on as before, so its own
+	// rejection, such as lead_required, comes first.
 	skipStage := false
 	if workReentryFollower(latest, c.PreviousStage) {
 		closedByThis := latest.StageState == "completed" && c.CloseOutcome != "" && c.State != "completed" && c.State != "failed"
