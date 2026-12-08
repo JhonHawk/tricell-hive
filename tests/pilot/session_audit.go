@@ -63,9 +63,13 @@ type auditSession struct {
 	// the host's own message, which is neither a prompt nor an answer. The
 	// turns keep their numbers, so no criterion changes.
 	Notifications map[int]bool
-	First, Last   string
-	Trace         traceReport
-	Turn          []int
+	// ChildDone maps the tool-use ID of a Claude Code background child to the
+	// line of the task notification that reported it back, whether the host
+	// wrote it as a prompt or as a queued_command attachment mid-turn.
+	ChildDone   map[string]int
+	First, Last string
+	Trace       traceReport
+	Turn        []int
 	// ResultsUnavailable says why the tool results of a Grok 2.x session could
 	// not be read; every criterion then reports not_observed.
 	ResultsUnavailable string
@@ -231,9 +235,21 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			IsCompactSummary     bool
 			Origin               struct{ Kind string }
 			Message              struct{ Content json.RawMessage }
+			Attachment           struct {
+				Type   string
+				Prompt json.RawMessage
+			}
 		}
 		if json.Unmarshal(scan.Bytes(), &ev) != nil {
 			continue
+		}
+		if !ev.IsSidechain {
+			switch {
+			case ev.Type == "user":
+				s.noteChildDone(line, claudePromptText(ev.Message.Content))
+			case ev.Type == "attachment" && ev.Attachment.Type == "queued_command":
+				s.noteChildDone(line, claudePromptText(ev.Attachment.Prompt))
+			}
 		}
 		tr.add(ev.Timestamp)
 		times[line] = normalizeAuditTime(ev.Timestamp)
@@ -271,6 +287,22 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 		}
 	}
 	return s, nil
+}
+
+// noteChildDone records the first notification line of each tool-use ID that a
+// task notification's text names.
+func (s *auditSession) noteChildDone(line int, text string) {
+	if !strings.Contains(text, "<task-notification>") {
+		return
+	}
+	for _, m := range notificationToolUse.FindAllStringSubmatch(text, -1) {
+		if s.ChildDone == nil {
+			s.ChildDone = map[string]int{}
+		}
+		if _, seen := s.ChildDone[m[1]]; !seen {
+			s.ChildDone[m[1]] = line
+		}
+	}
 }
 
 // claudePromptContent reports whether a user line's content is a typed prompt
@@ -2182,7 +2214,7 @@ func skillNamedAsReason(s auditSession) criterionAssessment {
 
 func auditCriteria(s auditSession, base string) []criterionAssessment {
 	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s),
-		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), asyncCardWhenWaitingOffered(s), routeScopeLine(s))
+		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), asyncCardWhenWaitingOffered(s), routeScopeLine(s))
 }
 
 var (

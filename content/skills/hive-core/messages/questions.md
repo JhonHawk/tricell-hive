@@ -40,7 +40,7 @@ B - **<two to five words>**: <…>
 
 ❓ **D<n+1>** - …
 
-<what you wait for · how many known decisions are still to come>
+<what you wait for · what remains, as waits sets>
 ```
 
 - The context line opens every message that asks a decision or a validation, delivers a result or a blocker, or closes work; the waiting line ends it.
@@ -51,7 +51,7 @@ B - **<two to five words>**: <…>
 
 ## Channel
 
-Ask a round through the host's question tool when it waits for the answer, such as Claude Code's question tool or Codex's `request_user_input`; otherwise finish this turn's independent work, then ask the full round in the final reply and wait, as «Format» sets. The round appears once per turn, in the card or in the text, since a repeated round makes the user read and answer it twice; the one exception is a card that closed by itself, as [unanswered card](questions/unanswered.md) sets.
+First do what [waits](../build/background-wait.md) sets. Ask a round through the host's question tool when it waits for the answer, such as Claude Code's question tool or Codex's `request_user_input`; otherwise ask the full round in the final reply and wait, as «Format» sets. The round appears once per turn, in the card or in the text, since a repeated round makes the user read and answer it twice; the one exception is a card that closed by itself, as [unanswered card](questions/unanswered.md) sets.
 
 - A choice asked as a prose question or reply offer, such as "interactive or hold?" or "reply «automatic» and I start", is a failure on every host and in every mode: a decision is asked in the round's format, through the card or in the text. A review mechanism stated as [delivery questions](../git/delivery-ask.md) sets is not asked.
 - A waiting card without option descriptions carries each option's effect in its label. With no waiting card, the round goes in the text in full; a form the host requires keeps the ID or header, the letters, the effects and the `(★)` option with its reason. There is no waiting card when:

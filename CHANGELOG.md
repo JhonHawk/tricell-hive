@@ -12,6 +12,14 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Before an agent stops to wait for you, a child, CI or a deploy, it now does
+  or starts in the background the work that does not depend on that wait,
+  uses each child's result as it returns, runs a read-only step instead of
+  asking whether to, and says what remains of the work you asked for. A
+  delivery report lists each step you asked for that the delivery did not
+  make, such as a promotion to production. The session auditor gains
+  `idle_turn_with_child_running`, which lists the turns that end while a
+  background child runs.
 - A child may now make a batch of three or more tracker writes that the
   main thread already decided, word for word: it decides nothing, writes
   one item at a time and reads each back, stops at the first failed write or
