@@ -2,7 +2,7 @@
 
 ## Purpose
 
-What the `project-layout` scripts and `workspace-repo` do: the read-only layout check, the placement planner, its apply and undo, and the workspace repository creation.
+What the `project-layout` scripts, `workspace-repo` and the `monorepo` plan script do: the read-only layout check, the placement planner, its apply and undo, the workspace repository creation, and the read-only plan of a conversion into a monorepo.
 
 ## Requirements
 
@@ -65,6 +65,22 @@ Git SHALL be initialized at a declared workspace root only through `workspace-re
 - **GIVEN** a workspace repository created by `workspace-repo` with two child repositories
 - **WHEN** the agent searches for a word that appears only in a child from the root
 - **THEN** the search finds it, and `git status` at the root lists no child content
+
+### Requirement: A monorepo conversion is planned without changing its origins
+
+The `monorepo` skill's plan script SHALL read each origin through local Git data and files only, never fetching, pushing or writing to an origin, and SHALL report for each repository its ecosystems, packages, publication signals, tags, branches other than the base, uncommitted work, submodules, Git LFS, CI files and the names, never the values, of the secrets its GitHub workflows use; across repositories it SHALL report the package names and tags found in two or more and the dependencies whose version ranges differ. It SHALL give the viability conditions as questions where its files cannot answer them and never declare the monorepo viable. With `--history keep` it SHALL print the import commands that move each repository under its directory with every tag prefixed `<name>-`; with `--history copy`, the extraction commands and one provenance line per repository. Its default output SHALL stay within 8 KB for six repositories of 300 tags and 40 branches each, and `--out` SHALL write the full detail as JSON.
+
+#### Scenario: Two repositories with the same tag
+
+- **GIVEN** two origins that both hold the tag `v1.0.0`
+- **WHEN** the plan runs with `--history keep` and its commands run in order into a monorepo with one commit
+- **THEN** the monorepo holds `<name>-v1.0.0` for each origin, `git log --follow` on a moved file lists the origin's commits, and neither origin changed
+
+#### Scenario: A package that publishes
+
+- **GIVEN** an origin whose `package.json` has a name and no `"private": true`
+- **WHEN** the plan runs
+- **THEN** the publication condition reads as failing with that package named, and the other two conditions are questions for the user
 
 ### Requirement: What project-layout moves gets the same destination on every run
 

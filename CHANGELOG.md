@@ -150,6 +150,21 @@ raise the minor or the patch version.
 
 ### Added
 
+- A `monorepo` skill converts several repositories into one monorepo. Its
+  script, `monorepo.py plan`, reads each origin without changing it and
+  reports its ecosystems, packages, publication signals, tags, branches,
+  uncommitted work, submodules, LFS, CI files and the secret names its CI
+  uses, plus the package names, tags and dependency ranges that collide
+  between repositories, the viability conditions it can answer, and the
+  import commands: with Git history (`git filter-repo`, every tag prefixed
+  `<name>-`) or as a copy with provenance. Its references set the import,
+  the workspaces of pnpm, npm, Yarn, Go, uv and Dart/Flutter, CI by path
+  with one aggregate required check, and the retirement of the origins,
+  each effect on them asked in the effects round. The viability test of
+  `project-layout/references/migrate.md` drops its fourth condition, that
+  consolidating need no merge of Git history, since importing the history
+  is now a choice of each conversion.
+
 - A Go rule, `hive-core/principles/go.md`, read before writing or reviewing
   `.go` code. It holds only judgment that the compiler, `go vet`, `gofmt`
   and staticcheck cannot check (error context and `%w`, sentinels or error
