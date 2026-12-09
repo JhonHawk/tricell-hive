@@ -171,8 +171,9 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// 2026-12-04 (D1 A), raised it to 203250 B on 2026-12-07 for the
 				// delegated tracker writes rule, to 203600 B on 2026-12-08 (D9 A)
 				// for the pointers to the waits rule, and to 205300 B on 2026-12-08
-				// (D16 A) for hive-build-code, which merges three builder roles.
-				const planBuildReadingCeiling = 205300
+				// (D16 A) for hive-build-code, which merges three builder roles, and
+				// to 205400 B on 2026-12-08 (D18 A) for that merge's review fixes.
+				const planBuildReadingCeiling = 205400
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if like >= planBuildReadingCeiling {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; ask the user for a new ceiling instead of raising it for this change", like, planBuildReadingCeiling)

@@ -15,6 +15,6 @@ Read before briefing or waiting for a child. It also covers building a child's r
 
 ## Build children
 
-- Pick the role by surface: the `hive-build-*` roles or `hive-write-docs`.
+- Pick the role by surface: the `hive-build-*` roles, `hive-build-code` for tests alone, or `hive-write-docs`.
 - The brief gives the plan file's absolute path and the task ID and tells the child to read the plan, down to its `## Checkpoint`, before editing; for an sbx sandbox it gives the path of the copy in the worktree, as [plan record](../plan/plan-record.md#plan-file) sets; it does not paraphrase the task or its criteria. For a task that fixes a defect, it also tells the child to read [defect fix](../build/defect-fix.md) before its first edit, and it asks the child to report each business rule it had to assume, as [business rules](../business/business-rules.md#when-a-rule-enters-the-record) sets.
 - For ordinary build children, the main thread runs the task's checks, commits and marks the task. For an E2E local owner, follow [check, correct and integrate](../../flow-build/references/e2e-coordination.md#check-correct-and-integrate); the coordinator retains the record, independent verification and integration.

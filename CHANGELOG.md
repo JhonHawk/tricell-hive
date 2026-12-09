@@ -19,10 +19,9 @@ raise the minor or the patch version.
   uses. The naming-language pass runs before the reviews only when the code review
   is a host's native command; with `hive-review-code`, which checks the names
   a change introduces, Verify acts on each name that review reports.
-- On Claude Code, the implementation roles (`hive-build-code`,
-  `hive-build-frontend`, `hive-build-mobile` and `hive-build-owner`) now run
-  on Opus at medium effort
-  instead of Sonnet at medium effort, since Anthropic measured Opus 5.5 at
+- On Claude Code, the implementation roles (`hive-build-frontend`,
+  `hive-build-mobile`, `hive-build-owner` and the new `hive-build-code`) run
+  on Opus at medium effort instead of Sonnet at medium effort, since Anthropic measured Opus 5.5 at
   medium ahead of Sonnet 5.5 at high on CursorBench 4.0. Other hosts keep the same
   model and effort. Research, ledger and end-to-end verification roles stay
   on Sonnet at high effort.
