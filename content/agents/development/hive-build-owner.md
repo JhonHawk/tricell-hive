@@ -1,9 +1,9 @@
 ---
 name: "hive-build-owner"
 description: "Build, test, fix and commit one explicitly assigned E2E deliverable locally. Use only with a coordinator-assigned repository, isolated worktree, branch, paths and resources; the coordinator retains independent verification and delivery."
-model_profile: "execution"
+model_profile: "reasoning"
 access_profile: "implement"
-effort_claude: "medium"
+effort: "medium"
 ---
 
 # hive-build-owner

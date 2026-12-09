@@ -12,6 +12,13 @@ raise the minor or the patch version.
 
 ### Changed
 
+- On Claude Code, the implementation roles (`hive-build-backend`,
+  `hive-build-frontend`, `hive-build-mobile`, `hive-build-infra`,
+  `hive-build-owner` and `hive-write-tests`) now run on Opus at medium effort
+  instead of Sonnet at medium effort, since Anthropic measured Opus 5.5 at
+  medium ahead of Sonnet 5.5 at high on CursorBench 4.0. Other hosts keep the same
+  model and effort. Research, ledger and end-to-end verification roles stay
+  on Sonnet at high effort.
 - Before an agent stops to wait for you, a child, CI or a deploy, it now does
   or starts in the background the work that does not depend on that wait,
   uses each child's result as it returns, runs a read-only step instead of
