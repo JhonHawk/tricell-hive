@@ -1,8 +1,6 @@
 # Effects round
 
-Read before planning or taking an external effect. Read it from [flow-plan](../../flow-plan/SKILL.md) step 4 for each plan, and from [flow-build](../../flow-build/SKILL.md) before a task takes an effect on an external system, as [external facts](external-facts.md) defines one. Reading this leaf authorizes no effect.
-
-At [flow-plan](../../flow-plan/SKILL.md) step 4, for each plan:
+Read before planning or taking an external effect. Reading this leaf authorizes no effect.
 
 1. List the effects on external systems that the tasks foresee, leaving out those the delivery answer or a rule already authorizes: commits, the push, the pull request, its merge, the ticket's moves and the write of its business rules. Group the rest into classes. A class of effect is one kind of action on one named target, such as access-policy changes in one cloud account or administrator merges in one repository, with its spending ceiling (zero when it spends nothing) and the tasks that use it.
 2. Ask one decision per class, as [decision format](../messages/questions.md) formats a decision: in the delivery and review round when that round is asked, and otherwise in a round of its own. When the target is a production one, the decision's `Situation:` line says so.

@@ -1,16 +1,16 @@
 # Deployment checks
 
-Read by [flow-deploy](../SKILL.md) before it reconciles a promotion, deploys, or verifies what an environment serves. Verification depth for the changed surface stays in [flow-verify](../../flow-verify/SKILL.md). These checks grant no deployment, publication, destructive effect or external access.
+Verification depth for the changed surface stays in [flow-verify](../../flow-verify/SKILL.md). These checks grant no deployment, publication, destructive effect or external access.
 
 ## Predeploy
 
-Reconcile the complete promoted candidate, affected destinations, migrations, compatibility, recovery and reusable prior evidence. A promotion label does not prove the candidate was reviewed. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it, or a fix-forward, which step 4 of the skill routes as a new run. Step 4 asks for those actions with the production authorization: decide them before the deployment, not while watching it. Stored-data changes also follow the abort conditions in [stored data](../../hive-core/build/stored-data.md).
+Reconcile the complete promoted candidate, affected destinations, migrations, compatibility, recovery and reusable prior evidence. A promotion label does not prove the candidate was reviewed. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it. Stored-data changes also follow the abort conditions in [stored data](../../hive-core/build/stored-data.md).
 
 ## Postdeploy
 
 ### Served identity and health
 
-After authorized deployment, identify the artifact or revision actually served in each affected target and check routine health: health endpoints and the project's smoke checks, compared against the rollback triggers recorded at predeploy; report a trigger that fires and run its recovery action as step 6 of the skill sets. An HTTP smoke proves liveness, not functional behavior.
+After authorized deployment, identify the artifact or revision actually served in each affected target and check routine health: health endpoints and the project's smoke checks, compared against the rollback triggers recorded at predeploy. An HTTP smoke proves liveness, not functional behavior.
 
 Prove on the provider itself, not from the pipeline result, that the served artifact is the integrated candidate: its identity, such as the image digest, revision or build commit, matches what was built from the merged commit, and the rollout finished stable. A green pipeline does not prove this, because a rollout can stall, roll back or keep old instances serving.
 

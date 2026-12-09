@@ -5,7 +5,6 @@ Read at the start of a build or verify, after a compaction, and when pausing.
 Keep a checkpoint in the `## Checkpoint` section of the plan file with `tasks.py <plan-file> checkpoint` (flags in its `--help`), or by hand when it cannot run. It holds:
 
 - the stage and step, the last commit, the open findings with their decision and the next action;
-- the before captures' paths or that it has none (one `--check` line);
 - each check recorded with its command, result and commit;
 - the work's worktree when it has one (another session finds it with `git worktree list`).
 
@@ -31,5 +30,3 @@ After a compaction during work, before you reply or end the turn, read in this o
 Then add the active skill and one `git status`, and read code again only before editing it. Continue from the checkpoint's next step; a request the history shows already done gets no second report.
 
 A restriction in a compaction summary that names no source may be your own earlier inference: keep obeying it, but before it is the only reason to stop work or ask a question, look for its source in the checkpoint, the history and the rule it seems to apply, and follow that rule's own terms.
-
-In `flow-verify`, keep the same checkpoint with the reviewed commit and each finding's decision.

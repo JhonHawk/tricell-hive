@@ -1,8 +1,8 @@
 # How a message ends
 
-Read before ending a message that reports, hands over or closes, or offering a single action. The action is one that changes no repository file.
+Read before ending a message that reports, hands over or closes, or offering a single action.
 
-Each row below ends a message differently. Every message that closes work ends with the waiting line, whichever row it takes.
+Each row below ends a message differently.
 
 | Way of ending | It ends with |
 | --- | --- |
@@ -48,7 +48,7 @@ Command syntax by host, for the next-step block: `/flow-x` in Claude Code, Grok,
 
 Offer a flow's command only when the next step needs that flow's procedure: an investigation, a design in Figma, a plan, a requested close, or a change to the repository's files with its delivery. No flow needs a ticket: when the work has none, the command's argument is a short description of the work or its plan file, never a placeholder, and a ticket is proposed only as [scope changes](../plan/scope-changes.md) sets.
 
-A reply to this block or a typed command starts the named flow. Exceptions: [same-turn continuations](#same-turn-continuations) and fixes sent by a findings round or the close footer. Use the question tool for decisions inside a flow: scope, design, delivery, review, validation and findings.
+A reply to this block or a typed command starts the named flow. Exceptions: [same-turn continuations](#same-turn-continuations) and fixes sent by a findings round or the close footer.
 
 Add compacting first as one of the block's replies in two cases:
 

@@ -19,11 +19,9 @@ Ask outstanding decisions with just the facts needed to choose. Then give the fu
 
 ## Then end with the build route
 
-End the summary with the [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block), with its compaction reply for a build in the same session, and not with a question card, since the route is not a decision to ask. A plan does not authorize implementation: the next-step block sets what starts `flow-build`.
+End the summary with the [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block).
 
 - Recommend building unless something blocks it, and say in the block that typing the build command approves the criteria shown, by their IDs with a gloss, such as "approves AC1–AC4 (export, permissions and audit)": the `flow-build` command with the plan file, or, for a plan kept in the conversation, with the ticket key or a short description of the work, in the host's syntax that [the next-step block](../../hive-core/messages/report-endings.md#the-next-step-block) sets.
 - Recommend stopping with the plan ready only for a named blocker, such as an open decision, an unmet prerequisite or the user's statement not to implement now, and say which; that the user asked for a plan is not a blocker.
 
 A correction to a criterion or a sketch is not approval: [revise the plan](../../hive-core/plan/plan-record.md#revise-a-plan-in-progress), show the revised criteria or sketch, and end with the build route again. Continue to `flow-build` in the same turn when [same-turn continuations](../../hive-core/messages/report-endings.md#same-turn-continuations) lets the plan continue.
-
-The plan file is never committed: it stays local, and the pull request body carries the public record, as [git-workflow](../../git-workflow/SKILL.md) step 6 sets.
