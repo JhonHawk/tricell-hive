@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Four rule leaves (waits, delegated tracker writes, plan record and plan
+  review) no longer carry the sessions, dates or issue number behind their
+  rules. Each rule and its reason are unchanged.
 - The close's branch cleanup no longer keeps a merged worktree only because
   it holds ignored files the main checkout lacks. Flutter (Android, iOS and desktop), Gradle and
   Storybook outputs join the build outputs that go with the worktree. Secrets

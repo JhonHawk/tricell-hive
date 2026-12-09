@@ -33,7 +33,7 @@ This applies when a written plan changes during planning or the build: a decisio
 2. Reopen each `[x]` task it invalidates.
 3. Run `python3 -I <flow-plan-dir>/scripts/check_change.py <plan-file>` ([script](../../flow-plan/scripts/check_change.py)) and fix each line it prints until it exits 0.
 4. Check the revision, then reread it:
-   - Before any reread, check what the revision wrote: each step, section, ID, `file:line`, size or limit a written passage names exists and says what the passage claims of it, and no other place in the plan, or in a file the passage cites, states the same thing differently. The reason is that in real sessions from 2026-11-10 to 2026-11-26, 71% of a reread's findings were defects in the revision's own text.
+   - Before any reread, check what the revision wrote: each step, section, ID, `file:line`, size or limit a written passage names exists and says what the passage claims of it, and no other place in the plan, or in a file the passage cites, states the same thing differently. The reason is that most of a reread's findings are defects in the revision's own text.
    - A decision the revision takes as an assumption that relaxes a standing rule or overrides a decision of the user goes to the user as a decision, not to the reread.
    - Then, when the revision changes one of these, have the plan's reviewers reread the revised plan:
      - a contract or an interface;
