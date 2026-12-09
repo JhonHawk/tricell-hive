@@ -21,7 +21,7 @@ A change to an observable contract, permission or stored data that a spec under 
 
 **Prerequisites** are what the build needs from outside the repository, such as an API key, an account, an access grant or test data: list each with a checkbox, its provider and the task that needs it, or state there are none. Read [test accounts](../local/test-accounts.md) before listing an account or test data. Never write a secret's value; name where it is stored.
 
-**Children and sandboxes.** The plan stays in the main checkout. A child's brief gives its absolute path, and the child reads it as [child brief](../delegation/child-brief.md) sets. For an sbx sandbox, copy the plan into the worktree's ignored workspace; the main checkout's copy governs, and the copy is renewed after each revision.
+**Children.** The plan stays in the main checkout. A child's brief gives its absolute path, and the child reads it as [child brief](../delegation/child-brief.md) sets.
 
 **Close.** The plan stays as local support material, and the retention of [project-layout](../../project-layout/SKILL.md) prunes it.
 
@@ -44,6 +44,6 @@ This applies when a written plan changes during planning or the build: a decisio
      They reread it as [reviewer brief](../delegation/reviewer-brief.md) sets, and, with several reviewers, those [plan review](../../flow-plan/references/plan-review.md) names reread it.
    - A reviewer does not reread a revision that applies its own proposal as proposed.
    - While the plan is being planned, it gets at most one reread round: a gap that survives it, or one a later revision brings, goes to the user as a decision before the full plan summary, with the affected criteria and tasks. During the build, each such revision gets one reread round, and a surviving gap goes to the user as a decision.
-5. Add one line to the progress section with the revision, its reason and what it invalidated, renew the sandbox copy when there is one, and tell the user in a line.
+5. Add one line to the progress section with the revision, its reason and what it invalidated, and tell the user in a line.
 
 A plan kept in the conversation applies steps 1, 2 and 5 to its checkpoint file.
