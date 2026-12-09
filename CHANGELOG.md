@@ -256,6 +256,14 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- The close's branch cleanup no longer keeps a worktree only because Docker
+  Desktop's VM still holds files a container once mounted from it: that VM
+  keeps them open until Docker Desktop restarts. A worktree that a container,
+  running or stopped, mounts stays pending as `container mounts worktree:
+  <names>`, since Docker recreates a deleted mount source when the container
+  starts, and the close asks whether to recreate a container the work did not
+  start from the main checkout. A worktree another process holds is kept as
+  before, and the reason now names each process and its ID.
 - `hive view stop` and `hive view restart` no longer signal the process ID in
   `server.json`, which another process could reuse between the health check
   and the signal. They ask the viewer to stop through `POST /api/shutdown`,

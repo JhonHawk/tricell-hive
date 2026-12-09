@@ -894,6 +894,33 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(wt_item2["action"], "keep")
         self.assertIn("process check", wt_item2["reason"])
 
+    def test_docker_vm_handle_is_ignored_unless_a_container_mounts_the_worktree(self):
+        mod = load_module()
+        wt = self.tmp / "wt-docker"
+        self.git(self.main_repo, "worktree", "add", "-q", "-b", "feat/docker", str(wt), "development")
+        head = self.git(wt, "rev-parse", "HEAD")
+        disk = "/Users/me/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+        docker_vm = f"p500\0ccom.apple.Virtua\0\nftxt\0n{disk}\0\nf12\0n{wt}/docker/initdb\0\n"
+        other = f"p600\0cpython3\0\nfcwd\0n{wt}\0\n"
+        cases = {
+            "stale VM handle": ((0, docker_vm, (0, [])), "remove_worktree", None),
+            "VM and container mount": ((0, docker_vm, (0, [("kin-postgres", f"{wt}/docker/initdb")])), "keep",
+                                       "kin-postgres"),
+            "stopped container mount": ((0, "", (0, [("kin-postgres", f"{wt}/docker/initdb")])), "keep",
+                                        "kin-postgres"),
+            "container list unavailable": ((0, docker_vm, (1, [])), "keep", "com.apple.Virtua (500)"),
+            "another process": ((0, docker_vm + other, (0, [])), "keep", "python3 (600)"),
+        }
+        for name, (state, action, reason) in cases.items():
+            with self.subTest(name):
+                plan = mod.plan_cleanup(str(self.main_repo), base="development", merged_prs={"feat/docker": head},
+                                        lsof_runner=lambda state=state: state)
+                item = next(item for item in plan["worktrees"] if item["branch"] == "feat/docker")
+                self.assertEqual(item["action"], action, item)
+                if reason:
+                    self.assertIn(reason, item["reason"])
+                    self.assertEqual(mod.safe_blocker(item["reason"]), "worktree_in_use")
+
     def test_Protected_or_moved_remote_branch_is_kept(self):
         mod = load_module()
         wt = self.tmp / "wt-moved"

@@ -72,13 +72,43 @@ def run_git(repo, *args, timeout=None, input_data=None):
     return proc.returncode, proc.stdout, proc.stderr.strip()
 
 
+def default_container_mounts():
+    docker = shutil.which("docker")
+    if not docker:
+        return 0, []
+    try:
+        ids = subprocess.run([docker, "ps", "-aq"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             timeout=15)
+        if ids.returncode != 0:
+            return 1, []
+        if not ids.stdout.split():
+            return 0, []
+        proc = subprocess.run(
+            [docker, "inspect", "--format", "{{.Name}}{{range .Mounts}}\t{{.Source}}{{end}}", *ids.stdout.split()],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, []
+    if proc.returncode != 0:
+        return 1, []
+    mounts = []
+    for line in proc.stdout.splitlines():
+        name, *sources = line.split("\t")
+        mounts.extend((name.lstrip("/"), source) for source in sources if source)
+    return 0, mounts
+
+
+def default_process_state():
+    return (*default_lsof_runner(), default_container_mounts())
+
+
 def default_lsof_runner():
     lsof = shutil.which("lsof")
     if not lsof:
         return 1, "lsof not found"
     try:
         proc = subprocess.run(
-            [lsof, "-nP", "-F0n"],
+            [lsof, "-nP", "-F0pcn"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -201,18 +231,41 @@ def inspect_worktree_cleanliness(main_path, wt_path):
     return True, None
 
 
-def worktree_has_active_path(wt_path, lsof_code, lsof_out):
+DOCKER_DESKTOP_DATA = "/Library/Containers/com.docker.docker/"
+
+
+def worktree_has_active_path(wt_path, lsof_code, lsof_out, container_mounts=None):
+    """Docker Desktop's VM keeps file-sharing handles after its containers stop, so it holds a worktree
+    only while a container, running or stopped, mounts a path inside it."""
     if lsof_code != 0:
         return True, "process check could not run (lsof unavailable or failed)"
     real_wt = os.path.realpath(wt_path)
     prefix = real_wt.rstrip("/") + "/"
+
+    def inside(path):
+        path = os.path.realpath(path)
+        return path == real_wt or path.startswith(prefix)
+
+    mounts_code, mounts = container_mounts or (1, [])
+    mounting = sorted({name for name, source in mounts if inside(source)})
+    if mounting:
+        return True, f"container mounts worktree: {', '.join(mounting)}"
+    holders, docker_vms, pid, command = {}, set(), None, ""
     for field in lsof_out.split("\0"):
-        if not field.startswith("n/"):
-            continue
-        open_path = os.path.realpath(field[1:])
-        if open_path == real_wt or open_path.startswith(prefix):
-            return True, "running process uses worktree"
-    return False, None
+        field = field.lstrip("\n")
+        if field.startswith("p"):
+            pid, command = field[1:], ""
+        elif field.startswith("c"):
+            command = field[1:]
+        elif field.startswith("n/"):
+            if DOCKER_DESKTOP_DATA in field:
+                docker_vms.add(pid)
+            if inside(field[1:]):
+                holders[pid] = command
+    if not holders or (mounts_code == 0 and set(holders) <= docker_vms):
+        return False, None
+    named = ", ".join(f"{command or 'unknown'} ({pid})" for pid, command in sorted(holders.items()))
+    return True, f"running process uses worktree: {named}"
 
 
 def read_agents_env_branches(repo):
@@ -294,7 +347,7 @@ def plan_cleanup(
     open_pr_bases = set(open_pr_bases or [])
     scopes = dict.fromkeys(candidates or [], candidate_oid)
     scopes.update(merged_prs or {})
-    lsof_runner = lsof_runner or default_lsof_runner
+    lsof_runner = lsof_runner or default_process_state
 
     worktrees = parse_worktrees(repo)
     main_checkout = worktrees[0]["path"] if worktrees and not worktrees[0].get("bare") else None
@@ -431,7 +484,7 @@ def apply_cleanup(repo, plan):
                 blocker = "worktree_locked"
             else:
                 clean, reason = inspect_worktree_cleanliness(main, path)
-                busy, cwd_reason = worktree_has_active_path(path, *default_lsof_runner()) if clean else (False, None)
+                busy, cwd_reason = worktree_has_active_path(path, *default_process_state()) if clean else (False, None)
                 blocker = safe_blocker(cwd_reason or reason) if busy or not clean else None
             if not blocker:
                 code, _, _ = run_git(repo, "worktree", "remove", "--", path)
@@ -928,6 +981,7 @@ def safe_blocker(reason):
         ("untracked entry", "untracked_material"),
         ("non-disposable ignored", "protected_ignored_material"),
         ("running process", "worktree_in_use"),
+        ("container mounts", "worktree_in_use"),
         ("process check", "worktree_unverified"),
         ("git status failed", "worktree_unverified"),
         ("protected branch", "protected_branch"),
@@ -1063,7 +1117,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
             if item.get("branch") in scopes:
                 paths.setdefault(item["branch"], set()).add(path)
     main = next(iter(inventory), None) if inventory else None
-    processes = default_lsof_runner() if any(paths.values()) else (0, "")
+    processes = default_process_state() if any(paths.values()) else (0, "")
     heads = remote_heads(repo, origin) if origin and not issue and scopes else None
     rows = []
     for branch, expected in sorted(scopes.items()):
@@ -1166,7 +1220,7 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
     def observe():
         blocker = None
         if path and inventory and path in inventory and inventory[path].get("branch") == branch:
-            blocker = worktree_blocker(main, path, default_lsof_runner(), inventory[path])
+            blocker = worktree_blocker(main, path, default_process_state(), inventory[path])
         return resource_row(
             repo, branch, kind, identity, ref=ref, origin=origin, origin_issue=issue,
             protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
@@ -1196,7 +1250,7 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
         return finish(row)
     current_main = next(iter(current_inventory), None)
     attached = [item for item in current_inventory.values() if item.get("branch") == branch]
-    processes = default_lsof_runner() if attached else (0, "")
+    processes = default_process_state() if attached else (0, "")
     for item in attached:
         blocker = worktree_blocker(current_main, item["path"], processes, item)
         if blocker:
