@@ -19,7 +19,7 @@ Ask outstanding decisions with just the facts needed to choose. Then give the fu
 
 ## Then end with the build route
 
-When [same-turn continuations](../../hive-core/messages/report-endings.md#same-turn-continuations) lets the plan continue, go on to `flow-build` in the same turn, with no block. Otherwise end the summary with the [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block).
+When [same-turn continuations](../../hive-core/messages/report-endings.md#same-turn-continuations) lets the plan continue, continue into `flow-build` with no block. Otherwise end the summary with the [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block).
 
 - Recommend building unless something blocks it, and say in the block that typing the build command approves the criteria shown, by their IDs with a gloss, such as "approves AC1–AC4 (export, permissions and audit)".
 - Recommend stopping with the plan ready only for a named blocker, such as an open decision, an unmet prerequisite or the user's statement not to implement now, and say which; that the user asked for a plan is not a blocker.
