@@ -47,6 +47,10 @@ BODY_LIMIT = 1200
 SUMMARY_CAP = 8192
 SUMMARY_MARGIN = 256
 COMMENT_LISTS = ("reviews", "review_comments", "comments")
+EMPTY_TREE = {
+    "sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "sha256": "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+}
 
 SAFE_ENV = {
     "GIT_OPTIONAL_LOCKS": "0",
@@ -653,7 +657,11 @@ def run_commit(argv):
                 print(f"git_state.py commit: git add -N failed: {add_err}", file=sys.stderr)
                 return 1
 
-        code, diff_out, diff_err = state.git_run("diff", "HEAD", "--", *norm_paths)
+        head, _ = state.git_out("rev-parse", "--verify", "--quiet", "HEAD")
+        if head is None:
+            fmt, _ = state.git_out("rev-parse", "--show-object-format")
+            head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
+        code, diff_out, diff_err = state.git_run("diff", head, "--", *norm_paths)
         if code != 0:
             print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
             return 1

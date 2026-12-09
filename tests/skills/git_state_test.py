@@ -505,6 +505,24 @@ class GitStateTest(unittest.TestCase):
         msg = r.git(r.work, "log", "-1", "--format=%B")
         self.assertIn("Unreviewed: minor lint adjustment", msg)
 
+    def test_commit_makes_the_first_commit_of_a_new_repository(self):
+        r = self.r
+        fresh = Path(self.tmpdir.name) / "fresh"
+        r.git(self.tmpdir.name, "init", "-q", "-b", "main", str(fresh))
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        (fresh / "leaked.txt").write_text(f"API_TOKEN={token}\n")
+        (fresh / "README.md").write_text("first\n")
+
+        code, data, _, stderr = run(fresh, "commit", "-m", "leak", "--", "leaked.txt", env=r.env)
+        self.assertEqual(code, 1, stderr)
+        self.assertTrue(data["secret_findings"])
+        self.assertTrue(r.git(fresh, "status", "--porcelain=v1", "--", "leaked.txt").startswith("??"))
+
+        code, data, _, stderr = run(fresh, "commit", "-m", "chore: start", "--", "README.md", env=r.env)
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue(data["ok"])
+        self.assertEqual(r.git(fresh, "ls-tree", "--name-only", "HEAD"), "README.md")
+
     def test_commit_rejects_wildcards_directories_and_hook_bypass(self):
         r = self.r
         sub = r.work / "subdir"
