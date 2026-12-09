@@ -52,9 +52,16 @@ import tempfile
 import time
 from urllib.parse import unquote, urlsplit
 
-DISPOSABLE_BUILD_DIRS = {"node_modules", ".venv", "venv", "dist", "build", ".next", "target", "out", "coverage"}
+DISPOSABLE_BUILD_DIRS = {"node_modules", ".venv", "venv", "dist", "build", ".next", "target", "out", "coverage",
+                         ".dart_tool", ".gradle", "storybook-static", "Pods", ".symlinks", ".cxx", ".kotlin"}
 DISPOSABLE_CACHE_DIRS = {".turbo", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
-DISPOSABLE_FILE_GLOBS = ("*.tsbuildinfo", "next-env.d.ts", "*.pyc", ".DS_Store")
+DISPOSABLE_FILE_GLOBS = ("*.tsbuildinfo", "next-env.d.ts", "*.pyc", ".DS_Store", ".flutter-plugins",
+                         ".flutter-plugins-dependencies", "GeneratedPluginRegistrant.*", "gradlew", "gradlew.bat",
+                         "gradle-wrapper.jar", "Generated.xcconfig", "flutter_export_environment.sh")
+DISPOSABLE_PATH_PAIRS = {("flutter", "ephemeral"), ("Flutter", "ephemeral")}
+SECRET_FILE_GLOBS = (".env", ".env.*", "*.env", "local.properties")
+SECRET_DIR = ("_support", "secrets")
+UNIQUE_WALK_LIMIT = 2000
 
 
 def run_git(repo, *args, timeout=None, input_data=None):
@@ -177,6 +184,8 @@ def is_disposable_ignored_path(rel_path):
         return False
     if any(p in DISPOSABLE_BUILD_DIRS or p in DISPOSABLE_CACHE_DIRS for p in parts):
         return True
+    if any(parts[i:i + 2] in DISPOSABLE_PATH_PAIRS for i in range(len(parts) - 1)):
+        return True
     name = parts[-1]
     return any(fnmatch.fnmatch(name, pat) for pat in DISPOSABLE_FILE_GLOBS)
 
@@ -225,28 +234,195 @@ def matches_main_checkout(main_path, wt_path, rel_path):
     return False
 
 
-def inspect_worktree_cleanliness(main_path, wt_path):
-    code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--ignored", "--porcelain=v1", "-z")
+def is_secret_path(rel_path):
+    parts = pathlib.PurePosixPath(rel_path.strip("/")).parts
+    if any(parts[i:i + 2] == SECRET_DIR for i in range(len(parts) - 1)) and len(parts) > 2:
+        return True
+    return bool(parts) and any(fnmatch.fnmatch(parts[-1], pat) for pat in SECRET_FILE_GLOBS)
+
+
+def main_links(main_path, rel):
+    """A main checkout path that is a symlink may resolve into the worktree, whose removal would break it."""
+    if not main_path:
+        return False
+    target = pathlib.Path(main_path)
+    for part in pathlib.PurePosixPath(rel).parts:
+        target = target / part
+        if target.is_symlink():
+            return True
+        if not target.exists():
+            return False
+    return False
+
+
+def sort_ignored_file(main_path, wt_path, rel, rescue, unique):
+    secret = is_secret_path(rel)
+    if not secret and is_disposable_ignored_path(rel):
+        return
+    mode = (pathlib.Path(wt_path) / rel).lstat().st_mode
+    if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
+        unique.append(rel)
+    elif matches_main_checkout(main_path, wt_path, rel):
+        return
+    elif secret and stat.S_ISREG(mode) and not main_links(main_path, rel):
+        rescue.append(rel)
+    else:
+        unique.append(rel)
+
+
+def unique_ignored_files(main_path, wt_path, rel, rescue, unique):
+    root = pathlib.Path(wt_path)
+    for current, dirs, files in os.walk(root / rel, onerror=lambda error: (_ for _ in ()).throw(error)):
+        for name in sorted(files) + sorted(d for d in dirs if (pathlib.Path(current) / d).is_symlink()):
+            sort_ignored_file(main_path, wt_path, (pathlib.Path(current) / name).relative_to(root).as_posix(),
+                              rescue, unique)
+            if len(rescue) + len(unique) > UNIQUE_WALK_LIMIT:
+                unique.append(f"{rel} (more files)")
+                return
+        dirs[:] = [d for d in dirs if not (pathlib.Path(current) / d).is_symlink()
+                   and not is_disposable_ignored_path((pathlib.Path(current) / d).relative_to(root).as_posix())]
+
+
+SECRET_SEARCH_SKIPS = ("node_modules", ".venv", "venv", "Pods", ".symlinks", ".gradle", ".dart_tool",
+                       *sorted(DISPOSABLE_CACHE_DIRS))
+
+
+def secret_files_in(checkout):
+    """Secret-named ignored files at any depth, such as `build/.env` that a folder entry would hide, outside
+    dependency folders whose packages ship sample `.env` files."""
+    specs = [f":(glob)**/{pat}" for pat in SECRET_FILE_GLOBS] + [f":(glob)**/{'/'.join(SECRET_DIR)}/**"]
+    specs += [f":(exclude,glob)**/{name}/**" for name in SECRET_SEARCH_SKIPS]
+    code, out, err = run_git(checkout, "--no-optional-locks", "ls-files", "--others", "--ignored",
+                             "--exclude-standard", "-z", "--", *specs, timeout=120)
     if code != 0:
-        return False, f"git status failed: {err}"
-    for line in out.split("\0"):
-        if len(line) < 4:
-            continue
-        status = line[:2]
-        rel = line[3:]
-        if status == "??":
-            return False, f"untracked entry: {rel}"
-        if status != "!!":
-            return False, f"uncommitted change ({status.strip()}): {rel}"
-        if is_disposable_ignored_path(rel):
-            continue
-        try:
-            if matches_main_checkout(main_path, wt_path, rel):
+        raise OSError(err or "git ls-files failed")
+    return [rel for rel in out.split("\0") if rel]
+
+
+def main_secret_link_into(main_path, wt_path):
+    """A secret-named link in the main checkout that resolves into the worktree, such as `.env -> <wt>/api/.env`."""
+    if not main_path:
+        return None
+    prefix = os.path.realpath(wt_path).rstrip("/") + "/"
+    for rel in secret_files_in(main_path):
+        path = pathlib.Path(main_path) / rel
+        if path.is_symlink() and os.path.realpath(path).startswith(prefix):
+            return rel
+    return None
+
+
+def inspect_worktree_cleanliness(main_path, wt_path):
+    code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--ignored=matching",
+                             "--untracked-files=all", "--porcelain=v1", "-z")
+    if code != 0:
+        return False, f"git status failed: {err}", []
+    rescue, unique = [], []
+    try:
+        for line in out.split("\0"):
+            if len(line) < 4:
                 continue
+            status = line[:2]
+            rel = line[3:]
+            if status == "??":
+                return False, f"untracked entry: {rel}", []
+            if status != "!!":
+                return False, f"uncommitted change ({status.strip()}): {rel}", []
+            path = pathlib.Path(wt_path) / rel
+            if path.is_dir() and not path.is_symlink():
+                if not is_disposable_ignored_path(rel) and not matches_main_checkout(main_path, wt_path, rel):
+                    unique_ignored_files(main_path, wt_path, rel.rstrip("/"), rescue, unique)
+            else:
+                sort_ignored_file(main_path, wt_path, rel, rescue, unique)
+        for rel in secret_files_in(wt_path):
+            if is_disposable_ignored_path(rel) and rel not in rescue:
+                sort_ignored_file(main_path, wt_path, rel, rescue, unique)
+        if rescue:
+            linked = main_secret_link_into(main_path, wt_path)
+            if linked:
+                unique.append(f"{linked} (main checkout link into the worktree)")
+    except OSError:
+        return False, "git status failed: cannot verify ignored material", []
+    unique = list(dict.fromkeys(unique))
+    if unique:
+        return False, f"non-disposable ignored entry differs from main checkout: {', '.join(unique)}", []
+    return True, None, list(dict.fromkeys(rescue))
+
+
+def rescue_name(branch, rel):
+    parts = pathlib.PurePosixPath(rel).parts
+    for i in range(len(parts) - 1):
+        if parts[i:i + 2] == SECRET_DIR:
+            parts = parts[i + 2:]
+            break
+    return f"{branch.replace('/', '-')}-{'-'.join(parts)}"
+
+
+def ensure_ignored(main, names):
+    """Each destination is checked, since a negated pattern can unignore one file of an ignored folder."""
+    paths = ["/".join(SECRET_DIR) + "/" + name for name in names]
+    def ignored():
+        codes = [run_git(main, "check-ignore", "-q", "--no-index", "--", path)[0] for path in paths]
+        if any(code not in (0, 1) for code in codes):
+            raise OSError("check-ignore failed")
+        return all(code == 0 for code in codes)
+    if ignored():
+        return
+    code, common, _ = run_git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if code != 0:
+        raise OSError("git common dir unavailable")
+    exclude = pathlib.Path(common.strip(), "info", "exclude")
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    with exclude.open("a") as handle:
+        handle.write(f"\n/{'/'.join(SECRET_DIR)}/\n")
+    if not ignored():
+        raise OSError("secret folder is not ignored")
+
+
+def ensure_secret_dir(main, names):
+    ensure_ignored(main, names)
+    target = pathlib.Path(main, *SECRET_DIR)
+    target.mkdir(parents=True, exist_ok=True)
+    target.chmod(0o700)
+    return target
+
+
+def copy_regular_file(source, dest):
+    fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as src:
+        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+            raise OSError("not a regular file")
+        out_fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(out_fd, "wb") as out:
+                shutil.copyfileobj(src, out)
         except OSError:
-            return False, "git status failed: cannot verify ignored material"
-        return False, f"non-disposable ignored entry differs from main checkout: {rel}"
-    return True, None
+            dest.unlink(missing_ok=True)
+            raise
+    os.chmod(dest, 0o600)
+
+
+def rescue_files(main, wt_path, branch, rels):
+    """Copies only: `git worktree remove` deletes the originals, so a refused removal keeps both copies."""
+    if not rels:
+        return None, []
+    try:
+        target = ensure_secret_dir(main, [rescue_name(branch, rel) for rel in rels])
+    except OSError:
+        return "rescue_failed", []
+    moved = []
+    for rel in rels:
+        source, dest = pathlib.Path(wt_path) / rel, target / rescue_name(branch, rel)
+        try:
+            if dest.exists() or dest.is_symlink():
+                if (dest.is_file() and not dest.is_symlink() and source.is_file() and not source.is_symlink()
+                        and filecmp.cmp(str(source), str(dest), shallow=False)):
+                    continue
+                return "rescue_target_exists", moved
+            copy_regular_file(source, dest)
+        except OSError:
+            return "rescue_failed", moved
+        moved.append(str(dest))
+    return None, moved
 
 
 DOCKER_DESKTOP_DISK = os.path.expanduser("~/Library/Containers/com.docker.docker/Data/vms/")
@@ -422,10 +598,10 @@ def plan_cleanup(
         else:
             busy, reason = worktree_has_active_path(path, *processes)
             if not busy:
-                clean, reason = inspect_worktree_cleanliness(main_checkout, path)
+                clean, reason, rescue = inspect_worktree_cleanliness(main_checkout, path)
                 if clean:
                     wt_plans.append({"path": path, "branch": branch, "action": "remove_worktree",
-                                     "reason": "clean merged worktree"})
+                                     "reason": "clean merged worktree", "rescue": rescue})
                     continue
         if entry.get("action") == "delete_branch":
             entry.update(action="keep", reason=reason)
@@ -440,7 +616,7 @@ def plan_cleanup(
 
 def apply_cleanup(repo, plan):
     errors, removed_worktrees, deleted_branches, remote_deleted = [], [], [], []
-    local_deleted = []
+    local_deleted, rescued = [], []
     metadata_retained = []
     origin, issue = single_origin(repo)
 
@@ -505,9 +681,12 @@ def apply_cleanup(repo, plan):
             elif item.get("locked"):
                 blocker = "worktree_locked"
             else:
-                clean, reason = inspect_worktree_cleanliness(main, path)
+                clean, reason, rescue = inspect_worktree_cleanliness(main, path)
                 busy, cwd_reason = worktree_has_active_path(path, *default_process_state()) if clean else (False, None)
                 blocker = safe_blocker(cwd_reason or reason) if busy or not clean else None
+                if not blocker:
+                    blocker, moved = rescue_files(main, path, branch, rescue)
+                    rescued += moved
             if not blocker:
                 code, _, _ = run_git(repo, "worktree", "remove", "--", path)
                 blocker = "worktree_remove_refused" if code else None
@@ -565,6 +744,7 @@ def apply_cleanup(repo, plan):
         "ok": not errors, "removed_worktrees": removed_worktrees,
         "deleted_branches": deleted_branches, "remote_deleted": remote_deleted,
         "local_deleted": local_deleted, "metadata_retained": metadata_retained, "errors": errors,
+        "rescued": rescued,
     }
 
 
@@ -996,6 +1176,7 @@ def safe_blocker(reason):
         "worktree_remove_refused", "protected_worktree", "cleanup_refused",
         "worktree_in_use", "local_delete_refused", "local_recovery_unverified", "ownership_unverified",
         "integration_unverified", "remote_integration_not_atomic", "remote_ref_not_advertised",
+        "rescue_target_exists", "rescue_failed",
     }:
         return reason
     for prefix, category in (
@@ -1059,7 +1240,7 @@ def worktree_blocker(main, path, process_state, item=None):
     busy, reason = worktree_has_active_path(path, *process_state)
     if busy:
         return safe_blocker(reason)
-    clean, reason = inspect_worktree_cleanliness(main, path)
+    clean, reason, _ = inspect_worktree_cleanliness(main, path)
     return None if clean else safe_blocker(reason)
 
 
@@ -1353,6 +1534,10 @@ def summarize_rows(rows, error=None):
     return lines
 
 
+def shortened(line, limit=400):
+    return line if len(line) <= limit else line[:limit - 30].rstrip(", ") + " … (full list in the JSON file)"
+
+
 def summarize(result):
     if "branches" not in result:
         rows = result.get("hygiene", {}).get("resources", [])
@@ -1370,7 +1555,8 @@ def summarize(result):
         for b in deleting:
             where = "+".join(p for p, on in (("local", b.get("has_local")), ("origin", b.get("delete_remote"))) if on)
             rows.append(f"- delete {b['branch']} ({where or 'none'})")
-        rows += [f"- remove worktree of {w['branch']}" for w in removing]
+        rows += [f"- remove worktree of {w['branch']}" + (f", moving {len(w['rescue'])} secret or config files to "
+                 f"{'/'.join(SECRET_DIR)}/ of the main checkout" if w.get("rescue") else "") for w in removing]
         lines += capped(rows)
     else:
         local, remote = set(applied.get("local_deleted", [])), set(applied.get("remote_deleted", []))
@@ -1385,15 +1571,16 @@ def summarize(result):
         removed = applied.get("removed_worktrees", [])
         rows += [f"- worktree of {w['branch']}: " + ("removed" if w.get("path") in removed else "not removed")
                  for w in removing]
+        rows += [f"- moved to the main checkout: {path}" for path in applied.get("rescued", [])]
         lines += capped(rows)
     by_reason = {}
     for b in kept:
         by_reason.setdefault(b.get("reason"), []).append(b["branch"])
-    lines += capped([f"- keep {listed(names)}: {reason}"
+    lines += capped([shortened(f"- keep {listed(names)}: {reason}")
                      for reason, names in sorted(by_reason.items(), key=lambda item: str(item[0]))])
     for w in worktrees:
         if w["action"] == "keep" and w.get("branch") not in {b["branch"] for b in kept}:
-            lines.append(f"- keep worktree of {w.get('branch') or 'detached HEAD'}: {w.get('reason')}")
+            lines.append(shortened(f"- keep worktree of {w.get('branch') or 'detached HEAD'}: {w.get('reason')}"))
     base = result.get("base_update") or {}
     lines.append(f"- base {result.get('base')}: {base.get('action')}" + (f" ({base['reason']})" if base.get("reason") else ""))
     if result.get("sweep_skipped"):
