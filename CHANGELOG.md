@@ -184,8 +184,9 @@ raise the minor or the patch version.
   when your request asked for the change and named it, the plan came by Hive
   mode, no round of the plan is waiting for your answer and no prerequisite is
   missing; the summary says the build starts on its criteria and that a
-  correction stops it. A request for a plan, or a plan command you typed with no
-  offer, keeps the stop and the command.
+  correction stops it. A request for a plan, a plan command you typed with no
+  offer, or a message asking to stop before the build keeps the stop and the
+  command.
 - The plan now searches the name and callers of each contract, stored field,
   symbol or rule text the change alters before writing its tasks, and records
   each consumer it finds in a task's `Locations:`, or as read and unaffected
@@ -196,7 +197,7 @@ raise the minor or the patch version.
 - A plan adds a promotion task only when your request asks to deploy or promote
   or names the environment where the change must land, or when the work is
   infrastructure or pipeline work whose criterion is observed in a deployed
-  environment or in the run of the pipeline it changes. A ticket's text adds
+  environment. A ticket's text adds
   none, and the plan summary says in one line that the change waits for the
   grouped promotion.
 - An effect no approved class foresaw, arriving in attended work, is asked once
