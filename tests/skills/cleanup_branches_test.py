@@ -276,9 +276,9 @@ class CleanupBranchesTests(unittest.TestCase):
         branch, ref, oid, scope = self.remote_only_topic()
         wt = self.tmp / "snapshot tree"
         self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
-        main_file = self.main_repo / ".env"
-        main_file.unlink()
-        unique = wt / ".env"
+        (self.main_repo / ".git" / "info" / "exclude").write_text("notes.local\n")
+        main_file = self.main_repo / "notes.local"
+        unique = wt / "notes.local"
         unique.write_text("only worktree copy")
         main_file.symlink_to(unique)
         code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
@@ -867,11 +867,102 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertTrue(applied["ok"])
         self.assertFalse(wt.exists())
 
+    def merged_worktree(self, branch, name):
+        wt = self.tmp / name
+        self.git(self.main_repo, "worktree", "add", "-q", "-b", branch, str(wt), "development")
+        (wt / f"{name}.txt").write_text("done\n")
+        self.git(wt, "add", f"{name}.txt")
+        self.git(wt, "commit", "-q", "-m", name)
+        self.git(wt, "push", "-q", "origin", branch)
+        self.git(self.main_repo, "merge", "-q", "--no-edit", branch)
+        self.git(self.main_repo, "push", "-q", "origin", "development")
+        return wt, self.git(wt, "rev-parse", "HEAD")
+
+    def plan_for(self, mod, branch, head):
+        plan = mod.plan_cleanup(str(self.main_repo), base="development", merged_prs={branch: head},
+                                lsof_runner=lambda: (0, ""))
+        return plan, next(item for item in plan["worktrees"] if item["branch"] == branch)
+
+    def test_ignored_material_is_deleted_rescued_or_listed_by_category(self):
+        mod = load_module()
+        (self.main_repo / ".git" / "info" / "exclude").write_text(
+            "*.local\n.dart_tool/\n.gradle/\nstorybook-static/\n.flutter-plugins-dependencies\n"
+            "**/GeneratedPluginRegistrant.java\ngradlew\nlocal.properties\n.env.*\n_support/\ndump.sql\n")
+        secrets = self.main_repo / "_support" / "secrets"
+
+        with self.subTest("regenerable outputs are removed with the worktree"):
+            wt, head = self.merged_worktree("feat/flutter", "wt-flutter")
+            for rel in (".dart_tool/pkg", ".gradle/cache", "storybook-static/index.html",
+                        ".flutter-plugins-dependencies", "android/app/src/main/java/io/GeneratedPluginRegistrant.java",
+                        "android/gradlew"):
+                (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+                (wt / rel).write_text("generated\n")
+            plan, item = self.plan_for(mod, "feat/flutter", head)
+            self.assertEqual((item["action"], item.get("rescue", [])), ("remove_worktree", []))
+            self.assertTrue(mod.apply_cleanup(str(self.main_repo), plan)["ok"])
+            self.assertFalse(wt.exists())
+
+        with self.subTest("secrets and config are moved to the main checkout's secret folder"):
+            wt, head = self.merged_worktree("feat/secrets", "wt-secrets")
+            files = {".env": "PORT=9999\n", "apps/api/.env.local": "KEY=a\n",
+                     "_support/secrets/browser-state-ana-local.json": "{}\n", "android/local.properties": "sdk=x\n"}
+            for rel, text in files.items():
+                (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+                (wt / rel).write_text(text)
+            plan, item = self.plan_for(mod, "feat/secrets", head)
+            self.assertEqual(item["action"], "remove_worktree")
+            self.assertEqual(sorted(item["rescue"]), sorted(files))
+            applied = mod.apply_cleanup(str(self.main_repo), plan)
+            self.assertTrue(applied["ok"], applied)
+            self.assertFalse(wt.exists())
+            expected = {"feat-secrets-.env": "PORT=9999\n", "feat-secrets-apps-api-.env.local": "KEY=a\n",
+                        "feat-secrets-browser-state-ana-local.json": "{}\n",
+                        "feat-secrets-android-local.properties": "sdk=x\n"}
+            self.assertEqual({p.name: p.read_text() for p in secrets.iterdir()}, expected)
+            self.assertEqual({oct(p.stat().st_mode & 0o777) for p in secrets.iterdir()}, {"0o600"})
+            self.assertEqual(oct(secrets.stat().st_mode & 0o777), "0o700")
+            self.assertEqual((self.main_repo / ".env").read_text(), "PORT=3000\n")
+            self.assertEqual(self.git(self.main_repo, "status", "--porcelain"), "")
+
+        with self.subTest("a rescue never overwrites a different file"):
+            wt, head = self.merged_worktree("feat/clash", "wt-clash")
+            (secrets / "feat-clash-.env").write_text("OTHER=1\n")
+            (wt / ".env").write_text("MINE=1\n")
+            plan, item = self.plan_for(mod, "feat/clash", head)
+            applied = mod.apply_cleanup(str(self.main_repo), plan)
+            self.assertTrue(wt.exists())
+            self.assertEqual(((wt / ".env").read_text(), (secrets / "feat-clash-.env").read_text()),
+                             ("MINE=1\n", "OTHER=1\n"))
+            self.assertIn("rescue_target_exists", json.dumps(applied))
+
+        with self.subTest("any other unique entry keeps the worktree and every one is listed"):
+            wt, head = self.merged_worktree("feat/notes", "wt-notes")
+            (wt / "a.local").write_text("1\n")
+            (wt / "db").mkdir()
+            (wt / "db" / "dump.sql").write_text("2\n")
+            (wt / ".env").write_text("SECRET=1\n")
+            _, item = self.plan_for(mod, "feat/notes", head)
+            self.assertEqual(item["action"], "keep")
+            self.assertIn("a.local", item["reason"])
+            self.assertIn("db/dump.sql", item["reason"])
+            self.assertTrue((wt / ".env").exists())
+
+        with self.subTest("the secret folder is ignored before the first rescue"):
+            (self.main_repo / ".git" / "info" / "exclude").write_text("")
+            (self.main_repo / ".gitignore").write_text(".env\n")
+            wt, head = self.merged_worktree("feat/fresh", "wt-fresh")
+            (wt / ".env").write_text("FRESH=1\n")
+            plan, _ = self.plan_for(mod, "feat/fresh", head)
+            self.assertTrue(mod.apply_cleanup(str(self.main_repo), plan)["ok"])
+            self.assertEqual((secrets / "feat-fresh-.env").read_text(), "FRESH=1\n")
+            self.assertNotIn("_support", self.git(self.main_repo, "status", "--porcelain", "--untracked-files=all"))
+
     def test_worktree_kept_when_ignored_file_differs_or_lsof_fails_or_process_active(self):
         mod = load_module()
         wt = self.tmp / "wt-diff-env"
         self.git(self.main_repo, "worktree", "add", "-q", "-b", "feat/diff-env", str(wt), "development")
-        (wt / ".env").write_text("PORT=9999\n")
+        (self.main_repo / ".git" / "info" / "exclude").write_text("notes.local\n")
+        (wt / "notes.local").write_text("only copy\n")
 
         plan_diff = mod.plan_cleanup(
             str(self.main_repo),
@@ -881,10 +972,10 @@ class CleanupBranchesTests(unittest.TestCase):
         )
         wt_item = next(item for item in plan_diff["worktrees"] if item["branch"] == "feat/diff-env")
         self.assertEqual(wt_item["action"], "keep")
-        self.assertIn(".env", wt_item["reason"])
+        self.assertIn("notes.local", wt_item["reason"])
 
-        # Same .env, but lsof fails (cannot be checked) -> must keep
-        (wt / ".env").write_text("PORT=3000\n")
+        # No unique ignored material, but lsof fails (cannot be checked) -> must keep
+        (wt / "notes.local").unlink()
         plan_lsof_err = mod.plan_cleanup(
             str(self.main_repo),
             base="development",
