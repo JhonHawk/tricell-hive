@@ -545,6 +545,9 @@ def is_likely_secret_value(val):
 FORBIDDEN_COMMIT_FLAGS = {"-a", "-A", "--all", "--no-verify", "-n", "--amend"}
 
 
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
 def scan_line_secret(text):
     for label, pattern in SECRET_PATTERNS:
         if pattern.search(text):
@@ -585,17 +588,40 @@ def scan_diff_secrets(diff_text):
     findings = []
     current_file = "<diff>"
     added_by_file = {}
+    old_left = new_left = 0
     for line in diff_text.split("\n"):
-        if line.startswith("+++ b/"):
-            current_file = line[6:]
+        if old_left <= 0 and new_left <= 0:
+            hunk = HUNK_HEADER_RE.match(line)
+            if hunk:
+                old_left = int(hunk.group(1) or "1")
+                new_left = int(hunk.group(2) or "1")
+            elif line.startswith("+++ b/"):
+                current_file = line[6:]
             continue
-        if not line.startswith("+") or line.startswith("+++"):
+        if line.startswith("\\"):
+            continue
+        if line == "" or line.startswith(" "):
+            old_left -= 1
+            new_left -= 1
+        elif line.startswith("-"):
+            old_left -= 1
+        elif line.startswith("+"):
+            new_left -= 1
+        else:
+            old_left = new_left = -1
+        if old_left < 0 or new_left < 0:
+            findings.append({"path": current_file, "rule": "diff-unparsed"})
+            old_left = new_left = 0
+            continue
+        if not line.startswith("+"):
             continue
         added = line[1:]
         added_by_file.setdefault(current_file, []).append(added)
         rule = scan_line_secret(added)
         if rule:
             findings.append({"path": current_file, "rule": rule})
+    if old_left > 0 or new_left > 0:
+        findings.append({"path": current_file, "rule": "diff-unparsed"})
 
     gitleaks = shutil.which("gitleaks")
     if gitleaks and not findings and added_by_file:
@@ -610,8 +636,10 @@ def scan_diff_secrets(diff_text):
                 )
                 if proc.returncode == 1:
                     findings.append({"path": path, "rule": "gitleaks"})
+                elif proc.returncode != 0:
+                    findings.append({"path": path, "rule": "gitleaks-failed"})
             except (OSError, subprocess.TimeoutExpired):
-                pass
+                findings.append({"path": path, "rule": "gitleaks-failed"})
     return findings
 
 
@@ -706,6 +734,7 @@ def run_commit(argv):
                 binary_findings += scan_file_secrets(os.path.join(real_top, path), path)
                 continue
             code, diff_out, diff_err = state.git_run(
+                "-c", "diff.suppressBlankEmpty=false",
                 "diff", "--no-color", "--no-ext-diff", "--no-textconv",
                 "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
             )
