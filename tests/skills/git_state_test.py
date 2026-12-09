@@ -552,6 +552,23 @@ class GitStateTest(unittest.TestCase):
         status = r.git(r.work, "status", "--porcelain=v1", "--", "leaked.txt")
         self.assertTrue(status.startswith("??"), f"expected untracked restoration, got {status!r}")
 
+        r.git(r.work, "config", "color.diff", "always")
+        r.git(r.work, "config", "diff.noprefix", "true")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.txt", env=r.env)
+        self.assertEqual(code, 1, "the user's diff settings must not hide added lines")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "leaked.bin").write_bytes(f"API_TOKEN={token}\n".encode() + b"\0")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.bin", env=r.env)
+        self.assertEqual(code, 1, "a secret in a binary file must be scanned")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "big.txt").write_text(("x" * 79 + "\n") * 110000)
+        code, _, _, stderr = run(r.work, "commit", "-m", "big", "--", "big.txt", env=r.env)
+        self.assertEqual(code, 1, "a diff past the output cap must fail closed")
+        self.assertIn("too large to scan", stderr)
+        self.assertEqual(r.git(r.work, "log", "-1", "--format=%s"), "base")
+
     def test_commit_supports_symlink_to_directory_and_blocks_short_password_secret(self):
         r = self.r
         target_dir = r.work / "realdir"

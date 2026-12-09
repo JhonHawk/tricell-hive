@@ -72,6 +72,7 @@ class Runner:
     def __init__(self, cap):
         self.cap = cap
         self.env = None
+        self.truncated = False
 
     def environment(self, git):
         if self.env is None:
@@ -110,6 +111,7 @@ class Runner:
                 pass
             proc.communicate()
             return None, "", f"{os.path.basename(argv[0])} {argv[1] if len(argv) > 1 else ''} timed out after {limit:g}s".replace("  ", " ")
+        self.truncated = len(out) > MAX_OUTPUT
         out = out[:MAX_OUTPUT].decode("utf-8", "replace")
         err = err[:4096].decode("utf-8", "replace").strip()
         return proc.returncode, out, err
@@ -661,11 +663,24 @@ def run_commit(argv):
         if head is None:
             fmt, _ = state.git_out("rev-parse", "--show-object-format")
             head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
-        code, diff_out, diff_err = state.git_run("diff", head, "--", *norm_paths)
-        if code != 0:
-            print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
-            return 1
-        findings = scan_diff_secrets(diff_out)
+        diffs = []
+        for path in norm_paths:
+            code, diff_out, diff_err = state.git_run(
+                "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+                "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
+            )
+            if code != 0:
+                print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
+                return 1
+            if state.runner.truncated:
+                print(
+                    f"git_state.py commit: the diff of {path} exceeds {MAX_OUTPUT} bytes, "
+                    "too large to scan for secrets whole; scan and commit it another way",
+                    file=sys.stderr,
+                )
+                return 1
+            diffs.append(diff_out)
+        findings = scan_diff_secrets("\n".join(diffs))
         if findings:
             print(
                 json.dumps(
