@@ -19,9 +19,9 @@ raise the minor or the patch version.
   uses. The naming-language pass runs before the reviews only when the code review
   is a host's native command; with `hive-review-code`, which checks the names
   a change introduces, Verify acts on each name that review reports.
-- On Claude Code, the implementation roles (`hive-build-backend`,
-  `hive-build-frontend`, `hive-build-mobile`, `hive-build-infra`,
-  `hive-build-owner` and `hive-write-tests`) now run on Opus at medium effort
+- On Claude Code, the implementation roles (`hive-build-code`,
+  `hive-build-frontend`, `hive-build-mobile` and `hive-build-owner`) now run
+  on Opus at medium effort
   instead of Sonnet at medium effort, since Anthropic measured Opus 5.5 at
   medium ahead of Sonnet 5.5 at high on CursorBench 4.0. Other hosts keep the same
   model and effort. Research, ledger and end-to-end verification roles stay
@@ -253,6 +253,17 @@ raise the minor or the patch version.
   `(★)`, the card is sent back to the agent with how to fix it before you see it.
   Run `hive update` and restart open sessions. Grok runs the same entry for its
   `ask_user_question`; that it denies there is not measured yet.
+
+### Removed
+
+- `hive-build-backend`, `hive-build-infra` and `hive-write-tests`, merged
+  into the new role `hive-build-code`, which writes server code, tests, CI
+  and infrastructure configuration with every step of the three. An update
+  removes the three roles from every host. Migration: a brief or project
+  file that names one of them names `hive-build-code` instead; a model
+  override set with `hive models set` on one of them no longer applies, so
+  set it again on `hive-build-code`; the `ops` group of `hive models` no
+  longer exists, so `--group ops` is refused.
 
 ### Fixed
 
