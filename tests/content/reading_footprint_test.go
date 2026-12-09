@@ -175,8 +175,8 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// to 205400 B on 2026-12-08 (D18 A) for that merge's review fixes.
 				const planBuildReadingCeiling = 205400
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
-				if like >= planBuildReadingCeiling {
-					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; ask the user for a new ceiling instead of raising it for this change", like, planBuildReadingCeiling)
+				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
+					t.Error(problem)
 				}
 			}
 		})
@@ -193,6 +193,35 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		t.Logf("bytes with repetitions (each packet counts its members again): %d B", packetReads.repeated)
 	})
 	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
+}
+
+// readingCeilingSlack bounds the ceiling's headroom: room a reduction frees
+// beyond it would fill again without the user's decision (D5 A, 2026-12-09).
+const readingCeilingSlack = 500
+
+func readingCeilingProblem(size, ceiling int) string {
+	if size >= ceiling {
+		return fmt.Sprintf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; remove text from the same union first and, when a raise is still needed, ask the user for a new ceiling with the list of what was removed or weighed (AGENTS.md «Measurement») instead of raising it for this change", size, ceiling)
+	}
+	if ceiling-size > readingCeilingSlack {
+		return fmt.Sprintf("plan-build-required union without the moments the baseline did not read is %d B, more than %d B below the %d B ceiling: lower planBuildReadingCeiling to at most %d in this change, so the room it frees is not filled again without the user's decision", size, readingCeilingSlack, ceiling, size+readingCeilingSlack)
+	}
+	return ""
+}
+
+func TestReadingCeilingProblem(t *testing.T) {
+	const ceiling = 10000
+	for size, want := range map[int]string{
+		ceiling:                           "ask the user for a new ceiling",
+		ceiling - 1:                       "",
+		ceiling - readingCeilingSlack:     "",
+		ceiling - readingCeilingSlack - 1: "lower planBuildReadingCeiling to at most 9999",
+	} {
+		got := readingCeilingProblem(size, ceiling)
+		if want == "" && got != "" || want != "" && !strings.Contains(got, want) {
+			t.Errorf("readingCeilingProblem(%d, %d) = %q, want it to contain %q", size, ceiling, got, want)
+		}
+	}
 }
 
 // planBuildPacketReadLimit is the most file reads the plan/build route may

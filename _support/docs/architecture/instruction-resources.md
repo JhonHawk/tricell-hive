@@ -175,7 +175,10 @@ read, since it held no `git-workflow`; without them the union is 3,944 B below. 
 test fails when the union without those two leaves reaches a ceiling the user sets,
 203,044 B since 2026-12-04 (that union on development at `15ee6597`, 199,044 B, plus
 4,000 B of headroom, decision D1 A), and reports the full union beside it. Growth below
-the ceiling passes; a change that reaches it asks the user for a new one. This is a declared reading union, not observed
+the ceiling passes; a change that reaches it asks the user for a new one, with the list root `AGENTS.md` «Measurement» sets. The ceiling's current
+value and each raise are recorded beside the constant in the test. Since 2026-12-09 (decision D5 A) it is a
+ratchet: the test also fails when the union is more than 500 B below the ceiling, so a change that shrinks the
+union lowers the constant in the same pull request. This is a declared reading union, not observed
 reading: a session that does not reach a moment does not read its leaf. The 82,412 B of
 leaves are reported apart so that a new source is never counted as a saving.
 
