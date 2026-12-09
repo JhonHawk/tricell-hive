@@ -1,9 +1,9 @@
 ---
 name: "hive-build-infra"
 description: "Implement operational, CI, and infrastructure changes using existing deployment mechanisms. Use for CI pipelines, deployment configuration, containers, and infrastructure-as-code."
-model_profile: "execution"
+model_profile: "reasoning"
 access_profile: "implement"
-effort_claude: "medium"
+effort: "medium"
 ---
 
 # hive-build-infra
