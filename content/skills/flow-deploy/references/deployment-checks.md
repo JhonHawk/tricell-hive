@@ -4,7 +4,7 @@ Verification depth for the changed surface stays in [flow-verify](../../flow-ver
 
 ## Predeploy
 
-Reconcile the complete promoted candidate, affected destinations, migrations, compatibility, recovery and reusable prior evidence. A promotion label does not prove the candidate was reviewed. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it.
+Reconcile the complete promoted candidate, affected destinations, migrations, compatibility, recovery and reusable prior evidence. A promotion label does not prove the candidate was reviewed. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it. Stored-data changes also follow the abort conditions in [stored data](../../hive-core/build/stored-data.md).
 
 ## Postdeploy
 

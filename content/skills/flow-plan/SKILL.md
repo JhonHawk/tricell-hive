@@ -23,7 +23,7 @@ For explicit E2E work, read [coordination](../flow-build/references/e2e-coordina
    4. When the plan has a plan file, run the check of [Revise a plan in progress](../hive-core/plan/plan-record.md#revise-a-plan-in-progress) step 3 on it and fix each line it prints before step 5's review.
 4. Once the plan is written, launch step 5's review when it applies, then, while it runs, ask the round that [delivery questions](../hive-core/git/delivery-ask.md) sets, and, when the tasks foresee effects on an external system, the [effects round](../hive-core/plan/external-effects.md) as it sets.
 5. When the plan has a plan file, have one `hive-review-plan` child review it, or, when its tasks change files in two or more repositories, one per repository as [plan review](references/plan-review.md) sets. Brief each as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, launch several together as [delegation](../hive-core/delegation/delegation.md#when-children-run-at-the-same-time) sets, and apply what holds before step 6.
-6. Read and follow [plan handoff](references/plan-handoff.md): write the plan summary in the message and end it with the build route.
+6. Read and follow [plan handoff](references/plan-handoff.md): write the plan summary in the message and end it with the build route. The work state saved when the plan is ready names this session's host, ID and first message on the ticket, as [time](../hive-core/tracker/trackers/time.md) sets.
 
 ## Acceptance criteria
 

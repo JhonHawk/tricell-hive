@@ -36,5 +36,5 @@ At entry, read the work's `Playbook` record in its checkpoint; a kind with no fi
      - ask this and any other question of verify, such as an authorization the walk needs, as [asking a round](../hive-core/messages/questions.md) sets.
 3. When the user's answer and the reviews are in, act on each name a review reports as the naming leaf sets, and follow [review findings](../hive-core/review/review-findings.md).
 4. When that round changed something visible, show only those screens with the walkthrough and ask again; otherwise continue. In a plan with a `## Delivery units` section, tick and record its boxes as [plan record](../hive-core/plan/plan-record.md#plan-file) sets.
-5. Run the full suite and CI jobs as [local CI](../hive-core/build/checks.md#local-ci) sets.
+5. Run the full suite and CI jobs as [local CI](../hive-core/build/checks.md#local-ci) sets; a fix that changes what the user validated is asked again as step 4 sets.
 6. Integrate as the delivery says: push and open the pull request as [git-workflow](../git-workflow/SKILL.md) step 6 sets. Then follow [merge gate](../hive-core/git/merge-gate.md). At the agreed endpoint, write the [delivery report](../hive-core/close/close-report.md#delivery).

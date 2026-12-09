@@ -9,7 +9,7 @@ At entry, read `stage.md` in this skill's folder whole: it holds the leaves clos
 
 [Close modes](../hive-core/close/close-modes.md) sets entry and scope. For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md).
 
-1. Identify the work from its delivery receipt or checkpoint, including an older pending-close record. Verify its state and recorded effects under the [checkpoint](../hive-core/plan/checkpoint.md) procedure. When it has captures, follow [close the viewer](../hive-core/ui/viewer-close.md) and read it back before cleanup.
+1. Identify the work from its delivery receipt or checkpoint, including an older pending-close record. Verify its state and recorded effects under the [checkpoint](../hive-core/plan/checkpoint.md) procedure. When it has captures, follow [close the viewer](../hive-core/ui/viewer-close.md) and read it back before cleanup. Do not start or stop the viewer service; if it is unavailable, preserve inputs and report the pending viewer action.
 2. Apply any ticket, time, business rule or evidence effect still due under [ticket state](../hive-core/tracker/ticket-state.md), [trackers](../hive-core/tracker/trackers.md) and [business rules](../hive-core/business/business-rules.md).
 3. Inventory this work's support material as [support material](references/support-material.md) sets. Take the checkpoint's `Principles:` line before removing anything.
 4. Clean this work's eligible resources and sweep earlier eligible merged branches in its repositories as [close hygiene](../hive-core/close/close-hygiene.md) and [close cleanup](../hive-core/close/close-cleanup.md) set. Keep items requiring the user with their questions.

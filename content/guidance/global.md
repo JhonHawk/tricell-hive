@@ -56,7 +56,7 @@ These rules hold in every mode, including unattended delegation.
 
 ## Rule leaves
 
-A rule leaf is a file of `hive-core`, a skill the model does not load on its own. At the moment a line names, read the linked file whole and follow it; never invoke it as a skill, which a host may refuse. Flow steps link their leaves too; a flow's stage packet holds some leaves whole. When a packet is missing, read the leaves the flow links instead; when its last line is not its packet end line, read the rest; when a `## ` heading that line names is missing, read that leaf; when the output says it was cut, read the linked leaves. Any leaf read whole needs no new read until a compaction.
+A rule leaf is a file of `hive-core`, a skill the model does not load on its own. At the moment a line names, read the linked file whole and follow it; never invoke it as a skill, which a host may refuse. Flow steps link their leaves too; a flow's stage packet holds some leaves whole. When a packet is missing, read instead the leaves its skill's entry line names, which the flow or this index links; when its last line is not its packet end line, read the rest; when a `## ` heading that line names is missing, read that leaf; when the output says it was cut, read those leaves. Any leaf read whole needs no new read until a compaction.
 
 ### Messages
 
