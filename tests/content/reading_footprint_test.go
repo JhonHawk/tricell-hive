@@ -173,8 +173,6 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// for the pointers to the waits rule, and to 205300 B on 2026-12-08
 				// (D16 A) for hive-build-code, which merges three builder roles, and
 				// to 205400 B on 2026-12-08 (D18 A) for that merge's review fixes.
-				// Since 2026-12-09 (D5 A) it is a ratchet: a change that shrinks
-				// the union lowers it too.
 				const planBuildReadingCeiling = 205400
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
@@ -197,13 +195,10 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
 }
 
-// readingCeilingSlack is the most headroom the plan/build ceiling may keep
-// over the measured union: room a reduction frees beyond it would fill again
-// without the user's decision.
+// readingCeilingSlack bounds the ceiling's headroom: room a reduction frees
+// beyond it would fill again without the user's decision (D5 A, 2026-12-09).
 const readingCeilingSlack = 500
 
-// readingCeilingProblem returns the failure for a union of size bytes under
-// ceiling, or "" when the union is below the ceiling by at most the slack.
 func readingCeilingProblem(size, ceiling int) string {
 	if size >= ceiling {
 		return fmt.Sprintf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; remove text from the same union first and, when a raise is still needed, ask the user for a new ceiling with the list of what was removed or weighed (AGENTS.md «Measurement») instead of raising it for this change", size, ceiling)
