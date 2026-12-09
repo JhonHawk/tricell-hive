@@ -1,6 +1,6 @@
 # Delegated tracker writes
 
-Read before three or more tracker writes decided at one moment, in any flow, before [delegation](delegation.md), such as at [breakdown](../../create-issue/references/breakdown.md) «Writes» or [audit-issues](../../audit-issues/SKILL.md) step 7. It is the one exception to the global guidance's «Scope and authorization» rule that children do not write trackers. The child carries out writes the main thread already decided and decides none, so the authority stays with the main thread while the tracker's full responses, which reached about 780 tokens per created Linear ticket in the sessions issue #289 measured, stay out of its context.
+Read before three or more tracker writes decided at one moment, in any flow, before [delegation](delegation.md), such as at [breakdown](../../create-issue/references/breakdown.md) «Writes» or [audit-issues](../../audit-issues/SKILL.md) step 7. It is the one exception to the global guidance's «Scope and authorization» rule that children do not write trackers. The child carries out writes the main thread already decided and decides none, so the authority stays with the main thread while the tracker's full responses, about 780 tokens per created ticket, stay out of its context.
 
 ## When it applies
 
