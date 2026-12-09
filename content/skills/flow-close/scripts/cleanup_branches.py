@@ -239,7 +239,6 @@ def is_secret_path(rel_path):
 
 
 def unique_ignored_files(main_path, wt_path, rel):
-    """Sorts the files of an ignored folder that is neither disposable nor a copy of the main checkout's."""
     rescue, unique, root = [], [], pathlib.Path(wt_path)
     for current, dirs, files in os.walk(root / rel, onerror=lambda error: (_ for _ in ()).throw(error)):
         for name in sorted(dirs + files):
@@ -261,9 +260,6 @@ def unique_ignored_files(main_path, wt_path, rel):
 
 
 def inspect_worktree_cleanliness(main_path, wt_path):
-    """Returns (clean, reason, rescue): an ignored file the main checkout lacks is deleted when regenerable,
-    moved to the main checkout's secret folder when it is a secret or local configuration, and otherwise
-    keeps the worktree, every such file named in the reason."""
     code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--ignored=matching",
                              "--untracked-files=all", "--porcelain=v1", "-z")
     if code != 0:
@@ -309,7 +305,6 @@ def rescue_name(branch, rel):
 
 
 def ensure_secret_dir(main):
-    """The main checkout's secret folder, ignored through the common info/exclude before the first write."""
     target = pathlib.Path(main, *SECRET_DIR)
     probe = "/".join(SECRET_DIR) + "/probe"
     if run_git(main, "check-ignore", "-q", "--no-index", "--", probe)[0] != 0:
@@ -328,7 +323,7 @@ def ensure_secret_dir(main):
 
 
 def rescue_files(main, wt_path, branch, rels):
-    """Moves each file without overwriting: an identical copy already there counts as preserved."""
+    """Copies only: `git worktree remove` deletes the originals, so a refused removal keeps both copies."""
     if not rels:
         return None, []
     try:
