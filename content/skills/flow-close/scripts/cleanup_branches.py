@@ -243,6 +243,8 @@ def is_secret_path(rel_path):
 
 def main_links(main_path, rel):
     """A main checkout path that is a symlink may resolve into the worktree, whose removal would break it."""
+    if not main_path:
+        return False
     target = pathlib.Path(main_path)
     for part in pathlib.PurePosixPath(rel).parts:
         target = target / part
@@ -254,15 +256,17 @@ def main_links(main_path, rel):
 
 
 def sort_ignored_file(main_path, wt_path, rel, rescue, unique):
-    path = pathlib.Path(wt_path) / rel
-    mode = path.lstat().st_mode
+    secret = is_secret_path(rel)
+    if not secret and is_disposable_ignored_path(rel):
+        return
+    mode = (pathlib.Path(wt_path) / rel).lstat().st_mode
     if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
         unique.append(rel)
     elif matches_main_checkout(main_path, wt_path, rel):
         return
-    elif is_secret_path(rel) and stat.S_ISREG(mode) and not main_links(main_path, rel):
+    elif secret and stat.S_ISREG(mode) and not main_links(main_path, rel):
         rescue.append(rel)
-    elif not is_disposable_ignored_path(rel):
+    else:
         unique.append(rel)
 
 
@@ -279,14 +283,32 @@ def unique_ignored_files(main_path, wt_path, rel, rescue, unique):
                    and not is_disposable_ignored_path((pathlib.Path(current) / d).relative_to(root).as_posix())]
 
 
-def secret_files_in(wt_path):
-    """Secrets inside a disposable folder, such as `build/.env`, which the folder's own entry would hide."""
+SECRET_SEARCH_SKIPS = ("node_modules", ".venv", "venv", "Pods", ".symlinks", ".gradle", ".dart_tool",
+                       *sorted(DISPOSABLE_CACHE_DIRS))
+
+
+def secret_files_in(checkout):
+    """Secret-named ignored files at any depth, such as `build/.env` that a folder entry would hide, outside
+    dependency folders whose packages ship sample `.env` files."""
     specs = [f":(glob)**/{pat}" for pat in SECRET_FILE_GLOBS] + [f":(glob)**/{'/'.join(SECRET_DIR)}/**"]
-    code, out, err = run_git(wt_path, "--no-optional-locks", "ls-files", "--others", "--ignored",
-                             "--exclude-standard", "-z", "--", *specs)
+    specs += [f":(exclude,glob)**/{name}/**" for name in SECRET_SEARCH_SKIPS]
+    code, out, err = run_git(checkout, "--no-optional-locks", "ls-files", "--others", "--ignored",
+                             "--exclude-standard", "-z", "--", *specs, timeout=120)
     if code != 0:
         raise OSError(err or "git ls-files failed")
     return [rel for rel in out.split("\0") if rel]
+
+
+def main_secret_link_into(main_path, wt_path):
+    """A secret-named link in the main checkout that resolves into the worktree, such as `.env -> <wt>/api/.env`."""
+    if not main_path:
+        return None
+    prefix = os.path.realpath(wt_path).rstrip("/") + "/"
+    for rel in secret_files_in(main_path):
+        path = pathlib.Path(main_path) / rel
+        if path.is_symlink() and os.path.realpath(path).startswith(prefix):
+            return rel
+    return None
 
 
 def inspect_worktree_cleanliness(main_path, wt_path):
@@ -314,6 +336,10 @@ def inspect_worktree_cleanliness(main_path, wt_path):
         for rel in secret_files_in(wt_path):
             if is_disposable_ignored_path(rel) and rel not in rescue:
                 sort_ignored_file(main_path, wt_path, rel, rescue, unique)
+        if rescue:
+            linked = main_secret_link_into(main_path, wt_path)
+            if linked:
+                unique.append(f"{linked} (main checkout link into the worktree)")
     except OSError:
         return False, "git status failed: cannot verify ignored material", []
     unique = list(dict.fromkeys(unique))
