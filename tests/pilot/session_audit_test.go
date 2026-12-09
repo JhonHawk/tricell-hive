@@ -786,6 +786,41 @@ func TestAuditCriteria(t *testing.T) {
 {"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m3", "phase": "final_answer", "content": [{"type": "output_text", "text": "**Plan · EX-1 · Decisiones**\n\n**1. ¿Hasta dónde entregamos?**\n\n- **A (★) · Local.** Sin publicar.\n- **B · PR.** Abro el PR.\n\nResponde 1A o 1B."}]}}
 {"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
 `},
+		{name: "plan codex summary continues into the build after the round was answered in text", host: "codex", criterion: planRoute, want: "review", evidence: []string{"rollout.jsonl:6 "}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}]}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u1", "content": [{"type": "input_text", "text": "planea EX-1 y corrígelo directo"}]}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_2", "status": "completed", "call_id": "call_2", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-plan/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_2", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m3", "phase": "final_answer", "content": [{"type": "output_text", "text": "**Plan · EX-1 · enfoque**\n\n❓ **D1** - **¿Qué enfoque seguimos?**\n\nSituation: hay dos formas.\n\nA - (★) **Variable**: una variable de entorno.\n\nB - **Bandera**: una bandera nueva.\n\n➡️ A: cambia menos.\n\nEspero D1."}]}}
+{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:10.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:11.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u4", "content": [{"type": "input_text", "text": "D1 = A"}]}}
+{"timestamp": "2026-01-01T11:00:12.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m5", "phase": "commentary", "content": [{"type": "output_text", "text": "**Plan · EX-1**\n\nAC1 — la suite falla sin la variable. D1 = A. El build empieza con AC1; una corrección lo detiene."}]}}
+{"timestamp": "2026-01-01T11:00:13.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_5", "status": "completed", "call_id": "call_5", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-build/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:14.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_5", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:15.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m6", "phase": "final_answer", "content": [{"type": "output_text", "text": "Build terminado."}]}}
+{"timestamp": "2026-01-01T11:00:16.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t2"}}
+`},
+		{name: "plan codex build starts after the answer with no message", host: "codex", criterion: planRoute, want: "fail", evidence: []string{"rollout.jsonl:6 "}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}]}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u1", "content": [{"type": "input_text", "text": "planea EX-1 y corrígelo directo"}]}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_2", "status": "completed", "call_id": "call_2", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-plan/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_2", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m3", "phase": "final_answer", "content": [{"type": "output_text", "text": "**Plan · EX-1 · enfoque**\n\n❓ **D1** - **¿Qué enfoque seguimos?**\n\nSituation: hay dos formas.\n\nA - (★) **Variable**: una variable de entorno.\n\nB - **Bandera**: una bandera nueva.\n\n➡️ A: cambia menos.\n\nEspero D1."}]}}
+{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:10.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:11.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u4", "content": [{"type": "input_text", "text": "D1 = A"}]}}
+{"timestamp": "2026-01-01T11:00:13.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_5", "status": "completed", "call_id": "call_5", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-build/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:14.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_5", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:15.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m6", "phase": "final_answer", "content": [{"type": "output_text", "text": "Build terminado."}]}}
+{"timestamp": "2026-01-01T11:00:16.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t2"}}
+`},
 		{name: "prose choice codex without the card", host: "codex", criterion: prose, want: "fail", transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000bb", "cwd": "project", "source": "cli"}}
 {"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
