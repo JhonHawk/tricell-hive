@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/flow-close/scripts/cleanup_branches.py"
@@ -899,9 +900,11 @@ class CleanupBranchesTests(unittest.TestCase):
         wt = self.tmp / "wt-docker"
         self.git(self.main_repo, "worktree", "add", "-q", "-b", "feat/docker", str(wt), "development")
         head = self.git(wt, "rev-parse", "HEAD")
-        disk = "/Users/me/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+        disk = os.path.expanduser("~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw")
         docker_vm = f"p500\0ccom.apple.Virtua\0\nftxt\0n{disk}\0\nf12\0n{wt}/docker/initdb\0\n"
         other = f"p600\0cpython3\0\nfcwd\0n{wt}\0\n"
+        log = os.path.expanduser("~/Library/Containers/com.docker.docker/Data/log/vm/console.log")
+        docker_tool = f"p700\0cdocker-agent\0\nfcwd\0n{wt}\0\nf3\0n{log}\0\n"
         cases = {
             "stale VM handle": ((0, docker_vm, (0, [])), "remove_worktree", None),
             "VM and container mount": ((0, docker_vm, (0, [("kin-postgres", f"{wt}/docker/initdb")])), "keep",
@@ -914,6 +917,7 @@ class CleanupBranchesTests(unittest.TestCase):
             "container mounts a sibling folder": ((0, docker_vm, (0, [("dev", f"{wt}-other")])), "remove_worktree",
                                                   None),
             "another process": ((0, docker_vm + other, (0, [])), "keep", "python3 (600)"),
+            "a Docker tool that is not the VM": ((0, docker_tool, (0, [])), "keep", "docker-agent (700)"),
         }
         for name, (state, action, reason) in cases.items():
             with self.subTest(name):
@@ -924,6 +928,43 @@ class CleanupBranchesTests(unittest.TestCase):
                 if reason:
                     self.assertIn(reason, item["reason"])
                     self.assertEqual(mod.safe_blocker(item["reason"]), "worktree_in_use")
+
+    def test_container_mounts_read_docker_desktop_and_bind_volumes(self):
+        mod = load_module()
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "docker"
+        fake.write_text(f"""#!{sys.executable}
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] != ["--context", "desktop-linux"] or os.environ.get("FAKE_DOCKER") == "fail":
+    sys.exit(1)
+args = args[2:]
+if os.environ.get("FAKE_DOCKER") == "garbage" and args[0] == "inspect":
+    print("not json"); sys.exit(0)
+if args == ["ps", "-aq"]:
+    print("c1")
+elif args == ["inspect", "c1"]:
+    print(json.dumps([{{"Name": "/db", "Mounts": [
+        {{"Type": "bind", "Source": "/w/a\\tb/initdb"}},
+        {{"Type": "volume", "Name": "pgdata", "Source": "/var/lib/docker/volumes/pgdata/_data"}}]}}]))
+elif args == ["volume", "inspect", "pgdata"]:
+    print(json.dumps([{{"Name": "pgdata", "Options": {{"type": "none", "o": "bind", "device": "/w/data"}}}}]))
+else:
+    sys.exit(1)
+""")
+        fake.chmod(0o755)
+        cases = {
+            "": (0, [("db", "/w/a\tb/initdb"), ("db", "/w/data")]),
+            "fail": (1, []),
+            "garbage": (1, []),
+        }
+        for mode, expected in cases.items():
+            with self.subTest(mode or "ok"), unittest.mock.patch.dict(
+                    os.environ, {"PATH": str(bin_dir), "FAKE_DOCKER": mode}):
+                self.assertEqual(mod.default_container_mounts(), expected)
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(self.tmp / "empty")}):
+            self.assertEqual(mod.default_container_mounts(), (1, []))
 
     def test_Protected_or_moved_remote_branch_is_kept(self):
         mod = load_module()

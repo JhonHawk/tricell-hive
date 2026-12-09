@@ -72,29 +72,39 @@ def run_git(repo, *args, timeout=None, input_data=None):
     return proc.returncode, proc.stdout, proc.stderr.strip()
 
 
+DOCKER_DESKTOP_CONTEXT = "desktop-linux"
+
+
+def docker_output(docker, *args):
+    proc = subprocess.run([docker, "--context", DOCKER_DESKTOP_CONTEXT, *args], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, errors="surrogateescape", timeout=15)
+    if proc.returncode != 0:
+        raise ValueError(proc.stderr.strip() or "docker failed")
+    return proc.stdout
+
+
 def default_container_mounts():
+    """Reads Docker Desktop's containers, whatever the current context, since only its VM is exempted."""
     docker = shutil.which("docker")
     if not docker:
-        return 0, []
+        return 1, []
     try:
-        ids = subprocess.run([docker, "ps", "-aq"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                             timeout=15)
-        if ids.returncode != 0:
-            return 1, []
-        if not ids.stdout.split():
-            return 0, []
-        proc = subprocess.run(
-            [docker, "inspect", "--format", "{{.Name}}{{range .Mounts}}\t{{.Source}}{{end}}", *ids.stdout.split()],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        ids = docker_output(docker, "ps", "-aq").split()
+        containers = json.loads(docker_output(docker, "inspect", *ids)) if ids else []
+        mounts, volumes = [], {}
+        for container in containers:
+            name = container.get("Name", "").lstrip("/")
+            for mount in container.get("Mounts") or []:
+                if mount.get("Type") == "volume" and mount.get("Name"):
+                    volumes.setdefault(mount["Name"], []).append(name)
+                elif mount.get("Source"):
+                    mounts.append((name, mount["Source"]))
+        for volume in json.loads(docker_output(docker, "volume", "inspect", *volumes)) if volumes else []:
+            options = volume.get("Options") or {}
+            if "bind" in (options.get("o") or "").split(",") and options.get("device"):
+                mounts += [(name, options["device"]) for name in volumes.get(volume.get("Name"), [])]
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError):
         return 1, []
-    if proc.returncode != 0:
-        return 1, []
-    mounts = []
-    for line in proc.stdout.splitlines():
-        name, *sources = line.split("\t")
-        mounts.extend((name.lstrip("/"), source) for source in sources if source)
     return 0, mounts
 
 
@@ -231,7 +241,8 @@ def inspect_worktree_cleanliness(main_path, wt_path):
     return True, None
 
 
-DOCKER_DESKTOP_DATA = "/Library/Containers/com.docker.docker/"
+DOCKER_DESKTOP_DISK = os.path.expanduser("~/Library/Containers/com.docker.docker/Data/vms/")
+VM_COMMAND = "com.apple.Virtua"
 
 
 def worktree_has_active_path(wt_path, lsof_code, lsof_out, container_mounts=None):
@@ -260,13 +271,14 @@ def worktree_has_active_path(wt_path, lsof_code, lsof_out, container_mounts=None
         elif field.startswith("c"):
             command = field[1:]
         elif field.startswith("n/"):
-            if DOCKER_DESKTOP_DATA in field:
+            if command.startswith(VM_COMMAND) and field[1:].startswith(DOCKER_DESKTOP_DISK) and field.endswith(".raw"):
                 docker_vms.add(pid)
             if inside(field[1:]):
                 holders[pid] = command
     if not holders or (no_container_reaches and set(holders) <= docker_vms):
         return False, None
-    named = ", ".join(f"{command or 'unknown'} ({pid})" for pid, command in sorted(holders.items()))
+    named = ", ".join(f"{command or 'unknown'} ({pid})" for pid, command in sorted(holders.items())[:3])
+    named += f" +{len(holders) - 3} more" if len(holders) > 3 else ""
     return True, f"running process uses worktree: {named}"
 
 
@@ -1369,8 +1381,8 @@ def summarize(result):
     by_reason = {}
     for b in kept:
         by_reason.setdefault(b.get("reason"), []).append(b["branch"])
-    for reason, names in sorted(by_reason.items(), key=lambda item: str(item[0])):
-        lines.append(f"- keep {listed(names)}: {reason}")
+    lines += capped([f"- keep {listed(names)}: {reason}"
+                     for reason, names in sorted(by_reason.items(), key=lambda item: str(item[0]))])
     for w in worktrees:
         if w["action"] == "keep" and w.get("branch") not in {b["branch"] for b in kept}:
             lines.append(f"- keep worktree of {w.get('branch') or 'detached HEAD'}: {w.get('reason')}")
