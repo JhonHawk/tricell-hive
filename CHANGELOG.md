@@ -12,6 +12,13 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Verify runs fewer passes before its reviews. The prose pass is gone, since
+  the prose rule already applies when a commit message, pull request text or
+  documentation is written. The blast-radius pass runs only for a risky
+  candidate or one that changes or deletes a symbol code outside the diff
+  uses. The naming-language pass runs before the reviews only when the code review
+  is a host's native command; with `hive-review-code`, which checks the names
+  a change introduces, Verify acts on each name that review reports.
 - On Claude Code, the implementation roles (`hive-build-backend`,
   `hive-build-frontend`, `hive-build-mobile`, `hive-build-infra`,
   `hive-build-owner` and `hive-write-tests`) now run on Opus at medium effort

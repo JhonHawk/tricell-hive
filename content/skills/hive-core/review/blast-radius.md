@@ -1,6 +1,6 @@
 # Blast radius
 
-Read before a review, for impact beyond the diff. The review is that of a candidate. Also read it when the user asks what a change could break. A list of callers is not the job, since a search returns it in seconds; the job is the breakage a search does not show.
+Read before the review of a candidate that is risky, as the global guidance's «Proportionality» defines it, or that changes or deletes a symbol code outside the diff uses, and when the user asks what a change could break. Any other candidate skips it, as the code review checks the callers and contracts the diff affects. A list of callers is not the job, since a search returns it in seconds; the job is the breakage a search does not show.
 
 Prose that sounds right proves nothing: find the one or two facts the safety rests on and run code to test them.
 
