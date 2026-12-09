@@ -14,7 +14,7 @@ When the user changes the work while it is open, classify the change as [scope c
    - [outside the repository](../hive-core/plan/external-facts.md) before writing the tasks, when the chosen approach touches an external system;
    - [business rules](../hive-core/business/business-rules.md) when a decision of the plan decides, assumes, replaces or cancels a business rule;
    - [Tests](../hive-core/build/tests.md) and the [verification floor](../hive-core/build/verification-floor.md) when choosing a task's test approach;
-   - [no test runner](../hive-core/build/tests-no-runner.md) and follow it when the repository has none and the change fixes a defect or changes consequential logic: its test-infrastructure decision is one of the user's unless a saved project decision already answers it;
+   - [no test runner](../hive-core/build/tests-no-runner.md) and follow it when the repository has none and the change fixes a defect or changes consequential logic;
    - [stored data](../hive-core/build/stored-data.md) for a change to stored data, and [security boundaries](../hive-core/build/security-boundaries.md) for one that touches a boundary it lists;
    - [form validation](../hive-core/build/form-validation.md) for a change that adds or changes a form field, or an endpoint input that a user types, and settle each field's limits before the plan is approved;
    - [UI decisions](../hive-core/ui/ui-plan.md) for a change to a screen, and settle them before the plan is approved;
@@ -54,6 +54,6 @@ Write the plan file, at the path [plan record](../hive-core/plan/plan-record.md)
 - its delivery spans more than one pull request or repository;
 - the plan is a risky change, as the global guidance's «Proportionality» defines it.
 
-Otherwise keep the plan in the conversation, so a fix or a documentation change that passes the resume test carries no file. A plan kept in the conversation keeps its checkpoint file, as [checkpoint](../hive-core/plan/checkpoint.md) sets, and its summary is the one [plan handoff](references/plan-handoff.md) sets. When it later meets one of these conditions, write the plan file then.
+Otherwise keep the plan in the conversation, so a fix or a documentation change that passes the resume test carries no file. The summary of a plan kept in the conversation is the one [plan handoff](references/plan-handoff.md) sets. When it later meets one of these conditions, write the plan file then.
 
 Reply: ends with [the next-step block](../hive-core/messages/report-endings.md#the-next-step-block) after the summary of [plan handoff](references/plan-handoff.md), carrying the plan file's path, or that the plan lives in the conversation, and the build command with the criteria it approves.
