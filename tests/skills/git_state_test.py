@@ -563,11 +563,26 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual(code, 1, "a secret in a binary file must be scanned")
         self.assertTrue(data["secret_findings"])
 
+        (r.work / "leaked.bin").write_bytes(b"\0hdr\x0c" + f"API_TOKEN={token}\n".encode())
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.bin", env=r.env)
+        self.assertEqual(code, 1, "a control byte must not split a secret off its line")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "cr.txt").write_text(f"a\rAPI_TOKEN={token}\r", newline="")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "cr.txt", env=r.env)
+        self.assertEqual(code, 1, "a secret on a CR-only line must be scanned")
+        self.assertTrue(data["secret_findings"])
+
         (r.work / "big.txt").write_text(("x" * 79 + "\n") * 110000)
         code, _, _, stderr = run(r.work, "commit", "-m", "big", "--", "big.txt", env=r.env)
         self.assertEqual(code, 1, "a diff past the output cap must fail closed")
         self.assertIn("too large to scan", stderr)
         self.assertEqual(r.git(r.work, "log", "-1", "--format=%s"), "base")
+
+        (r.work / "asset.bin").write_bytes(b"\0" + b"\x01\x02" * (5 * 1024 * 1024))
+        code, data, _, stderr = run(r.work, "commit", "-m", "chore: add asset", "--", "asset.bin", env=r.env)
+        self.assertEqual(code, 0, f"a large binary without a secret must commit: {stderr}")
+        self.assertTrue(data["ok"])
 
     def test_commit_supports_symlink_to_directory_and_blocks_short_password_secret(self):
         r = self.r
