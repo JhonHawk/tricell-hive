@@ -13,10 +13,10 @@ raise the minor or the patch version.
 ### Changed
 
 - The close's branch cleanup no longer keeps a merged worktree only because
-  it holds ignored files the main checkout lacks. Flutter, Gradle and
+  it holds ignored files the main checkout lacks. Flutter (Android, iOS and desktop), Gradle and
   Storybook outputs join the build outputs that go with the worktree. Secrets
   and local configuration (`.env*`, `local.properties`, files under
-  `_support/secrets/`) are copied first to the main checkout's
+  `_support/secrets/`), even inside a build folder, are copied first to the main checkout's
   `_support/secrets/<branch>-<name>`, mode 0600, never over a different file.
   Any other file still keeps the worktree, and the reason now names every
   such file instead of the first one, so the close asks once.
