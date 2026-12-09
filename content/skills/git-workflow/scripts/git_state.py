@@ -598,21 +598,30 @@ def scan_diff_secrets(diff_text):
             elif line.startswith("+++ b/"):
                 current_file = line[6:]
             continue
-        if line.startswith(" "):
+        if line.startswith("\\"):
+            continue
+        if line == "" or line.startswith(" "):
             old_left -= 1
             new_left -= 1
-            continue
-        if line.startswith("-"):
+        elif line.startswith("-"):
             old_left -= 1
+        elif line.startswith("+"):
+            new_left -= 1
+        else:
+            old_left = new_left = -1
+        if old_left < 0 or new_left < 0:
+            findings.append({"path": current_file, "rule": "diff-unparsed"})
+            old_left = new_left = 0
             continue
         if not line.startswith("+"):
             continue
-        new_left -= 1
         added = line[1:]
         added_by_file.setdefault(current_file, []).append(added)
         rule = scan_line_secret(added)
         if rule:
             findings.append({"path": current_file, "rule": rule})
+    if old_left > 0 or new_left > 0:
+        findings.append({"path": current_file, "rule": "diff-unparsed"})
 
     gitleaks = shutil.which("gitleaks")
     if gitleaks and not findings and added_by_file:
@@ -725,6 +734,7 @@ def run_commit(argv):
                 binary_findings += scan_file_secrets(os.path.join(real_top, path), path)
                 continue
             code, diff_out, diff_err = state.git_run(
+                "-c", "diff.suppressBlankEmpty=false",
                 "diff", "--no-color", "--no-ext-diff", "--no-textconv",
                 "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
             )

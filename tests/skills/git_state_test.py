@@ -1,5 +1,6 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import importlib.util
 import json
 import os
 import shutil
@@ -586,16 +587,33 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual(code, 1, "an added line starting with '++' is content, not a header")
         self.assertEqual(data["secret_findings"], [{"path": "plus.txt", "rule": "secret-assignment"}])
 
+        r.git(r.work, "config", "diff.suppressBlankEmpty", "true")
+        (r.work / "blanks.txt").write_text("a\n\nb\n" + "keep\n" * 8 + "c\n\nd\n")
+        r.git(r.work, "add", "blanks.txt")
+        r.git(r.work, "commit", "-q", "-m", "blanks")
+        (r.work / "blanks.txt").write_text("a\n\nB\n" + "keep\n" * 8 + "c\n\nD\n" + f"API_KEY={value}\n")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "blanks.txt", env=r.env)
+        self.assertEqual(code, 1, "blank context lines must not end a hunk early")
+        self.assertTrue(data["secret_findings"])
+        r.git(r.work, "checkout", "-q", "--", "blanks.txt")
+
+        spec = importlib.util.spec_from_file_location("git_state", SCRIPT)
+        git_state = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(git_state)
+        for broken in ("@@ -1,2 +1,2 @@\n+x\n", "@@ -1 +1 @@\n?odd\n+API_KEY=hidden\n"):
+            self.assertIn({"path": "<diff>", "rule": "diff-unparsed"}, git_state.scan_diff_secrets(broken))
+
         (r.work / "cr.txt").write_text(f"a\rAPI_TOKEN={token}\r", newline="")
         code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "cr.txt", env=r.env)
         self.assertEqual(code, 1, "a secret on a CR-only line must be scanned")
         self.assertTrue(data["secret_findings"])
 
+        head = r.git(r.work, "rev-parse", "HEAD")
         (r.work / "big.txt").write_text(("x" * 79 + "\n") * 110000)
         code, _, _, stderr = run(r.work, "commit", "-m", "big", "--", "big.txt", env=r.env)
         self.assertEqual(code, 1, "a diff past the output cap must fail closed")
         self.assertIn("too large to scan", stderr)
-        self.assertEqual(r.git(r.work, "log", "-1", "--format=%s"), "base")
+        self.assertEqual(r.git(r.work, "rev-parse", "HEAD"), head)
 
         (r.work / "asset.bin").write_bytes(b"\0" + b"\x01\x02" * (5 * 1024 * 1024))
         code, data, _, stderr = run(r.work, "commit", "-m", "chore: add asset", "--", "asset.bin", env=r.env)
