@@ -250,6 +250,8 @@ def worktree_has_active_path(wt_path, lsof_code, lsof_out, container_mounts=None
     mounting = sorted({name for name, source in mounts if inside(source)})
     if mounting:
         return True, f"container mounts worktree: {', '.join(mounting)}"
+    no_container_reaches = mounts_code == 0 and not any(
+        prefix.startswith(os.path.realpath(source).rstrip("/") + "/") for _, source in mounts)
     holders, docker_vms, pid, command = {}, set(), None, ""
     for field in lsof_out.split("\0"):
         field = field.lstrip("\n")
@@ -262,7 +264,7 @@ def worktree_has_active_path(wt_path, lsof_code, lsof_out, container_mounts=None
                 docker_vms.add(pid)
             if inside(field[1:]):
                 holders[pid] = command
-    if not holders or (mounts_code == 0 and set(holders) <= docker_vms):
+    if not holders or (no_container_reaches and set(holders) <= docker_vms):
         return False, None
     named = ", ".join(f"{command or 'unknown'} ({pid})" for pid, command in sorted(holders.items()))
     return True, f"running process uses worktree: {named}"

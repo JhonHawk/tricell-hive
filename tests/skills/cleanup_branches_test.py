@@ -909,6 +909,10 @@ class CleanupBranchesTests(unittest.TestCase):
             "stopped container mount": ((0, "", (0, [("kin-postgres", f"{wt}/docker/initdb")])), "keep",
                                         "kin-postgres"),
             "container list unavailable": ((0, docker_vm, (1, [])), "keep", "com.apple.Virtua (500)"),
+            "container mounts a parent folder": ((0, docker_vm, (0, [("dev", str(self.tmp))])), "keep",
+                                                 "com.apple.Virtua (500)"),
+            "container mounts a sibling folder": ((0, docker_vm, (0, [("dev", f"{wt}-other")])), "remove_worktree",
+                                                  None),
             "another process": ((0, docker_vm + other, (0, [])), "keep", "python3 (600)"),
         }
         for name, (state, action, reason) in cases.items():
