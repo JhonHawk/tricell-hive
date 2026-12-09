@@ -462,7 +462,7 @@ class ExecutionRecordTest(unittest.TestCase):
             change, record, source, _, _ = self.setup_execution(tmp, role="hive-ticket-owner")
             self.assertEqual(self.operation(change, record, "check").returncode, 0)
             manifest = json.loads(source.read_text())
-            manifest["units"][0]["role"] = "hive-build-backend"
+            manifest["units"][0]["role"] = "hive-build-code"
             source.write_text(json.dumps(manifest))
             other = record.parent.parent / "run-2" / "execution.json"
             other.parent.mkdir()

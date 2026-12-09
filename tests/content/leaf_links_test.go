@@ -33,7 +33,7 @@ var leafLinks = []leafLink{
 	{"principles/naming-language", "content/agents/quality/hive-verify-task.md"},
 	{"form-validation", "content/skills/flow-plan/SKILL.md"},
 	{"form-validation", "content/skills/hive-core/ui/ui-plan.md"},
-	{"form-validation", "content/agents/development/hive-build-backend.md"},
+	{"form-validation", "content/agents/development/hive-build-code.md"},
 	{"references/first-view", "content/skills/flow-build/SKILL.md"},
 }
 
