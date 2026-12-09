@@ -126,7 +126,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 
 - Before reviewing any candidate: [weakened checks](skill:hive-core/review/suppression-review.md).
 - Before a review, for narrating comments: [no comments](skill:hive-core/review/no-comments.md).
-- Before reviewing a risky candidate or one that changes a symbol code outside the diff uses: [blast radius](skill:hive-core/review/blast-radius.md).
+- Before reviewing a risky candidate or one that changes or deletes a symbol used outside the diff: [blast radius](skill:hive-core/review/blast-radius.md).
 - When a verify's reviews and the user's answer are in: [review findings](skill:hive-core/review/review-findings.md).
 - Before treating a code finding as confirmed: [review evidence](skill:hive-core/review/review-evidence.md).
 - When the user asks for a review by another provider's agent: [interrogate](skill:hive-core/review/interrogate.md).
