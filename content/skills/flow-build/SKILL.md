@@ -5,9 +5,9 @@ description: Implement or resume authorized code or configuration work; reconcil
 
 # Implement authorized work
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves verification-floor, checkpoint, checks, tests, reuse-before-writing, delegation, git-commit, so a step that links one of them needs no new read until a compaction, after which read the packet again. If it is missing, read the linked leaves instead; if its last line is not its packet end line, read the rest; if a `## ` heading the end line names is missing, read that leaf; if the output says it was cut, read the linked leaves.
+At entry, read `stage.md` in this skill's folder whole: it holds the leaves verification-floor, checkpoint, checks, tests, reuse-before-writing, delegation, git-commit, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
 
-Read the [verification floor](../hive-core/build/verification-floor.md) at the start: it sets what always runs for the change's kind, in every delivery mode. Keep a checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, written at the start and after each task, and resume from it after a compaction. At entry, read the work's `Playbook` record in it; without a plan file, write that line first when research named a playbook, as [Pick the playbook](../hive-mode/SKILL.md#pick-the-playbook) «Record» sets. A kind with no file in `hive-mode/playbooks/` is read from its row there.
+Read the [verification floor](../hive-core/build/verification-floor.md) at the start: it sets what always runs for the change's kind, in every delivery mode. Keep a checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, written at the start and after each task, and resume from it after a compaction. At entry, read the work's `Playbook` record, which [Pick the playbook](../hive-mode/SKILL.md#pick-the-playbook) «Record» sets.
 
 For explicit E2E work, read [coordination](references/e2e-coordination.md) before dispatch, and [execution record](../flow-plan/references/execution-record.md) for its multiunit checkpoint. When adding or changing project verification commands or feature coverage, read [project verification](../hive-core/build/project-verification.md).
 
@@ -34,8 +34,7 @@ Enter with a ready plan, in a plan file or kept in the conversation as [flow-pla
 5. When every task is done, record each task's checks in the checkpoint; [local CI](../hive-core/build/checks.md#local-ci) waits for the push. Then:
    - continue into `flow-verify` as [same-turn continuations](../hive-core/messages/report-endings.md#same-turn-continuations) sets, with no next-step block: read its skill whole, then hand it the candidate and that evidence;
    - when the user asked to stop after build, end instead with the next-step block toward `flow-verify`; when they asked to skip verify, integrate as the delivery mode says and write the [delivery report](../hive-core/close/close-report.md#delivery);
-   - verify owns [check reuse](../hive-core/build/checks.md#check-reuse), the walk of the criteria and the delivery's validation stop;
-   - a mechanical change or an operational task skips verify and takes the checks, validation stop and integration that [proportionality](../hive-core/plan/proportionality.md) sets for it; then write the [delivery report](../hive-core/close/close-report.md#delivery);
+   - a mechanical change or an operational task, which [proportionality](../hive-core/plan/proportionality.md) routes, ends with the [delivery report](../hive-core/close/close-report.md#delivery);
    - when a principle read from the code principles changes a decision, record it in the checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, and at this step record `none` when no line holds one, so the line survives a compaction;
    - carry that line into the [delivery report](../hive-core/close/close-report.md#delivery) when this flow owns delivery, or hand it to `flow-verify` otherwise.
 
@@ -52,5 +51,3 @@ Between tasks, continue with the next tool call instead of ending the turn with 
 A decision the build takes without asking is listed as [questions](../hive-core/messages/questions.md) «Decide and list» sets, with the same lines, in the first message that ends a turn instead of the next message: a round, a validation stop, the next-step block when the user asked to stop after build, or the [delivery report](../hive-core/close/close-report.md#delivery). Record each in the checkpoint when you take it, and hand those not yet shown to `flow-verify` with the candidate.
 
 Before a change to stored data, read [stored data](../hive-core/build/stored-data.md); when the change touches a boundary that [security boundaries](../hive-core/build/security-boundaries.md) lists, read that.
-
-Reply: ends with [the same-turn continuation](../hive-core/messages/report-endings.md#same-turn-continuations) into `flow-verify`, handing it the candidate, its recorded check evidence and the decisions it took without asking and has not shown; only when the user asked to stop after build does it end with [the next-step block](../hive-core/messages/report-endings.md#the-next-step-block) toward `flow-verify`.

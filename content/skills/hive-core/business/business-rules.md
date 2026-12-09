@@ -1,12 +1,12 @@
 # Business rules
 
-Read when a business rule is added, replaced or cancelled, or a work item closes its rules. A work item decides or assumes the rule, in any flow. This leaf, the [record](business-record.md) and the [ticket write](business-ticket.md) are the one home of the rule record and of that tracker write, which the global guidance's «Scope and authorization» authorizes.
+Read when a business rule is added, replaced or cancelled, or a work item closes its rules. A work item decides or assumes the rule, in any flow.
 
 ## What a business rule is
 
 A business rule is a behavior of the product in a situation: what an action requires, who may take it, which state follows it, what it blocks or keeps, or where a setting that applies beyond one screen lives. A choice of layout, wording, component or code structure that changes none of those is not one.
 
-A rule is **stated** when the request, the ticket (description, criteria or comments) or the documentation the work read says it. The section and comments the writes below add to a ticket are copies of the record, never a source: a rule found only there is not stated. This leaf governs what a work item adopts beyond the stated rules: each rule the user decides, each rule the agent assumes, and each stated rule a decision replaces.
+A rule is **stated** when the request, the ticket (description, criteria or comments) or the documentation the work read says it. The section and comments the writes below add to a ticket are copies of the record, never a source: a rule found only there is not stated.
 
 ## When a rule enters the record
 
@@ -19,7 +19,7 @@ When a decision, or a rule you or a child assumed, adds, replaces or cancels a b
 
 When the rule that changes is on a rule card, or a decision contradicts an approved frame, also follow «After the design stage» of [rule cards](../../create-design/references/rule-cards.md).
 
-A rule that changes an observable behavior a contract spec describes is edited in that spec in the same pull request, as [plan record](../plan/plan-record.md#plan-file) sets; when a repository file states a rule the work cancels or replaces, the plan has a task that updates it. A document outside the repository is never edited: the ticket's section records the change.
+[Plan record](../plan/plan-record.md#plan-file) sets the spec edit for a rule that changes an observable behavior; when a repository file states a rule the work cancels or replaces, the plan has a task that updates it. A document outside the repository is never edited: the ticket's section records the change.
 
 ## At completion
 
