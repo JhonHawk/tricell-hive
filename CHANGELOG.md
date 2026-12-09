@@ -256,6 +256,8 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- The guidance no longer mentions sbx sandboxes: the plan copy for a sandbox
+  is gone from the plan record, the child brief and git-workflow.
 - The close's branch cleanup no longer keeps a worktree only because Docker
   Desktop's VM still holds files a container once mounted from it: that VM
   keeps them open until Docker Desktop restarts. A worktree that a container,
