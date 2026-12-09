@@ -13,3 +13,5 @@ At a work item's close these are authorized:
 - updating the pending-work records in persistent memory that name it, soft-deleting one left with nothing open, or an abandoned work's own record ([close hygiene](close-hygiene.md#pending-work));
 - deleting the work's verification material that its ticket or its merged pull request's body already holds ([support material](../../flow-close/references/support-material.md));
 - deleting this work's merged branches and earlier eligible branches of the same user merged into the base in the repositories it touched, with their clean worktrees, and fast-forwarding their base ([branch cleanup](../../flow-close/references/branch-cleanup.md)).
+
+A worktree kept as `container mounts worktree: <names>` stays pending, since Docker recreates a deleted mount source when the container starts. Remove the work's containers before the branch cleanup; ask whether to recreate any other from the main checkout in its compose project (`docker compose -p <project> up -d <service>`).
