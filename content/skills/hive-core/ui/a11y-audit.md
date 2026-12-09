@@ -14,7 +14,7 @@ Read when reviewing the UX of a UI change. The audit measures; it does not repla
 
 ## Priority of an accessibility finding
 
-An accessibility finding, from the audit or from the review's keyboard, focus and accessible-name checks, takes its priority from what it does to the reviewed task, so that a margin that leaves the task possible is listed instead of starting a round of fixes:
+An accessibility finding, from the audit or from the review's keyboard, focus and accessible-name checks, takes its priority from what it does to the reviewed task:
 
 - At least P2 when a person using a keyboard, a screen reader, zoom or color vision other than the typical cannot reach, operate, identify or read what the task needs: a keyboard trap, a control that cannot be reached or has no accessible name, focus lost or hidden, status shown by color alone, content or an action lost at the reflow width, or at 200 % text when [criteria](../../create-design/references/criteria.md#accessibility-floors) has that check run.
 - At least P2 when what the change builds fails an accessibility requirement the project declares, as [precedence](../../create-design/references/ui-criteria.md#precedence) level 1 sets.

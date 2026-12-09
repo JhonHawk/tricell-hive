@@ -173,8 +173,10 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// for the pointers to the waits rule, and to 205300 B on 2026-12-08
 				// (D16 A) for hive-build-code, which merges three builder roles, and
 				// to 205400 B on 2026-12-08 (D18 A) for that merge's review fixes.
-				// The prune round of 2026-12-09 (D6) lowered it to 193400 B.
-				const planBuildReadingCeiling = 193400
+				// The prune round of 2026-12-09 (D6) lowered it to 193400 B, which
+				// stays its maximum: a change of 2026-12-09 (D8 A) may move it
+				// below that value as its own text shrinks or refills the union.
+				const planBuildReadingCeiling = 193337
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
 					t.Error(problem)
