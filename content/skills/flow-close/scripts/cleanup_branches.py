@@ -75,37 +75,45 @@ def run_git(repo, *args, timeout=None, input_data=None):
 DOCKER_DESKTOP_CONTEXT = "desktop-linux"
 
 
-def docker_output(docker, *args):
-    proc = subprocess.run([docker, "--context", DOCKER_DESKTOP_CONTEXT, *args], stdin=subprocess.DEVNULL,
+def docker_output(docker, context, *args):
+    proc = subprocess.run([docker, *(["--context", context] if context else []), *args], stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, errors="surrogateescape", timeout=15)
     if proc.returncode != 0:
         raise ValueError(proc.stderr.strip() or "docker failed")
     return proc.stdout
 
 
+def context_mounts(docker, context):
+    ids = docker_output(docker, context, "ps", "-aq").split()
+    containers = json.loads(docker_output(docker, context, "inspect", *ids)) if ids else []
+    mounts, volumes = [], {}
+    for container in containers:
+        name = container.get("Name", "").lstrip("/")
+        for mount in container.get("Mounts") or []:
+            if mount.get("Type") == "volume" and mount.get("Name"):
+                volumes.setdefault(mount["Name"], []).append(name)
+            elif mount.get("Source"):
+                mounts.append((name, mount["Source"]))
+    for volume in json.loads(docker_output(docker, context, "volume", "inspect", *volumes)) if volumes else []:
+        options = volume.get("Options") or {}
+        if "bind" in (options.get("o") or "").split(",") and options.get("device"):
+            mounts += [(name, options["device"]) for name in volumes.get(volume.get("Name"), [])]
+    return mounts
+
+
 def default_container_mounts():
-    """Reads Docker Desktop's containers, whatever the current context, since only its VM is exempted."""
+    """Returns 0 only when Docker Desktop's containers were read, since only its VM is exempted; the
+    mounts also hold those of the current context, which keep a worktree whatever the engine."""
     docker = shutil.which("docker")
     if not docker:
         return 1, []
-    try:
-        ids = docker_output(docker, "ps", "-aq").split()
-        containers = json.loads(docker_output(docker, "inspect", *ids)) if ids else []
-        mounts, volumes = [], {}
-        for container in containers:
-            name = container.get("Name", "").lstrip("/")
-            for mount in container.get("Mounts") or []:
-                if mount.get("Type") == "volume" and mount.get("Name"):
-                    volumes.setdefault(mount["Name"], []).append(name)
-                elif mount.get("Source"):
-                    mounts.append((name, mount["Source"]))
-        for volume in json.loads(docker_output(docker, "volume", "inspect", *volumes)) if volumes else []:
-            options = volume.get("Options") or {}
-            if "bind" in (options.get("o") or "").split(",") and options.get("device"):
-                mounts += [(name, options["device"]) for name in volumes.get(volume.get("Name"), [])]
-    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError):
-        return 1, []
-    return 0, mounts
+    code, mounts = 0, []
+    for context in (None, DOCKER_DESKTOP_CONTEXT):
+        try:
+            mounts += context_mounts(docker, context)
+        except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError):
+            code = 1 if context else code
+    return code, sorted(set(mounts))
 
 
 def default_process_state():

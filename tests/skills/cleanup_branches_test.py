@@ -936,28 +936,33 @@ class CleanupBranchesTests(unittest.TestCase):
         fake = bin_dir / "docker"
         fake.write_text(f"""#!{sys.executable}
 import json, os, sys
-args = sys.argv[1:]
-if args[:2] != ["--context", "desktop-linux"] or os.environ.get("FAKE_DOCKER") == "fail":
+args, mode = sys.argv[1:], os.environ.get("FAKE_DOCKER")
+desktop = args[:2] == ["--context", "desktop-linux"]
+args = args[2:] if desktop else args
+if mode == "fail" or (desktop and mode == "no-desktop"):
     sys.exit(1)
-args = args[2:]
-if os.environ.get("FAKE_DOCKER") == "garbage" and args[0] == "inspect":
+if desktop and mode == "garbage" and args[0] == "inspect":
     print("not json"); sys.exit(0)
 if args == ["ps", "-aq"]:
-    print("c1")
+    print("c1" if desktop else "c2")
 elif args == ["inspect", "c1"]:
     print(json.dumps([{{"Name": "/db", "Mounts": [
         {{"Type": "bind", "Source": "/w/a\\tb/initdb"}},
         {{"Type": "volume", "Name": "pgdata", "Source": "/var/lib/docker/volumes/pgdata/_data"}}]}}]))
+elif args == ["inspect", "c2"]:
+    print(json.dumps([{{"Name": "/engine", "Mounts": [{{"Type": "bind", "Source": "/w/engine"}}]}}]))
 elif args == ["volume", "inspect", "pgdata"]:
     print(json.dumps([{{"Name": "pgdata", "Options": {{"type": "none", "o": "bind", "device": "/w/data"}}}}]))
 else:
     sys.exit(1)
 """)
         fake.chmod(0o755)
+        engine = ("engine", "/w/engine")
         cases = {
-            "": (0, [("db", "/w/a\tb/initdb"), ("db", "/w/data")]),
+            "": (0, sorted([("db", "/w/a\tb/initdb"), ("db", "/w/data"), engine])),
+            "no-desktop": (1, [engine]),
+            "garbage": (1, [engine]),
             "fail": (1, []),
-            "garbage": (1, []),
         }
         for mode, expected in cases.items():
             with self.subTest(mode or "ok"), unittest.mock.patch.dict(
