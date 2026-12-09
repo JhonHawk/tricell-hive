@@ -275,6 +275,9 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `git_state.py commit` makes the first commit of a new repository: it
+  scanned the paths against `HEAD`, which does not exist before that commit,
+  so it failed instead of committing.
 - The guidance no longer mentions sbx sandboxes: the plan copy for a sandbox
   is gone from the plan record, the child brief and git-workflow.
 - The close's branch cleanup no longer keeps a worktree only because Docker

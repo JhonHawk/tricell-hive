@@ -47,6 +47,12 @@ BODY_LIMIT = 1200
 SUMMARY_CAP = 8192
 SUMMARY_MARGIN = 256
 COMMENT_LISTS = ("reviews", "review_comments", "comments")
+FILE_SCAN_CHUNK = 1024 * 1024
+FILE_SCAN_OVERLAP = 4096
+EMPTY_TREE = {
+    "sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "sha256": "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+}
 
 SAFE_ENV = {
     "GIT_OPTIONAL_LOCKS": "0",
@@ -68,6 +74,7 @@ class Runner:
     def __init__(self, cap):
         self.cap = cap
         self.env = None
+        self.truncated = False
 
     def environment(self, git):
         if self.env is None:
@@ -106,6 +113,7 @@ class Runner:
                 pass
             proc.communicate()
             return None, "", f"{os.path.basename(argv[0])} {argv[1] if len(argv) > 1 else ''} timed out after {limit:g}s".replace("  ", " ")
+        self.truncated = len(out) > MAX_OUTPUT
         out = out[:MAX_OUTPUT].decode("utf-8", "replace")
         err = err[:4096].decode("utf-8", "replace").strip()
         return proc.returncode, out, err
@@ -537,11 +545,47 @@ def is_likely_secret_value(val):
 FORBIDDEN_COMMIT_FLAGS = {"-a", "-A", "--all", "--no-verify", "-n", "--amend"}
 
 
+def scan_line_secret(text):
+    for label, pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            return label
+    for m in SECRET_ASSIGNMENT_RE.finditer(text):
+        if is_likely_secret_value(m.group(2)):
+            return "secret-assignment"
+    return None
+
+
+def scan_file_secrets(abs_path, rel_path):
+    findings = []
+    pending = b""
+    try:
+        with open(abs_path, "rb") as fh:
+            while True:
+                chunk = fh.read(FILE_SCAN_CHUNK)
+                if not chunk:
+                    break
+                lines = (pending + chunk).split(b"\n")
+                pending = lines.pop()
+                if len(pending) > FILE_SCAN_CHUNK:
+                    lines.append(pending)
+                    pending = pending[-FILE_SCAN_OVERLAP:]
+                for line in lines:
+                    rule = scan_line_secret(line.decode("utf-8", "replace"))
+                    if rule:
+                        return [{"path": rel_path, "rule": rule}]
+    except FileNotFoundError:
+        return findings
+    rule = scan_line_secret(pending.decode("utf-8", "replace"))
+    if rule:
+        findings.append({"path": rel_path, "rule": rule})
+    return findings
+
+
 def scan_diff_secrets(diff_text):
     findings = []
     current_file = "<diff>"
     added_by_file = {}
-    for line in diff_text.splitlines():
+    for line in diff_text.split("\n"):
         if line.startswith("+++ b/"):
             current_file = line[6:]
             continue
@@ -549,17 +593,9 @@ def scan_diff_secrets(diff_text):
             continue
         added = line[1:]
         added_by_file.setdefault(current_file, []).append(added)
-        matched = False
-        for label, pattern in SECRET_PATTERNS:
-            if pattern.search(added):
-                findings.append({"path": current_file, "rule": label})
-                matched = True
-                break
-        if not matched:
-            for m in SECRET_ASSIGNMENT_RE.finditer(added):
-                if is_likely_secret_value(m.group(2)):
-                    findings.append({"path": current_file, "rule": "secret-assignment"})
-                    break
+        rule = scan_line_secret(added)
+        if rule:
+            findings.append({"path": current_file, "rule": rule})
 
     gitleaks = shutil.which("gitleaks")
     if gitleaks and not findings and added_by_file:
@@ -653,11 +689,38 @@ def run_commit(argv):
                 print(f"git_state.py commit: git add -N failed: {add_err}", file=sys.stderr)
                 return 1
 
-        code, diff_out, diff_err = state.git_run("diff", "HEAD", "--", *norm_paths)
-        if code != 0:
-            print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
-            return 1
-        findings = scan_diff_secrets(diff_out)
+        head, _ = state.git_out("rev-parse", "--verify", "--quiet", "HEAD")
+        if head is None:
+            fmt, _ = state.git_out("rev-parse", "--show-object-format")
+            head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
+        diffs = []
+        binary_findings = []
+        for path in norm_paths:
+            code, numstat, diff_err = state.git_run(
+                "diff", "--numstat", "--no-ext-diff", "--no-textconv", head, "--", path,
+            )
+            if code != 0:
+                print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
+                return 1
+            if numstat.startswith("-\t-\t"):
+                binary_findings += scan_file_secrets(os.path.join(real_top, path), path)
+                continue
+            code, diff_out, diff_err = state.git_run(
+                "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+                "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
+            )
+            if code != 0:
+                print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
+                return 1
+            if state.runner.truncated:
+                print(
+                    f"git_state.py commit: the diff of {path} exceeds {MAX_OUTPUT} bytes, "
+                    "too large to scan for secrets whole; scan and commit it another way",
+                    file=sys.stderr,
+                )
+                return 1
+            diffs.append(diff_out)
+        findings = binary_findings + scan_diff_secrets("\n".join(diffs))
         if findings:
             print(
                 json.dumps(

@@ -505,6 +505,24 @@ class GitStateTest(unittest.TestCase):
         msg = r.git(r.work, "log", "-1", "--format=%B")
         self.assertIn("Unreviewed: minor lint adjustment", msg)
 
+    def test_commit_makes_the_first_commit_of_a_new_repository(self):
+        r = self.r
+        fresh = Path(self.tmpdir.name) / "fresh"
+        r.git(self.tmpdir.name, "init", "-q", "-b", "main", str(fresh))
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        (fresh / "leaked.txt").write_text(f"API_TOKEN={token}\n")
+        (fresh / "README.md").write_text("first\n")
+
+        code, data, _, stderr = run(fresh, "commit", "-m", "leak", "--", "leaked.txt", env=r.env)
+        self.assertEqual(code, 1, stderr)
+        self.assertTrue(data["secret_findings"])
+        self.assertTrue(r.git(fresh, "status", "--porcelain=v1", "--", "leaked.txt").startswith("??"))
+
+        code, data, _, stderr = run(fresh, "commit", "-m", "chore: start", "--", "README.md", env=r.env)
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue(data["ok"])
+        self.assertEqual(r.git(fresh, "ls-tree", "--name-only", "HEAD"), "README.md")
+
     def test_commit_rejects_wildcards_directories_and_hook_bypass(self):
         r = self.r
         sub = r.work / "subdir"
@@ -533,6 +551,38 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only"), "kept.txt")
         status = r.git(r.work, "status", "--porcelain=v1", "--", "leaked.txt")
         self.assertTrue(status.startswith("??"), f"expected untracked restoration, got {status!r}")
+
+        r.git(r.work, "config", "color.diff", "always")
+        r.git(r.work, "config", "diff.noprefix", "true")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.txt", env=r.env)
+        self.assertEqual(code, 1, "the user's diff settings must not hide added lines")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "leaked.bin").write_bytes(f"API_TOKEN={token}\n".encode() + b"\0")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.bin", env=r.env)
+        self.assertEqual(code, 1, "a secret in a binary file must be scanned")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "leaked.bin").write_bytes(b"\0hdr\x0c" + f"API_TOKEN={token}\n".encode())
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.bin", env=r.env)
+        self.assertEqual(code, 1, "a control byte must not split a secret off its line")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "cr.txt").write_text(f"a\rAPI_TOKEN={token}\r", newline="")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "cr.txt", env=r.env)
+        self.assertEqual(code, 1, "a secret on a CR-only line must be scanned")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "big.txt").write_text(("x" * 79 + "\n") * 110000)
+        code, _, _, stderr = run(r.work, "commit", "-m", "big", "--", "big.txt", env=r.env)
+        self.assertEqual(code, 1, "a diff past the output cap must fail closed")
+        self.assertIn("too large to scan", stderr)
+        self.assertEqual(r.git(r.work, "log", "-1", "--format=%s"), "base")
+
+        (r.work / "asset.bin").write_bytes(b"\0" + b"\x01\x02" * (5 * 1024 * 1024))
+        code, data, _, stderr = run(r.work, "commit", "-m", "chore: add asset", "--", "asset.bin", env=r.env)
+        self.assertEqual(code, 0, f"a large binary without a secret must commit: {stderr}")
+        self.assertTrue(data["ok"])
 
     def test_commit_supports_symlink_to_directory_and_blocks_short_password_secret(self):
         r = self.r
