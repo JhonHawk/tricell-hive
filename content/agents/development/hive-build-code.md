@@ -1,6 +1,6 @@
 ---
 name: "hive-build-code"
-description: "Implement code, focused tests, CI and infrastructure in the repository’s existing stack and deployment mechanisms. Use for server-side code, APIs, jobs, integrations, tests for new or changed behavior and regression tests for a fixed defect, CI pipelines, deployment configuration, containers and infrastructure-as-code whose interface is settled."
+description: "Implement code, focused tests, CI and infrastructure in the repository’s existing stack and deployment mechanisms. Use for server-side code, APIs, jobs, integrations, new or repaired tests for new or changed behavior and regression tests for a fixed defect, CI pipelines, deployment configuration, containers and infrastructure-as-code whose interface is settled."
 model_profile: "reasoning"
 access_profile: "implement"
 effort: "medium"

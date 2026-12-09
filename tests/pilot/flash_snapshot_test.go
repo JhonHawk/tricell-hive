@@ -56,7 +56,7 @@ func TestFlashClassSnapshotMetadataRejectsBeforeActivation(t *testing.T) {
 			object(list(m["references"])[0])["text"] = "untrusted"
 		},
 		"wrong role": func(m map[string]any, _ string, _ *guidanceVariant) {
-			object(list(m["references"])[0])["role"] = "hive-build-backend"
+			object(list(m["references"])[0])["role"] = "hive-build-code"
 		},
 		"other role resource": func(m map[string]any, _ string, _ *guidanceVariant) {
 			object(list(m["references"])[0])["resource"] = "flow-plan/SKILL.md"
