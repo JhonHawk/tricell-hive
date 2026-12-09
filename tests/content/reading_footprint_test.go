@@ -80,7 +80,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		skills + "hive-core/build/checks.md", skills + "hive-core/plan/plan-record.md", skills + "hive-core/review/review-findings.md",
 		skills + "hive-core/review/review-evidence.md",
 		skills + "hive-core/messages/report-endings.md", skills + "hive-core/git/git-commit.md", skills + "hive-core/git/merge-gate.md",
-		"content/agents/review/hive-review-plan.md", "content/agents/development/hive-build-backend.md",
+		"content/agents/review/hive-review-plan.md", "content/agents/development/hive-build-code.md",
 		"content/agents/quality/hive-verify-task.md", "content/agents/review/hive-review-code.md",
 	}
 	// baselineCycle is the plan-build-required list as 2bb96478 declared it: the
@@ -169,9 +169,11 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// development at 15ee6597 (199044 B) plus 4000 B of headroom, about 2 %,
 				// so that growth below it needs no question; the user set it on
 				// 2026-12-04 (D1 A), raised it to 203250 B on 2026-12-07 for the
-				// delegated tracker writes rule and to 203600 B on 2026-12-08 (D9 A)
-				// for the pointers to the waits rule.
-				const planBuildReadingCeiling = 203600
+				// delegated tracker writes rule, to 203600 B on 2026-12-08 (D9 A)
+				// for the pointers to the waits rule, and to 205300 B on 2026-12-08
+				// (D16 A) for hive-build-code, which merges three builder roles, and
+				// to 205400 B on 2026-12-08 (D18 A) for that merge's review fixes.
+				const planBuildReadingCeiling = 205400
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if like >= planBuildReadingCeiling {
 					t.Errorf("plan-build-required union without the moments the baseline did not read is %d B, not below the %d B ceiling the user set; ask the user for a new ceiling instead of raising it for this change", like, planBuildReadingCeiling)
