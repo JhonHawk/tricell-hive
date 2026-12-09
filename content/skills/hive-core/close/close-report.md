@@ -33,7 +33,7 @@ Each decision is the one the sorting of [review findings](../review/review-findi
 - the ticket proposal;
 - each finding asked on its own, with the options fix now, ticket and ignore and its recommendation starred: fixing now or a ticket as the ticket rule of [scope changes](../plan/scope-changes.md) sets, ignoring when the finding did not recur or has no impact.
 
-A listed finding is acted on only when the user names it. The user may answer all at once or a few at a time, such as "H1 ticket, H2 ignore". A ticket answer creates it as create-issue sets; a fix-now answer runs **Resolve findings now** as [report-endings](../messages/report-endings.md#the-close-footer) sets; an ignore answer is noted in the report.
+A listed finding is acted on only when the user names it. A ticket answer creates it as create-issue sets; a fix-now answer runs **Resolve findings now** as [report-endings](../messages/report-endings.md#the-close-footer) sets; an ignore answer is noted in the report.
 
 ## Findings
 

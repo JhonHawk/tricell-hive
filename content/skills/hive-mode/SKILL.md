@@ -9,7 +9,7 @@ At entry, read `stage.md` in this skill's folder whole: it holds the leaves ques
 
 For an explicitly delegated E2E objective, read [coordination](../flow-build/references/e2e-coordination.md) before routing covered stages; a request here alone grants no build authority.
 
-This skill settles what the work is and which playbook it follows; `flow-plan` settles how. It edits no repository file and changes nothing in the tracker or shared data except through the work it hands to `flow-build`, a single action the user asks for, and [local write](../hive-core/local/local-write.md)'s writes. Follow-up questions keep it open and authorize nothing.
+It edits no repository file and changes nothing in the tracker or shared data except through the work it hands to `flow-build`, a single action the user asks for, and [local write](../hive-core/local/local-write.md)'s writes. Follow-up questions keep it open and authorize nothing.
 
 Before step 1, open [ticket status](playbooks/ticket-status.md) when the user asks for the project's status, its backlog, unfinished work or what to work on next, and [dependency security](playbooks/dependency-security.md) when they ask whether a published advisory, CVE or package compromise affects their repositories; both replace steps 0 to 5 and end as they set. A request to audit, triage, group, deduplicate, consolidate or clean up the open tickets or the backlog, rather than report on them, goes to [audit-issues](../audit-issues/SKILL.md) instead of ticket status, and it replaces steps 0 to 5 too. An audit of a codebase for what to improve, with no question to answer, follows [code audit](references/code-audit.md). A walkthrough or demo of a built interface goes to `flow-verify`, which follows its [walkthrough](../hive-core/ui/walkthrough.md) alone.
 
@@ -22,11 +22,11 @@ Before step 1, open [ticket status](playbooks/ticket-status.md) when the user as
 1. **Read before asking.** Before the first read, unless the reads fit one bounded lookup, write in the message the aspects the answer needs, the sources each takes and which go to a child under step 4. Then read the code, the ticket with its comments (also when a child reads it for you), and the configuration and verified memory the request touches; these reads count toward step 4's limits.
 2. **Play the request back.** State in your words what the user wants, for whom and why, with what you found: a conflict, a false premise, a cheaper path, or that the request is really several. Name the playbook you pick, or that none fits ([Pick the playbook](#pick-the-playbook)).
    - When the user selects two or more tickets to assess or work on, read [multi-ticket](references/multi-ticket.md).
-3. **Ask what is missing.** When something that changes what gets built is still open, such as why now, what success looks like, what must not happen or what they already tried, ask an open question as [asking a round](../hive-core/messages/questions.md) sets. When they say to just guess, propose something concrete.
+3. **Ask what is missing.** When something that changes what gets built is still open, such as why now, what success looks like, what must not happen or what they already tried, ask an open question as [asking a round](../hive-core/messages/questions.md) sets.
 4. **Investigate what is unknown.**
    - Delegate to a `hive-research` child each aspect of step 1's list that needs more than 5 large reads, as the global guidance's «Proportionality» defines them, before reading it, and do not read in the main thread what a child covers; filtered reads do not count. When the main thread reaches its sixth large read on one aspect without its answer, stop and delegate what remains. Launch independent children side by side, briefed and awaited as [delegation](../hive-core/delegation/delegation.md) sets.
    - List tickets in the main thread as [ticket status](playbooks/ticket-status.md) step 1 sets. Before proposing a ticket, check for an existing one as [create-issue](../create-issue/SKILL.md) step 2 sets.
-   - For a failure whose cause is not yet shown, check each plausible cause, in parallel when independent, and report the ones ruled out with their evidence. Name each system the decision touches and whether you searched it. Open the source of each claim that decides the answer; missing delivery evidence means delivery is not verified, not that it did not happen.
+   - Name each system the decision touches and whether you searched it. Open the source of each claim that decides the answer; missing delivery evidence means delivery is not verified, not that it did not happen.
 5. **Close the what.** Report the answer, its evidence and what remains uncertain, and play back what you understood, marking what the user said apart from what you propose. Then:
    - A ticket picked for research without a requested change ends, after «Assess a chosen ticket», as the ticket-assessment row of [report endings](../hive-core/messages/report-endings.md) sets, unless the design stage below sends it to its own next-step block.
    - Apply [same-turn continuations](../hive-core/messages/report-endings.md#same-turn-continuations) to requested actions and small understood changes, subject to the design stage below.
@@ -51,7 +51,7 @@ Settle a not-ready ticket's scope here: the plan settles how, never what enters.
 
 ## Pick the playbook
 
-A playbook orders the stages of a kind of work and names what is specific to it. Pick at most one and read its file in `playbooks/`, when it has one, before step 5's route, since a playbook can change the route; when none fits, or the work crosses two or more kinds of the table and no single kind covers most of the changes the request names, follow steps 0 to 5 and pick none.
+Pick at most one and read its file in `playbooks/`, when it has one, before step 5's route, since a playbook can change the route; when none fits, or the work crosses two or more kinds of the table and no single kind covers most of the changes the request names, follow steps 0 to 5 and pick none.
 
 | Playbook | Work and what is specific to it |
 | --- | --- |

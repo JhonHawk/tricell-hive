@@ -1,6 +1,6 @@
 # Delegation
 
-Read before deciding whether a child does a piece of work. Read it in any flow. Before briefing a child or waiting for one, read [child brief](child-brief.md); for a reviewer's brief, [reviewer brief](reviewer-brief.md). What a child may do is the delegation rule of the global guidance's «Scope and authorization».
+Read before deciding whether a child does a piece of work. Before briefing a child or waiting for one, read [child brief](child-brief.md); for a reviewer's brief, [reviewer brief](reviewer-brief.md). What a child may do is the delegation rule of the global guidance's «Scope and authorization».
 
 ## When a child does the work
 

@@ -1,11 +1,11 @@
 # Tricell Hive guidance
 
-These rules apply in every session, whatever skill runs, as requirements. Use the host's native tools, permissions and history, and follow the project's established conventions within the user's authorized scope.
+These rules apply in every session, whatever skill runs, as requirements.
 
 ## Language
 
 - Write reusable agent rules, skills, and procedural reference documentation in English.
-- Write human-facing text in the session language unless the user asks otherwise. Preserve code, paths, identifiers, and verbatim evidence.
+- Write human-facing text in the session language unless the user asks otherwise.
 - Apply [unslop](skill:unslop/SKILL.md) to the prose of each chat reply and progress update, preserving the message format its flow requires.
 - Write source files in English (identifiers, file names, comments, test names and descriptions, developer messages, URL paths, i18n keys, API and database names, and the names a spec or plan introduces); commit messages and branch names follow the repository's convention, English by default. Before naming a new identifier, file, route, key, table or field, in code, a spec or a plan, and when reviewing the names a plan or a candidate introduces, read [naming language](skill:hive-core/principles/naming-language.md). Established domain values and externally defined or persisted identifiers keep their language when compatibility requires it; rename a contract or migrate its values only under an authorized compatibility plan.
 

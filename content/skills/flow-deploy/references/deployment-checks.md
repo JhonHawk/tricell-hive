@@ -4,7 +4,7 @@ Verification depth for the changed surface stays in [flow-verify](../../flow-ver
 
 ## Predeploy
 
-Reconcile the complete promoted candidate, affected destinations, migrations, compatibility, recovery and reusable prior evidence. A promotion label does not prove the candidate was reviewed. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it. Stored-data changes also follow the abort conditions in [stored data](../../hive-core/build/stored-data.md).
+Reconcile the complete promoted candidate, affected destinations, migrations, compatibility, recovery and reusable prior evidence. A promotion label does not prove the candidate was reviewed. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it.
 
 ## Postdeploy
 
@@ -21,11 +21,11 @@ Run the check:
 
 The check reports and never fixes: a stalled or mismatched rollout is reported, not repaired.
 
-A mismatch or an unfinished rollout (a service not on the new task definition, a revision not receiving all traffic, a deployment of another commit active on the domain) leaves the deployment not verified, as step 6 of the skill sets, whatever the pipeline reports.
+A mismatch or an unfinished rollout leaves the deployment not verified, as step 6 of the skill sets, whatever the pipeline reports.
 
 ### Functional walk
 
-The walk runs only when the project declares it, in its `AGENTS.md` or in the plan of the work, or when the user asked to validate the deployment; a promotion or deployment request alone does not ask for it, and you do not offer it. Otherwise report it as not run. A criterion whose `Observed in:` names this environment does not declare the walk. When the walk runs, it closes those criteria, as [flow-plan](../../flow-plan/SKILL.md#acceptance-criteria) sets; when it does not, report them as not verified.
+The walk runs only when the project declares it, in its `AGENTS.md` or in the plan of the work, or when the user asked to validate the deployment; a promotion or deployment request alone does not ask for it, and you do not offer it. Otherwise report it as not run. A criterion whose `Observed in:` names this environment does not declare the walk. When the walk runs, it closes those criteria as [flow-plan](../../flow-plan/SKILL.md#acceptance-criteria) sets.
 
 Before the walk:
 - read [test accounts](../../hive-core/local/test-accounts.md) before choosing its accounts and records, and drive a browser as [Browser tool](../../hive-core/ui/ui-verification.md#browser-tool) sets;
@@ -38,5 +38,5 @@ Run the walk:
 - run both side by side, launched as [delegation](../../hive-core/delegation/delegation.md#when-children-run-at-the-same-time) sets; the orchestrator does not script its own walk.
 
 After it:
-- a walk that was due and did not run is reported as not verified, and its tickets move as the `Completion` rule of [ticket state](../../hive-core/tracker/ticket-state.md) sets;
+- the tickets of a walk that was due and did not run move as the `Completion` rule of [ticket state](../../hive-core/tracker/ticket-state.md) sets;
 - recovery exercises stay within their authorized scope and are checked against the data and configuration changes made, not only the previous code version.

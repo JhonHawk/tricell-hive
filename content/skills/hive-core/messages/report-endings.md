@@ -2,8 +2,6 @@
 
 Read before ending a message that reports, hands over or closes, or offering a single action.
 
-Each row below ends a message differently.
-
 | Way of ending | It ends with |
 | --- | --- |
 | Analysis, explanation, review or diagnosis the user asked for without asking for a change | Its findings, then [the reply block](#the-reply-block); it recommends no flow the user did not ask for, and when the findings confirm a defect in the current project, one reply fixes it. |

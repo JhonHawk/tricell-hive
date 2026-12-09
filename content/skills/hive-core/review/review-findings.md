@@ -1,6 +1,6 @@
 # Review findings and the round of fixes
 
-Read when a verify's reviews and the user's answer are in. Read it before fixing anything: how to judge a finding and how to run the one round of fixes.
+Read when a verify's reviews and the user's answer are in.
 
 - **Confirm first.** Apply [Review evidence](review-evidence.md) before accepting a code finding. Report instead of fixing each code finding it does not confirm, and each other finding whose evidence you cannot confirm.
 - **Library defaults.** Before fixing or sorting a UI finding or a defect already there whose cause the reviewer names as a default of the UI library, read the [precedence](../../create-design/references/ui-criteria.md#precedence) and apply it with the reviewer's evidence: drop an item it makes not applicable, naming it in the report with that reason, and keep every other one.
