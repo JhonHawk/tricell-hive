@@ -19,9 +19,9 @@ Ask outstanding decisions with just the facts needed to choose. Then give the fu
 
 ## Then end with the build route
 
-End the summary with the [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block).
+When [same-turn continuations](../../hive-core/messages/report-endings.md#same-turn-continuations) lets the plan continue, continue into `flow-build` with no block. Otherwise end the summary with the [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block).
 
-- Recommend building unless something blocks it, and say in the block that typing the build command approves the criteria shown, by their IDs with a gloss, such as "approves AC1–AC4 (export, permissions and audit)": the `flow-build` command with the plan file, or, for a plan kept in the conversation, with the ticket key or a short description of the work, in the host's syntax that [the next-step block](../../hive-core/messages/report-endings.md#the-next-step-block) sets.
+- Recommend building unless something blocks it, and say in the block that typing the build command approves the criteria shown, by their IDs with a gloss, such as "approves AC1–AC4 (export, permissions and audit)".
 - Recommend stopping with the plan ready only for a named blocker, such as an open decision, an unmet prerequisite or the user's statement not to implement now, and say which; that the user asked for a plan is not a blocker.
 
-A correction to a criterion or a sketch is not approval: [revise the plan](../../hive-core/plan/plan-record.md#revise-a-plan-in-progress), show the revised criteria or sketch, and end with the build route again. Continue to `flow-build` in the same turn when [same-turn continuations](../../hive-core/messages/report-endings.md#same-turn-continuations) lets the plan continue.
+A correction to a criterion or a sketch is not approval: [revise the plan](../../hive-core/plan/plan-record.md#revise-a-plan-in-progress), show the revised criteria or sketch, and end with the build route again.

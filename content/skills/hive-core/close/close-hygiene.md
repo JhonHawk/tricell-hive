@@ -10,7 +10,7 @@ Clean up the branches and worktrees of each repository the work touched as [bran
 
 A work item leaves something open on purpose when a task of its plan runs after the merge, such as a measurement over later CI runs, or a later phase of the same work waits. These are not:
 
-- a promotion along the declared environments (the ticket's state records it), unless a plan task promotes to an environment where the ticket or the request asks for the change;
+- a promotion along the declared environments (the ticket's state records it), unless a plan task promotes the change;
 - this close's own deferred steps, which [flow-close](../../flow-close/SKILL.md) records in the receipt;
 - anything of an operational task.
 

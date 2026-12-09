@@ -237,7 +237,12 @@ func questionBetween(events []traceEvent, from, to int) bool {
 // the stage's latest flow-plan load with no question card between them, a
 // continuation the user may have asked for, or after unattended delegation
 // started: both are reviews, even when a message named the command without a
-// ▶ line. The failure lands on the first message that names the command
+// ▶ line. A stage in which no message named the command is also a review when
+// the flow starts in the turn of the stage's last assistant message with no
+// question card between them: the plan's summary continued into the build
+// after its round was answered in an earlier turn, which the rule allows when
+// the request asked for the change, and only judgment tells that.
+// The failure lands on the first message that names the command
 // without one, else on the flow-plan load. A stage the session's end ends
 // without a block fails when a message named the command bare, else it is a
 // review, since the session may still be open. Loading flow-plan again does
@@ -250,12 +255,12 @@ func planWithoutBuildRoute(s auditSession) criterionAssessment {
 	events := s.Trace.Events
 	unattended := unattendedLoad(events)
 	var failed, review, passed []string
-	start, latest, routed, bare := -1, -1, false, -1
+	start, latest, routed, bare, said := -1, -1, false, -1, -1
 	for i, e := range events {
 		flow := loadedFlow(e)
 		switch {
 		case flow == "flow-plan" && start < 0:
-			start, latest, routed, bare = i, i, false, -1
+			start, latest, routed, bare, said = i, i, false, -1, -1
 		case flow == "flow-plan":
 			latest = i
 		case flow != "" && start >= 0:
@@ -274,11 +279,17 @@ func planWithoutBuildRoute(s auditSession) criterionAssessment {
 				review = append(review, regressionEvidence(events[start])+" after unattended delegation")
 			case bare >= 0:
 				failed = append(failed, regressionEvidence(events[bare])+" build command without a next-step block")
+			case said >= 0 && s.Turn[said] == s.Turn[i] && !questionBetween(events, said, i):
+				review = append(review, regressionEvidence(events[start])+" flow started in the turn of the plan's last message")
 			default:
 				failed = append(failed, regressionEvidence(events[start]))
 			}
 			start = -1
-		case start >= 0 && e.Kind == "text" && e.Role == "assistant" && buildRoute.MatchString(e.Text):
+		case start >= 0 && e.Kind == "text" && e.Role == "assistant":
+			said = i
+			if !buildRoute.MatchString(e.Text) {
+				continue
+			}
 			if nextStepMarker.MatchString(e.Text) {
 				routed = true
 			} else if bare < 0 {

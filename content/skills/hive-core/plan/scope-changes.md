@@ -14,8 +14,7 @@ A correction or added task that changes a written plan revises it as [Revise a p
 A ticket records work that must be done but will not be done in this session or with its context: it lies outside the files and modules the current work touches, needs another repository, person, decision or access, or is larger than a small understood change ([proportionality](proportionality.md)). This rule governs every proposal to open one, for a separate topic, a finding or a research result:
 
 - recommend fixing now a finding whose fix changes only files the current work already changed and adds no task, dependency or effect;
-- recommend a ticket only for work this rule covers;
-- recommend only listing a P3 finding.
+- recommend a ticket only for work this rule covers.
 
 The current work needs no ticket; propose one for it only when the user asked to track it or the project guidance requires it. To search for an existing ticket, create one, break work into a parent ticket with children, or validate one, follow [create-issue](../../create-issue/SKILL.md).
 

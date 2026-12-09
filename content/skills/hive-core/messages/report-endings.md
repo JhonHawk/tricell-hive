@@ -78,7 +78,7 @@ It recommends closing, unless an open finding it still offers is P1 or higher or
 
 - **Close:** runs only the identified work's pending close items, as [close modes](../close/close-modes.md) sets.
 - **Resolve findings now**, naming them, such as "resolve H2 and H3 in this branch": they enter `flow-build` on the work's branch, with its checks and the review [review findings](../review/review-findings.md) «Fixing findings after the round» sets, or `flow-plan` when the fix is not a small understood change.
-- **See the findings**, only while a finding the sorting of [review findings](../review/review-findings.md) leaves to the user has no answer, with their count and highest severity: it shows the table and the round of [findings at the close](../close/close-report.md#findings-at-the-close).
+- **See the findings**, only while a finding [review findings](../review/review-findings.md) asks on its own or puts in the ticket proposal has no answer, with their count and highest severity: it shows the table and the round of [findings at the close](../close/close-report.md#findings-at-the-close).
 - **Turn a repetition into a mechanism**, naming it, only for a repetition whose record counts two sessions or more; it enters `flow-build` as **Resolve findings now** does.
 - **Find the next ticket**, run only when the user picks it, as [Find the next ticket](../../hive-mode/playbooks/ticket-status.md#find-the-next-ticket) sets.
 - **Continue** with what remains, such as the next phase of a plan in progress.
@@ -93,6 +93,6 @@ These routes and an explicit [E2E grant](../../flow-build/references/e2e-coordin
 - Research into create-design, for a request whose deliverable is the design, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
 - Research into [create-prd](../../create-prd/SKILL.md), for a request whose deliverable is a requirement document, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
 - Build into verify, as [flow-build](../../flow-build/SKILL.md) step 5 sets.
-- Plan into build, after the plan's summary, when the user's own message asked beforehand to build after the plan without stopping, or [unattended delegation](../../unattended-delegation/SKILL.md) is active and its objective reaches the build.
+- Plan into build, after the plan's summary, when [unattended delegation](../../unattended-delegation/SKILL.md) is active and its objective reaches the build, or when no round of the plan is unanswered, no prerequisite is missing, no message of the user asked to stop before the build, and either the user's own message asked beforehand to build after the plan, or the work's request asked for a change as the «Research into `flow-build`» line tests it and the plan came by hive-mode's route, not from a request for a plan or a `flow-plan` command no block offered. The summary then says that the build starts on its criteria and that a correction stops it.
 
 Typing a flow's command loads that skill whole for that flow, and a flow or skill entered by continuation is read whole before its first step.

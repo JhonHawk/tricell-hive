@@ -6,7 +6,7 @@
 | --- | --- |
 | Status | <Draft · Ready for flow-build · In build · Completed> |
 | Tracker | <ticket link · state · priority · related tickets, or none> |
-| Git | <repository, base branch and commit, proposed branch> |
+| Git | <repository, base branch and commit, proposed branch; the worktrees, the branch and the changes not of this work that `git worktree list` and `git status` showed, with the date> |
 | Playbook | <the playbook `hive-mode` opened, such as bugfix or feature, or none> |
 
 ## Decisions
@@ -53,6 +53,10 @@ None: the build needs nothing from outside the repository.
 
 <What was read and observed before planning, with paths, commits and dates.>
 
+<!-- One line per consumer of a contract, stored field, symbol or rule text the change alters that was read and is unaffected, as flow-plan step 1 sets; an affected consumer goes in a task's `Locations:` instead. -->
+
+- <consumer, as path:line> · <the search command that found it> · read, unaffected · <date>
+
 <!-- Only when the approach reads or changes an external system: one line per external fact, as the external-facts leaf sets; a fact no read-only read could show is written as not measured, with the task that meets it first. -->
 
 - <external fact> · <read-only command or source> · <result, or not measured> · <date>
@@ -85,7 +89,7 @@ None: the tasks take no effect on an external system.
 
 **Copy.** <Only when the change adds or changes text people read: each text, in every language the product ships.>
 
-**Impact.** <What uses what changes, found by searching its literal values and callers, and whether it touches production.>
+**Impact.** <Whether the change touches production and who it reaches; what uses what changes is in `## Verified context` and the tasks' `Locations:`.>
 
 **Recovery.** <How to undo the change, and what cannot be undone.>
 

@@ -180,6 +180,50 @@ raise the minor or the patch version.
   research into a plan, a build or a design said its estimated scope before
   you chose it. A next-step block you answered with a reply that started the
   flow counts as that route whatever its options say.
+- A plan continues into the build in the same turn, with no command to type,
+  when your request asked for the change and named it, the plan came by Hive
+  mode, no round of the plan is waiting for your answer and no prerequisite is
+  missing; the summary says the build starts on its criteria and that a
+  correction stops it. A request for a plan, a plan command you typed with no
+  offer, or a message asking to stop before the build keeps the stop and the
+  command.
+- The plan now searches the name and callers of each contract, stored field,
+  symbol or rule text the change alters before writing its tasks, and records
+  each consumer it finds in a task's `Locations:`, or as read and unaffected
+  with its search command. It also records what `git worktree list` and
+  `git status` show, and turns a reviewer finding that names a failure the build
+  can introduce or a consumer the plan missed into a criterion, a `Locations:`
+  entry or a `Verification:` line.
+- A plan adds a promotion task only when your request asks to deploy or promote
+  or names the environment where the change must land, or when the work is
+  infrastructure or pipeline work whose criterion is observed in a deployed
+  environment. A ticket's text adds
+  none, and the plan summary says in one line that the change waits for the
+  grouped promotion.
+- An effect no approved class foresaw, arriving in attended work, is asked once
+  as a new class with the remaining tasks that take it, instead of one effect
+  at a time. The cases that keep their own question do not change.
+- The round of fixes now fixes every confirmed finding that names a concrete
+  failure scenario, or the project standard it violates, when the fix stays in
+  files the change already changed and adds no task, dependency or effect,
+  whatever its priority; findings from a bot after the push follow the same
+  rule. Each finding the round does not fix ends in one destination: asked on
+  its own in the cases that always asked, the one ticket proposal, or discarded
+  with its reason when it is unconfirmed or has no failure scenario. The
+  report no longer lists pending findings and counts them by destination,
+  saying that none is open when none is asked or proposed.
+- The review of a fix reports only regressions: defects the fix introduced,
+  with a failure scenario, in its diff and the callers of what changed. A
+  confirmed regression gets a local fix with its test, and nothing else that
+  review returns is fixed, proposed or reviewed again, so the findings are
+  finished without a further review to say so. A security finding with a
+  failure scenario, a P0 or an exposed secret is still escalated at once.
+- The session audit's `plan_without_build_route` gives `review` instead of
+  `fail` when another flow starts in the turn of the plan stage's last
+  assistant message, with no question card between them and no message
+  naming the build command: the continuation into the build that the rule
+  allows when the request asked for the change. `flow_entered_without_route`
+  is unchanged.
 
 ### Added
 
