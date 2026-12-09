@@ -523,6 +523,18 @@ class GitStateTest(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(r.git(fresh, "ls-tree", "--name-only", "HEAD"), "README.md")
 
+    def test_commit_refuses_when_gitleaks_cannot_finish(self):
+        r = self.r
+        gitleaks = self.bin / "gitleaks"
+        gitleaks.write_text("#!/bin/sh\nexit 2\n")
+        gitleaks.chmod(0o755)
+        (r.work / "plain.txt").write_text("nothing secret here\n")
+        code, data, _, _ = run(r.work, "commit", "-m", "plain", "--", "plain.txt",
+                               env=dict(r.env, PATH=str(self.bin)))
+        self.assertEqual(code, 1, "a gitleaks error must not count as a clean scan")
+        self.assertEqual(data["secret_findings"], [{"path": "plain.txt", "rule": "gitleaks-failed"}])
+        self.assertTrue(r.git(r.work, "status", "--porcelain=v1", "--", "plain.txt").startswith("??"))
+
     def test_commit_rejects_wildcards_directories_and_hook_bypass(self):
         r = self.r
         sub = r.work / "subdir"
@@ -567,6 +579,12 @@ class GitStateTest(unittest.TestCase):
         code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.bin", env=r.env)
         self.assertEqual(code, 1, "a control byte must not split a secret off its line")
         self.assertTrue(data["secret_findings"])
+
+        value = "Zx9!kQ2" + "#mP7@abc"
+        (r.work / "plus.txt").write_text(f"++ b/other.txt\n++API_KEY={value}\n")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "plus.txt", env=r.env)
+        self.assertEqual(code, 1, "an added line starting with '++' is content, not a header")
+        self.assertEqual(data["secret_findings"], [{"path": "plus.txt", "rule": "secret-assignment"}])
 
         (r.work / "cr.txt").write_text(f"a\rAPI_TOKEN={token}\r", newline="")
         code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "cr.txt", env=r.env)

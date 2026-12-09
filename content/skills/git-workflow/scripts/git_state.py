@@ -545,6 +545,9 @@ def is_likely_secret_value(val):
 FORBIDDEN_COMMIT_FLAGS = {"-a", "-A", "--all", "--no-verify", "-n", "--amend"}
 
 
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
 def scan_line_secret(text):
     for label, pattern in SECRET_PATTERNS:
         if pattern.search(text):
@@ -585,12 +588,26 @@ def scan_diff_secrets(diff_text):
     findings = []
     current_file = "<diff>"
     added_by_file = {}
+    old_left = new_left = 0
     for line in diff_text.split("\n"):
-        if line.startswith("+++ b/"):
-            current_file = line[6:]
+        if old_left <= 0 and new_left <= 0:
+            hunk = HUNK_HEADER_RE.match(line)
+            if hunk:
+                old_left = int(hunk.group(1) or "1")
+                new_left = int(hunk.group(2) or "1")
+            elif line.startswith("+++ b/"):
+                current_file = line[6:]
             continue
-        if not line.startswith("+") or line.startswith("+++"):
+        if line.startswith(" "):
+            old_left -= 1
+            new_left -= 1
             continue
+        if line.startswith("-"):
+            old_left -= 1
+            continue
+        if not line.startswith("+"):
+            continue
+        new_left -= 1
         added = line[1:]
         added_by_file.setdefault(current_file, []).append(added)
         rule = scan_line_secret(added)
@@ -610,8 +627,10 @@ def scan_diff_secrets(diff_text):
                 )
                 if proc.returncode == 1:
                     findings.append({"path": path, "rule": "gitleaks"})
+                elif proc.returncode != 0:
+                    findings.append({"path": path, "rule": "gitleaks-failed"})
             except (OSError, subprocess.TimeoutExpired):
-                pass
+                findings.append({"path": path, "rule": "gitleaks-failed"})
     return findings
 
 
