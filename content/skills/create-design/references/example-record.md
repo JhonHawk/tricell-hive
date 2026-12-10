@@ -10,7 +10,7 @@ While drawing, list each business rule the frames show that step 2's sources do 
 
 Write in `examples.md`, created with the inventory in the work's folder under `_support/workspace/`, placed as [layout](../../project-layout/references/layout.md) sets:
 
-- the tool, the file's location, each frame's node, each prototype overlay and copy as [draw](draw.md#prototype) sets, and the identifiers of the components and variables this work created;
+- the tool, the file's location, each frame's node, each prototype overlay as [draw](draw.md#prototype) sets, and the identifiers of the components and variables this work created;
 - the path of each frame's local image in that folder's `images/`;
 - one status line per screen of the work, `drawn, under review` or `stopped by <the rule>`;
 - apart from those, one `rule:` line per rule, `proposed`, `assumption` or `scope`, found by the drawer or the reviewer;
