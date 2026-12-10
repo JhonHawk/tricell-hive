@@ -940,6 +940,15 @@ func TestCitedIDGlossed(t *testing.T) {
 			want: "pass",
 		},
 		{
+			// A middle dot between bare IDs glosses none of them.
+			name: "middle-dot-list-of-bare-ids-fails",
+			events: []traceEvent{
+				assistantText(1, "m1", "- **D3**: mover el resumen.\n- **D5**: quitar el banner.\n- **D7**: renombrar la ruta."),
+				assistantText(2, "m2", "Pendientes: D3 · D5 · D7 · revisar luego."),
+			},
+			want: "fail",
+		},
+		{
 			// The earlier list-point form, an ID cited last in parentheses,
 			// still glosses the ID.
 			name: "list-point-with-trailing-id-passes",
