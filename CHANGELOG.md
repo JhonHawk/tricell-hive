@@ -17,6 +17,9 @@ raise the minor or the patch version.
   cancelled rules, under a line that counts them. Each row opens in bold with
   the part of the screen it governs, and the origin no longer takes a line of
   its own, so a card is shorter and shows first what the user must answer.
+- When a design run draws on, corrects or regroups a page, it rewrites in the
+  current format each rule card the work drew earlier in another one, and folds
+  a second card of the same screen into that screen's card.
 - A design's app section holds one child section per view of a module, or
   per flow when its screens follow one another on one task, instead of rows
   under a text label, so each view has a name in the layers panel. States and

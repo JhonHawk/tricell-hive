@@ -1,6 +1,6 @@
 # Canvas sections
 
-Read before the first drawing, at [create-design](../SKILL.md) step 5, and again before the [mobile phase](approval.md#mobile-phase) draws its first frame; before placing a rule card, a reference image or a piece this work defines on the canvas; and when a step removes frames this work drew or the user asks for another grouping. A section is the design tool's own container for organizing a page, with a name shown on the canvas; it is not a frame and not a group.
+Read before the first drawing, at [create-design](../SKILL.md) step 5, and again before the [mobile phase](approval.md#mobile-phase) draws its first frame; before placing a rule card, a reference image or a piece this work defines on the canvas; and when a step removes frames this work drew or the user asks for another grouping, which also rewrites the cards it moves that keep an earlier format, as [rule cards](rule-cards.md#a-card-in-an-earlier-format) sets. A section is the design tool's own container for organizing a page, with a name shown on the canvas; it is not a frame and not a group.
 
 ## Nothing stays loose
 

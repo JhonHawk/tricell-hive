@@ -1,8 +1,8 @@
 # Rule cards
 
-Read at step 5 of [create-design](../SKILL.md), once the first review is reconciled, to draw the rule cards; at its step 7, when the user answers a rule; in the [mobile phase](approval.md#mobile-phase), to add the rows that hold only on mobile; and from any later flow when a rule a card shows changes or a decision contradicts an approved frame. [Business rules](../../hive-core/business/business-rules.md) defines a business rule; [business record](../../hive-core/business/business-record.md) holds the line that records it and its statuses.
+Read at step 5 of [create-design](../SKILL.md), once the first review is reconciled, to draw the rule cards; at its step 7, when the user answers a rule; in the [mobile phase](approval.md#mobile-phase), to add the rows that hold only on mobile; before a run of the stage changes a page that holds cards this work drew earlier; and from any later flow when a rule a card shows changes or a decision contradicts an approved frame. [Business rules](../../hive-core/business/business-rules.md) defines a business rule; [business record](../../hive-core/business/business-record.md) holds the line that records it and its statuses.
 
-A rule card is an annotation beside a frame that lists the business rules shaping that screen which the frame does not say by itself, apart from the reused field limits «Which rules go on a card» leaves out, so a reader of the design file finds them without the ticket; it is not part of the interface.
+A rule card is an annotation beside a frame that lists the business rules shaping that screen which the frame does not say by itself, so a reader of the design file finds them without the ticket; it is not part of the interface.
 
 ## Which rules go on a card
 
@@ -35,6 +35,10 @@ Draw them after the first review's findings are fixed and its unsettled rules re
 - Add one `card: <screen> · <node>` line per card to the example's record, where those lines stay.
 
 Then the one follow-up review of step 5 covers the cards together with the corrected frames, and runs for the cards alone when no frame was corrected; its brief gives each card's node, as [frame review brief](frame-review-brief.md) sets. Fix what holds. The cards get no further review.
+
+## A card in an earlier format
+
+When a run of the stage changes a page, to draw, correct or regroup, and a card the example's record lists in a `card:` line is not drawn as «Draw the cards» sets, such as rows in recording order, an origin line on each row or no count line, rewrite it in that format in the same run: the reader compares the page's cards against one format, and the earlier ones run longer. Keep each rule's text, status, date and source; a still-to-decide row without a number takes the card's next unused number. A second card of the same screen, or of the same alternative of a screen, such as one for its buttons' states or one beside its mobile frame, becomes rows of that screen's or alternative's card, in their origins' blocks; the cards of different alternatives stay apart. A merged row whose rule the card already shows is dropped. A merged still-to-decide row takes the card's next unused number, since its earlier number belonged to the other card. A merged row whose rule holds only on the 440 px frames opens with «on mobile». Then remove the second card and its `card:` line. Name each rewritten and merged card in the run's report, with each merged row's earlier and new number. A card no `card:` line lists is not this work's: leave it as it is.
 
 ## When the user answers a rule
 
