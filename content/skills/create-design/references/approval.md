@@ -12,7 +12,7 @@ When a correction of the user sets a convention for screens beyond this one, suc
 
 ## Record the approval
 
-In the same turn the user answers a rule, write its line as `approved <date>: <answer>` and update its card's row. In the same turn the user answers the set's approval decision:
+In the same turn the user answers a rule, write its line as `approved <date>: <answer>` and move it from its card's row to an annotation, as [rule cards](rule-cards.md#when-the-user-answers-a-rule) sets. In the same turn the user answers the set's approval decision:
 
 - replace each approved screen's status line with `approved <date>`;
 - leave unapproved only the screens named for correction or kept pending for a redraw by the choice above, and preserve the others' approval;
@@ -28,8 +28,8 @@ Read when the work has a web app served on mobile, as [draw](draw.md#width) sets
 
 1. Draw the 440 px frames [draw](draw.md#width) sets, in the mobile twin section [sections](sections.md) sets, from the approved web frames and their pieces.
 2. Record each mobile frame in `examples.md`, as [example record](example-record.md) sets.
-3. Have the mobile frames reviewed by one `hive-review-ux` child, briefed as [frame review brief](frame-review-brief.md) sets, without the cards, so it lists the unsettled mobile rules on its own; record and fix what holds as [example record](example-record.md#the-review) sets.
-4. Add the «on mobile» rows to the web cards, as [rule cards](rule-cards.md) sets, then have only the corrected frames and the changed cards reviewed again once.
+3. Have the mobile frames reviewed by one `hive-review-ux` child, briefed as [frame review brief](frame-review-brief.md) sets, without the annotations and the cards, so it lists the unsettled mobile rules on its own; record and fix what holds as [example record](example-record.md#the-review) sets.
+4. Add the rules that hold only on mobile, as annotations on the mobile frames and «on mobile» rows of the web cards, as [rule cards](rule-cards.md) sets, then have only the corrected frames, the new annotations and the changed cards reviewed again once.
 5. Ask the mobile set's approval as «Choose» sets and record it as «Record the approval» sets.
 
 A correction to a web screen that the user asks for during the mobile phase redraws that screen's mobile frames too, and both return to approval together. When the stage runs again for screens a `scope` rule stopped, their mobile frames follow the same phase once their web frames are approved.

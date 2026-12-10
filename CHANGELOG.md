@@ -12,6 +12,13 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A design's settled business rules are now native Figma annotations on the
+  element they govern, which an agent reading the frame receives with it; the
+  rule card beside a screen keeps only rules still to decide, assumptions and
+  cancelled rules, with a white fill and a dashed border. States are drawn by
+  what they change: a full frame when the screen is rearranged, a crop of the
+  region when one region changes, and nothing but an annotation when only one
+  element changes; a form's invalid input frame becomes a crop of the form.
 - A design's rule cards group their rows by origin, rules still to decide
   first, each with a number it keeps, then assumptions, decisions, the specification and
   cancelled rules, under a line that counts them. Each row opens in bold with
