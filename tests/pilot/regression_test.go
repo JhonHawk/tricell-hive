@@ -930,6 +930,25 @@ func TestCitedIDGlossed(t *testing.T) {
 			want: "not_observed",
 		},
 		{
+			// flow-build's task progress line, `✓ T<n> · <done>/<total> · <title>`,
+			// as tasks.py prints it (Claude Code session 877e5cfe, 2026-12-09).
+			name: "task-progress-line-middle-dot-passes",
+			events: []traceEvent{
+				assistantText(1, "m1", "- **T1**: contrato y propuesta del cambio."),
+				assistantText(2, "m2", "✓ T1 · 1/7 · contrato y propuesta del cambio"),
+			},
+			want: "pass",
+		},
+		{
+			// A middle dot between bare IDs glosses none of them.
+			name: "middle-dot-list-of-bare-ids-fails",
+			events: []traceEvent{
+				assistantText(1, "m1", "- **D3**: mover el resumen.\n- **D5**: quitar el banner.\n- **D7**: renombrar la ruta."),
+				assistantText(2, "m2", "Pendientes: D3 · D5 · D7 · revisar luego."),
+			},
+			want: "fail",
+		},
+		{
 			// The earlier list-point form, an ID cited last in parentheses,
 			// still glosses the ID.
 			name: "list-point-with-trailing-id-passes",

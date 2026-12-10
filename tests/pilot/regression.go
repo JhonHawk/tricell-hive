@@ -1211,7 +1211,7 @@ func rangeMembers(o idOccurrence) []string {
 
 // glossedAt reports whether field, right after byte offset end (optional
 // spaces, then one of glossMarks), glosses whatever ends at end. It is the
-// only rule-1 check (design.md's "optional space and (, —, –, or :", archived record quoted in
+// rule-1 check, beside progressLineGlossed (design.md's "optional space and (, —, –, or :", archived record quoted in
 // translation from Spanish); rule 2
 // (an option label with a non-empty description) and rule 3 (the occurrence
 // is itself, or shares a definition with, the line/field that defines it)
@@ -1223,6 +1223,18 @@ func glossedAt(field string, end int) bool {
 	}
 	r, _ := utf8.DecodeRuneInString(rest)
 	return glossMarks[r]
+}
+
+// progressLineGlossed reports whether the occurrence at [start,end) is the ID
+// of flow-build's task progress line, `✓ T<n> · <done>/<total> · <title>`: the
+// line opens with the check mark and the ID, and a middle dot follows it. A
+// middle dot elsewhere, as in a list of bare IDs, glosses nothing.
+func progressLineGlossed(field string, start, end int) bool {
+	lineStart := strings.LastIndexByte(field[:start], '\n') + 1
+	if strings.TrimSpace(field[lineStart:start]) != "✓" {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimLeft(field[end:], " "), "·")
 }
 
 // trailingIDListChar reports whether r may appear between the parentheses of
@@ -1533,7 +1545,7 @@ func scanIDOccurrences(u idScanUnit) []idScanOccurrence {
 	out := make([]idScanOccurrence, len(occs))
 	for i, o := range occs {
 		isDef := defPositions[o.Start]
-		out[i] = idScanOccurrence{unit: u, occ: o, isDef: isDef, glossed: glossedAt(u.text, o.End) || glossedBefore(u.text, o.Start, o.End) || defTokens[o.Token]}
+		out[i] = idScanOccurrence{unit: u, occ: o, isDef: isDef, glossed: glossedAt(u.text, o.End) || glossedBefore(u.text, o.Start, o.End) || progressLineGlossed(u.text, o.Start, o.End) || defTokens[o.Token]}
 	}
 	return out
 }
@@ -1651,7 +1663,7 @@ func citedIDGlossedWithPrompt(r result, prompt string) criterionAssessment {
 				observed = true
 				continue
 			}
-			f.glossed = glossedAt(f.unit.text, f.occ.End) || glossedBefore(f.unit.text, f.occ.Start, f.occ.End)
+			f.glossed = glossedAt(f.unit.text, f.occ.End) || glossedBefore(f.unit.text, f.occ.Start, f.occ.End) || progressLineGlossed(f.unit.text, f.occ.Start, f.occ.End)
 		} else if f.isDef {
 			recordDefinition(f.occ.Token, f.unit.message)
 			for _, member := range rangeMembers(f.occ) {
