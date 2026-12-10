@@ -23,11 +23,12 @@ When in doubt between structural and region, a state whose crop would cover most
 
 ## Prototype
 
-When the frames carry prototype interactions, keep the click-through working with the crops rather than with full frames of region states:
+No step of the stage, the plan or the build reads prototype interactions: they read the frames, their annotations and the record. Draw interactions only when the user asks for a prototype, and only for the flows the user names, such as the steps of an offer for a demo, recording each as `prototype: <flow>` in the example's record, where it stays until the user drops that flow:
 
-- A dialog, a menu or another state shown above the unchanged screen is an overlay: the destination of an «open overlay» interaction on the element that opens it is a frame holding only the dialog or the menu, taken from its crop without the opener, positioned where the app shows it.
-- A region state that an interaction leads to in place of the screen, and that no overlay shows, such as a form in error or an empty table, keeps a full frame in the Prototype section [canvas sections](sections.md#which-sections) sets: a copy of the screen with that region taken from its crop, with no annotation and no card, recorded as `prototype copy: <screen> · <state> · <node>`. The crop stays the frame the reviews, the plan and the build read, and they skip these lines and their nodes. A correction of a screen or of a crop redraws its overlay and its copy in the same edit.
-- After a change, redirect each interaction that led to a removed frame to its overlay or its copy, and check that every interaction reaches a frame that exists.
+- Wire the screens and structural frames of those flows. A dialog or a menu opens as an overlay: a frame holding only the dialog or the menu, taken from its crop without the opener, positioned where the app shows it, recorded as `prototype overlay: <flow> · <state> · <node>`. Any other region state stays a crop, outside the click-through: draw no full frame for it.
+- The reviews, the plan and the build read the crop, not its overlay, and the frame review leaves the overlays out. A correction of a crop redraws its overlay in the same edit. After any redraw or removal, point each interaction at the current frame or overlay, update its record line's node, and check that every interaction reaches a frame that exists.
+
+Without that request, add no interaction. Remove with a frame this work removes the interactions that lead to it, and name them in the report. When the record lists `prototype copy:` lines, or overlays of a flow no `prototype:` line names, remove those frames, their lines and their interactions, keeping the frames of the recorded flows, and remove the Prototype section when it is left empty, renumbering no other section.
 
 ## Validation frames of a form
 
