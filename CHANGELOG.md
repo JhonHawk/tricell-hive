@@ -12,6 +12,11 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A rule annotation goes on the one frame where the rule acts, such as the
+  edit mode for the rule of Save, not on the screen's default frame. With a
+  prototype, a dialog or menu crop opens as an overlay, and a region state the
+  prototype reaches in place of the screen keeps a full copy in a Prototype
+  section with no rules.
 - A design's settled business rules are now native Figma annotations on the
   element they govern, which an agent reading the frame receives with it; the
   rule card beside a screen keeps only rules still to decide, assumptions and

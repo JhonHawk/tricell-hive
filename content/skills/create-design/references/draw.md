@@ -21,6 +21,14 @@ Draw each state or variant of a screen, such as an error, an empty list, an open
 
 When in doubt between structural and region, a state whose crop would cover most of the screen is structural. [Canvas sections](sections.md) sets where full frames and crops go.
 
+## Prototype
+
+When the frames carry prototype interactions, keep the click-through working with the crops rather than with full frames of region states:
+
+- A dialog, a menu or another state shown above the unchanged screen is an overlay: the destination of an «open overlay» interaction on the element that opens it is a frame holding only the dialog or the menu, taken from its crop without the opener, positioned where the app shows it.
+- A region state that an interaction leads to in place of the screen, and that no overlay shows, such as a form in error or an empty table, keeps a full frame in the Prototype section [canvas sections](sections.md#which-sections) sets: a copy of the screen with that region taken from its crop, with no annotation and no card, recorded as `prototype copy: <screen> · <state> · <node>`. The crop stays the frame the reviews, the plan and the build read, and they skip these lines and their nodes. A correction of a screen or of a crop redraws its overlay and its copy in the same edit.
+- After a change, redirect each interaction that led to a removed frame to its overlay or its copy, and check that every interaction reaches a frame that exists.
+
 ## Validation frames of a form
 
 A form, on a page or in a dialog, gets one invalid input crop among its states: the form with one or two of its fields in error, each showing its message as [criteria «Forms»](criteria.md#forms) sets, and, when the form submits to a server, the message the form shows for an error response that names no field. It gets one more crop for each field whose value shows or hides other fields or changes the form's layout, such as a company field that appears when the account type is business: that crop shows the layout the value produces, with the fields it reveals in error when they have limits; a value that changes the screen beyond the form gets a full frame, as «States and variants» sets. A field's limits, such as a maximum length or an end date after its start, get no crop of their own: they are rules, placed as [rule cards](rule-cards.md#which-rules-go-on-the-canvas) sets. A crop per field or per message would differ from the invalid input crop only in which field is marked, adding crops to review and no decision.
