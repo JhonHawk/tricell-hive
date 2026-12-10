@@ -1130,8 +1130,9 @@ var singleIDToken = regexp.MustCompile(`\b[A-Z]\d{1,2}(?:-[A-Z])?\b`)
 // citation (optional space, then one of these). A plain ASCII hyphen is
 // deliberately excluded: it is a valid *range separator* (rangeIDToken) but
 // never itself a gloss, so a range's own connecting dash is never mistaken
-// for having glossed its first endpoint.
-var glossMarks = map[rune]bool{'(': true, '—': true, '–': true, ':': true}
+// for having glossed its first endpoint. The middle dot is flow-build's task
+// progress line, `✓ T<n> · <done>/<total> · <title>`.
+var glossMarks = map[rune]bool{'(': true, '—': true, '–': true, ':': true, '·': true}
 
 // idOccurrence is one ID or ID-range match inside a single field string
 // (an assistant text block, or one question/label/description field of a
@@ -1212,7 +1213,7 @@ func rangeMembers(o idOccurrence) []string {
 // glossedAt reports whether field, right after byte offset end (optional
 // spaces, then one of glossMarks), glosses whatever ends at end. It is the
 // only rule-1 check (design.md's "optional space and (, —, –, or :", archived record quoted in
-// translation from Spanish); rule 2
+// translation from Spanish, plus the middle dot of glossMarks); rule 2
 // (an option label with a non-empty description) and rule 3 (the occurrence
 // is itself, or shares a definition with, the line/field that defines it)
 // are applied by the caller, which already knows the field's role.
