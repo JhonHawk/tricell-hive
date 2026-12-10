@@ -17,7 +17,7 @@ Both sources above leave out one kind of rule: a field's limit, one of those [fo
 
 Then place each rule you keep by its status:
 
-- `approved` and `stated`: an annotation, as «Write the annotations» sets, on the frame that shows its element, such as the screen, a state or a crop, as [draw](draw.md#states-and-variants) sets. A rule of a frame this work did not create, other than one the request names as its target, is a row of the card instead, in a decisions or specification block, since this work changes no node it did not create.
+- `approved` and `stated`: an annotation, as «Write the annotations» sets, on the one frame where the rule acts, as [draw](draw.md#states-and-variants) sets its frames: a rule of a state goes on that state's frame or crop, such as the rule of Save on the edit mode, the rule of a message on the form in error and the rule of Delete on the open menu, not on the screen's frame that also shows the element, and the screen's frame holds only the rules of its default state and of its component states, which have no frame of their own, as «Write the annotations» sets. A rule goes on one frame only. A rule of a frame this work did not create, other than one the request names as its target, is a row of the card instead, in a decisions or specification block, since this work changes no node it did not create.
 - `proposed` and `assumption`, and a rule «After the design stage» cancels: a row of the screen's card.
 
 A screen with no card row gets no card. A `scope` rule has stopped its screens, so it has no frame, no annotation and no card. A screen's states, its crops and its 440 px frames share the screen's card: draw no second one. A screen drawn with alternatives gets one card per alternative.
