@@ -1213,7 +1213,7 @@ func rangeMembers(o idOccurrence) []string {
 // glossedAt reports whether field, right after byte offset end (optional
 // spaces, then one of glossMarks), glosses whatever ends at end. It is the
 // only rule-1 check (design.md's "optional space and (, —, –, or :", archived record quoted in
-// translation from Spanish, plus the middle dot of glossMarks); rule 2
+// translation from Spanish); rule 2
 // (an option label with a non-empty description) and rule 3 (the occurrence
 // is itself, or shares a definition with, the line/field that defines it)
 // are applied by the caller, which already knows the field's role.
