@@ -13,7 +13,7 @@ raise the minor or the patch version.
 ### Changed
 
 - A design's rule cards group their rows by origin, rules still to decide
-  first, each with the ID of the question that asks it, then assumptions, decisions, the specification and
+  first, then assumptions, decisions, the specification and
   cancelled rules, under a line that counts them. Each row opens in bold with
   the part of the screen it governs, and the origin no longer takes a line of
   its own, so a card is shorter and shows first what the user must answer.

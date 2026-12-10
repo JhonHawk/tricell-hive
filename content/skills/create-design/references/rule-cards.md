@@ -6,9 +6,9 @@ A rule card is an annotation beside a frame that lists the business rules shapin
 
 ## Which rules go on a card
 
-For each frame the work drew, take:
+For each screen the work drew, take:
 
-- each `rule:` line of the example's record whose screen is that frame's, with status `proposed`, `assumption`, `approved` or `stated`;
+- each `rule:` line of the example's record whose screen is that one, with status `proposed`, `assumption`, `approved` or `stated`;
 - each rule that is [stated](../../hive-core/business/business-rules.md#what-a-business-rule-is) and shapes that screen and that the record does not already hold.
 
 Keep a rule only when its condition or its consequence is not written in the frame's visible text: leave out a rule that a label, a helper text or a message of the frame already says in full. Add each stated rule you keep to the record only when that screen has no line for it, as `rule: <the rule> · screen <name> · stated: <source> · found by drawer`.
@@ -21,11 +21,11 @@ A frame with no rule to keep gets no card. A `scope` rule has stopped its screen
 
 Draw them after the first review's findings are fixed and its unsettled rules recorded, never before: the first reviewer must list the unsettled rules without seeing yours. For several screens, that review is the one of the whole set, not the earlier review of the first screen alone (which gets no cards and no follow-up).
 
-- Use the annotation component of the library [design library](design-library.md) binds when it holds one; otherwise define one card component in the file, on the tool's automatic layout and bound to the file's variables, as a piece of this work with its `candidate:` line, and place one instance per frame. Set each card to 400 px wide, whatever component it comes from, so the slot [canvas sections](sections.md) keeps for it fits.
+- Use the annotation component of the library [design library](design-library.md) binds when it holds one; otherwise define one card component in the file, on the tool's automatic layout and bound to the file's variables, as a piece of this work with its `candidate:` line, and place one instance per screen, and per alternative of a screen. Set each card to 400 px wide, whatever component it comes from, so the slot [canvas sections](sections.md) keeps for it fits.
 - Place each card outside its frame's bounds, to the right, aligned to the frame's top and 40 px away, so an export of the frame leaves it out. [Canvas sections](sections.md) sets the section that holds it and the slot it keeps between two frames. Never move a frame this work did not create to make room: ask it as a decision first.
 - Open the card with a heading that says it is a design annotation and not interface, then the screen's name, then one line that counts its rules by origin, such as `19 rules · 9 still to decide · 2 assumptions · 4 decisions · 4 specification`, followed by `Ticket: ABC-123` when the work names a ticket, all in the session language. Every later change to the card's rows, at step 7, in the mobile phase or after the design stage, updates this line in the same edit.
 - Group the rows in blocks by origin, each headed by its origin and its count, in this order, since the reader first needs what they must answer and a heading states the origin once for all its rows; leave out a block with no rows:
-  1. still to decide, for a `proposed` rule; once the approval round asks the rule as a decision, its row ends with that decision's ID, such as `· D12`, so the user matches the card with the question;
+  1. still to decide, for a `proposed` rule;
   2. assumptions;
   3. decisions, for an `approved` rule, with the date in the heading while every row shares it, otherwise at the end of each row;
   4. specification, for a `stated` rule, each row ending with its source's own identifiers when it has them, such as `· R559, R610`, in a muted color;

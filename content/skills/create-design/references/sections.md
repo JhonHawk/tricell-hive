@@ -25,7 +25,7 @@ Name each section `NN · <what it holds>`: a two-digit number in creation order,
 
 Name each child section `N · <view or flow>`: a number from 1 in the order of the child sections and the view's or flow's name in the session language, such as `2 · Requests`. The canvas shows that name, so a child section has no label of its own. A mobile twin repeats its web section's child sections with their numbers and names and leaves out one it has no frame for, without renumbering the others, so a view or flow keeps its number on both sides.
 
-Fill each section so its frames, which are usually white, stand apart from it and a child section stands apart from its parent: the fill the page's existing sections use for the same kind of section (an app's, its child sections, Assets or Moodboard), otherwise `#E5E5E5` for a section on the page and `#F2F2F2` for a child section. Never leave a section in the tool's white default.
+Fill each section so its frames, which are usually white, stand apart from it and a child section stands apart from its parent: the fill the page's existing sections use for the same kind of section (an app's, its child sections, Assets or Moodboard) when it is not white, otherwise `#E5E5E5` for a section on the page and `#F2F2F2` for a child section. Never leave a section in the tool's white default.
 
 ## Inside a section
 
@@ -34,7 +34,7 @@ Fill each section so its frames, which are usually white, stand apart from it an
 - **Alternatives.** Place below a screen, aligned to its left edge, each alternative example of it that the user asked for.
 - **Step with cards.** In a section whose frames carry rule cards, a web section or the section of an app that runs only on mobile, each screen has a card's slot: the 400 px card 40 px to its right, as [rule cards](rule-cards.md) places it, then 200 px to the next frame. The step from one screen's left edge to the next frame is the screen's width plus 640 px: 2080 px for a 1440 px frame and 1080 px for a 440 px one. A screen without a card keeps its slot empty, so every screen keeps the same step. A state or variant shares its screen's card, as [rule cards](rule-cards.md) sets, and keeps no slot: 200 px to the next frame.
 - **Mobile step.** In a mobile twin, frames carry no card, since each shares its web screen's card as [rule cards](rule-cards.md) sets, and the step is 540 px: 440 px frames 100 px apart. A child section holds the mobile frames of the screens and states of its web child section, in the same order, with the «States and variants» text before the first state.
-- **Section bounds.** Resize each child section to fit its content with 80 px of padding on every side, then its app section to fit its child sections the same way, after each node added, moved, redrawn or removed.
+- **Section bounds.** Resize each child section to fit its content, keeping its top edge 120 px above its screens' tops and 80 px of padding on the other sides, then its app section to fit its child sections the same way, after each node added, moved, redrawn or removed.
 
 ## Where sections go
 
@@ -53,4 +53,4 @@ Never move into a section, move or rename a node this work did not create. The f
 
 ## Record and removal
 
-Add one `canvas section: <name> · <node>` line per section, each child section and the mobile twin included, to the example's record, next to the frames' nodes. When a step removes frames (the alternatives not chosen at step 7, the frames of a screen stopped by a `scope` rule), resize their section; delete a section this work created only when it is left empty, and its record line with it. When the connection errors creating a section or has none, draw the frames in the same order without one, each view or flow in a row of its own and say so in step 6's message.
+Add one `canvas section: <name> · <node>` line per section, each child section and the mobile twin included, to the example's record, next to the frames' nodes. When a step removes frames (the alternatives not chosen at step 7, the frames of a screen stopped by a `scope` rule), resize their section; delete a section this work created only when it is left empty, and its record line with it. When the connection errors creating a section or has none, draw the frames in the same order without one: each view or flow in a row of its own, 200 px below the one before, with a text node `N · <view or flow>` 80 px above its first frame, and say so in step 6's message.
