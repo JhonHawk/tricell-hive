@@ -13,10 +13,17 @@ raise the minor or the patch version.
 ### Changed
 
 - A design's rule cards group their rows by origin, rules still to decide
-  first, each with the ID of the question that asks it, then assumptions, decisions, the specification and
+  first, each with a number it keeps, then assumptions, decisions, the specification and
   cancelled rules, under a line that counts them. Each row opens in bold with
   the part of the screen it governs, and the origin no longer takes a line of
   its own, so a card is shorter and shows first what the user must answer.
+- A design's app section holds one child section per view of a module, or
+  per flow when its screens follow one another on one task, instead of rows
+  under a text label, so each view has a name in the layers panel. States and
+  variants share their screen's rule card and keep no empty card slot.
+  Sections take the fill the page's sections use, otherwise light gray with a
+  lighter child section, instead of the tool's white default, which hid white
+  frames.
 - Four rule leaves (waits, delegated tracker writes, plan record and plan
   review) no longer carry the sessions, dates or issue number behind their
   rules. Each rule and its reason are unchanged.
