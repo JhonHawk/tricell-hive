@@ -15,7 +15,7 @@ Keep a rule only when its condition or its consequence is not written in the fra
 
 Both sources above leave out one kind of rule: a field's limit, one of those [form validation](../../hive-core/build/form-validation.md) lists, that form validation reuses from the ticket, a spec, the storage's capacity or an existing field holding the same data. The plan sets such a limit from that same source, and a row per field would bury the rules the user has to answer. Any other limit keeps its row with its record status (`proposed`, `assumption` or `approved`), as any rule does.
 
-A frame with no rule to keep gets no card. A `scope` rule has stopped its screens, so it has no frame and no card. The 440 px frames of a web screen served on mobile share their screen's card: draw no second one. A rule that holds only on mobile, or a difference of behavior only the mobile frames show, goes on that card in a row whose origin line starts with «on mobile», added when the [mobile phase](approval.md#mobile-phase) draws those frames; a frame with no card gets one then. A screen drawn with alternatives gets one card per alternative.
+A frame with no rule to keep gets no card. A `scope` rule has stopped its screens, so it has no frame and no card. The 440 px frames of a web screen served on mobile share their screen's card: draw no second one. A rule that holds only on mobile, or a difference of behavior only the mobile frames show, goes on that card in a row that opens with «on mobile», in its origin's block, added when the [mobile phase](approval.md#mobile-phase) draws those frames; a frame with no card gets one then. A screen drawn with alternatives gets one card per alternative.
 
 ## Draw the cards
 
@@ -23,22 +23,28 @@ Draw them after the first review's findings are fixed and its unsettled rules re
 
 - Use the annotation component of the library [design library](design-library.md) binds when it holds one; otherwise define one card component in the file, on the tool's automatic layout and bound to the file's variables, as a piece of this work with its `candidate:` line, and place one instance per frame. Set each card to 400 px wide, whatever component it comes from, so the slot [canvas sections](sections.md) keeps for it fits.
 - Place each card outside its frame's bounds, to the right, aligned to the frame's top and 40 px away, so an export of the frame leaves it out. [Canvas sections](sections.md) sets the section that holds it and the slot it keeps between two frames. Never move a frame this work did not create to make room: ask it as a decision first.
-- Open the card with a heading that says it is a design annotation and not interface, in the session language.
-- Write one row per rule: a line with its origin, then the rule below it in one or two sentences of plain words, never a decision ID alone, with a blank line between rows. The origin is one of these, named in the session language, such as `Specification · R559, R610` or `Decision · 28 Nov 2026`: the specification, for a `stated` rule, followed by the source's own identifiers when it has them; a decision, for an `approved` rule, followed by its date; an assumption; still to decide, for a `proposed` rule; or cancelled, followed by the date, the source that cancelled it and the reason, for a row «After the design stage» marks. A rule that holds only on the 440 px frames puts «on mobile» before its origin, such as `On mobile · Still to decide`, and keeps it when its row is rewritten or cancelled.
-- Put on a card no row that repeats the frame's text and no rule of another screen.
+- Open the card with a heading that says it is a design annotation and not interface, then the screen's name, then one line that counts its rules by origin, such as `19 rules · 9 still to decide · 2 assumptions · 4 decisions · 4 specification`, followed by `Ticket: ABC-123` when the work names a ticket, all in the session language. Every later change to the card's rows, at step 7, in the mobile phase or after the design stage, updates this line in the same edit.
+- Group the rows in blocks by origin, each headed by its origin and its count, in this order, since the reader first needs what they must answer and a heading states the origin once for all its rows; leave out a block with no rows:
+  1. still to decide, for a `proposed` rule; once the approval round asks the rule as a decision, its row ends with that decision's ID, such as `· D12`, so the user matches the card with the question;
+  2. assumptions;
+  3. decisions, for an `approved` rule, with the date in the heading while every row shares it, otherwise at the end of each row;
+  4. specification, for a `stated` rule, each row ending with its source's own identifiers when it has them, such as `· R559, R610`, in a muted color;
+  5. cancelled, for a row «After the design stage» marks, each row ending with the date, the source that cancelled it and the reason.
+- Write each row as one paragraph that opens, in bold, with the element of the frame it governs, such as a column, an action or a field, or the screen when it governs no single element, then the rule in one or two sentences of plain words, never a decision ID alone. A rule that holds only on the 440 px frames opens with «on mobile» before its element, such as `**On mobile · Actions column:**`, and keeps it when its row is rewritten or cancelled.
+- Put on a card no rule of another screen.
 - Add one `card: <screen> · <node>` line per card to the example's record, where those lines stay.
 
 Then the one follow-up review of step 5 covers the cards together with the corrected frames, and runs for the cards alone when no frame was corrected; its brief gives each card's node, as [frame review brief](frame-review-brief.md) sets. Fix what holds. The cards get no further review.
 
 ## When the user answers a rule
 
-At step 7, in the same turn the record's line becomes `approved`, rewrite that rule's row: its origin becomes a decision with the date, and its text the answer. When the answer replaces a rule a card shows as stated, correct that card as «After the design stage» sets: the stated row stays, marked as cancelled, beside the new one. When step 7 removes the alternatives not chosen, remove their cards and `card:` lines with them.
+At step 7, in the same turn the record's line becomes `approved`, move that rule's row to the decisions block with the answer as its text and the date. When the answer replaces a rule a card shows as stated, correct that card as «After the design stage» sets: the stated row moves to the cancelled block. When step 7 removes the alternatives not chosen, remove their cards and `card:` lines with them.
 
 ## After the design stage
 
 When a later flow records a change to a rule a card shows, as [business rules](../../hive-core/business/business-rules.md) sets, the main thread also does one of these in the same turn:
 
-- With a connection that can write to that Figma file, correct the card: mark the earlier row as cancelled, its origin line naming the date, the source that cancelled it and the reason, and add a row for the rule that replaces it; never delete the earlier row. Change only the card nodes the example's record lists in its `card:` lines, which the global guidance's «Scope and authorization» authorizes without a question. Never change a frame or any other node from outside the design stage.
+- With a connection that can write to that Figma file, correct the card: move the earlier row to the cancelled block, ending with the date, the source that cancelled it and the reason, add a row for the rule that replaces it in its block; never delete the earlier row. Change only the card nodes the example's record lists in its `card:` lines, which the global guidance's «Scope and authorization» authorizes without a question. Never change a frame or any other node from outside the design stage.
 - Without that connection, without those `card:` lines where the flow runs, or when the write fails, add `card stale: <screen> · <rule>` to the work's rule record.
 
 When a decision contradicts what an approved frame itself shows (a region, an action, a state or a text), add `frame stale: <node> · <rule>` to the work's rule record and say so in that turn's message. The build follows the decision, and no flow redraws the frame outside the design stage. The close names each `card stale:` and `frame stale:` line in its final report, as left open.
