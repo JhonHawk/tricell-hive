@@ -17,7 +17,7 @@ When a decision, or a rule you or a child assumed, adds, replaces or cancels a b
 - A child reports a rule it had to assume: check it against the sources, record it the same way and state it. A child never writes the record, the ticket or the design file; the brief of a child that builds or draws asks it to report each such rule.
 - A flow starts after research: write as `approved` each rule the user decided in research that no source states. Research itself writes no record and no ticket.
 
-When the rule that changes is on a rule card, or a decision contradicts an approved frame, also follow «After the design stage» of [rule cards](../../create-design/references/rule-cards.md).
+When the rule that changes is on the design's canvas, or a decision contradicts an approved frame, also follow «After the design stage» of [rule cards](../../create-design/references/rule-cards.md).
 
 [Plan record](../plan/plan-record.md#plan-file) sets the spec edit for a rule that changes an observable behavior; when a repository file states a rule the work cancels or replaces, the plan has a task that updates it. A document outside the repository is never edited: the ticket's section records the change.
 

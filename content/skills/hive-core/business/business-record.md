@@ -12,7 +12,7 @@ Write the rule in plain words a reader outside the conversation understands. The
 - `assumption`: adopted without asking, as [questions](../messages/questions.md) «Decide and list» sets.
 - `scope`: it changes the scope, as step 5 of [create-design](../../create-design/SKILL.md) sets.
 - `approved <date>: <answer>`: the user decided it.
-- `stated: <source>`: a source already says it. Only an example's record holds this status, for its rule card, as [rule cards](../../create-design/references/rule-cards.md) sets; the plan does not copy these lines.
+- `stated: <source>`: a source already says it. Only an example's record holds this status, for the canvas, as [rule cards](../../create-design/references/rule-cards.md) sets; the plan does not copy these lines.
 - `cancelled <date>: <reason> · replaced by <the rule that replaces it>`: a later decision replaced it.
 
 Never delete a rule's line or change the rule it states. When a decision replaces a rule the record holds, change that line's status to `cancelled` and add the new rule as its own line. When it replaces a rule that only the ticket or the documentation states, add that rule as a quoted line with where it was stated, already `cancelled`, and add the new rule. The reason says why the earlier rule no longer holds, in words its author can read.
