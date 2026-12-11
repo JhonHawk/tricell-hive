@@ -462,8 +462,8 @@ lists where each flow loops.
   implements authorized work. It ends at a built candidate and hands it to Verify.
 - [Verify](https://hive.tricell.tech/flows/verify/) ([skill](content/skills/flow-verify/SKILL.md)) checks the candidate at a level
   your delivery, review and UI answers and your request set: affected tests, runtime and UI
-  checks, the full suite and the code review every change that is not mechanical
-  gets, a security review recommended when the change touches a security
+  checks, the full suite, a code review scaled by the change's risk (two independent
+  reviews for a risky change, none where you validate it yourself), a security review recommended when the change touches a security
   boundary, and your validation through a walkthrough, and then integrates it.
   The checks that always run for each kind of change hold in every delivery
   mode, and the final report ends with how to try the change yourself.
