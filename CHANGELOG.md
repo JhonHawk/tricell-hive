@@ -12,6 +12,11 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A plan's external facts are measured by the main thread, with the command
+  and an excerpt of its output for each fact; they go to one read-only child
+  per system only when they need more than 5 large reads, and the main thread
+  takes a child's excerpt without running its command again. Two or more
+  systems no longer require a child each.
 - A rule annotation goes on the frame where the rule acts in each screen it
   governs, such as the edit mode for the rule of Save, not on the screen's
   default frame.
