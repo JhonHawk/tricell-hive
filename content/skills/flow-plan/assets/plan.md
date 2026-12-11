@@ -134,7 +134,7 @@ None: the tasks take no effect on an external system.
 | Tests of each task | When the task closes, locally | The task's command passes | Covered by the implementation |
 | Full suite | Right before each push, locally (at the end under `hold`) | <command> | Covered by the implementation |
 | UI check | Final candidate, locally | <viewports, themes, reviewer> | Covered by the implementation |
-| Code review | Final candidate, before the push or the validation stop | <mechanism> | The review answer |
+| Code review | Final candidate, before the push or the validation stop | <mechanism, and its depth: none, one or two reviews> | The review answer |
 
 <The human walk, when the delivery stops for validation: the stack to serve, the account, and the steps.>
 
