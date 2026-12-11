@@ -19,6 +19,14 @@ var (
 	// headlessOff is a Playwright launch option that shows the window:
 	// `headless: false`, `headless:!live` or Python's `headless=False`.
 	headlessOff = regexp.MustCompile(`\bheadless\s*[:=]\s*(?:false\b|False\b|!)`)
+	// launchHeadlessOff is that option inside a browser launch call, in the
+	// syntax of the language that runs it: `chromium.launch({ headless: false })`
+	// in JavaScript, `chromium.launch(headless=False)` in Python. Text in one
+	// language that names the other's call is data, not a launch.
+	launchHeadlessOff = map[bool]*regexp.Regexp{
+		false: regexp.MustCompile(`\blaunch\w*\(\s*\{[^)]*?\bheadless\s*:\s*(?:false\b|!)`),
+		true:  regexp.MustCompile(`\blaunch\w*\([^)]*?\bheadless\s*=\s*False\b`),
+	}
 	// briefCode is an inline code span or a fenced block of a child's brief:
 	// only code there is a command the child is told to run.
 	briefCode = regexp.MustCompile("(?s)```[a-z]*\\n(.*?)```|`([^`\\n]+)`")
@@ -207,7 +215,6 @@ func configHeaded(path string) (headed, ok bool) {
 // window: inline code or a heredoc fed to a script runner that sets headless
 // off, or the Playwright CLI run headed or in its always-visible commands.
 func visiblePlaywright(command string) bool {
-	inlineOff := headlessOff.MatchString(command)
 	for _, args := range shellSegments(inlineShellHeredocs(expandAssignments(command)), 0) {
 		words, _ := launchedWords(args, map[string]string{})
 		if len(words) == 0 {
@@ -223,9 +230,9 @@ func visiblePlaywright(command string) bool {
 					return true
 				}
 			}
-		case scriptRunners[name] && inlineOff:
+		case scriptRunners[name] && launchHeadlessOff[strings.HasPrefix(name, "python")].MatchString(command):
 			for _, w := range words[1:] {
-				if w == "-e" || w == "-c" || w == "--eval" || strings.HasPrefix(w, "<<") || headlessOff.MatchString(w) {
+				if w == "-e" || w == "-c" || w == "--eval" || strings.HasPrefix(w, "<<") {
 					return true
 				}
 			}
@@ -314,7 +321,7 @@ func briefBrowser(e traceEvent) string {
 		}
 		for _, m := range briefCode.FindAllStringSubmatch(text, -1) {
 			code := m[1] + m[2]
-			if headlessOff.MatchString(code) {
+			if launchHeadlessOff[false].MatchString(code) || launchHeadlessOff[true].MatchString(code) {
 				return "fail"
 			}
 			for _, call := range browserCalls(code) {
