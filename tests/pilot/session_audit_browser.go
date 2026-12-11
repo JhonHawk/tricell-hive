@@ -45,9 +45,7 @@ var (
 // browserCall is one agent-browser command of a shell line.
 type browserCall struct {
 	session string
-	// headed is set when the command asks for a visible window: --headed,
-	// AGENT_BROWSER_HEADED, or a --config file whose JSON sets "headed".
-	headed bool
+	headed  bool
 	// configUnread names a --config file the audit cannot read now, so
 	// whether it shows a window is unknown.
 	configUnread bool
