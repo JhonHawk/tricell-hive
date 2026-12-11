@@ -32,7 +32,7 @@ At entry, read the work's `Playbook` record in its checkpoint; a kind with no fi
    - under `interactive`, when the work item has no surface, as the global guidance's «Delivery» defines it, say in one line that it has nothing for the user to validate and continue without asking;
    - when the delivery stops for validation, which is `interactive` with a work item that has a surface:
      - show the result while the reviews run, with the walkthrough for a UI change, naming each difference from the approved example that step 1 found, and say that the reviews are still running and that approval is subject to their findings;
-     - ask the user to approve or request corrections with the Validation template of [gate questions](../hive-core/messages/questions/gate.md), with the options that [open the viewer](../hive-core/ui/viewer-open.md) sets;
+     - ask the user to approve or request corrections with the Validation template of [gate questions](../hive-core/messages/questions/gate.md), with the option that [open the browser](../hive-core/ui/browser-open.md) sets;
      - ask this and any other question of verify, such as an authorization the walk needs, as [asking a round](../hive-core/messages/questions.md) sets.
 3. When the user's answer and the reviews are in, act on each name a review reports as the naming leaf sets, and follow [review findings](../hive-core/review/review-findings.md).
 4. When that round changed something visible, show only those screens with the walkthrough and ask again; otherwise continue. In a plan with a `## Delivery units` section, tick and record its boxes as [plan record](../hive-core/plan/plan-record.md#plan-file) sets.

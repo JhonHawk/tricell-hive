@@ -12,6 +12,16 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A stop where the user reviews a served web app offers **Open the browser**
+  in place of opening the viewer, in a terminal and with a host's browser
+  pane alike: one window per agent session at the screen to try, signed in
+  when the account allows it, whose page follows the window's size so the
+  user can resize it to check other widths. Once picked, the choice holds for
+  the session: each correction and each later stop reloads the window on the
+  latest view and says so before asking again. **Open signed in** is folded
+  into it, a native app's stop offers nothing, and the viewer opens only when
+  the user asks for it. The leaf `hive-core/ui/viewer-open.md` is now
+  `hive-core/ui/browser-open.md`.
 - A plan's external facts are measured by the main thread, with the command
   and an excerpt of its output for each fact; they go to one read-only child
   per system only when they need more than 5 large reads, and the main thread
