@@ -4,7 +4,7 @@ Read before editing a rule record line. It holds the format, statuses and locati
 
 Each work item has one rule record, a list of lines in this format:
 
-`rule: <the rule> · screen <name, or none> · <status> · found by <drawer | reviewer | research | plan | build | verify>`
+`rule: <the rule> · screen <names, or none> · <status> · found by <drawer | reviewer | research | plan | build | verify>`
 
 Write the rule in plain words a reader outside the conversation understands. The status is one of:
 

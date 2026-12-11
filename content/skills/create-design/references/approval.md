@@ -12,7 +12,7 @@ When a correction of the user sets a convention for screens beyond this one, suc
 
 ## Record the approval
 
-In the same turn the user answers a rule, write its line as `approved <date>: <answer>` and move it from its card's row to an annotation, as [rule cards](rule-cards.md#when-the-user-answers-a-rule) sets. In the same turn the user answers the set's approval decision:
+In the same turn the user answers a rule, write its line as `approved <date>: <answer>` and move it from its card's row to annotations, as [rule cards](rule-cards.md#when-the-user-answers-a-rule) sets. In the same turn the user answers the set's approval decision:
 
 - replace each approved screen's status line with `approved <date>`;
 - leave unapproved only the screens named for correction or kept pending for a redraw by the choice above, and preserve the others' approval;
