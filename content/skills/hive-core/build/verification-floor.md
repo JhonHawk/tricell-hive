@@ -18,7 +18,7 @@ What always runs for each kind of change; each check keeps its own rule, linked 
 ## Code review depth
 
 - A risky change, or one that changes behavior while its diff adds or changes no test, gets the review mechanism in force plus an independent `hive-review-code` child, launched in one message.
-- Any other change gets the mechanism in force, except one the delivery stops for the user to validate, or under `hold`: the user's check replaces the review, so it gets none, and its commits carry an `Unreviewed: <reason>` line ([git commit](../git/git-commit.md)).
+- Any other change gets the mechanism in force, except one the user validates at the delivery's stop or under `hold`, outside unattended work: that check replaces the review, and each commit that delivers it, later ones included, carries an `Unreviewed: <reason>` line ([git commit](../git/git-commit.md)).
 
 ## What the report carries
 
