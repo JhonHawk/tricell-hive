@@ -21,9 +21,9 @@ D - **hold**: no commit and no publication; the verified working tree is the res
 ```
 
 ```
-❓ **Review** - **Which code review runs on the candidate before your validation or the push?**
+❓ **Review** - **Which mechanism runs this change's code review?**
 
-Situation: <what the change touches; a review the repository already runs on every pull request, by name>
+Situation: <what the change touches; how many reviews the [code review depth](../../build/verification-floor.md#code-review-depth) gives it, none included; a review the repository already runs on every pull request, by name>
 
 A - (★) **Native: <host> <command>**: <host>'s own review of the diff.
 
