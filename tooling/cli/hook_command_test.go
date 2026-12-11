@@ -603,6 +603,9 @@ func TestHookDeniesAQuestionCardOutOfFormat(t *testing.T) {
 		{"grok envelope", "grok", "claude",
 			`{"sessionId":"01a2","cwd":"/w","toolName":"ask_user_question","toolInput":{"questions":[{"question":"Which?","options":[{"label":"Keep (Recommended)"},{"label":"Drop"}]}]}}`,
 			"question 1: an option without its letter and dash"},
+		{"codex, middle dot and trailing star", "codex", "codex",
+			`{"session_id":"cx-1","cwd":"/w","hook_event_name":"PreToolUse","tool_name":"request_user_input","tool_input":{"questions":[{"id":"d97","header":"D97","question":"Approve?","options":[{"label":"A · Approve (★)","description":"d"},{"label":"B · Fix a view","description":"d"}]}]}}`,
+			"question 1: an option without its letter and dash"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			withHookHost(t, c.process, nil)
@@ -640,6 +643,8 @@ func TestHookLetsEveryOtherPreToolUsePass(t *testing.T) {
 			`{"session_id":"cc-1","cwd":"/w","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","multiSelect":true,"options":[{"label":"A - Keep"},{"label":"B - Drop"}]}]}}`},
 		{"grok multi_select without a star", "grok",
 			`{"sessionId":"01a2","cwd":"/w","toolName":"ask_user_question","toolInput":{"questions":[{"question":"Which?","multi_select":true,"options":[{"label":"A - Keep"},{"label":"B - Drop"}]}]}}`},
+		{"codex card in format", "codex",
+			`{"session_id":"cx-1","cwd":"/w","tool_name":"request_user_input","tool_input":{"questions":[{"id":"d95","header":"D95","question":"Approve?","options":[{"label":"A - (★) Approve (Recommended)","description":"d"},{"label":"B - Fix a view","description":"d"}]}]}}`},
 		{"input it cannot read", "claude",
 			`{"session_id":"cc-1","cwd":"/w","tool_name":"AskUserQuestion","tool_input":"not an object"}`},
 		{"another tool", "claude",

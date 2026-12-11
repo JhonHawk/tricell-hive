@@ -99,7 +99,7 @@ func TestDoctorAndStatusShowTheHookEntriesPerHost(t *testing.T) {
 		}
 		return out
 	}
-	if n := len(rows()); n != 8+4+4 {
+	if n := len(rows()); n != 8+5+4 {
 		t.Fatalf("hook entry rows = %d", n)
 	}
 	text := sectionText(installationSection(o, loadDoctorState(o)))
