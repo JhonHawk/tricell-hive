@@ -12,8 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
-- A rule annotation goes on the one frame where the rule acts, such as the
-  edit mode for the rule of Save, not on the screen's default frame.
+- A rule annotation goes on the frame where the rule acts in each screen it
+  governs, such as the edit mode for the rule of Save, not on the screen's
+  default frame.
 - `create-design` draws prototype interactions only when the user asks for a
   prototype, and only for the flows the user names, with dialogs and menus as
   overlays and no full copies of region states; a later run removes copies and
