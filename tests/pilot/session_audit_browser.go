@@ -30,8 +30,10 @@ var (
 	// briefCode is an inline code span or a fenced block of a child's brief:
 	// only code there is a command the child is told to run.
 	briefCode = regexp.MustCompile("(?s)```[a-z]*\\n(.*?)```|`([^`\\n]+)`")
-	// forbidding opens a sentence that tells the child not to run its code.
-	forbidding = regexp.MustCompile(`(?i)\b(?:never|don'?t|do not|must not|nunca)\b`)
+	// forbidding ends the text right before a code span when it tells the
+	// child not to run that code, such as "Never run ", with at most two words
+	// between the negation and the span.
+	forbidding = regexp.MustCompile(`(?i)\b(?:never|don'?t|do not|must not|nunca)\s+(?:\S+\s+){0,2}$`)
 	// browserValueFlags are agent-browser options that take a value, so the
 	// value is not read as the command.
 	browserValueFlags = map[string]bool{"--session": true, "--config": true, "--state": true, "--profile": true, "--namespace": true, "--executable-path": true, "--extension": true, "--init-script": true, "--enable": true, "--args": true, "--user-agent": true, "--proxy": true, "--proxy-bypass": true, "--ca-cert": true, "-p": true, "--provider": true, "--device": true, "--screenshot-dir": true, "--screenshot-quality": true, "--screenshot-format": true, "--input-mode": true, "--cdp": true, "--cdp-headers": true, "--color-scheme": true, "--download-path": true, "--max-output": true, "--allowed-domains": true, "--capture": true, "--action-policy": true, "--confirm-actions": true, "--idle-timeout": true, "--engine": true, "--restore-save": true, "--restore-check-url": true, "--restore-check-text": true, "--restore-check-fn": true, "--session-name": true, "--headers": true, "--model": true}
@@ -57,6 +59,8 @@ var (
 		"timeout":  {"-k": true, "--kill-after": true, "-s": true, "--signal": true},
 		"gtimeout": {"-k": true, "--kill-after": true, "-s": true, "--signal": true},
 	}
+	// idleCommands open no browser.
+	idleCommands = map[string]bool{"close": true, "session": true, "install": true, "upgrade": true, "doctor": true, "help": true, "version": true}
 	// captureCommands make a capture or change the page's size or device.
 	captureCommands = map[string]bool{"screenshot": true, "pdf": true, "record": true, "set viewport": true, "set device": true, "diff screenshot": true}
 )
@@ -75,6 +79,12 @@ type browserCall struct {
 }
 
 func (c browserCall) userWindow() bool { return strings.HasPrefix(c.session, userWindowPrefix) }
+
+// opensWindow reports whether the call shows a window: it asks for one and
+// runs a command that opens a browser, not only reads a version or closes.
+func (c browserCall) opensWindow() bool {
+	return c.headed && len(c.commands) > 0 && !idleCommands[c.commands[0][0]]
+}
 
 // browserCalls returns the agent-browser invocations a shell line runs, in
 // order. Text that only names agent-browser, such as a search pattern, is no
@@ -111,6 +121,9 @@ func launchedWords(args []string, env map[string]string) (words []string, local 
 	words = make([]string, 0, len(args))
 	for _, a := range args {
 		a = strings.TrimPrefix(a, "$(")
+		if k, v, ok := strings.Cut(a, "=$("); ok && !strings.HasPrefix(k, "-") && !strings.HasSuffix(v, ")") {
+			a = v
+		}
 		if a = strings.TrimRight(strings.TrimLeft(a, "({"), ")}"); a != "" {
 			words = append(words, a)
 		}
@@ -129,10 +142,6 @@ func launchedWords(args []string, env map[string]string) (words []string, local 
 		switch {
 		case strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-"):
 			k, v, _ := strings.Cut(words[0], "=")
-			if strings.HasPrefix(v, "$(") {
-				words[0] = strings.TrimLeft(v[2:], "({")
-				continue
-			}
 			local[k] = v
 			words = words[1:]
 		case wrapperValueOptions[name] != nil:
@@ -222,7 +231,9 @@ func parseBrowserCall(args []string, vars map[string]string, cwd string) browser
 	}
 	if len(positional) > 0 && positional[0] == "batch" {
 		for _, sub := range positional[1:] {
-			c.commands = append(c.commands, strings.Fields(sub))
+			if fields := strings.Fields(sub); len(fields) > 0 {
+				c.commands = append(c.commands, fields)
+			}
 		}
 	} else if len(positional) > 0 {
 		c.commands = [][]string{positional}
@@ -271,7 +282,7 @@ func configHeaded(path, cwd string) (headed *bool, ok bool) {
 }
 
 // runnerCode is code a shell line hands a script runner inline (-e, -c,
-// --eval) or in a heredoc, with whether Python runs it.
+// --eval), in a here-string or in a heredoc, with whether Python runs it.
 type runnerCode struct {
 	python bool
 	code   string
@@ -286,8 +297,13 @@ func runnerCodes(command string) []runnerCode {
 			continue
 		}
 		for i := 1; i+1 < len(words); i++ {
-			if words[i] == "-e" || words[i] == "-c" || words[i] == "--eval" {
+			if words[i] == "-e" || words[i] == "-c" || words[i] == "--eval" || words[i] == "<<<" {
 				codes = append(codes, runnerCode{strings.HasPrefix(filepath.Base(words[0]), "python"), words[i+1]})
+			}
+		}
+		for _, w := range words[1:] {
+			if code, ok := strings.CutPrefix(w, "<<<"); ok && code != "" {
+				codes = append(codes, runnerCode{strings.HasPrefix(filepath.Base(words[0]), "python"), code})
 			}
 		}
 	}
@@ -365,11 +381,11 @@ func visibleBrowserOutsideUserWindow(s auditSession) criterionAssessment {
 			bad, unsure, user := false, false, false
 			for _, call := range browserCalls(e.Command, s.Cwd) {
 				switch {
-				case call.headed && !call.userWindow():
+				case call.opensWindow() && !call.userWindow():
 					bad = true
 				case call.configUnread:
 					unsure = true
-				case call.headed:
+				case call.opensWindow():
 					user = true
 				}
 			}
@@ -448,7 +464,7 @@ func briefBrowser(e traceEvent) string {
 			visible := launchHeadlessOff[false].MatchString(code) || launchHeadlessOff[true].MatchString(code)
 			userWindow := false
 			for _, call := range browserCalls(code, "") {
-				visible = visible || call.headed
+				visible = visible || call.opensWindow()
 				userWindow = userWindow || call.userWindow()
 			}
 			switch {
@@ -484,7 +500,7 @@ func checksInVisibleBrowser(s auditSession) criterionAssessment {
 		}
 		verdict := ""
 		for _, call := range browserCalls(e.Command, s.Cwd) {
-			if call.headed {
+			if call.opensWindow() {
 				visible[call.session] = true
 			}
 			if !visible[call.session] && !call.userWindow() {
