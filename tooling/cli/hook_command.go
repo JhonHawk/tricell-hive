@@ -11,7 +11,7 @@ package main
 // Codex adds what SessionStart prints to the model's developer context: there
 // the main session's start prints Hive's entry (codex.DeveloperContext).
 // PreToolUse runs only for the question tool (Claude Code's AskUserQuestion,
-// Grok's ask_user_question): a card whose option labels leave the format of
+// Grok's ask_user_question, Codex's request_user_input): a card whose option labels leave the format of
 // the questions leaf gets a deny decision whose reason tells the model how to
 // fix it (cardFormatDenial). Every other PreToolUse prints nothing and, like
 // the denial, sends no viewer event.
@@ -141,7 +141,7 @@ func runHook(args []string, stdin io.Reader) {
 // it cannot read lets the call run: an error here must never stop a question.
 func cardFormatDenial(payload map[string]any) string {
 	switch hostevent.Str(payload, "tool_name", "toolName") {
-	case "AskUserQuestion", "ask_user_question":
+	case "AskUserQuestion", "ask_user_question", codex.QuestionToolMatcher:
 	default:
 		return ""
 	}

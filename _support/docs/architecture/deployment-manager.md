@@ -243,7 +243,7 @@ Events never start or complete a stage, change authority, record approvals or
 close a work; a session end only updates activity. The hook prints nothing,
 except Antigravity's required reply and, when a Codex main session starts, is
 cleared or is compacted (not resumed or forked), the developer-context entry `hive-core/assets/codex-developer-context.md` with its
-`skill:` links rewritten, and, on `PreToolUse` for the question tool, the deny
+`skill:` links rewritten, and, on `PreToolUse` for the question tool of Claude Code, Grok or Codex, the deny
 decision for a card out of format (see the event list below); it finishes within 2 s and exits 0 on any error. Which host events exist and what
 each hook payload carries is in [host session events](host-session-events.md).
 
@@ -652,8 +652,11 @@ as it was, and it recognizes as Hive's only a command of the exact form
   turn it off, remove that group from the settings by hand; the next `hive
   update` adds it again.
 - Codex `<CodexHome>/hooks.json`: `SessionStart`, `UserPromptSubmit`,
-  `SubagentStart`, `SessionEnd`. `Stop` and `SubagentStop` are never registered
-  because Codex expects JSON on their stdout.
+  `SubagentStart`, `SessionEnd`, and `PreToolUse` in a group with the matcher
+  `request_user_input`, which Codex matches exactly, so
+  `request_user_input_async` stays out; the card check and its output are the
+  Claude Code entry's. `Stop` and `SubagentStop` are never registered because
+  Codex expects JSON on their stdout.
 - Cursor `<CursorHome>/hooks.json`, `{"version": 1, "hooks": {...}}` with handlers
   directly under each event: `sessionStart`, `beforeSubmitPrompt`, `stop`,
   `sessionEnd`. The format is verified in the installed code only; Cursor CLI's

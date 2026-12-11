@@ -44,7 +44,7 @@ publishes, and shows **From host** (**Del host** in Spanish) on them.
   captures and validations stay with the agent.
 - **Queue.** With the viewer stopped, hook events wait in a local queue and are
   sent, with a reconciliation from the host's session files, by the next hook run
-  or semantic command once it is running. Hooks print nothing (Antigravity's print the small JSON reply `agy` requires, Codex's session start prints Hive's message formats, and Claude Code's question-tool hook denies a card out of format) and always exit
+  or semantic command once it is running. Hooks print nothing (Antigravity's print the small JSON reply `agy` requires, Codex's session start prints Hive's message formats, and the question-tool hook of Claude Code and Codex denies a card out of format) and always exit
   successfully, so a failing viewer never disturbs the host.
 
 What each host registers and its known limits:
@@ -52,7 +52,7 @@ What each host registers and its known limits:
 | Host | What Hive installs | Limits |
 | --- | --- | --- |
 | Claude Code | Entries that call `hive hook` in `~/.claude/settings.json` (session start and end, prompts, subagents, native task created and completed), plus one before the question tool that sends a card whose options lack the `A - (★)` labels back to the agent to fix. | Claude Code holds settings hooks in an untrusted folder until you accept its workspace trust. |
-| Codex | Entries in `~/.codex/hooks.json` (session start and end, prompts, subagent start); session start also adds Hive's message formats as developer context. | Hive never writes Codex's trust: approve the hook from `/hooks`, and again after a Hive update that changes it, which `hive update` and `hive apply` say; until then Codex skips it. No native task events. |
+| Codex | Entries in `~/.codex/hooks.json` (session start and end, prompts, subagent start), plus one before `request_user_input` that sends a card whose options lack the `A - (★)` labels back to the agent to fix; session start also adds Hive's message formats as developer context. | Hive never writes Codex's trust: approve the hook from `/hooks`, and again after a Hive update that changes it, which `hive update` and `hive apply` say; until then Codex skips it. No native task events. |
 | Grok Build | A second hook file, `~/.grok/hooks/hive-session-events.json`. | Restart open sessions after installing. No native task events. The reconciliation from session files reads both Grok layouts, 1.0.x and 2.x. |
 | Cursor CLI | Entries in `~/.cursor/hooks.json`. | Verified only in the installed code; Cursor CLI's use of that file is not documented. No native task events. |
 | Antigravity | A named hook `hive` in `~/.gemini/config/hooks.json` (session start, each prompt, and each turn end). | `agy` has no session-end event, so a turn end counts as activity and never closes the session. Observed with the `agy` CLI; sessions in the Antigravity App are not identified for the viewer. No native task events. |

@@ -12,6 +12,12 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Codex question cards keep Hive's option labels too. Hive registers a
+  `PreToolUse` hook for `request_user_input`: when an option lacks its `A - `
+  letter, or a single choice does not mark its first option alone with `(★)`,
+  the card goes back to the agent with how to fix it before you see it. Run
+  `hive update`, then approve the changed hook in Codex's `/hooks`; until then
+  Codex skips it.
 - A plan's external facts are measured by the main thread, with the command
   and an excerpt of its output for each fact; they go to one read-only child
   per system only when they need more than 5 large reads, and the main thread
