@@ -277,6 +277,12 @@ raise the minor or the patch version.
 
 ### Added
 
+- The session auditor gains two criteria for the browser windows a session
+  shows. `visible_browser_outside_user_window` fails an `agent-browser`
+  window opened on a session other than the user's `tryit-` one, a
+  Playwright launch with a window, and a child's brief that tells it to open
+  one. `checks_in_visible_browser` fails a capture or a viewport or device
+  setting sent to a visible window, the user's included.
 - A `monorepo` skill converts several repositories into one monorepo. Its
   script, `monorepo.py plan`, reads each origin without changing it and
   reports its ecosystems, packages, publication signals, tags, branches,
