@@ -24,7 +24,7 @@ At entry, read the work's `Playbook` record in its checkpoint; a kind with no fi
       In that comparison, a region, component, action placement or order that differs is a UI defect the change introduced, at least P2. Rendering variance between the design tool and the built screen is not one, and neither is what the plan records as decided otherwise or a correction the user asked for after approving the example.
 2. Run the reviews and show the result:
    - launch the reviews, the first two at verify entry alongside step 1, since they need the candidate and not the captures:
-     - the code review, with the review mechanism in force or, for a fix of findings an earlier round left, only the review «Fixing findings after the round» of [review findings](../hive-core/review/review-findings.md) sets;
+     - the code review at the depth the floor sets or, for a fix of findings an earlier round left, only the review «Fixing findings after the round» of [review findings](../hive-core/review/review-findings.md) sets;
      - `hive-review-security`, when the user asked for it or accepted it as [security boundaries](../hive-core/build/security-boundaries.md) recommends;
      - only for a UI change, one `hive-review-ux` child, which waits for step 1's captures and is briefed with them so it measures and interacts instead of capturing again;
      - brief each review child as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, which also sets the UX reviewer's scope;
