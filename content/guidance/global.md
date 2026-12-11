@@ -119,7 +119,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - When reviewing the UX of a UI change: [accessibility audit](skill:hive-core/ui/a11y-audit.md).
 - When an interface is captured, or a walkthrough is asked for: [walkthrough](skill:hive-core/ui/walkthrough.md).
 - At a session's first UI capture, and after a compaction: [viewer](skill:hive-core/ui/viewer.md).
-- At a stop where the user reviews captures: [open the viewer](skill:hive-core/ui/viewer-open.md).
+- At a stop where the user reviews a served or native app: [open the browser](skill:hive-core/ui/browser-open.md).
 - When delivering or closing a work with captures, or managing a viewer work: [close the viewer](skill:hive-core/ui/viewer-close.md).
 
 ### Review
