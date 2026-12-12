@@ -27,6 +27,7 @@ repository.
 """
 
 import argparse
+import codecs
 import json
 import os
 import re
@@ -643,6 +644,59 @@ def scan_diff_secrets(diff_text):
     return findings
 
 
+WORK_MATERIAL = re.compile(r"(?:^|/)_support/(?:workspace|evidence)/|^evidence/")
+
+
+def work_material_refusals(state, top, paths):
+    def git_top(*args):
+        env = state.runner.environment(state.git)
+        return state.runner.run([state.git, "-C", top, *args], COMMAND_TIMEOUT, env)
+
+    on_disk = [p for p in paths if os.path.lexists(os.path.join(top, p))]
+    if not on_disk:
+        return []
+    known = set()
+    code, _, _ = git_top("rev-parse", "--verify", "--quiet", "HEAD")
+    if code == 0:
+        code, out, err = git_top("ls-tree", "-z", "--name-only", "HEAD", "--", *on_disk)
+        if code != 0:
+            return [f"cannot read HEAD: {err}"]
+        known = {p for p in out.split("\0") if p}
+    new = [p for p in on_disk if p not in known]
+    if not new:
+        return []
+    def ancestors(path):
+        parts = path.split("/")
+        return ["/".join(parts[:i]) for i in range(len(parts), 0, -1)]
+
+    candidates = dict.fromkeys(a for path in new for a in ancestors(path))
+    code, out, err = git_top("check-ignore", "-v", "--no-index", "--", *candidates)
+    if code not in (0, 1):
+        return [f"git check-ignore failed: {err}"]
+    rules = {}
+    for line in out.splitlines():
+        rule, _, matched = line.partition("\t")
+        if len(matched) > 1 and matched[0] == matched[-1] == '"':
+            matched = codecs.escape_decode(matched[1:-1].encode())[0].decode("utf-8", "replace")
+        found = re.match(r"(.*?):(\d+):(.*)", rule)
+        if found:
+            rules[matched] = (found.group(3), rule)
+    refusals = []
+    for path in new:
+        pattern, rule = rules.get(path, ("", ""))
+        if rule and not pattern.startswith("!"):
+            refusals.append(f"{path} is ignored by {rule}")
+            continue
+        match = WORK_MATERIAL.search(path)
+        if not match:
+            continue
+        folder = path[:match.end() - 1]
+        inside = [a for a in ancestors(path) if a == folder or a.startswith(folder + "/")]
+        if not any(rules.get(a, ("", ""))[0].startswith("!") for a in inside):
+            refusals.append(f"{path} lies in a work-material folder")
+    return refusals
+
+
 def run_commit(argv):
     for token in argv:
         if token == "--":
@@ -699,6 +753,18 @@ def run_commit(argv):
             print(f"git_state.py commit: path {raw!r} is outside repository", file=sys.stderr)
             return 2
         norm_paths.append(rel)
+
+    refusals = work_material_refusals(state, real_top, norm_paths)
+    if refusals:
+        for reason in refusals:
+            print(f"git_state.py commit: {reason}", file=sys.stderr)
+        print(
+            "git_state.py commit: work material, such as captures and evidence, stays unversioned in "
+            "_support/workspace/<date>-<work>/ (project-layout); to version such a file, the project "
+            "first un-ignores its folder in .gitignore with a ! pattern",
+            file=sys.stderr,
+        )
+        return 2
 
     staged_before_out, err = state.git_out("diff", "--cached", "--name-only")
     if staged_before_out is None:
