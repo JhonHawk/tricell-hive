@@ -550,6 +550,42 @@ class GitStateTest(unittest.TestCase):
             code, _, _, _ = run(r.work, *bad, env=r.env)
             self.assertEqual(code, 2, f"expected rejection for {bad}")
 
+    def test_commit_refuses_new_work_material_unless_the_project_unignores_it(self):
+        r = self.r
+        (r.work / ".gitignore").write_text("_support/workspace/\nbuild/\n!apps/\n!_support/evidence/kept/\n")
+        legacy = r.work / "evidence/old/shot.png"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_bytes(b"old")
+        r.git(r.work, "add", ".gitignore", "evidence/old/shot.png")
+        r.git(r.work, "commit", "-q", "-m", "legacy evidence")
+        files = {
+            "_support/workspace/2026-12-02-cut/frame.png": b"frame",
+            "apps/web/_support/evidence/run/capture.webp": b"capture",
+            "evidence/TRI-1/walk.png": b"walk",
+            "build/clave-ñ.png": b"forced",
+            "_support/evidence/kept/approved.png": b"approved",
+        }
+        for rel, data in files.items():
+            (r.work / rel).parent.mkdir(parents=True, exist_ok=True)
+            (r.work / rel).write_bytes(data)
+        r.git(r.work, "add", "-f", "_support/workspace/2026-12-02-cut/frame.png", "build/clave-ñ.png")
+
+        for rel in list(files)[:4]:
+            code, _, _, stderr = run(r.work, "commit", "-m", "add capture", "--", rel, env=r.env)
+            self.assertEqual(code, 2, f"{rel} must be refused")
+            self.assertIn(rel, stderr)
+            self.assertIn("un-ignores its folder in .gitignore", stderr)
+        self.assertEqual(r.git(r.work, "log", "-1", "--format=%s"), "legacy evidence")
+
+        legacy.write_bytes(b"retaken")
+        for args in (["_support/evidence/kept/approved.png"], ["evidence/old/shot.png"]):
+            code, data, _, stderr = run(r.work, "commit", "-m", "keep", "--", *args, env=r.env)
+            self.assertEqual(code, 0, stderr)
+            self.assertTrue(data["ok"])
+        legacy.unlink()
+        code, _, _, stderr = run(r.work, "commit", "-m", "drop legacy", "--", "evidence/old/shot.png", env=r.env)
+        self.assertEqual(code, 0, stderr)
+
     def test_commit_blocks_secret_and_restores_untracked_index_state(self):
         r = self.r
         (r.work / "kept.txt").write_text("staged earlier\n")

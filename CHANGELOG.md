@@ -277,6 +277,12 @@ raise the minor or the patch version.
 
 ### Added
 
+- `git_state.py commit` refuses a new file that Git ignores, even one already
+  forced into the index, or that lies in `_support/workspace/`,
+  `_support/evidence/` or a top-level `evidence/` folder that no `.gitignore`
+  negation un-ignores, and says where such work material stays. Edits and
+  deletions of files the repository already holds still pass. The `git-commit`
+  leaf adds that no ignored path is staged, such as with `git add -f`.
 - The session auditor gains two criteria for the browser windows a session
   shows. `visible_browser_outside_user_window` fails an `agent-browser`
   window opened on a session other than the user's `tryit-` one, a
