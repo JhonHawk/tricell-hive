@@ -5,7 +5,7 @@ This page is the canonical list of the models Hive's distributed guidance is wri
 ## Two sets
 
 - **Writing target.** `opus` `gpt-6.2-sol`
-- **Support floor.** The writing target plus one tier above it (Claude Fable 5.2, gpt-6.2-astra), one tier below it (Claude Sonnet 5.5, gpt-6.1-terra), and Grok 4.7 with its variant `grok-4.7-build-fast`, which the user runs in main sessions. A failure observed on any floor model, provisional or qualified, counts toward a correction as «Measurement» sets; a failure seen only on a model outside the floor does not. Haiku, Luna, flash-class models and superseded versions are not on the floor. When a reviewed session runs a model no row lists, ask the user whether it counts, unless it is a Haiku, Luna or flash-class model; a yes adds its row, marked as a main-session model and not a writing target, and the session then counts.
+- **Support floor.** The writing target plus one tier above it (Claude Fable 5.2, gpt-6.2-astra), one tier below it (Claude Sonnet 5.5, gpt-6.1-terra), Grok 4.7 with its variant `grok-4.7-build-fast`, and `gpt-6.3-astra`, which the user runs in main sessions. A failure observed on any floor model, provisional or qualified, counts toward a correction as «Measurement» sets; a failure seen only on a model outside the floor does not. Haiku, Luna, flash-class models and superseded versions are not on the floor. When a reviewed session runs a model no row lists, ask the user whether it counts, unless it is a Haiku, Luna or flash-class model; a yes adds its row, marked as a main-session model and not a writing target, and the session then counts.
 
 Distributed content is written clearly for the writing target: Claude Opus 5.5 and OpenAI gpt-6.2-sol (decision of 2026-11-22). The role profiles also run models one tier below, Sonnet 5.5 and gpt-6.1-terra, which the user kept: agentic benchmarks place them close to the target, and their documented risks (stopping early or skipping a check at low or medium effort) depend on effort, which the profiles set. A rule aimed at a model outside the writing target needs the recurrence that root `AGENTS.md` «Measurement» sets; a plausible misreading by a smaller model is not enough.
 
@@ -27,12 +27,13 @@ A model belongs to the floor by its identity, whatever host runs it:
 | codex | `gpt-6.2-sol` | `medium`, `high`, `max` | `execution`, `reasoning`, `verifier`; user's main session, 2026-11-17 | yes | provisional | none | — |
 | claude | `claude-fable-5-2` | — | tier above, 2026-11-22 | no | provisional | none | — |
 | codex | `gpt-6.2-astra` | — | tier above, 2026-11-22 | no | provisional | none | — |
+| codex | `gpt-6.3-astra` | `medium` | user's main session, 2026-12-11 | no | provisional | none | — |
 | claude | `sonnet` | `high` | `execution`, `focused`; tier below | no | provisional | none | — |
 | codex | `gpt-6.1-terra` | `medium` | `focused`; tier below | no | provisional | none | — |
 | grok | `grok-4.7` | — | `verifier` | no | provisional | none | — |
 | grok | `grok-4.7-build-fast` | `high` | user's main session, 2026-11-17 | no | provisional | none | — |
 
-Row changes: on 2026-11-22 the writing target narrowed to `opus` and `gpt-6.2-sol`, the Fable and Astra rows joined, and the Haiku, flash-class and superseded rows left the floor; observations already counted on them stay in their watch items.
+Row changes: on 2026-11-22 the writing target narrowed to `opus` and `gpt-6.2-sol`, the Fable and Astra rows joined, and the Haiku, flash-class and superseded rows left the floor; observations already counted on them stay in their watch items. On 2026-12-11 `gpt-6.3-astra` joined as a main-session model by the user's decision, after a reviewed kin session ran it; `gpt-6.2-astra` keeps its tier-above row, and its observations keep counting, until the user decides whether 6.3 supersedes it.
 
 A row is **provisional** until a qualification run passes; **Verified** then records its date and **Reference** the reference model of that run.
 
