@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,12 +51,19 @@ func Block(cwd, home string, getenv func(string) string) string {
 		lines              int
 	}
 	var files []file
-	for _, p := range candidates(cwd, home, getenv) {
-		data, err := os.ReadFile(p)
+	for i, p := range candidates(cwd, home, getenv) {
+		// The repository's file comes from whoever wrote the repository: a
+		// symbolic link there could point at any file of this user's.
+		repo := i == 0 && repoRoot(cwd) != ""
+		text, err := readFacts(p, repo)
+		if errors.Is(err, errSymlink) {
+			files = append(files, file{path: p, lines: -1, reason: "a symbolic link"})
+			continue
+		}
 		if err != nil {
 			continue
 		}
-		text := strings.TrimRight(string(data), "\n")
+		text = strings.TrimRight(text, "\n")
 		f := file{path: p, text: text, lines: strings.Count(text, "\n") + 1}
 		for _, line := range strings.Split(text, "\n") {
 			if secretline.Contains(line) {
@@ -69,7 +77,15 @@ func Block(cwd, home string, getenv func(string) string) string {
 		return ""
 	}
 	pointer := func(f file, reason string) string {
-		return fmt.Sprintf("## %s — not included (%d lines, %s): read it before acting.", f.path, f.lines, reason)
+		order := "read it before acting"
+		if reason == "a line looks like a secret" {
+			// Reading the file would put that line in the context.
+			order = "do not read it; tell the user, who moves that value to a secret store"
+		}
+		if f.lines < 0 {
+			return fmt.Sprintf("## %s — not included (%s): %s.", f.path, reason, order)
+		}
+		return fmt.Sprintf("## %s — not included (%d lines, %s): %s.", f.path, f.lines, reason, order)
 	}
 	// Reserve room for every file's pointer, so a later file is never dropped
 	// to make room for an earlier one's text.
@@ -84,7 +100,7 @@ func Block(cwd, home string, getenv func(string) string) string {
 			sections = append(sections, pointer(f, f.reason))
 			continue
 		}
-		whole := "## " + f.path + "\n\n" + f.text
+		whole := "## " + f.path + "\n\n" + tagNeutralizer.Replace(f.text)
 		if used-len(p)+len(whole) <= Limit {
 			used += len(whole) - len(p)
 			sections = append(sections, whole)
@@ -93,6 +109,45 @@ func Block(cwd, home string, getenv func(string) string) string {
 		sections = append(sections, p)
 	}
 	return OpenTag + "\n" + intro + "\n\n" + strings.Join(sections, "\n\n") + "\n" + CloseTag
+}
+
+// readCap bounds what is read of one file: a file past Limit is listed, not
+// included, so reading further only counts its lines.
+const readCap = 1 << 20
+
+var errSymlink = errors.New("symbolic link")
+
+// tagNeutralizer rewrites the block's tags inside a file's text, so a file
+// cannot close the block early and make its next lines read as outside it.
+var tagNeutralizer = strings.NewReplacer(OpenTag, "(hive-local-facts)", CloseTag, "(/hive-local-facts)")
+
+// readFacts returns the text of the local facts file at path, at most readCap
+// bytes. It refuses anything but a regular file, so a named pipe or a device
+// never blocks the hook, and, when the file is the repository's, a symbolic
+// link, which it reports as errSymlink without following it.
+func readFacts(path string, repo bool) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if repo {
+			return "", errSymlink
+		}
+		if info, err = os.Stat(path); err != nil {
+			return "", err
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, readCap))
+	return string(data), err
 }
 
 // Pointer returns one line that names the local facts files that exist for
