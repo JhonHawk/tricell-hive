@@ -41,9 +41,10 @@ const intro = "Facts agents verified on this machine, from the files the global 
 
 // Block returns the local facts block for a session whose working directory is
 // cwd: the repository's file first, since it holds for its project, then the
-// machine file. A file that would take the block past Limit, or that holds a
-// line that looks like a secret, is listed with the order to read it instead
-// of its text. home is the user's home; getenv reads XDG_CONFIG_HOME. Block
+// machine file. A file that would take the block past Limit, or a repository
+// file that is a symbolic link, is listed with the order to read it instead of
+// its text; one that holds a line that looks like a secret is listed with the
+// order not to read it and to tell the user. home is the user's home; getenv reads XDG_CONFIG_HOME. Block
 // returns "" when neither file exists.
 func Block(cwd, home string, getenv func(string) string) string {
 	type file struct {
@@ -89,15 +90,21 @@ func Block(cwd, home string, getenv func(string) string) string {
 	}
 	// Reserve room for every file's pointer, so a later file is never dropped
 	// to make room for an earlier one's text.
+	listed := func(f file) string {
+		if f.reason != "" {
+			return pointer(f, f.reason)
+		}
+		return pointer(f, "over the 8,000-byte limit")
+	}
 	used := len(OpenTag) + 1 + len(intro) + 1 + len(CloseTag)
 	for _, f := range files {
-		used += len(pointer(f, "over the 8,000-byte limit")) + 2
+		used += len(listed(f)) + 2
 	}
 	var sections []string
 	for _, f := range files {
-		p := pointer(f, "over the 8,000-byte limit")
+		p := listed(f)
 		if f.reason != "" {
-			sections = append(sections, pointer(f, f.reason))
+			sections = append(sections, p)
 			continue
 		}
 		whole := "## " + f.path + "\n\n" + tagNeutralizer.Replace(f.text)

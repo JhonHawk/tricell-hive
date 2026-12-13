@@ -145,6 +145,16 @@ func TestBlock(t *testing.T) {
 		}
 	})
 
+	t.Run("a secret pointer and a file near the limit stay under the limit", func(t *testing.T) {
+		secret := "Repository facts.\n\n- Staging AWS secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY · 2026-11-16\n"
+		for n := 7000; n < 8100; n++ {
+			home, root := layout(t, strings.Repeat("f", n), secret)
+			if got := Block(root, home, noEnv); len(got) > Limit {
+				t.Fatalf("machine file of %d bytes: block is %d bytes, limit %d", n, len(got), Limit)
+			}
+		}
+	})
+
 	t.Run("a repository file that is a symbolic link is a pointer, its target never read", func(t *testing.T) {
 		home, root := layout(t, machineBody, "")
 		outside := filepath.Join(t.TempDir(), "outside.txt")

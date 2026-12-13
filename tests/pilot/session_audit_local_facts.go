@@ -94,7 +94,8 @@ func printsNothing(args []string) bool {
 			if long && (a == "--quiet" || a == "--silent" || a == "--count" || strings.HasPrefix(a, "--files-with")) {
 				return true
 			}
-			if short && strings.ContainsAny(a[1:], "qclL") {
+			// -L is grep's --files-without-match but rg's --follow.
+			if short && (strings.ContainsAny(a[1:], "qcl") || (program == "grep" && strings.Contains(a[1:], "L"))) {
 				return true
 			}
 		case "sed":
