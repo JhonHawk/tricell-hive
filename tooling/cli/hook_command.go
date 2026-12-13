@@ -259,7 +259,6 @@ func processHook(opts hookOptions, hint, event string, stdin io.Reader, deps vie
 	if host == grok.HookHost {
 		switch hostevent.Normalize(event) {
 		case "posttooluse", "postcompact":
-			// They carry the local facts only; the viewer gets nothing from them.
 			if reply := grokLocalFacts(opts, event, payload, deps.getenv, hookNow()); reply != "" {
 				_, _ = io.WriteString(os.Stdout, reply)
 			}

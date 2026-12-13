@@ -242,12 +242,23 @@ func TestClaim(t *testing.T) {
 	})
 
 	t.Run("a session ID cannot leave the marker folder", func(t *testing.T) {
-		state := t.TempDir()
-		if !Claim(state, "grok", "../../escape", now) {
-			t.Fatal("claim lost")
-		}
-		if _, err := os.Stat(filepath.Join(filepath.Dir(state), "escape")); err == nil {
-			t.Fatal("marker written outside the state folder")
+		// After the host prefix, three ".." reach the state folder and four
+		// its parent, so each depth would escape without the guard.
+		for _, session := range []string{"../../../escape", "../../../../escape"} {
+			base := t.TempDir()
+			state := filepath.Join(base, "state")
+			if !Claim(state, "grok", session, now) {
+				t.Fatalf("%s: claim lost", session)
+			}
+			for _, outside := range []string{filepath.Join(state, "escape"), filepath.Join(base, "escape")} {
+				if _, err := os.Stat(outside); err == nil {
+					t.Fatalf("%s: marker written at %s", session, outside)
+				}
+			}
+			markers, err := os.ReadDir(filepath.Join(state, markerDir))
+			if err != nil || len(markers) != 1 || markers[0].IsDir() {
+				t.Fatalf("%s: marker folder holds %v (%v)", session, markers, err)
+			}
 		}
 	})
 

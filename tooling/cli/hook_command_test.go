@@ -715,7 +715,15 @@ func TestHookCodexDeliversTheLocalFactsWithTheFirstPrompt(t *testing.T) {
 			t.Fatalf("%s: stdout %q, want nothing", s.name, out)
 		}
 	}
-	t.Run("a state folder that cannot be resolved delivers nothing", func(t *testing.T) {
+	t.Run("the compaction's pointer follows Hive's entry", func(t *testing.T) {
+		withHookHost(t, "codex", nil)
+		out, _, err := runHookCLI(t, hookPayload(t, start("cx-7", "compact")), "codex", "SessionStart", "--home", home, "--state-dir", t.TempDir())
+		entryAt, pointerAt := strings.Index(out, "Follow the [questions]"), strings.Index(out, filepath.Join(root, "HIVE.local.md"))
+		if err != nil || entryAt < 0 || pointerAt < entryAt {
+			t.Fatalf("stdout %q, err %v", out, err)
+		}
+	})
+	t.Run("a state folder that cannot be written delivers nothing", func(t *testing.T) {
 		notADir := filepath.Join(t.TempDir(), "file")
 		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -811,7 +819,7 @@ func TestHookGrokDeliversTheLocalFactsAfterTheFirstToolCall(t *testing.T) {
 			t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
 		}
 	})
-	t.Run("a state folder that cannot be resolved delivers nothing", func(t *testing.T) {
+	t.Run("a state folder that cannot be written delivers nothing", func(t *testing.T) {
 		notADir := filepath.Join(t.TempDir(), "file")
 		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
 			t.Fatal(err)

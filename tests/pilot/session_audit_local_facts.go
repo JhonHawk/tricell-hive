@@ -63,7 +63,7 @@ func shellReadsLocalFacts(command string) bool {
 		for len(args) > 0 && shellKeyword[args[0]] {
 			args = args[1:]
 		}
-		if len(args) < 2 || !leafReadVerb.MatchString(filepath.Base(args[0])) {
+		if len(args) < 2 || !leafReadVerb.MatchString(filepath.Base(args[0])) || printsNothing(args) {
 			continue
 		}
 		names, redirects := false, false
@@ -76,6 +76,50 @@ func shellReadsLocalFacts(command string) bool {
 			}
 		}
 		if names && !redirects {
+			return true
+		}
+	}
+	return false
+}
+
+// printsNothing reports whether a reading program's flags keep a file's text
+// off the output: grep or rg that only tests, counts or lists matches, and sed
+// that edits the file in place.
+func printsNothing(args []string) bool {
+	program := filepath.Base(args[0])
+	for _, a := range args[1:] {
+		long, short := strings.HasPrefix(a, "--"), strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--")
+		switch program {
+		case "grep", "rg":
+			if long && (a == "--quiet" || a == "--silent" || a == "--count" || strings.HasPrefix(a, "--files-with")) {
+				return true
+			}
+			if short && strings.ContainsAny(a[1:], "qclL") {
+				return true
+			}
+		case "sed":
+			if (short && strings.Contains(a[1:], "i")) || strings.HasPrefix(a, "--in-place") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// includesFacts reports whether hook context holds the local facts block with
+// at least one file's text: a "## <path>" section that is not a pointer line,
+// since a block of pointers alone gives the agent no fact.
+func includesFacts(text string) bool {
+	start := strings.Index(text, localfacts.OpenTag)
+	if start < 0 {
+		return false
+	}
+	block := text[start:]
+	if end := strings.Index(block, localfacts.CloseTag); end >= 0 {
+		block = block[:end]
+	}
+	for _, line := range strings.Split(block, "\n") {
+		if strings.HasPrefix(line, "## ") && !strings.Contains(line, " — not included (") {
 			return true
 		}
 	}
@@ -117,7 +161,7 @@ func localFactsBeforeAction(s auditSession) criterionAssessment {
 			continue
 		}
 		for _, h := range s.HookContext {
-			if h.Line < e.Line && strings.Contains(h.Text, localfacts.OpenTag) {
+			if h.Line < e.Line && includesFacts(h.Text) {
 				c.Status, c.Evidence = "pass", []string{fmt.Sprintf("stdout.jsonl:%d hook context", h.Line)}
 				return c
 			}
