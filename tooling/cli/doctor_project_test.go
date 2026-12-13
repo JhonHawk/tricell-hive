@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"tricell-hive/integrations/secretline"
 )
 
 // Tests of the Project section: validation of the `## Hive` section of the
@@ -775,7 +777,7 @@ func TestDoctorProjectLocalInstructionsAndSecrets(t *testing.T) {
 			"- Daemons in Library/LaunchDaemons/ServiceAgents · 2026-11-16",
 			"- Registry https://npm.corp.example:8080/packages/@scope/pkg · 2026-11-16",
 		} {
-			if containsSecretToken(benign) {
+			if secretline.Contains(benign) {
 				t.Fatalf("benign operational entry flagged as secret: %s", benign)
 			}
 		}
@@ -785,7 +787,7 @@ func TestDoctorProjectLocalInstructionsAndSecrets(t *testing.T) {
 			"- API https://svc:Zq8vR2mX4pL9tK7wN3s@api.internal/v1 · 2026-11-16",
 			"- DB ssh://deploy:Zq8@vR2mX4pL9tK7wN3s@db.internal · 2026-11-16",
 		} {
-			if !containsSecretToken(secret) {
+			if !secretline.Contains(secret) {
 				t.Fatalf("bare secret not flagged: %s", secret)
 			}
 		}

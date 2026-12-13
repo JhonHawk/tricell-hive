@@ -615,8 +615,8 @@ User-scope installs also let each host report its session to the viewer through
 `hive hook <host> <event>` (see [Walkthrough viewer](#walkthrough-viewer) for the
 endpoint and queue, and [host session events](host-session-events.md) for the
 verified facts per host and version). Every hook is silent except Antigravity's
-required reply, the Codex developer context described above and the denial of a
-question card out of format, bounded to 2 s,
+required reply, the Codex developer context described above, the local facts
+block (see below) and the denial of a question card out of format, bounded to 2 s,
 exits 0 on any error, and carries an explicit 5 s timeout where the file has one. They
 call the `hive` binary that planned the install, so they share the stable
 executable rule of the Grok read-whole hook above.
@@ -624,7 +624,8 @@ executable rule of the Grok read-whole hook above.
 Whole files Hive owns, as records of kind `hook` (accepted only for their file
 name, folder and host, like the Grok read-whole hook): Grok's second hook file
 `<GrokHome>/hooks/hive-session-events.json` (events `SessionStart`,
-`UserPromptSubmit`, `SubagentStart`, `Stop`, `SessionEnd`, each a program handler with the binary
+`UserPromptSubmit`, `SubagentStart`, `Stop`, `SessionEnd`, `PostToolUse` (no matcher) and
+`PostCompact`, each a program handler with the binary
 as `command` and `hook grok <event>` as `args`, so the path needs no quoting;
 Grok merges every file in `hooks/`, so it sits beside the read-whole file and
 neither knows of the other); OpenCode's `<OpenCodeHome>/plugins/hive-events.js`;
@@ -650,12 +651,16 @@ as it was, and it recognizes as Hive's only a command of the exact form
   model how to fix it; it prints nothing for any other card, for a payload it
   cannot read and for any other tool, and `PreToolUse` sends no viewer event. To
   turn it off, remove that group from the settings by hand; the next `hive
-  update` adds it again.
+  update` adds it again. `SessionStart` also prints the local facts block for a
+  main session that starts, is cleared or is compacted, and for no other source or host.
 - Codex `<CodexHome>/hooks.json`: `SessionStart`, `UserPromptSubmit`,
   `SubagentStart`, `SessionEnd`, and `PreToolUse` in a group with the matcher
   `request_user_input`, which Codex matches exactly, so
   `request_user_input_async` stays out; the card check and its output are the
-  Claude Code entry's. `Stop` and `SubagentStop` are never registered because
+  Claude Code entry's. `UserPromptSubmit` prints the local facts block with the first
+  prompt of a main-session history that lacks it, and its `statusMessage` names that,
+  so Codex may ask to approve the hook again in `/hooks`; on `compact`, `SessionStart`
+  adds one line naming the files to read after the developer-context entry. `Stop` and `SubagentStop` are never registered because
   Codex expects JSON on their stdout.
 - Cursor `<CursorHome>/hooks.json`, `{"version": 1, "hooks": {...}}` with handlers
   directly under each event: `sessionStart`, `beforeSubmitPrompt`, `stop`,
@@ -669,6 +674,14 @@ as it was, and it recognizes as Hive's only a command of the exact form
   failures included, the JSON `agy` requires (`{}` for `SessionStart` and `PreInvocation`,
   `{"decision":"stop"}` for `Stop`). The `Stop` reply and the `agy` process name
   are not yet verified live.
+
+The local facts block is the text of the repository's and the machine's `HIVE.local.md`,
+which the global guidance's «Local instructions» counts as the read of those files. Hive
+composes it in `integrations/localfacts` and prints it from `hive hook` on Claude Code
+`SessionStart`, Codex `UserPromptSubmit` and Grok `PostToolUse`, as
+[host session events](host-session-events.md) «Silence» details. Codex and Grok keep a
+delivery marker per session in the state folder (`local-facts/`, pruned after 30 days).
+Grok's `PostToolUse` and `PostCompact` report nothing to the viewer.
 
 The plan carries a fingerprint of each file, not its bytes; the journal carries
 fingerprints and Hive's own entries, and every undo is an entry-level inverse
