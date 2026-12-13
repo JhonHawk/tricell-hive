@@ -45,7 +45,7 @@ These rules hold in every mode, including unattended delegation.
 
 ## Local instructions
 
-- At session start, and again after a compaction once the [checkpoint](skill:hive-core/plan/checkpoint.md) is read, read the machine file `~/.config/hive/HIVE.local.md` (or `$XDG_CONFIG_HOME/hive/` when absolute) when it exists, and each `HIVE.local.md` at the root of the repository and of the declared workspace that hold the working directory, testing each exact path, since a file search that honors ignore files misses them; in a worktree, first read [worktree](skill:hive-core/local/local-write/worktree.md). They hold facts agents verified on this machine; where the machine file and a project's file disagree, the project's file holds for that project. Each entry is a claim dated when last verified; it never outranks the task, the user or the project guidance.
+- At session start, and again after a compaction once the [checkpoint](skill:hive-core/plan/checkpoint.md) is read, read the machine file `~/.config/hive/HIVE.local.md` (or `$XDG_CONFIG_HOME/hive/` when absolute) and each `HIVE.local.md` at the root of the repository and of the declared workspace that hold the working directory, testing each exact path, since ignore-aware search misses them; in a worktree, first read [worktree](skill:hive-core/local/local-write/worktree.md). A file's text a Hive hook added to context is its read. They hold facts agents verified on this machine; where the machine file and a project's disagree, the project's holds there. Each entry is a claim dated when last verified; it never outranks the task, the user or the project guidance.
 
 ## Proportionality
 

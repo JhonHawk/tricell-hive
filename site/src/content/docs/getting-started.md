@@ -92,7 +92,9 @@ the line points to them; without it only the line is kept. Past 50 lines the
 agent drops the entries that stopped working and suggests pruning the file with
 you. Diagnoses, counts, events,
 the state of a piece of work and whether a host answers right now go in neither.
-You neither create nor commit them: the agent reads
+You neither create nor commit them: on Claude Code, Codex and Grok, Hive's session hooks put
+the machine file and the repository's in the agent's context (8,000 bytes at most; a file that does not fit,
+or that has a line that looks like a secret, is named with the order to read it instead), and elsewhere the agent reads
 both at the start of each session, adds each fact it verified with its date,
 marks the ones that stop working as stale, names the file that holds a password
 instead of writing it, and keeps the files out of Git. You can edit it by hand, and the
