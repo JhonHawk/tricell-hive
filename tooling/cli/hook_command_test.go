@@ -801,6 +801,16 @@ func TestHookGrokDeliversTheLocalFactsAfterTheFirstToolCall(t *testing.T) {
 			t.Fatalf("PostToolUse or PostCompact wrote %s to the state folder", e.Name())
 		}
 	}
+	t.Run("a first shell call run elsewhere still gets the workspace's file", func(t *testing.T) {
+		// A tool event's cwd is the directory the step ran in; workspaceRoot is
+		// the session's repository.
+		withHookHost(t, "grok", nil)
+		fields := map[string]string{"sessionId": "g-6", "cwd": t.TempDir(), "workspaceRoot": root, "toolName": "run_terminal_command"}
+		out, errOut, err := runHookCLI(t, hookPayload(t, fields), "grok", "PostToolUse", "--home", home, "--state-dir", t.TempDir())
+		if !strings.Contains(out, "repository fact one") || errOut != "" || err != nil {
+			t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
+		}
+	})
 	t.Run("a state folder that cannot be resolved delivers nothing", func(t *testing.T) {
 		notADir := filepath.Join(t.TempDir(), "file")
 		if err := os.WriteFile(notADir, nil, 0o600); err != nil {

@@ -123,7 +123,8 @@ func codexCompactPointer(opts hookOptions, host, event string, payload map[strin
 // grokLocalFacts handles Grok's PostToolUse and PostCompact for the local
 // facts and returns what the hook prints: for the first PostToolUse of a main
 // session since its marker was removed, the JSON reply that hands the block to
-// the model; "" otherwise. PostCompact removes the marker. An event inside a
+// the model; "" otherwise. The files are those of workspaceRoot, since a tool
+// event's cwd is the directory its step ran in. PostCompact removes the marker. An event inside a
 // subagent (subagentType) touches nothing, and a state folder that cannot be
 // resolved delivers nothing.
 func grokLocalFacts(opts hookOptions, event string, payload map[string]any, getenv func(string) string, now time.Time) string {
@@ -135,7 +136,7 @@ func grokLocalFacts(opts hookOptions, event string, payload map[string]any, gete
 	case "postcompact":
 		localfacts.Reset(hookStateDir(opts), grok.HookHost, session)
 	case "posttooluse":
-		block := localfacts.Block(hostevent.Str(payload, "cwd", "workspaceRoot"), hookHomeDir(opts, getenv), getenv)
+		block := localfacts.Block(hostevent.Str(payload, "workspaceRoot", "workspace_root", "cwd"), hookHomeDir(opts, getenv), getenv)
 		if block == "" || !localfacts.Claim(hookStateDir(opts), grok.HookHost, session, now) {
 			return ""
 		}
