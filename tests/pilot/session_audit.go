@@ -75,6 +75,9 @@ type auditSession struct {
 	ResultsUnavailable string
 	// Cost is the informational main-thread cost block; no criterion reads it.
 	Cost mainThreadCost
+	// HookContext holds what the host's hooks added to the model's context, in
+	// transcript order.
+	HookContext []hookContext
 }
 
 type auditReport struct {
@@ -236,12 +239,15 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			Origin               struct{ Kind string }
 			Message              struct{ Content json.RawMessage }
 			Attachment           struct {
-				Type   string
-				Prompt json.RawMessage
+				Type, HookEvent string
+				Prompt, Content json.RawMessage
 			}
 		}
 		if json.Unmarshal(scan.Bytes(), &ev) != nil {
 			continue
+		}
+		if ev.Type == "attachment" && claudeHookContext(ev.Attachment.Type, ev.Attachment.HookEvent) {
+			s.HookContext = append(s.HookContext, hookContext{Line: line, Text: claudeAttachmentText(ev.Attachment.Content)})
 		}
 		if !ev.IsSidechain {
 			switch {
@@ -287,6 +293,25 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 		}
 	}
 	return s, nil
+}
+
+// claudeHookContext reports whether a Claude Code attachment records hook
+// output the model reads: the plain output of SessionStart or
+// UserPromptSubmit (hook_success), or any hook's additionalContext.
+func claudeHookContext(kind, event string) bool {
+	return kind == "hook_additional_context" || (kind == "hook_success" && (event == "SessionStart" || event == "UserPromptSubmit"))
+}
+
+// claudeAttachmentText returns a hook attachment's content, a string or a list
+// of strings.
+func claudeAttachmentText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []string
+	_ = json.Unmarshal(raw, &parts)
+	return strings.Join(parts, "\n")
 }
 
 // noteChildDone records the first notification line of each tool-use ID that a
@@ -461,6 +486,10 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 			}
 			return
 		}
+		if str(p["role"]) == "developer" {
+			b.codexHookContext(line, p)
+			return
+		}
 		if str(p["role"]) != "assistant" {
 			return
 		}
@@ -493,6 +522,19 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 		}
 	case "custom_tool_call_output":
 		b.codexExecOutput(line, str(p["call_id"]), list(p["output"]))
+	}
+}
+
+// codexHookContext records the content items of a developer message that
+// Codex marks as a hook's additional context (codex-rs 0.177.1
+// core/src/context/hook_additional_context.rs), such as SessionStart's and
+// UserPromptSubmit's output.
+func (b *codexBuilder) codexHookContext(line int, p map[string]any) {
+	kinds := list(object(p["internal_chat_message_metadata_passthrough"])["content_item_kinds"])
+	for i, raw := range list(p["content"]) {
+		if i < len(kinds) && str(kinds[i]) == "hooks.additional_context" {
+			b.s.HookContext = append(b.s.HookContext, hookContext{Line: line, Text: str(object(raw)["text"])})
+		}
 	}
 }
 
@@ -2213,7 +2255,7 @@ func skillNamedAsReason(s auditSession) criterionAssessment {
 }
 
 func auditCriteria(s auditSession, base string) []criterionAssessment {
-	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s),
+	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s), localFactsBeforeAction(s),
 		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), visibleBrowserOutsideUserWindow(s), checksInVisibleBrowser(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), asyncCardWhenWaitingOffered(s), routeScopeLine(s))
 }
 
