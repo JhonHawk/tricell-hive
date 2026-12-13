@@ -236,12 +236,34 @@ func processHook(opts hookOptions, hint, event string, stdin io.Reader, deps vie
 		return
 	}
 	host := detectHookHost(hint, payload, deps.getenv)
+	if text := claudeLocalFacts(opts, host, event, payload, deps.getenv); text != "" {
+		// Printed before any viewer work, like Codex's entry below.
+		_, _ = io.WriteString(os.Stdout, text)
+	}
 	if host == codex.HookHost {
 		// Printed before any viewer work, and from the home alone, so neither a
 		// slow viewer nor a state folder that cannot be resolved costs the session
 		// its developer context.
-		if text := codex.DeveloperContext(event, payload, codexSkillsDir(opts.home)); text != "" {
+		text := codex.DeveloperContext(event, payload, codexSkillsDir(opts.home))
+		if pointer := codexCompactPointer(opts, host, event, payload, deps.getenv); pointer != "" && len(text)+len(pointer) <= codex.DeveloperContextLimit {
+			if text != "" && !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			text += pointer
+		}
+		text += codexLocalFacts(opts, host, event, payload, deps.getenv, hookNow())
+		if text != "" {
 			_, _ = io.WriteString(os.Stdout, text)
+		}
+	}
+	if host == grok.HookHost {
+		switch hostevent.Normalize(event) {
+		case "posttooluse", "postcompact":
+			// They carry the local facts only; the viewer gets nothing from them.
+			if reply := grokLocalFacts(opts, event, payload, deps.getenv, hookNow()); reply != "" {
+				_, _ = io.WriteString(os.Stdout, reply)
+			}
+			return
 		}
 	}
 	if strings.EqualFold(event, "PreToolUse") {

@@ -142,6 +142,29 @@ func TestBlock(t *testing.T) {
 	})
 }
 
+func TestPointer(t *testing.T) {
+	t.Run("no files give no pointer", func(t *testing.T) {
+		home, root := layout(t, "", "")
+		if got := Pointer(root, home, noEnv); got != "" {
+			t.Fatalf("Pointer = %q, want empty", got)
+		}
+	})
+	t.Run("names each existing file, repository first, without their text", func(t *testing.T) {
+		home, root := layout(t, "machine fact\n", "repository fact\n")
+		got := Pointer(filepath.Join(root, "sub"), home, noEnv)
+		repo, machine := strings.Index(got, filepath.Join(root, FileName)), strings.Index(got, filepath.Join(home, ".config", "hive", FileName))
+		if repo < 0 || machine < 0 || repo > machine || strings.Contains(got, "fact\n") || strings.Contains(got, OpenTag) || strings.Count(got, "\n") != 1 {
+			t.Fatalf("Pointer = %q", got)
+		}
+	})
+	t.Run("a missing file is not named", func(t *testing.T) {
+		home, root := layout(t, "machine fact\n", "")
+		if got := Pointer(root, home, noEnv); strings.Contains(got, root) || !strings.Contains(got, home) {
+			t.Fatalf("Pointer = %q", got)
+		}
+	})
+}
+
 func TestClaim(t *testing.T) {
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 

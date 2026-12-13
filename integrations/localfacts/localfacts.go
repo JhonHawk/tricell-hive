@@ -45,19 +45,12 @@ const intro = "Facts agents verified on this machine, from the files the global 
 // of its text. home is the user's home; getenv reads XDG_CONFIG_HOME. Block
 // returns "" when neither file exists.
 func Block(cwd, home string, getenv func(string) string) string {
-	var paths []string
-	if root := repoRoot(cwd); root != "" {
-		paths = append(paths, filepath.Join(root, FileName))
-	}
-	if m := machineFile(home, getenv); m != "" && (len(paths) == 0 || paths[0] != m) {
-		paths = append(paths, m)
-	}
 	type file struct {
 		path, text, reason string
 		lines              int
 	}
 	var files []file
-	for _, p := range paths {
+	for _, p := range candidates(cwd, home, getenv) {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			continue
@@ -100,6 +93,36 @@ func Block(cwd, home string, getenv func(string) string) string {
 		sections = append(sections, p)
 	}
 	return OpenTag + "\n" + intro + "\n\n" + strings.Join(sections, "\n\n") + "\n" + CloseTag
+}
+
+// Pointer returns one line that names the local facts files that exist for
+// cwd, repository first, with the order to read them, or "" when neither
+// exists. A hook prints it where the block itself cannot go, such as after a
+// compaction that removed the block before the next prompt brings it back.
+func Pointer(cwd, home string, getenv func(string) string) string {
+	var found []string
+	for _, p := range candidates(cwd, home, getenv) {
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+			found = append(found, p)
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	return "Local facts verified on this machine are in " + strings.Join(found, " and ") + ": this compaction removed them from the context, so read them before acting.\n"
+}
+
+// candidates lists the local facts files that apply to cwd, whether or not
+// they exist: the repository's first, then the machine's.
+func candidates(cwd, home string, getenv func(string) string) []string {
+	var paths []string
+	if root := repoRoot(cwd); root != "" {
+		paths = append(paths, filepath.Join(root, FileName))
+	}
+	if m := machineFile(home, getenv); m != "" && (len(paths) == 0 || paths[0] != m) {
+		paths = append(paths, m)
+	}
+	return paths
 }
 
 // machineFile is $XDG_CONFIG_HOME/hive/HIVE.local.md when that variable is an

@@ -27,3 +27,12 @@ func TestSessionStartStatusMessageNamesTheDeveloperContext(t *testing.T) {
 		t.Fatalf("SessionStart statusMessage = %q", m)
 	}
 }
+
+// UserPromptSubmit also gives the model the local facts files, so its /hooks
+// line says so.
+func TestUserPromptSubmitStatusMessageNamesTheLocalFacts(t *testing.T) {
+	f := SessionEventsFile(target.Config{Scope: "user", Home: t.TempDir(), CodexHome: t.TempDir()})
+	if m := f.StatusMessages["UserPromptSubmit"]; !strings.Contains(m, "HIVE.local.md") {
+		t.Fatalf("UserPromptSubmit statusMessage = %q", m)
+	}
+}

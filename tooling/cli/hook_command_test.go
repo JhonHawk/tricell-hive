@@ -590,6 +590,237 @@ func TestHookCodexPrintsTheDeveloperContextWhenTheStateFolderFails(t *testing.T)
 	}
 }
 
+// --- Local facts: the HIVE.local.md files reach the model by hook ---
+
+// localFactsHome builds a home with a machine HIVE.local.md and a repository
+// with its own, and returns the home and the repository root.
+func localFactsHome(t *testing.T) (home, root string) {
+	t.Helper()
+	home, root = t.TempDir(), t.TempDir()
+	for path, body := range map[string]string{
+		filepath.Join(home, ".config", "hive", "HIVE.local.md"): "Machine facts.\n\n- machine fact one · 2026-12-12\n",
+		filepath.Join(root, "HIVE.local.md"):                    "Repository facts.\n\n- repository fact one · 2026-12-12\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return home, root
+}
+
+func hookPayload(t *testing.T, fields map[string]string) string {
+	t.Helper()
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestHookClaudePrintsTheLocalFactsAtSessionStart(t *testing.T) {
+	home, root := localFactsHome(t)
+	cases := []struct {
+		name    string
+		process string
+		fields  map[string]string
+		want    bool
+	}{
+		{"new session", "claude", map[string]string{"session_id": "cc-1", "cwd": root, "source": "startup"}, true},
+		{"cleared session", "claude", map[string]string{"session_id": "cc-1", "cwd": root, "source": "clear"}, true},
+		{"after a compaction", "claude", map[string]string{"session_id": "cc-1", "cwd": root, "source": "compact"}, true},
+		{"no source", "claude", map[string]string{"session_id": "cc-1", "cwd": root}, true},
+		{"resumed session already holds it", "claude", map[string]string{"session_id": "cc-1", "cwd": root, "source": "resume"}, false},
+		{"forked session already holds it", "claude", map[string]string{"session_id": "cc-1", "cwd": root, "source": "fork"}, false},
+		{"Grok runs Claude's hooks", "grok", map[string]string{"sessionId": "g-1", "cwd": root}, false},
+		{"Cursor runs Claude's hooks", "cursor-agent", map[string]string{"conversation_id": "cu-1", "cursor_version": "3.32.4", "cwd": root}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			withHookHost(t, c.process, nil)
+			out, errOut, err := runHookCLI(t, hookPayload(t, c.fields), "claude", "SessionStart", "--home", home, "--state-dir", t.TempDir())
+			if errOut != "" || err != nil {
+				t.Fatalf("stderr %q, err %v", errOut, err)
+			}
+			got := strings.Contains(out, "<hive-local-facts>") && strings.Contains(out, "machine fact one") && strings.Contains(out, "repository fact one")
+			if got != c.want || (!c.want && out != "") {
+				t.Fatalf("stdout %q; want the block: %v", out, c.want)
+			}
+		})
+	}
+	t.Run("no files print nothing", func(t *testing.T) {
+		withHookHost(t, "claude", nil)
+		out, errOut, err := runHookCLI(t, hookPayload(t, map[string]string{"session_id": "cc-1", "cwd": t.TempDir(), "source": "startup"}), "claude", "SessionStart", "--home", t.TempDir(), "--state-dir", t.TempDir())
+		if out != "" || errOut != "" || err != nil {
+			t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
+		}
+	})
+}
+
+// Codex gets the block with the first prompt of each history that lacks it;
+// SessionStart only resets or claims the delivery, and at a compaction adds a
+// pointer to the files after Hive's entry.
+func TestHookCodexDeliversTheLocalFactsWithTheFirstPrompt(t *testing.T) {
+	home, root := localFactsHome(t)
+	entry := filepath.Join(home, ".agents", "skills", codex.DeveloperContextFile)
+	if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, []byte(codexEntry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	type step struct {
+		name, event string
+		fields      map[string]string
+		block       bool   // the stdout holds the block
+		holds       string // other text the stdout must hold, if any
+	}
+	prompt := func(session string) map[string]string { return map[string]string{"session_id": session, "cwd": root} }
+	start := func(session, source string) map[string]string {
+		return map[string]string{"session_id": session, "cwd": root, "source": source}
+	}
+	steps := []step{
+		{"first prompt", "UserPromptSubmit", prompt("cx-1"), true, ""},
+		{"second prompt", "UserPromptSubmit", prompt("cx-1"), false, ""},
+		{"cleared session", "SessionStart", start("cx-1", "clear"), false, "Follow the [questions]"},
+		{"first prompt after clear", "UserPromptSubmit", prompt("cx-1"), true, ""},
+		{"compaction", "SessionStart", start("cx-1", "compact"), false, filepath.Join(root, "HIVE.local.md")},
+		{"first prompt after compaction", "UserPromptSubmit", prompt("cx-1"), true, ""},
+		{"resumed session", "SessionStart", start("cx-2", "resume"), false, ""},
+		{"prompt of the resumed session", "UserPromptSubmit", prompt("cx-2"), false, ""},
+		{"forked session", "SessionStart", start("cx-3", "fork"), false, ""},
+		{"prompt of the forked session", "UserPromptSubmit", prompt("cx-3"), false, ""},
+		{"subagent prompt", "UserPromptSubmit", map[string]string{"session_id": "cx-4", "agent_id": "ag-1", "cwd": root}, false, ""},
+		{"main prompt after the subagent's", "UserPromptSubmit", prompt("cx-4"), true, ""},
+	}
+	for _, s := range steps {
+		withHookHost(t, "codex", nil)
+		out, errOut, err := runHookCLI(t, hookPayload(t, s.fields), "codex", s.event, "--home", home, "--state-dir", state)
+		if errOut != "" || err != nil {
+			t.Fatalf("%s: stderr %q, err %v", s.name, errOut, err)
+		}
+		if got := strings.Contains(out, "<hive-local-facts>"); got != s.block {
+			t.Fatalf("%s: stdout %q; want the block: %v", s.name, out, s.block)
+		}
+		if s.holds != "" && !strings.Contains(out, s.holds) {
+			t.Fatalf("%s: stdout %q lacks %q", s.name, out, s.holds)
+		}
+		if !s.block && s.holds == "" && out != "" {
+			t.Fatalf("%s: stdout %q, want nothing", s.name, out)
+		}
+	}
+	t.Run("a state folder that cannot be resolved delivers nothing", func(t *testing.T) {
+		notADir := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withHookHost(t, "codex", nil)
+		out, errOut, err := runHookCLI(t, hookPayload(t, prompt("cx-5")), "codex", "UserPromptSubmit", "--home", home, "--state-dir", filepath.Join(notADir, "state"))
+		if out != "" || errOut != "" || err != nil {
+			t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
+		}
+	})
+	t.Run("no files print nothing", func(t *testing.T) {
+		withHookHost(t, "codex", nil)
+		out, errOut, err := runHookCLI(t, hookPayload(t, map[string]string{"session_id": "cx-6", "cwd": t.TempDir()}), "codex", "UserPromptSubmit", "--home", t.TempDir(), "--state-dir", t.TempDir())
+		if out != "" || errOut != "" || err != nil {
+			t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
+		}
+	})
+}
+
+// Grok reads PostToolUse's hookSpecificOutput.additionalContext: the block goes
+// with the first tool call of a session and again after each compaction, and
+// neither event reaches the viewer.
+func TestHookGrokDeliversTheLocalFactsAfterTheFirstToolCall(t *testing.T) {
+	home, root := localFactsHome(t)
+	state := t.TempDir()
+	call := func(session string) map[string]string {
+		return map[string]string{"sessionId": session, "cwd": root, "toolName": "read_file"}
+	}
+	steps := []struct {
+		name, event string
+		fields      map[string]string
+		block       bool
+	}{
+		{"first tool call", "PostToolUse", call("g-1"), true},
+		{"second tool call", "PostToolUse", call("g-1"), false},
+		{"reopened session", "SessionStart", map[string]string{"sessionId": "g-1", "cwd": root}, false},
+		{"tool call of the reopened session", "PostToolUse", call("g-1"), false},
+		{"compaction", "PostCompact", map[string]string{"sessionId": "g-1", "cwd": root, "trigger": "auto"}, false},
+		{"first tool call after compaction", "PostToolUse", call("g-1"), true},
+		{"subagent tool call", "PostToolUse", map[string]string{"sessionId": "g-2", "cwd": root, "toolName": "read_file", "subagentType": "explore"}, false},
+		{"main tool call after the subagent's", "PostToolUse", call("g-2"), true},
+	}
+	for _, s := range steps {
+		withHookHost(t, "grok", nil)
+		out, errOut, err := runHookCLI(t, hookPayload(t, s.fields), "grok", s.event, "--home", home, "--state-dir", state)
+		if errOut != "" || err != nil {
+			t.Fatalf("%s: stderr %q, err %v", s.name, errOut, err)
+		}
+		if !s.block {
+			if out != "" {
+				t.Fatalf("%s: stdout %q, want nothing", s.name, out)
+			}
+			continue
+		}
+		if !strings.Contains(out, "<hive-local-facts>") {
+			t.Fatalf("%s: the tag is escaped in %q", s.name, out)
+		}
+		var reply struct {
+			HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+		}
+		if err := json.Unmarshal([]byte(out), &reply); err != nil {
+			t.Fatalf("%s: stdout %q is not one JSON object: %v", s.name, out, err)
+		}
+		if reply.HookSpecificOutput.HookEventName != "PostToolUse" || !strings.HasPrefix(reply.HookSpecificOutput.AdditionalContext, "<hive-local-facts>") || !strings.Contains(reply.HookSpecificOutput.AdditionalContext, "repository fact one") {
+			t.Fatalf("%s: reply %+v", s.name, reply)
+		}
+	}
+	// SessionStart reports to the viewer as before; PostToolUse and PostCompact
+	// leave nothing in the state folder but the delivery markers.
+	quiet := t.TempDir()
+	for _, event := range []string{"PostToolUse", "PostCompact"} {
+		withHookHost(t, "grok", nil)
+		if _, _, err := runHookCLI(t, hookPayload(t, call("g-3")), "grok", event, "--home", home, "--state-dir", quiet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "local-facts" {
+			t.Fatalf("PostToolUse or PostCompact wrote %s to the state folder", e.Name())
+		}
+	}
+	t.Run("a state folder that cannot be resolved delivers nothing", func(t *testing.T) {
+		notADir := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withHookHost(t, "grok", nil)
+		out, errOut, err := runHookCLI(t, hookPayload(t, call("g-4")), "grok", "PostToolUse", "--home", home, "--state-dir", filepath.Join(notADir, "state"))
+		if out != "" || errOut != "" || err != nil {
+			t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
+		}
+	})
+	t.Run("no files print nothing", func(t *testing.T) {
+		withHookHost(t, "grok", nil)
+		out, errOut, err := runHookCLI(t, hookPayload(t, map[string]string{"sessionId": "g-5", "cwd": t.TempDir()}), "grok", "PostToolUse", "--home", t.TempDir(), "--state-dir", t.TempDir())
+		if out != "" || errOut != "" || err != nil {
+			t.Fatalf("stdout %q, stderr %q, err %v", out, errOut, err)
+		}
+	})
+}
+
 // --- PreToolUse: a question card out of format is denied before the user sees it ---
 
 func TestHookDeniesAQuestionCardOutOfFormat(t *testing.T) {
