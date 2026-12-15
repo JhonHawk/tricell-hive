@@ -9,7 +9,7 @@ At a work item's close these are authorized:
 - at every close that stops them, a pause and `hold` included:
   - closing the window of [open the browser](../ui/browser-open.md#the-window) with `agent-browser close --session <its exact name>`, the one stop by name instead of by process ID that «Preservation» admits here, since that name carries this session's ID and matches no other session's window;
   - deleting the saved browser states the work wrote in its worktree, which a new sign-in rebuilds, before the branch cleanup would keep the worktree for them; a state saved in the main checkout or the declared workspace, as [Browser tool](../ui/ui-verification.md#browser-tool) places it, stays for later work;
-- stopping or removing its own containers and what goes with them, as [own containers](../build/own-containers.md) sets;
+- stopping or removing its own containers as [own containers](../build/own-containers.md) sets;
 - updating the pending-work records in persistent memory that name it, soft-deleting one left with nothing open, or an abandoned work's own record ([close hygiene](close-hygiene.md#pending-work));
 - deleting the work's verification material that its ticket or its merged pull request's body already holds ([support material](../../flow-close/references/support-material.md));
 - deleting this work's merged branches and earlier eligible branches of the same user merged into the base in the repositories it touched, with their clean worktrees, and fast-forwarding their base ([branch cleanup](../../flow-close/references/branch-cleanup.md)).

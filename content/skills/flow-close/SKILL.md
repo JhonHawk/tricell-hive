@@ -1,6 +1,6 @@
 ---
 name: flow-close
-description: Close a work item and its session hygiene. Use when the user explicitly asks to close an identified work item, including an advance instruction scoped to that work or a sign-off on the current work such as "es todo", or asks for targeted hygiene. Cleans authorized resources and reports the outcome. For organizing existing docs or support material, use project-layout.
+description: Close a work item and its session hygiene. Use when the user explicitly asks to close an identified work item, including an advance instruction scoped to that work or a sign-off such as "es todo", or asks for targeted hygiene. Cleans authorized resources and reports the outcome. For organizing existing docs or support material, use project-layout.
 ---
 
 # Close a work item and the session
