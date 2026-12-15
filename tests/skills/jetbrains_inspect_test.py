@@ -334,24 +334,20 @@ class JetBrainsInspectTest(unittest.TestCase):
 
         self.assertIn("  src/app.ts:2 — Unresolved x & more", out.stdout.splitlines())
 
-    def test_running_ide_is_refused_before_anything_runs(self):
+    def test_open_ide_does_not_stop_the_run(self):
         webstorm = self.webstorm()
         repo = self.repo()
         repo.write("src/app.ts", "changed\n")
-        macos = webstorm.app / "Contents" / "MacOS"
-        macos.mkdir()
-        (macos / "webstorm").symlink_to("/bin/sleep")
-        running = subprocess.Popen([str(macos / "webstorm"), "30"])
+        ide_args = str(webstorm.app / "Contents" / "MacOS" / "webstorm")
+        running = subprocess.Popen(["/bin/bash", "-c", 'exec -a "$0" /bin/sleep 30', ide_args])
         self.addCleanup(running.wait)
         self.addCleanup(running.kill)
 
         out = self.run_on(repo)
 
-        self.assertEqual(out.returncode, 2, out.stdout)
-        self.assertIn("close WebStorm", out.stdout)
-        self.assertEqual(len(out.stdout.splitlines()), 1)
-        self.assertEqual(webstorm.calls(), [])
-        self.assertEqual(list(self.temp.iterdir()), [])
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(len(webstorm.calls()), 1)
+        self.assertNotIn("Refused", out.stdout)
 
     def test_technology_without_installed_ide_is_refused(self):
         webstorm = self.webstorm()

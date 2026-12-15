@@ -19,7 +19,8 @@ and _support/secrets folders, and marks its untracked files with git add -N
 so -changes sees them. The IDE runs with its own temporary configuration
 (a copy of the user's, which carries the licence), system, log and plugin
 paths, passed through <envVarBaseName>_PROPERTIES, so it leaves no trace in
-the user's settings or caches. The repository's .idea/inspectionProfiles is
+the user's settings or caches and runs while the same IDE is open. The
+repository's .idea/inspectionProfiles is
 used when present (-e); otherwise a profile this script writes to the
 temporary folder, the IDE defaults with grammar and spelling inspections off.
 
@@ -234,16 +235,6 @@ def plan_runs(files, ides, forced_code):
 def install_hint(technologies):
     products = sorted({PRODUCT_NAMES[IDE_CHOICE[tech][0]] for tech in technologies})
     return " or ".join(products)
-
-
-def running_ide(ide):
-    out = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True,
-                         errors="replace")
-    if out.returncode != 0:
-        raise Refusal("Refused: could not list the running processes to check that "
-                      f"{ide.name} is closed; run again.")
-    prefixes = {f"{ide.app}/Contents/", f"{os.path.realpath(ide.app)}/Contents/"}
-    return any(line.startswith(tuple(prefixes)) for line in out.stdout.splitlines())
 
 
 def remove_tree(path):
@@ -564,9 +555,6 @@ def command_run(args):
             raise Refusal(f"Refused: {ide.name}'s product-info.json lacks envVarBaseName or "
                           "dataDirectoryName, so its run could not be kept out of your IDE settings; "
                           "update the IDE.")
-        if running_ide(ide):
-            raise Refusal(f"Refused: {ide.name} is open, and its inspector cannot run beside it; "
-                          f"close {ide.name} and run again.")
     own_profile = not (repo / ".idea" / "inspectionProfiles").is_dir()
 
     work = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-")))
