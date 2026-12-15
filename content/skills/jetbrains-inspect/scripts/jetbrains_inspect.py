@@ -14,7 +14,9 @@ searches /Applications and ~/Applications.
 or the folder --path names relative to it (inspect.sh -d). Each file's
 extension names its technology, each technology picks one installed IDE, and
 each IDE runs once on a copy-on-write clone of the repository in the
-temporary folder, never on the repository. The clone leaves out .env* files,
+temporary folder, never on the repository. The clone leaves out .env* files, files
+that usually hold credentials (.npmrc, .netrc, credentials.json, *.pem,
+*.key, SSH keys and others CREDENTIAL_FILE names),
 .env* folders other than Python virtual environments, and the secrets and
 _support/secrets folders, and marks its untracked files with git add -N
 so -changes sees them. The IDE runs with its own temporary configuration
@@ -83,6 +85,8 @@ SEVERITY_ORDER = ["ERROR", "WARNING", "WEAK WARNING", "INFORMATION", "INFO", "TY
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testdata", "e2e"}
 TEST_FILE = re.compile(r"(\.(test|spec)\.[^.]+$|_test\.(go|py)$|^test_[^/]*\.py$|Tests?\.(java|kt)$)")
 HTML_TAG = re.compile(r"<[^>]+>")
+CREDENTIAL_FILE = re.compile(r"^(\.npmrc|\.netrc|\.pypirc|\.git-credentials|credentials\.json|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$"
+                             r"|\.(pem|key|p12|pfx|keystore|jks)$")
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                           "GIT_OBJECT_DIRECTORY")
@@ -291,7 +295,7 @@ def drop_secrets(clone):
                     remove_tree(here / name)
                 dirs.remove(name)
         for name in files:
-            if name.startswith(".env"):
+            if name.startswith(".env") or CREDENTIAL_FILE.search(name):
                 (here / name).unlink()
 
 

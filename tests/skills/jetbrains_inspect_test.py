@@ -535,10 +535,12 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual((len(webstorm.calls()), len(goland.calls())), (0, 1))
 
     @ON_MACOS
-    def test_env_folders_leave_the_clone_but_virtual_environments_stay(self):
+    def test_env_folders_and_credential_files_leave_the_clone_but_virtual_environments_stay(self):
         webstorm = self.webstorm()
         repo = self.repo()
         repo.write(".envs/.production/.django", "SECRET=x\n")
+        for name in (".npmrc", "config/credentials.json", "certs/server.pem", "deploy/id_ed25519"):
+            repo.write(name, "secret\n")
         repo.write(".env/pyvenv.cfg", "home = /usr/bin\n")
         repo.write("src/app.ts", "changed\n")
 
@@ -548,6 +550,8 @@ class JetBrainsInspectTest(unittest.TestCase):
         [call] = webstorm.calls()
         self.assertFalse([f for f in call["clone_files"] if f.startswith(".envs")], call["clone_files"])
         self.assertIn(".env/pyvenv.cfg", call["clone_files"])
+        for name in (".npmrc", "config/credentials.json", "certs/server.pem", "deploy/id_ed25519"):
+            self.assertNotIn(name, call["clone_files"])
 
     @ON_MACOS
     def test_summary_stays_under_8_kb_on_a_realistic_report(self):
