@@ -44,6 +44,11 @@ record = {{
 }}
 with open(here / "calls.jsonl", "a") as log:
     log.write(json.dumps(record) + "\\n")
+if spec.get("git_write"):
+    for args in (["add", "-A"], ["commit", "-q", "-m", "ide"], ["gc", "-q", "--prune=now"]):
+        subprocess.run(["git", "-C", sys.argv[1], *args], capture_output=True,
+                       env=dict(os.environ, GIT_AUTHOR_NAME="I", GIT_AUTHOR_EMAIL="i@example.com",
+                                GIT_COMMITTER_NAME="I", GIT_COMMITTER_EMAIL="i@example.com"))
 if spec.get("hang"):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     with open(here / "calls.jsonl", "a") as log:
@@ -279,22 +284,30 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertTrue((repo.path / ".env").exists())
 
     @ON_MACOS
-    def test_worktree_clone_leaves_the_worktree_index_alone(self):
-        webstorm = self.webstorm()
+    def test_worktree_clone_keeps_git_writes_out_of_the_original(self):
+        webstorm = self.webstorm(git_write=True)
         main = self.repo("main")
         worktree = self.root / "feature"
         main.git("worktree", "add", "-q", "-b", "feature", str(worktree))
+        (main.path / ".git" / "worktrees" / "feature" / "refs").mkdir(exist_ok=True)
         (worktree / "src" / "fresh.ts").write_text("x\n")
         before = subprocess.run([GIT, "-C", str(worktree), "status", "--porcelain"], env=git_env(),
                                 capture_output=True, text=True).stdout
+        shared = main.path / ".git"
+        shared_before = sorted(str(p.relative_to(shared)) for p in shared.rglob("*")
+                               if not str(p.relative_to(shared)).startswith("worktrees/"))
+        refs_before = main.git("for-each-ref")
 
         out = self.script("run", "--repo", str(worktree))
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertIn("src/fresh.ts", webstorm.calls()[0]["clone_diff"])
+        self.assertEqual(webstorm.calls()[0]["clone_diff"], ["src/fresh.ts"])
         after = subprocess.run([GIT, "-C", str(worktree), "status", "--porcelain"], env=git_env(),
                                capture_output=True, text=True).stdout
         self.assertEqual(after, before)
+        self.assertEqual(main.git("for-each-ref"), refs_before)
+        self.assertEqual(sorted(str(p.relative_to(shared)) for p in shared.rglob("*")
+                                if not str(p.relative_to(shared)).startswith("worktrees/")), shared_before)
 
     @ON_MACOS
     def test_own_profile_drops_grammar_and_project_profile_keeps_it(self):

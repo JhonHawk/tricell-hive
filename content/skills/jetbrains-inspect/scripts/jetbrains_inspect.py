@@ -300,7 +300,10 @@ def drop_secrets(clone):
 
 
 def standalone_git_dir(repo, clone):
-    """Give a clone of a worktree or submodule its own git directory, so git commands in the clone leave the original's index alone."""
+    """Give a clone of a worktree or submodule its own git directory, so no git write in the clone reaches the original.
+
+    A worktree's clone gets copies of the shared config and refs and reads the shared objects through
+    objects/info/alternates, read-only, as git clone --reference does."""
     dot_git = clone / ".git"
     if not dot_git.is_file():
         return
@@ -309,7 +312,23 @@ def standalone_git_dir(repo, clone):
     dot_git.unlink()
     copy_tree(git_dir, dot_git, "the repository's git directory")
     if os.path.realpath(git_dir) != os.path.realpath(common):
-        (dot_git / "commondir").write_text(common + "\n", encoding="utf-8")
+        for name in ("commondir", "gitdir"):
+            (dot_git / name).unlink(missing_ok=True)
+        shared = Path(common)
+        for name in ("config", "packed-refs", "refs", "info"):
+            own = dot_git / name
+            if not (shared / name).exists() or (own.exists() and not own.is_dir()):
+                continue
+            mine = dot_git / f"{name}.worktree"
+            if own.is_dir():
+                own.rename(mine)
+            copy_tree(shared / name, own, "the repository's shared git data")
+            if mine.is_dir():
+                copy_tree(Path(f"{mine}/."), own, "the worktree's own git data")
+                remove_tree(mine)
+        (dot_git / "objects" / "info").mkdir(parents=True, exist_ok=True)
+        (dot_git / "objects" / "info" / "alternates").write_text(
+            os.path.realpath(shared / "objects") + "\n", encoding="utf-8")
     subprocess.run(["git", "config", "--file", str(dot_git / "config"), "--unset", "core.worktree"],
                    env=git_env(), capture_output=True)
 
