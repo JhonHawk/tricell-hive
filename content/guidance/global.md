@@ -31,7 +31,7 @@ These rules apply in every session, whatever skill runs, as requirements.
 - Inspect relevant state before changing it. Preserve user edits, authentication, preferences, native histories, third-party tools, backups and memory data; do not overwrite unrelated work or restore an entire configuration over later user changes.
 - Run each command that acts on a repository in the repository or worktree that holds the change, by absolute path: the tool's directory option (`git -C`, `pnpm --dir`, `go -C`), else `cd <absolute path> && <command>` in the same call, else absolute file paths where the host refuses that; across repositories, each command in its own. Never rely on an earlier call's `cd`, nor run from a declared workspace's root or after relative `cd ..`: that leaves stray files, such as `package.json` or `node_modules`, that no repository owns.
 - A file's presence, age, or ignored status is not permission to delete it; any deletion or irreversible overwrite outside the authorized change and the cleanup below needs explicit authorization.
-- Only an explicit request to close the identified work authorizes its close. At that close, the cleanup [close cleanup](skill:hive-core/close/close-cleanup.md) lists is authorized; stop only the processes the work or its children started, by process ID, never by a name or pattern that can match another session's. Never delete a branch with unmerged commits or a worktree with uncommitted or untracked files. Never quit, restart or kill a program other sessions or projects may use, such as Docker Desktop, a local database server or the viewer service, even when it hangs or the task started it: report a blocker for the user to restart. Starting or stopping a container the task did not start needs the user's confirmation. Preserve prior material, unique evidence and anything of uncertain ownership; a database dump or export the task made is unique evidence: list it with its path and ask before removing it.
+- Only an explicit request to close the identified work authorizes its close; a standalone sign-off on the current work, such as «es todo» or «es todo por el momento», is one. At that close, the cleanup [close cleanup](skill:hive-core/close/close-cleanup.md) lists is authorized; stop only the processes the work or its children started, by process ID, never by a name or pattern that can match another session's. Never delete a branch with unmerged commits or a worktree with uncommitted or untracked files. Never quit, restart or kill a program other sessions or projects may use, such as Docker Desktop, a local database server or the viewer service, even when it hangs or the task started it: report a blocker for the user to restart. Starting or stopping a container the task did not start needs the user's confirmation; it stops or removes its own as [own containers](skill:hive-core/build/own-containers.md) sets. Preserve prior material, unique evidence and anything of uncertain ownership; a database dump or export the task made is unique evidence: list it with its path and ask before removing it.
 - Create or change an Engram workspace identity only through audit-harness's [Engram workspace](skill:audit-harness/references/engram-workspace.md) mode; a conflicting identity blocks all writes.
 
 ## Secrets
@@ -97,6 +97,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - When adding or changing a project verification command: [project verification](skill:hive-core/build/project-verification.md).
 - When writing or checking the JSON of the project verification contract: [verification format](skill:hive-core/build/project-verification-format.md).
 - Before a change to stored data: [stored data](skill:hive-core/build/stored-data.md).
+- Before starting, stopping or removing a container: [own containers](skill:hive-core/build/own-containers.md).
 - When a change adds or changes a form field, or an endpoint input that a user types: [form validation](skill:hive-core/build/form-validation.md).
 - When a change touches untrusted input, permissions, process execution, data exposure, authentication, secrets, cryptography or dependencies: [security boundaries](skill:hive-core/build/security-boundaries.md).
 - Before a commit message, pull request text (including review comments and replies) or documentation: [prose](skill:hive-core/build/prose.md).
@@ -140,7 +141,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 
 ### Close
 
-- When the user explicitly asks to close an identified work item: [close modes](skill:hive-core/close/close-modes.md).
+- When the user asks to close an identified work item, a sign-off included: [close modes](skill:hive-core/close/close-modes.md).
 - At steps 4 and 5 of flow-close: [close hygiene](skill:hive-core/close/close-hygiene.md).
 - At a work item's close, before removing, stopping or deleting anything: [close cleanup](skill:hive-core/close/close-cleanup.md).
 - At the agreed delivery endpoint, before a close report or when classifying a finding: [close report](skill:hive-core/close/close-report.md).
