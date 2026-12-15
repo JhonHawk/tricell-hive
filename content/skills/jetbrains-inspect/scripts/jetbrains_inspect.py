@@ -315,7 +315,7 @@ def standalone_git_dir(repo, clone):
         for name in ("commondir", "gitdir"):
             (dot_git / name).unlink(missing_ok=True)
         shared = Path(common)
-        for name in ("config", "packed-refs", "refs", "info"):
+        for name in ("config", "packed-refs", "shallow", "refs", "info"):
             own = dot_git / name
             if not (shared / name).exists() or (own.exists() and not own.is_dir()):
                 continue

@@ -41,6 +41,8 @@ record = {{
     "profile": Path(sys.argv[2]).read_text() if sys.argv[2].endswith(".xml") else None,
     "clone_diff": subprocess.run(["git", "-C", str(clone), "diff", "--name-only"],
                                  capture_output=True, text=True).stdout.split(),
+    "log_ok": subprocess.run(["git", "-C", str(clone), "log", "--oneline"],
+                             capture_output=True).returncode == 0,
 }}
 with open(here / "calls.jsonl", "a") as log:
     log.write(json.dumps(record) + "\\n")
@@ -308,6 +310,27 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(main.git("for-each-ref"), refs_before)
         self.assertEqual(sorted(str(p.relative_to(shared)) for p in shared.rglob("*")
                                 if not str(p.relative_to(shared)).startswith("worktrees/")), shared_before)
+
+    @ON_MACOS
+    def test_worktree_of_a_shallow_clone_keeps_its_history_readable(self):
+        webstorm = self.webstorm()
+        source = self.repo("source")
+        source.write("src/app.ts", "second\n")
+        source.git("commit", "-q", "-am", "second")
+        main = self.root / "shallow"
+        subprocess.run([GIT, "clone", "-q", "--depth", "1", f"file://{source.path}", str(main)],
+                       env=git_env(), check=True)
+        worktree = self.root / "shallow-feature"
+        subprocess.run([GIT, "-C", str(main), "worktree", "add", "-q", "-b", "feature", str(worktree)],
+                       env=git_env(), check=True)
+        (worktree / "src" / "app.ts").write_text("changed\n")
+
+        out = self.script("run", "--repo", str(worktree))
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [call] = webstorm.calls()
+        self.assertTrue(call["log_ok"])
+        self.assertEqual(call["clone_diff"], ["src/app.ts"])
 
     @ON_MACOS
     def test_own_profile_drops_grammar_and_project_profile_keeps_it(self):
