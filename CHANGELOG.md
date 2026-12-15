@@ -15,14 +15,15 @@ raise the minor or the patch version.
 - A session stops or removes the containers it created once nothing uses
   them, without waiting for a close, and a close removes them unless the user
   asked to keep them; asking what is still running does not keep them. A
-  container is the work's own when the work created it or it carries the label
-  of a worktree the work created: Compose's working-directory label, or
-  `hive.worktree`, which the agent adds to each `docker run` and
-  `docker create`. A volume goes only when its data came from the work's own
-  commands; any other is asked about. The rule lives in the new leaf
+  container is the work's own when the work created it, under a Compose
+  project name of its own or with `docker run`, and recorded it; the agent
+  labels each `docker run` with `hive.worktree`. Unfinished work keeps its
+  containers stopped. A volume goes only when its data came from the work's
+  own commands; any other is asked about. The rule lives in the new leaf
   `hive-core/build/own-containers.md`.
-- A standalone sign-off on the current work, such as "es todo" or "es todo por
-  el momento", now starts its close: the global guidance and the close
+- A message that only signs off the current work, such as "es todo" or "es
+  todo por el momento", while no question awaits its answer, now starts its
+  close: the global guidance and the close
   trigger said only an explicit request did, so the agent never reached the
   rule that already counted a sign-off. Unfinished work keeps what it needs to
   resume.
