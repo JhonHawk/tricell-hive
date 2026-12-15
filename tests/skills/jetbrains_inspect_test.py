@@ -20,10 +20,12 @@ SUMMARY_CAP = 8 * 1024
 # Stands in for the IDE's inspect.sh: records what it was given and what the clone held,
 # then writes the findings its fake.json names into the output folder, or hangs.
 FAKE_INSPECT = """#!{python}
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 from pathlib import Path
 here = Path(__file__).resolve().parent
 spec = json.loads((here / "fake.json").read_text())
+if spec.get("ignore_term"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 clone, out = Path(sys.argv[1]), Path(sys.argv[3])
 props = {{key: value for key, value in os.environ.items() if key.endswith("_PROPERTIES")}}
 config = {{}}
@@ -119,6 +121,9 @@ def git_env():
                 GIT_COMMITTER_NAME="Ana", GIT_COMMITTER_EMAIL="ana@example.com")
 
 
+ON_MACOS = unittest.skipUnless(sys.platform == "darwin", "the run command needs macOS and cp -c")
+
+
 class JetBrainsInspectTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -182,6 +187,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(len(out.stdout.splitlines()), 1)
         self.assertIn("No JetBrains IDE", out.stdout)
 
+    @ON_MACOS
     def test_run_inspects_changes_with_one_run_per_ide_on_an_isolated_clone(self):
         webstorm = self.webstorm({"JSUnusedLocalSymbols": [problem("src/app.ts", 3),
                                                            problem("src/new/widget.ts", 1)]})
@@ -219,6 +225,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(sum("src/app.ts:3" in line for line in lines), 1)
         self.assertTrue((self.report_dir(out) / "findings.txt").is_file())
 
+    @ON_MACOS
     def test_ide_option_forces_one_ide_for_the_whole_scope(self):
         webstorm = self.webstorm()
         goland = self.goland({"JSUnusedLocalSymbols": [problem("src/app.ts", 3)]})
@@ -232,6 +239,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(len(goland.calls()), 1)
         self.assertIn("  src/app.ts:3 — Problem x found", out.stdout.splitlines())
 
+    @ON_MACOS
     def test_path_inspects_the_folder_in_the_clone(self):
         webstorm = self.webstorm()
         repo = self.repo()
@@ -242,6 +250,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         [call] = webstorm.calls()
         self.assertEqual(call["argv"][3:5], ["-d", call["argv"][0] + "/src"])
 
+    @ON_MACOS
     def test_path_outside_the_repository_is_refused(self):
         webstorm = self.webstorm()
         repo = self.repo()
@@ -251,6 +260,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertEqual(webstorm.calls(), [])
 
+    @ON_MACOS
     def test_clone_leaves_out_env_files_and_support_secrets(self):
         webstorm = self.webstorm()
         repo = self.repo()
@@ -268,6 +278,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertTrue((repo.path / "_support/secrets/api.key").exists())
         self.assertTrue((repo.path / ".env").exists())
 
+    @ON_MACOS
     def test_worktree_clone_leaves_the_worktree_index_alone(self):
         webstorm = self.webstorm()
         main = self.repo("main")
@@ -285,6 +296,7 @@ class JetBrainsInspectTest(unittest.TestCase):
                                capture_output=True, text=True).stdout
         self.assertEqual(after, before)
 
+    @ON_MACOS
     def test_own_profile_drops_grammar_and_project_profile_keeps_it(self):
         findings = {"GrazieInspection": [problem("src/app.ts", 1, "TYPO")],
                     "SpellCheckingInspection": [problem("src/app.ts", 2, "TYPO")],
@@ -309,6 +321,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("src/app.ts:1 ", project.stdout)
         self.assertIn("src/app.ts:2 ", project.stdout)
 
+    @ON_MACOS
     def test_summary_drops_duplicated_code_in_tests_and_repeated_findings(self):
         self.webstorm({"DuplicatedCode": [problem("src/app.test.ts", 4), problem("src/__tests__/a.ts", 5),
                                           problem("src/app.ts", 6)],
@@ -324,6 +337,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("  src/app.ts:6 — Problem x found", lines)
         self.assertEqual(lines.count("  src/app.ts:9 — Problem x found"), 1)
 
+    @ON_MACOS
     def test_description_html_is_stripped(self):
         self.webstorm({"JSUnresolvedReference": [problem(
             "src/app.ts", 2, "ERROR", "Unresolved <code>#ref</code> &amp; <b>more</b> #loc")]})
@@ -334,6 +348,7 @@ class JetBrainsInspectTest(unittest.TestCase):
 
         self.assertIn("  src/app.ts:2 — Unresolved x & more", out.stdout.splitlines())
 
+    @ON_MACOS
     def test_open_ide_does_not_stop_the_run(self):
         webstorm = self.webstorm()
         repo = self.repo()
@@ -349,6 +364,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(len(webstorm.calls()), 1)
         self.assertNotIn("Refused", out.stdout)
 
+    @ON_MACOS
     def test_technology_without_installed_ide_is_refused(self):
         webstorm = self.webstorm()
         repo = self.repo()
@@ -360,6 +376,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("PyCharm", out.stdout)
         self.assertEqual(webstorm.calls(), [])
 
+    @ON_MACOS
     def test_folder_that_is_not_a_repository_is_refused(self):
         self.webstorm()
         plain = self.root / "plain"
@@ -370,6 +387,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertEqual(len(out.stdout.splitlines()), 1)
 
+    @ON_MACOS
     def test_failed_ide_run_exits_1_and_cleans_up(self):
         self.webstorm(exit=3)
         repo = self.repo()
@@ -381,6 +399,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("exited with code 3", out.stdout)
         self.assert_only_report_left()
 
+    @ON_MACOS
     def test_sigterm_stops_the_ide_group_and_deletes_the_temporary_folders(self):
         webstorm = self.webstorm(hang=True)
         repo = self.repo()
@@ -407,6 +426,130 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assert_only_report_left()
         self.assertEqual(repo.state(), before)
 
+    @ON_MACOS
+    def test_second_signal_during_the_stop_still_kills_the_ide(self):
+        webstorm = self.webstorm(hang=True, ignore_term=True)
+        repo = self.repo()
+        repo.write("src/app.ts", "changed\n")
+        process = subprocess.Popen([sys.executable, "-I", str(SCRIPT), "run", "--repo", str(repo.path),
+                                    "--apps-dir", str(self.apps)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        deadline = time.monotonic() + 30
+        while len(webstorm.calls()) < 2 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        calls = webstorm.calls()
+        self.assertEqual(len(calls), 2, calls)
+
+        process.send_signal(signal.SIGINT)
+        time.sleep(1)
+        process.send_signal(signal.SIGINT)
+        stdout, _ = process.communicate(timeout=60)
+
+        self.assertEqual(process.returncode, 1, stdout)
+        for pid in (calls[0]["pid"], calls[1]["child"]):
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+        self.assert_only_report_left()
+
+    @ON_MACOS
+    def test_distinct_problems_on_one_line_are_kept_and_exact_repeats_dropped(self):
+        self.webstorm({"TypeScriptUnresolvedReference": [
+            problem("src/app.ts", 3, "ERROR", "alpha"), problem("src/app.ts", 3, "ERROR", "beta"),
+            problem("src/app.ts", 3, "ERROR", "beta")]})
+        repo = self.repo()
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("  src/app.ts:3 — alpha", out.stdout.splitlines())
+        self.assertIn("  src/app.ts:3 — beta", out.stdout.splitlines())
+        self.assertIn("1 duplicates", out.stdout)
+
+    @ON_MACOS
+    def test_control_characters_from_the_repository_do_not_reach_the_summary(self):
+        self.webstorm({"JSUnusedLocalSymbols": [
+            problem("src/app.ts", 3, description="Unused \x1b[2J<code>#ref</code>\x07")]})
+        repo = self.repo()
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotRegex(out.stdout, "[\x00-\x08\x0b-\x1f\x7f]")
+        self.assertIn("  src/app.ts:3 — Unused ?[2Jx?", out.stdout.splitlines())
+
+    @ON_MACOS
+    def test_secrets_folders_and_links_to_them_stay_out_of_the_clone(self):
+        webstorm = self.webstorm()
+        outside = self.root / "outside"
+        outside.mkdir(mode=0o755)
+        (outside / "token").write_text("t")
+        repo = self.repo()
+        repo.write("secrets/api.key")
+        (repo.path / "_support").mkdir()
+        (repo.path / "_support" / "secrets").symlink_to(outside)
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [call] = webstorm.calls()
+        self.assertFalse([f for f in call["clone_files"] if "secrets" in f], call["clone_files"])
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o755)
+        self.assertTrue((repo.path / "_support" / "secrets").is_symlink())
+
+    @ON_MACOS
+    def test_refusal_after_an_earlier_ide_ran_is_a_failure(self):
+        webstorm = self.webstorm()
+        self.goland()
+        go_config = self.home / "Library/Application Support/JetBrains/GoLand2026.3"
+        go_config.mkdir(parents=True)
+        locked = go_config / "locked.xml"
+        locked.write_text("x")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o600)
+        repo = self.repo()
+        repo.write("src/app.ts", "changed\n")
+        repo.write("tools/main.go", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertEqual(len(webstorm.calls()), 1)
+        self.assertIn("An earlier IDE had already run", out.stdout)
+        self.assertIn("Report folder:", out.stdout)
+        self.assert_only_report_left()
+
+    @ON_MACOS
+    def test_ide_can_be_named_by_its_name(self):
+        webstorm = self.webstorm()
+        goland = self.goland()
+        repo = self.repo()
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo, "--ide", "GoLand")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual((len(webstorm.calls()), len(goland.calls())), (0, 1))
+
+    @ON_MACOS
+    def test_env_folders_leave_the_clone_but_virtual_environments_stay(self):
+        webstorm = self.webstorm()
+        repo = self.repo()
+        repo.write(".envs/.production/.django", "SECRET=x\n")
+        repo.write(".env/pyvenv.cfg", "home = /usr/bin\n")
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [call] = webstorm.calls()
+        self.assertFalse([f for f in call["clone_files"] if f.startswith(".envs")], call["clone_files"])
+        self.assertIn(".env/pyvenv.cfg", call["clone_files"])
+
+    @ON_MACOS
     def test_summary_stays_under_8_kb_on_a_realistic_report(self):
         files = [f"src/module{n}/component{n}.ts" for n in range(40)]
         findings = {}

@@ -14,8 +14,9 @@ searches /Applications and ~/Applications.
 or the folder --path names relative to it (inspect.sh -d). Each file's
 extension names its technology, each technology picks one installed IDE, and
 each IDE runs once on a copy-on-write clone of the repository in the
-temporary folder, never on the repository. The clone leaves out .env* files
-and _support/secrets folders, and marks its untracked files with git add -N
+temporary folder, never on the repository. The clone leaves out .env* files,
+.env* folders other than Python virtual environments, and the secrets and
+_support/secrets folders, and marks its untracked files with git add -N
 so -changes sees them. The IDE runs with its own temporary configuration
 (a copy of the user's, which carries the licence), system, log and plugin
 paths, passed through <envVarBaseName>_PROPERTIES, so it leaves no trace in
@@ -27,11 +28,12 @@ temporary folder, the IDE defaults with grammar and spelling inspections off.
 It prints a summary of at most 8,000 bytes: counts per inspection and
 severity, then the findings as "path:line — description", then how many were
 left out, then "Full report: <dir>", the folder that keeps the raw JSON, each
-IDE's log and findings.txt with every finding. Exit codes: 0 when the
-inspection ran, whatever it found; 2 for a refusal, with one line naming the
+IDE's log and findings.txt with every finding the filters keep. Exit codes:
+0 when the inspection ran, whatever it found; 2 for a refusal, with one line naming the
 cause and what to do, nothing run; 1 when an IDE run fails, times out or is
-interrupted. The clone and the IDE's temporary folders are deleted in every
-case.
+interrupted, a refusal after an earlier IDE ran included. The clone and the
+IDE's temporary folders are deleted in every case except a SIGKILL of this
+script.
 """
 
 import argparse
@@ -81,9 +83,9 @@ SEVERITY_ORDER = ["ERROR", "WARNING", "WEAK WARNING", "INFORMATION", "INFO", "TY
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testdata", "e2e"}
 TEST_FILE = re.compile(r"(\.(test|spec)\.[^.]+$|_test\.(go|py)$|^test_[^/]*\.py$|Tests?\.(java|kt)$)")
 HTML_TAG = re.compile(r"<[^>]+>")
+CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                           "GIT_OBJECT_DIRECTORY")
-# The profile used when the repository has none: the defaults without grammar and spelling.
 OWN_PROFILE = """<component name="InspectionProjectProfileManager">
   <profile version="1.0">
     <option name="myName" value="jetbrains-inspect" />
@@ -99,6 +101,9 @@ class Refusal(Exception):
 
 class RunFailure(Exception):
     """An IDE run that failed, timed out or was interrupted."""
+
+
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 
 
 class Interrupted(Exception):
@@ -162,7 +167,9 @@ def command_ides(args):
 
 
 def git_env():
-    return {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
+    env = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    return env
 
 
 def git(repo, *args, stdin=None):
@@ -214,9 +221,11 @@ def plan_runs(files, ides, forced_code):
         by_code.setdefault(ide.code, ide)
     technologies = sorted({tech for tech in map(technology_of, files) if tech})
     if forced_code:
-        ide = by_code.get(forced_code)
+        wanted = forced_code.replace(" ", "").upper()
+        ide = by_code.get(wanted) or next(
+            (ide for ide in ides if ide.name.replace(" ", "").upper() == wanted), None)
         if ide is None:
-            raise Refusal(f"Refused: no installed IDE with product code {forced_code} has bin/inspect.sh;"
+            raise Refusal(f"Refused: no installed IDE named or with product code {forced_code} has bin/inspect.sh;"
                           " the ides command lists the installed ones.")
         return [(ide, technologies)], [], {tech: ide.code for tech in technologies}
     runs, uncovered, owner = {}, [], {}
@@ -240,6 +249,9 @@ def install_hint(technologies):
 def remove_tree(path):
     def retry(function, target, _error):
         try:
+            if os.path.islink(target):
+                os.unlink(target)
+                return
             os.chmod(os.path.dirname(target), 0o700)
             os.chmod(target, 0o700)
             function(target)
@@ -266,8 +278,17 @@ def drop_secrets(clone):
         for name in list(dirs):
             if name in (".git", "node_modules"):
                 dirs.remove(name)
-            elif name == "secrets" and here.name == "_support":
-                remove_tree(here / name)
+            elif name.startswith(".env") and not (here / name / "pyvenv.cfg").exists():
+                if (here / name).is_symlink():
+                    (here / name).unlink()
+                else:
+                    remove_tree(here / name)
+                dirs.remove(name)
+            elif name == "secrets" and (here == clone or here.name == "_support"):
+                if (here / name).is_symlink():
+                    (here / name).unlink()
+                else:
+                    remove_tree(here / name)
                 dirs.remove(name)
         for name in files:
             if name.startswith(".env"):
@@ -358,10 +379,12 @@ def run_ide(ide, command, env, log_path, deadline):
         try:
             code = process.wait(timeout=remaining)
         except subprocess.TimeoutExpired:
+            ignore_stop_signals()
             stop_group(process)
             raise RunFailure(f"{ide.label} did not finish within the {TOTAL_SECONDS // 60}-minute "
                              f"limit and was stopped; its log is {log_path}. Narrow the scope with --path.")
         except BaseException:
+            ignore_stop_signals()
             stop_group(process)
             raise
         stop_group(process)
@@ -372,7 +395,7 @@ def run_ide(ide, command, env, log_path, deadline):
 def strip_html(text, element):
     text = text.replace("#ref", element or "").replace("#loc", "")
     text = html.unescape(HTML_TAG.sub("", text))
-    text = " ".join(text.split())
+    text = CONTROL_CHARS.sub("?", " ".join(text.split()))
     return text if len(text) <= DESCRIPTION_LIMIT else text[:DESCRIPTION_LIMIT - 1] + "…"
 
 
@@ -404,7 +427,7 @@ def read_findings(out_dir, clone, code):
                 continue
             problem_class = problem.get("problem_class") or {}
             findings.append({
-                "file": relative_file(str(problem.get("file") or "?"), clone),
+                "file": CONTROL_CHARS.sub("?", relative_file(str(problem.get("file") or "?"), clone)),
                 "line": problem.get("line") if isinstance(problem.get("line"), int) else "?",
                 "inspection": problem_class.get("id") or report.stem,
                 "severity": str(problem_class.get("severity") or "?").upper(),
@@ -435,10 +458,10 @@ def filter_findings(findings, owner, own_profile):
             left_out["DuplicatedCode in tests"] += 1
         elif tech in owner and owner[tech] != finding["ide"]:
             left_out["duplicates"] += 1
-        elif (finding["file"], finding["line"], finding["inspection"]) in seen:
+        elif (finding["file"], finding["line"], finding["inspection"], finding["description"]) in seen:
             left_out["duplicates"] += 1
         else:
-            seen.add((finding["file"], finding["line"], finding["inspection"]))
+            seen.add((finding["file"], finding["line"], finding["inspection"], finding["description"]))
             kept.append(finding)
     kept.sort(key=lambda f: (severity_rank(f["severity"]), f["file"],
                              f["line"] if isinstance(f["line"], int) else 0))
@@ -528,6 +551,11 @@ def raise_interrupted(signum, _frame):
     raise Interrupted(signum)
 
 
+def ignore_stop_signals():
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
 def command_run(args):
     started = time.monotonic()
     deadline = started + TOTAL_SECONDS
@@ -541,7 +569,7 @@ def command_run(args):
         print(f"Nothing to inspect: the {scope} hold no files." + ("" if folder is not None else
               " Pass --path to inspect a folder."))
         return 0
-    runs, uncovered, owner = plan_runs(files, find_ides(args.apps_dirs), args.ide and args.ide.upper())
+    runs, uncovered, owner = plan_runs(files, find_ides(args.apps_dirs), args.ide)
     if not runs:
         if uncovered:
             raise Refusal(f"Refused: no installed IDE inspects {', '.join(uncovered)}; install "
@@ -563,7 +591,7 @@ def command_run(args):
             + (" (-changes also reports earlier problems in the changed files)" if folder is None else "")]
     findings, unreadable, ran = [], 0, False
     try:
-        for signum in (signal.SIGTERM, signal.SIGINT):
+        for signum in STOP_SIGNALS:
             signal.signal(signum, raise_interrupted)
         clone = work / "repo" / repo.name
         clone.parent.mkdir()
@@ -596,13 +624,13 @@ def command_run(args):
                          f"deleted. Report folder: {report_dir}")
     except RunFailure as failure:
         raise RunFailure(f"{failure} Report folder: {report_dir}")
-    except Refusal:
-        if not ran:
-            remove_tree(report_dir)
+    except Refusal as refusal:
+        if ran:
+            raise RunFailure(f"{refusal} An earlier IDE had already run. Report folder: {report_dir}")
+        remove_tree(report_dir)
         raise
     finally:
-        for signum in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(signum, signal.SIG_IGN)
+        ignore_stop_signals()
         remove_tree(work)
         if work.exists():
             print(f"Could not delete the temporary folder {work}; delete it by hand.", file=sys.stderr)

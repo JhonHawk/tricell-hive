@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # JetBrains inspect
 
-The JetBrains IDEs run hundreds of inspections that no compiler or linter runs: values that may be null, promises nobody awaits, unused exports, deprecated APIs, redundant code. This skill runs them from the command line through each IDE's `inspect.sh`, with the IDE closed, and returns a summary short enough to act on. The user needs a JetBrains licence that covers the IDE; the skill uses the one already set up on this machine.
+The JetBrains IDEs run hundreds of inspections that no compiler or linter runs: values that may be null, promises nobody awaits, unused exports, deprecated APIs, redundant code. This skill runs them from the command line through each IDE's `inspect.sh`, with no IDE window, and returns a summary short enough to act on. The user needs a JetBrains licence that covers the IDE; the skill uses the one already set up on this machine.
 
 ## Start
 
@@ -35,8 +35,8 @@ The command is a complete request, as [hive-mode](../hive-mode/SKILL.md) step 0 
 
 ## What the run leaves untouched
 
-- **The repository.** The script inspects a copy-on-write clone in a new temporary folder, with no `.env*` file and no secrets folder, and deletes it at the end; it never writes to the repository or its Git index.
-- **The IDE's own settings and caches.** Each run uses a temporary copy of the IDE's configuration, licence included, plus temporary cache and log folders, all deleted at the end, also when the run fails or is stopped. The user's recent projects, indexes and logs stay as they were.
+- **The repository.** The script inspects a copy-on-write clone in a new temporary folder, with no `.env*` file, no `.env*` folder other than a Python virtual environment, and no `secrets` or `_support/secrets` folder, and deletes it at the end; it never writes to the repository or its Git index.
+- **The IDE's own settings and caches.** Each run uses a temporary copy of the IDE's configuration, licence included, plus temporary cache and log folders, all deleted at the end, also when the run fails or is stopped by a signal it can catch; a forced kill (`kill -9`) leaves them in the temporary folder. The user's recent projects, indexes and logs stay as they were.
 - **The project's inspection profile.** When the repository has `.idea/inspectionProfiles/`, the run uses that profile. Otherwise it uses the profile built into the script, which turns off grammar and spelling checks. The summary also leaves out duplicated code in test files.
 
 ## Limits
