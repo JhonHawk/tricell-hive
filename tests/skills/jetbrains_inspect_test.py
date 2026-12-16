@@ -399,6 +399,28 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("src/new.ts", findings)
 
     @ON_MACOS
+    def test_findings_git_does_not_list_as_ignored_are_kept(self):
+        self.webstorm({"JSUnusedGlobalSymbols": [
+            problem("vendor/lib/a.ts", 1), problem("src", 2), problem("$MODULE_DIR$/src/Main.kt", 3),
+            problem("dist/bundle.js", 4)]})
+        repo = self.repo()
+        repo.write(".gitignore", "dist/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        nested = Repo(repo.path / "vendor" / "lib")
+        nested.commit("a.ts")
+        repo.write("dist/bundle.js")
+
+        out = self.run_on(repo, "--path", ".")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertIn("  vendor/lib/a.ts:1 — Problem x found", lines)
+        self.assertIn("  src:2 — Problem x found", lines)
+        self.assertIn("  $MODULE_DIR$/src/Main.kt:3 — Problem x found", lines)
+        self.assertIn("left out by filter: 1 in files Git ignores", out.stdout)
+
+    @ON_MACOS
     def test_description_html_is_stripped(self):
         self.webstorm({"JSUnresolvedReference": [problem(
             "src/app.ts", 2, "ERROR", "Unresolved <code>#ref</code> &amp; <b>more</b> #loc")]})

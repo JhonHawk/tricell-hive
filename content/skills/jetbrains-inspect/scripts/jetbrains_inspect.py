@@ -471,17 +471,24 @@ def severity_rank(severity):
     return SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else len(SEVERITY_ORDER)
 
 
-def ignored_by_git(path, git_files):
-    return path != "?" and not path.startswith("/") and path not in git_files
+def ignored_paths(repo):
+    """Return the files and folders (ending in /) Git ignores, folders collapsed into one entry."""
+    return set(nul_list(git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                            "--directory")))
 
 
-def filter_findings(findings, owner, own_profile, git_files):
+def ignored_by_git(path, ignored):
+    parts = path.split("/")
+    return path in ignored or any("/".join(parts[:end]) + "/" in ignored for end in range(1, len(parts)))
+
+
+def filter_findings(findings, owner, own_profile, ignored):
     kept, seen = [], set()
     left_out = {"in files Git ignores": 0, "grammar and spelling": 0, "DuplicatedCode in tests": 0,
                 "duplicates": 0}
     for finding in findings:
         tech = technology_of(finding["file"])
-        if ignored_by_git(finding["file"], git_files):
+        if ignored_by_git(finding["file"], ignored):
             left_out["in files Git ignores"] += 1
         elif own_profile and finding["inspection"] in GRAMMAR_INSPECTIONS:
             left_out["grammar and spelling"] += 1
@@ -615,6 +622,7 @@ def command_run(args):
                           "dataDirectoryName, so its run could not be kept out of your IDE settings; "
                           "update the IDE.")
     own_profile = not (repo / ".idea" / "inspectionProfiles").is_dir()
+    ignored = ignored_paths(repo)
 
     work = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-")))
     report_dir = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-report-")))
@@ -672,7 +680,7 @@ def command_run(args):
         head.append("Profile: the repository's .idea/inspectionProfiles")
     if unreadable:
         head.append(f"{unreadable} report files could not be read; see {report_dir}.")
-    kept, left_out = filter_findings(findings, owner, own_profile, set(folder_files(repo, ".")))
+    kept, left_out = filter_findings(findings, owner, own_profile, ignored)
     write_findings(report_dir, kept)
     print("\n".join(summary(head, kept, left_out, report_dir)))
     return 0
