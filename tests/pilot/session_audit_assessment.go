@@ -430,12 +430,12 @@ var (
 	gateDelivery  = regexp.MustCompile(`(?i)\b(?:interactive|automatic|ready|hold)\b`)
 	gateNumber    = regexp.MustCompile(`^\s*(\d{1,2})\s*[.!]?\s*$`)
 	// gateLetters is a reply made only of option letters, with or without the
-	// decision's ID, such as "A, B" or "D3 A y D4 B"; bareReply covers the
+	// decision's or gate question's ID, such as "A, B", "D3 A y D4 B" or "G1 B"; bareReply covers the
 	// single letter, the number and the acceptance.
-	gateLetters       = regexp.MustCompile(`(?i)^\s*(?:(?:D\d+[\s:=-]*)?[a-e]\b(?:[\s,;.+&/]|and\b|y\b)*)+$`)
-	gateLetterPattern = regexp.MustCompile(`(?i)(?:\b(D\d+)[\s:=-]*)?\b([a-e])\b`)
-	// gateBlockID is the decision ID a block's title opens with.
-	gateBlockID = regexp.MustCompile(`^[\W_]*(D\d+)\b`)
+	gateLetters       = regexp.MustCompile(`(?i)^\s*(?:(?:[DG]\d+[\s:=-]*)?[a-e]\b(?:[\s,;.+&/]|and\b|y\b)*)+$`)
+	gateLetterPattern = regexp.MustCompile(`(?i)(?:\b([DG]\d+)[\s:=-]*)?\b([a-e])\b`)
+	// gateBlockID is the decision or gate question ID a block's title opens with.
+	gateBlockID = regexp.MustCompile(`^[\W_]*([DG]\d+)\b`)
 	// gateTypedFlow is a reply that is a flow's command, as the host records a
 	// typed command or the user writes it, with the flow it starts.
 	gateCommandArgs = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)

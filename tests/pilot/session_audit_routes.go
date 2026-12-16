@@ -9,7 +9,12 @@ import (
 
 // sessionHeaderNames are the fixed headers of the session questions, in the
 // languages Hive's sessions use, matched case-insensitively.
-const sessionHeaderNames = `Entrega|Delivery|Revisi[oó]n de seguridad|Security review|Revisi[oó]n(?: adversarial)?|Review|Adversarial review|Validaci[oó]n|Validation`
+const sessionHeaderNames = `Modo de entrega|Entrega|Delivery mode|Delivery|Revisi[oó]n de seguridad|Security review|Revisi[oó]n(?: adversarial)?|Review|Adversarial review|Validaci[oó]n|Validation`
+
+// gateTitleHeader is a session question's header, optionally after its G<n> ID and
+// a middle dot, such as "G1 · Entrega"; sessions recorded before the G<n> IDs
+// carry the header alone.
+const gateTitleHeader = `(?:G\d+[ \t]*·[ \t]*)?(?:` + sessionHeaderNames + `)`
 
 var (
 	// flowSkillRead names the installed SKILL.md of a flow that a next-step
@@ -29,11 +34,11 @@ var (
 	// a number or an acceptance, as a reply to a question or a proposal reads.
 	bareReply = regexp.MustCompile(`(?i)^\s*(?:[a-e]|\d{1,2}|ok|okay|s[ií]|yes|dale|va|listo|adelante|go|de acuerdo|con los recomendados|approved?|aprobad[oa])\s*[.!]?\s*$`)
 	// looseRoundLine is a decision asked in one line: its ID or a session
-	// question's fixed header at the start, then its recommendation, such as
+	// question's fixed header, with or without its G<n> ID, at the start, then its recommendation, such as
 	// "- **D1 · Delivery.** I recommend hold" or "**Review** — I recommend …",
 	// in the first person, or with the ➡️ marker of the current format. A recap or an analysis that cites a decision and
 	// what a rule recommends is not a round.
-	looseRoundLine = regexp.MustCompile(`(?mi)^[\s#>*❓\x{FE0F}-]*\**\s*(?:D\d+|` + sessionHeaderNames + `)\b\**\s*[·—–:.-][^\n]*(?:\brecomiendo\b|\bI recommend\b|➡)[^\n]*(?:\belige\b|\bchoose\b|\bsi prefieres\b|\bif you prefer\b|\bor\b|\bo\b)`)
+	looseRoundLine = regexp.MustCompile(`(?mi)^[\s#>*❓\x{FE0F}-]*\**\s*(?:D\d+|` + gateTitleHeader + `)\b\**\s*[·—–:.-][^\n]*(?:\brecomiendo\b|\bI recommend\b|➡)[^\n]*(?:\belige\b|\bchoose\b|\bsi prefieres\b|\bif you prefer\b|\bor\b|\bo\b)`)
 	situationLine  = regexp.MustCompile(`(?mi)^[\s*_>]*(?:situation|situaci[oó]n)\s*:`)
 	// uiSource is a file that renders an interface; tests are not.
 	uiSource   = regexp.MustCompile(`(?i)\.(?:tsx|jsx|vue|svelte|css|scss|html)$`)

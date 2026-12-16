@@ -1795,7 +1795,7 @@ func mergedAfterClose(s auditSession, base string, merged criterionAssessment) c
 
 // roundTitleLine and roundOptionStar define a decision round written as text: a
 // title line "D<n> — ...", "D<n> · ..." or the current "❓ **D<n>** - **...?**", or a
-// session question's fixed header such as "**Review** — ..." or "❓ **Delivery** - **...?**", and at least one option line "A - (★) ...".
+// session question's fixed header such as "**Review** — ..." or "❓ **G1 · Delivery** - **...?**", and at least one option line "A - (★) ...".
 var (
 	// A session question's header counts only on a title that asks, ending in
 	// "?", so a report heading such as "**Review** — Completed" is not a round.
@@ -1803,7 +1803,7 @@ var (
 	// "**Review · ticket · is it done?**", uses it too.
 	// It stays on one line, so a bare "**Review**" heading does not join the
 	// question on the next line into a title.
-	roundTitleLine = regexp.MustCompile(`(?mi)^[ \t]*[#>* \t❓\x{FE0F}]*(?:D\d+\**[ \t]*[—–·-]|(?:` + sessionHeaderNames + `)\**[ \t]*[—–-][^\n]*\?)`)
+	roundTitleLine = regexp.MustCompile(`(?mi)^[ \t]*[#>* \t❓\x{FE0F}]*(?:D\d+\**[ \t]*[—–·-]|` + gateTitleHeader + `\**[ \t]*[—–-][^\n]*\?)`)
 	// numberedTitleLine is a numbered question, such as "**1. ¿Dónde
 	// trabajamos?**". It is a round's title only when a starred option follows
 	// it, as roundTitles checks, since an analysis may list numbered questions.
