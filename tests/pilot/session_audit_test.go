@@ -2408,6 +2408,8 @@ func TestRoundTitleLineRecognizesCurrentAndOlderTitles(t *testing.T) {
 		{"❓ **Validación** - **¿Validas el cambio?**", true},
 		{"❓ **G1 · Entrega** - **¿Cómo se entrega este cambio?**", true},
 		{"❓ **G2 · Review** - **Which mechanism runs this change's code review?**", true},
+		{"❓ **G1 · Delivery mode** - **How is this change delivered?**", true},
+		{"❓ **G1 · Modo de entrega** - **¿Cómo se entrega este cambio?**", true},
 		{"❓ **G1 · Entrega** - **Report heading**", false},
 		{"❓ **Security review** - **How is security reviewed?**", true},
 		{"❓ **Validation** - **Do you validate the change?**", true},
@@ -2426,6 +2428,9 @@ func TestRoundTitleLineRecognizesCurrentAndOlderTitles(t *testing.T) {
 	}
 	if !isLooseRound("**G1 · Entrega** — recomiendo automatic; si prefieres hold, dilo") {
 		t.Error("a gate question's ID and header that open a recommendation make a loose round")
+	}
+	if !isLooseRound("**G1 · Delivery mode** — I recommend automatic; or hold") {
+		t.Error("the delivery template's English header opens a loose round")
 	}
 }
 

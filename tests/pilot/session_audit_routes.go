@@ -9,7 +9,7 @@ import (
 
 // sessionHeaderNames are the fixed headers of the session questions, in the
 // languages Hive's sessions use, matched case-insensitively.
-const sessionHeaderNames = `Entrega|Delivery|Revisi[oó]n de seguridad|Security review|Revisi[oó]n(?: adversarial)?|Review|Adversarial review|Validaci[oó]n|Validation`
+const sessionHeaderNames = `Modo de entrega|Entrega|Delivery mode|Delivery|Revisi[oó]n de seguridad|Security review|Revisi[oó]n(?: adversarial)?|Review|Adversarial review|Validaci[oó]n|Validation`
 
 // gateTitleHeader is a session question's header, optionally after its G<n> ID and
 // a middle dot, such as "G1 · Entrega"; sessions recorded before the G<n> IDs
