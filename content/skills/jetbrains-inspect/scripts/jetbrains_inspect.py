@@ -472,7 +472,9 @@ def severity_rank(severity):
 
 
 def ignored_paths(repo):
-    """Return the files and folders (ending in /) Git ignores, folders collapsed into one entry."""
+    """Return the files and folders (ending in /) Git ignores, folders collapsed into one entry.
+
+    Read in the clone after the IDE runs, so it covers the tree the IDE inspected, output it wrote included."""
     return set(nul_list(git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                             "--directory")))
 
@@ -622,7 +624,6 @@ def command_run(args):
                           "dataDirectoryName, so its run could not be kept out of your IDE settings; "
                           "update the IDE.")
     own_profile = not (repo / ".idea" / "inspectionProfiles").is_dir()
-    ignored = ignored_paths(repo)
 
     work = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-")))
     report_dir = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-report-")))
@@ -658,6 +659,7 @@ def command_run(args):
             unreadable += bad
             head.append(f"Ran: {ide.label} ({ide.code}) on {', '.join(technologies) or 'the whole scope'}"
                         f" · {round(time.monotonic() - run_started)} s")
+        ignored = ignored_paths(clone)
     except Interrupted as stop:
         raise RunFailure(f"Interrupted by {stop}; the run was stopped and its temporary folders "
                          f"deleted. Report folder: {report_dir}")
