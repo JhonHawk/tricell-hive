@@ -17,8 +17,8 @@ each IDE runs once.
 
 WebStorm, GoLand and DataGrip open a project this script generates in the
 temporary folder, whose one content root is the repository: it excludes the
-folders Git ignores (node_modules stays, as the library that resolves
-imports), the repository's .idea and the secrets and _support/secrets folders,
+folders Git ignores (node_modules stays: without it imports do not
+resolve), the repository's .idea and the secrets and _support/secrets folders,
 and the names in CREDENTIAL_NAMES, .env* included, wherever they are. It has no
 vcs.xml, so the IDE runs no git; the uncommitted changes are passed as a -scope
 file pattern, and the repository's .idea/inspectionProfiles, .idea/scopes and
