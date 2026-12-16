@@ -65,6 +65,9 @@ written in Hive's own words.
   evidence, and its pause field, from its `multi-phase-plan` and `pause-safely`
   playbooks.
 - The decision log of unattended delegation, from its `show-me-your-work` skill.
+- The `sharpen` skill: make one task deeper instead of bigger by naming what a
+  top practitioner would add, the raw sources, the methods and the outside
+  evidence before rewriting the request, from its skill of the same name.
 
 ## DESIGN.md
 

@@ -309,6 +309,16 @@ raise the minor or the patch version.
 
 ### Added
 
+- The `sharpen` skill, which runs only when you type its command or name it.
+  It makes one task deeper instead of bigger before you send it: what a top
+  practitioner of the task's field would do that you did not ask for, the raw
+  sources they would start from, the methods and tools they would use, and
+  what evidence beyond you and the agent would show the result right. Then it
+  rewrites your request to ask for that, with each choice an experiment can
+  settle tried with your approval and each preference left to you. It changes
+  no file and starts none of the work. The idea comes from pstack's skill of
+  the same name.
+
 - The `jetbrains-inspect` skill, which runs only when you type its command or
   name it. It runs the code inspections of the JetBrains IDEs installed on a
   Mac, such as WebStorm or GoLand, with no IDE window open, on a copy-on-write
