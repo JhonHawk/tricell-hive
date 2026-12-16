@@ -301,7 +301,8 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(ws_call["argv"][5:], ["-format", "json", "-v0"])
         self.assertEqual(ws_call["project_files"], [".idea", ".idea/jetbrains-inspect.iml", ".idea/modules.xml"])
         self.assertEqual(ws_call["work_files"], ["ide-WS", "inspection-profile.xml", "project"])
-        self.assertEqual(go_call["argv"][0], project)
+        self.assertTrue(go_call["tree"].startswith(str(self.temp)), go_call["tree"])
+        self.assertEqual(go_call["argv"][3], "-changes")
         self.assertEqual(list(ws_call["properties"]), ["WEBIDE_PROPERTIES"])
         self.assertEqual(list(go_call["properties"]), ["GOLAND_PROPERTIES"])
         paths = ws_call["paths"]
@@ -841,6 +842,74 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("1 in files Git ignores", out.stdout)
         self.assertEqual(repo.state(), before)
         self.assert_only_report_left()
+
+    @ON_MACOS
+    def test_generated_project_excludes_linked_folders_and_files_and_nested_support_secrets(self):
+        webstorm = self.webstorm()
+        outside = self.root / "outside"
+        (outside / "dir").mkdir(parents=True)
+        (outside / "token.json").write_text("{}")
+        repo = self.repo()
+        repo.write("secrets/app.ts")
+        repo.write("pkg/_support/secrets/app.ts")
+        (repo.path / "link").symlink_to(repo.path / "secrets")
+        (repo.path / "ext").symlink_to(outside / "dir")
+        (repo.path / "src" / "settings.json").symlink_to(outside / "token.json")
+        (repo.path / "src" / "alias.ts").symlink_to(repo.path / "src" / "app.ts")
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        folders, patterns = self.excluded(webstorm.calls()[0])
+        for folder in ("link", "ext", "pkg/_support/secrets", "secrets"):
+            self.assertIn(folder, folders)
+        self.assertIn("settings.json", patterns)
+        self.assertNotIn("alias.ts", patterns)
+
+    @ON_MACOS
+    def test_folder_name_an_xml_file_cannot_hold_is_refused(self):
+        webstorm = self.webstorm()
+        repo = self.repo()
+        repo.write(".gitignore", "bad*/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        repo.write("bad\x01dir/a.js")
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("Refused", out.stdout)
+        self.assertEqual(webstorm.calls(), [])
+
+    @ON_MACOS
+    def test_changes_too_many_for_one_scope_inspect_the_repository_and_keep_the_changed_files(self):
+        webstorm = self.webstorm({"JSUnusedLocalSymbols": [problem("src/app.ts", 1), problem("README.md", 2)]})
+        repo = self.repo()
+        deep = "/".join(["d" * 200] * 4)
+        for n in range(320):
+            repo.write(f"{deep}/file{n:03d}.ts")
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [call] = webstorm.calls()
+        self.assertEqual(call["argv"][3:5], ["-d", str(repo.path)])
+        self.assertIn("  src/app.ts:1 — Problem x found", out.stdout.splitlines())
+        self.assertNotIn("README.md:2", out.stdout)
+
+    @ON_MACOS
+    def test_changed_file_with_a_control_character_stays_in_the_summary(self):
+        self.webstorm({"JSUnusedLocalSymbols": [problem("src/a\tb.ts", 1)]})
+        repo = self.repo()
+        repo.write("src/a\tb.ts")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("  src/a?b.ts:1 — Problem x found", out.stdout.splitlines())
 
     @ON_MACOS
     def test_summary_stays_under_8_kb_on_a_realistic_report(self):

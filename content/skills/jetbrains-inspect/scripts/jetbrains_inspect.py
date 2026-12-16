@@ -15,20 +15,23 @@ included, or the folder --path names relative to it (inspect.sh -d). Each file's
 extension names its technology, each technology picks one installed IDE, and
 each IDE runs once.
 
-WebStorm, GoLand and DataGrip open a project this script generates in the
-temporary folder, whose one content root is the repository: it excludes the
-folders Git ignores (node_modules stays: without it imports do not
-resolve), the repository's .idea and the secrets and _support/secrets folders,
-and the names in CREDENTIAL_NAMES, .env* included, wherever they are. It has no
+WebStorm and DataGrip open a project this script generates in the temporary
+folder, whose one content root is the repository: it excludes the folders Git
+ignores (node_modules stays: without it imports do not resolve), the
+repository's .idea, the secrets folder at the top and every _support/secrets,
+each linked folder, and the names in CREDENTIAL_NAMES, .env* included, and of
+each linked file that points outside the repository, wherever they are. It has no
 vcs.xml, so the IDE runs no git; the uncommitted changes are passed as a -scope
 file pattern, and the repository's .idea/inspectionProfiles, .idea/scopes and
 .idea/sqldialects.xml are copied into it. The IDE writes nothing in the repository or its Git directory.
 
-IntelliJ IDEA, Android Studio and PyCharm, which can import a Gradle or Maven
-build or an interpreter that writes into the tree, run on a copy-on-write clone
-of the repository instead (inspect.sh -changes for the changes), which leaves
-out the same names and folders, keeps Python virtual environments, and marks
-its untracked files with git add -N; it is made only when one of them runs.
+IntelliJ IDEA, Android Studio, GoLand and PyCharm, which can import a Gradle or
+Maven build, sync Go modules or set up an interpreter that writes into the
+tree, run on a copy-on-write clone of the repository instead (inspect.sh
+-changes for the changes). The clone leaves out the .env* files and folders
+other than Python virtual environments, the credential names and the secrets
+folders, and marks its untracked files with git add -N; it is made only when
+one of them runs.
 
 Each IDE runs with its own temporary configuration
 (a copy of the user's, which carries the licence), system, log and plugin
@@ -92,9 +95,9 @@ IDE_CHOICE = {
     "SQL": ("DB",),
     "Python": ("PY",),
 }
-# These IDEs open a generated project on the repository; the others, which can import a build or an
-# interpreter that writes into the tree, open a copy of it.
-PROJECT_CODES = ("WS", "GO", "DB")
+# These IDEs open a generated project on the repository; the others, which can import a build, sync Go
+# modules (GoLand 2026.3.1 wrote a missing go.sum entry into the tree) or set up an interpreter, open a copy.
+PROJECT_CODES = ("WS", "DB")
 PRODUCT_NAMES = {"WS": "WebStorm", "IU": "IntelliJ IDEA", "GO": "GoLand", "DB": "DataGrip",
                  "PY": "PyCharm", "AI": "Android Studio"}
 CONFIG_VENDOR = {"AI": "Google"}
@@ -112,9 +115,13 @@ SECRET_FOLDERS = ("secrets", "_support/secrets")
 # The repository's .idea entries that set what the inspections report, copied into the generated project:
 # the profile, the scopes it names and the SQL dialect of each file. Nothing that connects or runs.
 PROJECT_SETTINGS = ("inspectionProfiles", "scopes", "sqldialects.xml")
-# Characters a -scope file pattern takes as they are (FilePatternPackageSetParserExtension of 2026.3.1);
+# Characters a -scope file pattern takes as they are (FilePackageSetParserExtension of 2026.3.1);
 # any other one becomes *, which matches any run of characters.
 SCOPE_UNSAFE = re.compile(r"[^A-Za-z0-9_./~#-]|(?<![A-Za-z0-9_])[0-9]+")
+# Above this size the changes run as one -d on the repository, filtered to the changed files, since
+# macOS refuses a command over ARG_MAX (1 MiB).
+SCOPE_LIMIT = 256 * 1024
+XML_UNSAFE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                           "GIT_OBJECT_DIRECTORY")
@@ -375,21 +382,58 @@ def xml_text(text):
     return html.escape(text, quote=True)
 
 
+def project_exclusions(repo, ignored):
+    """Return the folders and the file names the generated project excludes.
+
+    Besides the folders Git ignores and the fixed ones, every linked folder is excluded, since the IDE
+    follows a link wherever it points, and so is the name of each linked file whose target lies outside
+    the repository or under an excluded folder."""
+    ignored_dirs = {entry.rstrip("/") for entry in ignored if entry.endswith("/")}
+    folders = {folder for folder in ignored_dirs if folder.split("/")[-1] != "node_modules"}
+    folders |= {".idea", *SECRET_FOLDERS}
+    names = {".env*", *CREDENTIAL_NAMES}
+
+    def outside(target):
+        if not target.startswith(str(repo) + "/"):
+            return True
+        relative = target[len(str(repo)) + 1:]
+        parts = relative.split("/")
+        return any("/".join(parts[:end]) in folders for end in range(1, len(parts) + 1)) \
+            or any(part.startswith(".env") or is_credential_file(part) for part in parts)
+
+    links = []
+    for folder, dirs, files in os.walk(repo):
+        here = Path(folder)
+        for name in list(dirs):
+            relative = (here / name).relative_to(repo).as_posix()
+            if name in (".git", "node_modules") or relative in folders:
+                dirs.remove(name)
+            elif (here / name).is_symlink() or (name == "secrets" and here.name == "_support"):
+                folders.add(relative)
+                dirs.remove(name)
+        links += [here / name for name in files if (here / name).is_symlink()]
+    names |= {link.name for link in links if outside(os.path.realpath(link))}
+    return sorted(folders), [".env*", *CREDENTIAL_NAMES, *sorted(names - {".env*", *CREDENTIAL_NAMES})]
+
+
 def write_project(repo, project, ignored):
     """Write a JetBrains project whose one content root is the repository, with the excluded folders and names."""
+    folders, patterns = project_exclusions(repo, ignored)
+    unsafe = [text for text in [str(repo), *folders, *patterns] if XML_UNSAFE.search(text)]
+    if unsafe:
+        raise Refusal(f"Refused: the path {unsafe[0]!r} holds a character a JetBrains project file cannot "
+                      "store, so the IDE would load no project; rename it, or pass --path to a folder "
+                      "outside it.")
     idea = project / ".idea"
     idea.mkdir(parents=True)
     for name in PROJECT_SETTINGS:
         if (repo / ".idea" / name).exists():
             copy_tree(repo / ".idea" / name, idea / name, f"the repository's .idea/{name}")
-    folders = sorted({entry.rstrip("/") for entry in ignored
-                      if entry.endswith("/") and entry.rstrip("/").split("/")[-1] != "node_modules"}
-                     | {".idea", *SECRET_FOLDERS})
     root = f"file://{repo}"
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<module type="WEB_MODULE" version="4">',
              '  <component name="NewModuleRootManager">', f'    <content url="{xml_text(root)}">']
     lines += [f'      <excludeFolder url="{xml_text(root + "/" + folder)}" />' for folder in folders]
-    lines += [f'      <excludePattern pattern="{xml_text(pattern)}" />' for pattern in (".env*", *CREDENTIAL_NAMES)]
+    lines += [f'      <excludePattern pattern="{xml_text(pattern)}" />' for pattern in patterns]
     lines += ["    </content>", '    <orderEntry type="sourceFolder" forTests="false" />', "  </component>",
               "</module>"]
     (idea / "jetbrains-inspect.iml").write_text("\n".join(lines) + "\n", encoding="utf-8",
@@ -464,8 +508,11 @@ def run_ide(ide, command, env, log_path, deadline):
         raise RunFailure(f"{ide.label} did not start: the {TOTAL_SECONDS // 60}-minute limit was spent "
                          "by the runs before it; narrow the scope with --path or --ide.")
     with open(log_path, "wb") as log:
-        process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                   stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                       stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError as error:
+            raise RunFailure(f"{ide.label} could not start ({error.strerror or error}).")
         try:
             code = process.wait(timeout=remaining)
         except subprocess.TimeoutExpired:
@@ -535,6 +582,7 @@ def read_findings(out_dir, project, root, code, ignored):
             problem_class = problem.get("problem_class") or {}
             path, inside = relative_file(str(problem.get("file") or "?"), project, root)
             findings.append({
+                "path": path,
                 "file": CONTROL_CHARS.sub("?", path),
                 "inside": inside,
                 "ignored": inside and ignored_by_git(path, ignored),
@@ -581,7 +629,7 @@ def filter_findings(findings, owner, own_profile, changed):
         tech = technology_of(finding["file"])
         if finding["ignored"]:
             left_out["in files Git ignores"] += 1
-        elif changed is not None and finding["inside"] and same_path(finding["file"]) not in changed:
+        elif changed is not None and finding["inside"] and same_path(finding["path"]) not in changed:
             left_out["outside the changed files"] += 1
         elif own_profile and finding["inspection"] in GRAMMAR_INSPECTIONS:
             left_out["grammar and spelling"] += 1
@@ -749,8 +797,12 @@ def command_run(args):
             profile = ["-e"] if not own_profile else [str(profile_path)]
             if folder is not None:
                 target = ["-d", str(root / folder)]
+            elif on_copy:
+                target = ["-changes"]
             else:
-                target = ["-changes"] if on_copy else ["-scope", scope_pattern(files)]
+                pattern = scope_pattern(files)
+                target = ["-scope", pattern] if len(pattern.encode("utf-8", "surrogateescape")) <= SCOPE_LIMIT \
+                    else ["-d", str(repo)]
             command = [str(ide.inspect), str(opened), *profile, str(out_dir), *target,
                        "-format", "json", "-v0"]
             run_started = time.monotonic()
