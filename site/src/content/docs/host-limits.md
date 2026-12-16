@@ -80,7 +80,7 @@ verified.
   `request_user_input` for a round when the mode offers it and the card waits and
   takes a description per option; otherwise, or when the agent writes the round
   in the chat, the whole round goes there with its full format: a `❓ **D<n>**`
-  title, options with their effects and the recommended one marked (★), and a
+  title (`❓ **G<n> · <header>**` for a gate question), options with their effects and the recommended one marked (★), and a
   `➡️` reason. The round appears once per turn, in one of the two. A choice asked
   as loose prose or a reply offer, such as "interactive or hold?" or "reply
   «automatic»", is the one form that fails, on every host. Sessions observed on

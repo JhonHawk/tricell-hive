@@ -12,6 +12,12 @@ raise the minor or the patch version.
 
 ### Changed
 
+- The gate questions (delivery mode, code review, security review and
+  validation) carry their own ID, `G1`, `G2`… numbered through the session,
+  beside their header, such as `❓ **G1 · Delivery mode** - **How is this
+  change delivered?**`, so the user can cite an answer as `G1 B`; `D<n>`
+  stays for the work's decisions. The session auditor recognizes the new
+  title and replies that cite it.
 - A session stops or removes the containers it created once nothing uses
   them, without waiting for a close, and a close removes them unless the user
   asked to keep them; asking what is still running does not keep them. A

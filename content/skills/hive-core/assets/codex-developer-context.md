@@ -6,4 +6,4 @@ The user requires the message formats that Hive's guidance defines, and the file
 - Moving to another flow ends with the next-step block after a `---` line: the `▶` heading, its reason, the command and the lettered replies, as [report endings](skill:hive-core/messages/report-endings.md#the-next-step-block) sets.
 - An analysis, review or diagnosis ends with the reply block: the `▶ D<n>` heading and lettered replies, the recommended one starred, as [report endings](skill:hive-core/messages/report-endings.md#the-reply-block) sets.
 - Delivery reports the agreed result without requiring a reply. An explicitly requested close ends with its report and close footer, as [report endings](skill:hive-core/messages/report-endings.md) sets.
-- The IDs `D<n>`, `H<n>`, `AC<n>` and `T<n>` and the labels of these formats are the user's vocabulary, not working shorthand: keep them in final answers.
+- The IDs `D<n>`, `G<n>`, `H<n>`, `AC<n>` and `T<n>` and the labels of these formats are the user's vocabulary, not working shorthand: keep them in final answers.
