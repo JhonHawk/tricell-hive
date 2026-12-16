@@ -2406,6 +2406,9 @@ func TestRoundTitleLineRecognizesCurrentAndOlderTitles(t *testing.T) {
 		{"❓ **Entrega** - **¿Cómo se entrega este cambio?**", true},
 		{"❓ **Revisión de seguridad** - **¿Cómo se revisa la seguridad?**", true},
 		{"❓ **Validación** - **¿Validas el cambio?**", true},
+		{"❓ **G1 · Entrega** - **¿Cómo se entrega este cambio?**", true},
+		{"❓ **G2 · Review** - **Which mechanism runs this change's code review?**", true},
+		{"❓ **G1 · Entrega** - **Report heading**", false},
 		{"❓ **Security review** - **How is security reviewed?**", true},
 		{"❓ **Validation** - **Do you validate the change?**", true},
 		{"D1 — Which delivery mode?", true},
@@ -2420,6 +2423,9 @@ func TestRoundTitleLineRecognizesCurrentAndOlderTitles(t *testing.T) {
 	}
 	if !isLooseRound("❓ **Entrega** - ¿interactive o hold? ➡️ interactive: valida antes de publicar; si prefieres hold, dilo") {
 		t.Error("a line that recommends with the arrow marker is a loose round")
+	}
+	if !isLooseRound("**G1 · Entrega** — recomiendo automatic; si prefieres hold, dilo") {
+		t.Error("a gate question's ID and header that open a recommendation make a loose round")
 	}
 }
 
@@ -2934,6 +2940,13 @@ func TestAuditGateAnswers(t *testing.T) {
 			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", round).user("11:00:20.000", reply)
 			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "decision", want)
 		}
+	})
+	t.Run("a reply that cites gate IDs answers each gate question by its ID", func(t *testing.T) {
+		round := gateRound("❓", "G1 · Entrega") + "\n\n---\n\n" + gateRound("❓", "G2 · Revisión")
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", round).user("11:00:20.000", "G2 A y G1 B")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "delivery", "1/1/0/1/1")
+		wantGate(t, got, "review", "1/1/1/1/1")
 	})
 	t.Run("a transcript with no times leaves the waits unobserved and null", func(t *testing.T) {
 		g := (&gateTranscript{}).user("", "Continue").text("", gateRound("❓", "D1")).user("", "A")
