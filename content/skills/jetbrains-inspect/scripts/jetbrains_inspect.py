@@ -27,8 +27,9 @@ repository's .idea/inspectionProfiles is
 used when present (-e); otherwise a profile this script writes to the
 temporary folder, the IDE defaults with grammar and spelling inspections off.
 
-It prints a summary of at most 8,000 bytes: counts per inspection and
-severity, then the findings as "path:line — description", then how many were
+It leaves out the findings in files Git ignores, such as dependencies and build
+output, which inspect.sh -d also inspects, and counts them. It prints a summary
+of at most 8,000 bytes: counts per inspection and severity, then the findings as "path:line — description", then how many were
 left out, then "Full report: <dir>", the folder that keeps the raw JSON, each
 IDE's log and findings.txt with every finding the filters keep. Exit codes:
 0 when the inspection ran, whatever it found; 2 for a refusal, with one line naming the
@@ -470,12 +471,19 @@ def severity_rank(severity):
     return SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else len(SEVERITY_ORDER)
 
 
-def filter_findings(findings, owner, own_profile):
+def ignored_by_git(path, git_files):
+    return path != "?" and not path.startswith("/") and path not in git_files
+
+
+def filter_findings(findings, owner, own_profile, git_files):
     kept, seen = [], set()
-    left_out = {"grammar and spelling": 0, "DuplicatedCode in tests": 0, "duplicates": 0}
+    left_out = {"in files Git ignores": 0, "grammar and spelling": 0, "DuplicatedCode in tests": 0,
+                "duplicates": 0}
     for finding in findings:
         tech = technology_of(finding["file"])
-        if own_profile and finding["inspection"] in GRAMMAR_INSPECTIONS:
+        if ignored_by_git(finding["file"], git_files):
+            left_out["in files Git ignores"] += 1
+        elif own_profile and finding["inspection"] in GRAMMAR_INSPECTIONS:
             left_out["grammar and spelling"] += 1
         elif finding["inspection"] == "DuplicatedCode" and is_test_file(finding["file"]):
             left_out["DuplicatedCode in tests"] += 1
@@ -664,7 +672,7 @@ def command_run(args):
         head.append("Profile: the repository's .idea/inspectionProfiles")
     if unreadable:
         head.append(f"{unreadable} report files could not be read; see {report_dir}.")
-    kept, left_out = filter_findings(findings, owner, own_profile)
+    kept, left_out = filter_findings(findings, owner, own_profile, set(folder_files(repo, ".")))
     write_findings(report_dir, kept)
     print("\n".join(summary(head, kept, left_out, report_dir)))
     return 0

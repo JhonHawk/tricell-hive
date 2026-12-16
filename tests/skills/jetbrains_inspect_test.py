@@ -374,6 +374,31 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(lines.count("  src/app.ts:9 — Problem x found"), 1)
 
     @ON_MACOS
+    def test_findings_in_files_git_ignores_are_left_out_and_counted(self):
+        self.webstorm({"JSUnusedGlobalSymbols": [
+            problem("src/app.ts", 2), problem("src/new.ts", 3), problem("dist/bundle.js", 4),
+            problem("node_modules/lib/index.js", 5)]})
+        repo = self.repo()
+        repo.write(".gitignore", "dist/\nnode_modules/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        repo.write("src/new.ts")
+        repo.write("dist/bundle.js")
+        repo.write("node_modules/lib/index.js")
+
+        out = self.run_on(repo, "--path", ".")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertIn("  src/app.ts:2 — Problem x found", lines)
+        self.assertIn("  src/new.ts:3 — Problem x found", lines)
+        self.assertFalse([line for line in lines if "dist/" in line or "node_modules/" in line])
+        self.assertIn("left out by filter: 2 in files Git ignores", out.stdout)
+        findings = (self.report_dir(out) / "findings.txt").read_text()
+        self.assertNotIn("dist/bundle.js", findings)
+        self.assertIn("src/new.ts", findings)
+
+    @ON_MACOS
     def test_description_html_is_stripped(self):
         self.webstorm({"JSUnresolvedReference": [problem(
             "src/app.ts", 2, "ERROR", "Unresolved <code>#ref</code> &amp; <b>more</b> #loc")]})
