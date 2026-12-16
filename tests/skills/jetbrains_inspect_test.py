@@ -1,6 +1,8 @@
 from pathlib import Path
+import html
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -17,51 +19,117 @@ sys.dont_write_bytecode = True  # keep __pycache__ out of the distributed skill 
 GIT = shutil.which("git")
 SUMMARY_CAP = 8 * 1024
 
-# Stands in for the IDE's inspect.sh: records what it was given and what the clone held,
-# then writes the findings its fake.json names into the output folder, or hangs.
+# Stands in for the IDE's inspect.sh: records what it was given, the project it opened and the
+# tree that project's content root points to (a copy of the repository, or the repository), then
+# writes the findings its fake.json names into the output folder, or hangs. Like inspect.sh 2026.3.1,
+# it exits 1 when a -scope file pattern holds a token the scope parser refuses, and reports only the
+# files the scope matches.
 FAKE_INSPECT = """#!{python}
-import json, os, signal, subprocess, sys, time
+import json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 here = Path(__file__).resolve().parent
 spec = json.loads((here / "fake.json").read_text())
 if spec.get("ignore_term"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-clone, out = Path(sys.argv[1]), Path(sys.argv[3])
+project, out = Path(sys.argv[1]), Path(sys.argv[3])
+iml = project / ".idea" / "jetbrains-inspect.iml"
+generated = iml.is_file()
+iml_text = iml.read_text() if generated else None
+tree = Path(re.search(r'<content url="file://([^"]*)"', iml_text).group(1)) if generated else project
 props = {{key: value for key, value in os.environ.items() if key.endswith("_PROPERTIES")}}
 config = {{}}
 for value in props.values():
     for line in Path(value).read_text().splitlines():
         key, _, path = line.partition("=")
         config[key] = path
+scope = sys.argv[sys.argv.index("-scope") + 1] if "-scope" in sys.argv else None
+
+def convert(pattern):
+    # FilePatternPackageSet.convertToRegexp of idea/2026.3.1 with '/' as separator.
+    buf, after_sep, after_star = "", False, False
+    for ch in pattern:
+        if ch != "/" and after_sep:
+            buf += "\\\\/"
+            after_sep = False
+        if ch != "*" and after_star:
+            buf += ".*"
+            after_star = False
+        if ch == "*":
+            if not after_star:
+                after_star = True
+            else:
+                buf += "[^\\\\/]*"
+                after_star = False
+        elif ch == "/":
+            if after_sep:
+                buf += "\\\\/(.*\\\\/)?"
+                after_sep = False
+            else:
+                after_sep = True
+        else:
+            buf += ("\\\\" if ch == "." else "") + ch
+    if after_star:
+        buf += "[^\\\\/]*"
+    return buf
+
+patterns = []
+if scope is not None:
+    for part in scope.split("||"):
+        if not part.startswith("file:"):
+            sys.exit(1)
+        text = part[len("file:"):]
+        # The scope lexer's tokens: identifiers, integers, / * . - ~ #; a float literal or any other
+        # character ends the pattern and the run fails.
+        if not text or re.search(r"[^A-Za-z0-9_./~#*-]", text) or re.search(r"(^|[^A-Za-z0-9_])[0-9]", text):
+            sys.exit(1)
+        patterns.append(re.compile(convert(text)))
 record = {{
     "argv": sys.argv[1:], "pid": os.getpid(), "properties": props, "paths": config,
     "config_files": sorted(p.name for p in Path(config.get("idea.config.path", "/nonexistent")).glob("*")),
-    "clone_files": sorted(str(p.relative_to(clone)) for p in clone.rglob("*")
-                          if ".git" not in p.relative_to(clone).parts),
+    "tree": str(tree), "iml": iml_text if generated else None,
+    "work_files": sorted(p.name for p in project.parent.iterdir()),
+    "project_files": sorted(str(p.relative_to(project)) for p in project.rglob("*")) if generated else None,
+    "tree_files": sorted(str(p.relative_to(tree)) for p in tree.rglob("*")
+                         if ".git" not in p.relative_to(tree).parts) if not generated else None,
     "profile": Path(sys.argv[2]).read_text() if sys.argv[2].endswith(".xml") else None,
-    "clone_diff": subprocess.run(["git", "-C", str(clone), "diff", "--name-only"],
-                                 capture_output=True, text=True).stdout.split(),
-    "log_ok": subprocess.run(["git", "-C", str(clone), "log", "--oneline"],
-                             capture_output=True).returncode == 0,
+    "clone_diff": subprocess.run(["git", "-C", str(tree), "diff", "--name-only"],
+                                 capture_output=True, text=True).stdout.split() if not generated else None,
+    "log_ok": subprocess.run(["git", "-C", str(tree), "log", "--oneline"],
+                             capture_output=True).returncode == 0 if not generated else None,
 }}
 with open(here / "calls.jsonl", "a") as log:
     log.write(json.dumps(record) + "\\n")
 if spec.get("git_write"):
     for args in (["add", "-A"], ["commit", "-q", "-m", "ide"], ["gc", "-q", "--prune=now"]):
-        subprocess.run(["git", "-C", sys.argv[1], *args], capture_output=True,
+        subprocess.run(["git", "-C", str(tree), *args], capture_output=True,
                        env=dict(os.environ, GIT_AUTHOR_NAME="I", GIT_AUTHOR_EMAIL="i@example.com",
                                 GIT_COMMITTER_NAME="I", GIT_COMMITTER_EMAIL="i@example.com"))
 for name in spec.get("create", []):
-    (clone / name).parent.mkdir(parents=True, exist_ok=True)
-    (clone / name).write_text("generated\\n")
+    (tree / name).parent.mkdir(parents=True, exist_ok=True)
+    (tree / name).write_text("generated\\n")
 if spec.get("hang"):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     with open(here / "calls.jsonl", "a") as log:
         log.write(json.dumps({{"child": child.pid}}) + "\\n")
     time.sleep(600)
+
+def written(p):
+    if "raw" in p:
+        return p["raw"]
+    target = str(tree / p["file"])
+    form = p.get("form", "project")
+    if form == "home":
+        return "$USER_HOME$/" + os.path.relpath(target, os.environ["HOME"])
+    if form == "url":
+        return "file://" + target
+    if form == "absolute":
+        return target
+    return "$PROJECT_DIR$/" + os.path.relpath(target, project)
+
 for inspection, problems in spec.get("findings", {{}}).items():
+    problems = [p for p in problems if "raw" in p or not patterns or any(r.fullmatch(p["file"]) for r in patterns)]
     (out / (inspection + ".json")).write_text(json.dumps({{"version": "3", "problems": [
-        {{"file": "$PROJECT_DIR$/" + p["file"], "line": p["line"],
+        {{"file": written(p), "line": p["line"],
           "description": p.get("description", "Problem <code>#ref</code> found #loc"),
           "highlighted_element": p.get("element", "x"),
           "problem_class": {{"id": inspection, "name": inspection, "severity": p.get("severity", "WARNING")}}}}
@@ -155,6 +223,9 @@ class JetBrainsInspectTest(unittest.TestCase):
     def goland(self, findings=None, **behavior):
         return Ide(self.apps, "GoLand", "GO", "GOLAND", "GoLand2026.3", findings, **behavior)
 
+    def intellij(self, findings=None, **behavior):
+        return Ide(self.apps, "IntelliJ IDEA", "IU", "IDEA", "IntelliJIdea2026.3", findings, **behavior)
+
     def repo(self, name="repo"):
         repo = Repo(self.root / name)
         repo.commit("src/app.ts", "tools/main.go", "README.md")
@@ -171,6 +242,12 @@ class JetBrainsInspectTest(unittest.TestCase):
         last = out.stdout.strip().splitlines()[-1]
         self.assertTrue(last.startswith("Full report: "), out.stdout)
         return Path(last[len("Full report: "):])
+
+    def excluded(self, call):
+        iml = call["iml"]
+        folders = re.findall(r'<excludeFolder url="file://([^"]*)" />', iml)
+        return ([os.path.relpath(folder, call["tree"]) for folder in folders],
+                [html.unescape(p) for p in re.findall(r'<excludePattern pattern="([^"]*)" />', iml)])
 
     def assert_only_report_left(self):
         left = [p.name for p in self.temp.iterdir()]
@@ -198,12 +275,14 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("No JetBrains IDE", out.stdout)
 
     @ON_MACOS
-    def test_run_inspects_changes_with_one_run_per_ide_on_an_isolated_clone(self):
+    def test_run_inspects_changes_through_a_generated_project_with_one_run_per_ide(self):
         webstorm = self.webstorm({"JSUnusedLocalSymbols": [problem("src/app.ts", 3),
-                                                           problem("src/new/widget.ts", 1)]})
+                                                           problem("src/new/widget.ts", 1),
+                                                           problem("src/old.ts", 2)]})
         goland = self.goland({"GoUnusedVariable": [problem("tools/main.go", 7)],
                               "JSUnusedLocalSymbols": [problem("src/app.ts", 3)]})
         repo = self.repo()
+        repo.commit("src/old.ts")
         repo.write("src/app.ts", "changed\n")
         repo.write("tools/main.go", "changed\n")
         repo.write("src/new/widget.ts")
@@ -213,10 +292,17 @@ class JetBrainsInspectTest(unittest.TestCase):
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         [ws_call], [go_call] = webstorm.calls(), goland.calls()
-        self.assertEqual(ws_call["argv"][3:], ["-changes", "-format", "json", "-v0"])
-        clone = ws_call["argv"][0]
-        self.assertTrue(clone.startswith(str(self.temp)))
-        self.assertIn("src/new/widget.ts", ws_call["clone_diff"])
+        project = ws_call["argv"][0]
+        self.assertTrue(project.startswith(str(self.temp)))
+        self.assertEqual(ws_call["tree"], str(repo.path))
+        self.assertEqual(ws_call["argv"][3], "-scope")
+        self.assertEqual(sorted(ws_call["argv"][4].split("||")),
+                         ["file:src/app.ts", "file:src/new/widget.ts", "file:tools/main.go"])
+        self.assertEqual(ws_call["argv"][5:], ["-format", "json", "-v0"])
+        self.assertEqual(ws_call["project_files"], [".idea", ".idea/jetbrains-inspect.iml", ".idea/modules.xml"])
+        self.assertEqual(ws_call["work_files"], ["ide-WS", "inspection-profile.xml", "project"])
+        self.assertTrue(go_call["tree"].startswith(str(self.temp)), go_call["tree"])
+        self.assertEqual(go_call["argv"][3], "-changes")
         self.assertEqual(list(ws_call["properties"]), ["WEBIDE_PROPERTIES"])
         self.assertEqual(list(go_call["properties"]), ["GOLAND_PROPERTIES"])
         paths = ws_call["paths"]
@@ -232,6 +318,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("  src/app.ts:3 — Problem x found", lines)
         self.assertIn("  src/new/widget.ts:1 — Problem x found", lines)
         self.assertIn("  tools/main.go:7 — Problem x found", lines)
+        self.assertNotIn("src/old.ts", out.stdout)
         self.assertEqual(sum("src/app.ts:3" in line for line in lines), 1)
         self.assertTrue((self.report_dir(out) / "findings.txt").is_file())
 
@@ -250,7 +337,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("  src/app.ts:3 — Problem x found", out.stdout.splitlines())
 
     @ON_MACOS
-    def test_path_inspects_the_folder_in_the_clone(self):
+    def test_path_inspects_the_folder_of_the_repository_without_a_copy(self):
         webstorm = self.webstorm()
         repo = self.repo()
 
@@ -258,7 +345,8 @@ class JetBrainsInspectTest(unittest.TestCase):
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         [call] = webstorm.calls()
-        self.assertEqual(call["argv"][3:5], ["-d", call["argv"][0] + "/src"])
+        self.assertEqual(call["argv"][3:5], ["-d", str(repo.path / "src")])
+        self.assertNotIn("repo", call["work_files"])
 
     @ON_MACOS
     def test_path_outside_the_repository_is_refused(self):
@@ -271,26 +359,33 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual(webstorm.calls(), [])
 
     @ON_MACOS
-    def test_clone_leaves_out_env_files_and_support_secrets(self):
+    def test_generated_project_excludes_ignored_folders_secrets_and_the_idea_folder(self):
         webstorm = self.webstorm()
         repo = self.repo()
-        repo.write(".env", "TOKEN=1\n")
-        repo.write("apps/web/.env.local", "TOKEN=2\n")
-        repo.write("_support/secrets/api.key", "3\n")
+        repo.write(".gitignore", "dist/\nnode_modules/\nweb/.next/\n*.log\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        repo.commit("web/page.ts")
+        for name in ("dist/bundle.js", "node_modules/lib/index.js", "web/.next/page.js", "debug.log",
+                     ".idea/workspace.xml", "secrets/api.key", "_support/secrets/api.key"):
+            repo.write(name)
         repo.write("src/app.ts", "changed\n")
+        before = repo.state()
 
         out = self.run_on(repo)
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        files = webstorm.calls()[0]["clone_files"]
-        self.assertIn("src/app.ts", files)
-        self.assertFalse([f for f in files if f.endswith((".env", ".env.local")) or "secrets" in f], files)
-        self.assertTrue((repo.path / "_support/secrets/api.key").exists())
-        self.assertTrue((repo.path / ".env").exists())
+        [call] = webstorm.calls()
+        folders, patterns = self.excluded(call)
+        self.assertEqual(sorted(folders), [".idea", "_support/secrets", "dist", "secrets", "web/.next"])
+        for name in (".env*", ".npmrc", ".netrc", "credentials.json", "id_ed25519", "*.pem", "*.key"):
+            self.assertIn(name, patterns)
+        self.assertFalse([pattern for pattern in patterns if ";" in pattern], patterns)
+        self.assertEqual(repo.state(), before)
 
     @ON_MACOS
-    def test_worktree_clone_keeps_git_writes_out_of_the_original(self):
-        webstorm = self.webstorm(git_write=True)
+    def test_worktree_copy_keeps_git_writes_out_of_the_original(self):
+        intellij = self.intellij(git_write=True)
         main = self.repo("main")
         worktree = self.root / "feature"
         main.git("worktree", "add", "-q", "-b", "feature", str(worktree))
@@ -306,7 +401,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         out = self.script("run", "--repo", str(worktree))
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertEqual(webstorm.calls()[0]["clone_diff"], ["src/fresh.ts"])
+        self.assertEqual(intellij.calls()[0]["clone_diff"], ["src/fresh.ts"])
         after = subprocess.run([GIT, "-C", str(worktree), "status", "--porcelain"], env=git_env(),
                                capture_output=True, text=True).stdout
         self.assertEqual(after, before)
@@ -315,8 +410,8 @@ class JetBrainsInspectTest(unittest.TestCase):
                                 if not str(p.relative_to(shared)).startswith("worktrees/")), shared_before)
 
     @ON_MACOS
-    def test_worktree_of_a_shallow_clone_keeps_its_history_readable(self):
-        webstorm = self.webstorm()
+    def test_worktree_copy_of_a_shallow_clone_keeps_its_history_readable(self):
+        intellij = self.intellij()
         source = self.repo("source")
         source.write("src/app.ts", "second\n")
         source.git("commit", "-q", "-am", "second")
@@ -331,7 +426,7 @@ class JetBrainsInspectTest(unittest.TestCase):
         out = self.script("run", "--repo", str(worktree))
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        [call] = webstorm.calls()
+        [call] = intellij.calls()
         self.assertTrue(call["log_ok"])
         self.assertEqual(call["clone_diff"], ["src/app.ts"])
 
@@ -346,6 +441,8 @@ class JetBrainsInspectTest(unittest.TestCase):
 
         own = self.run_on(repo)
         repo.write(".idea/inspectionProfiles/Project_Default.xml", "<component/>\n")
+        repo.write(".idea/scopes/Production.xml", "<component/>\n")
+        repo.write(".idea/sqldialects.xml", "<project/>\n")
         project = self.run_on(repo)
 
         self.assertEqual(own.returncode, 0, own.stdout + own.stderr)
@@ -354,6 +451,9 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertTrue(own_call["argv"][1].endswith(".xml"), own_call["argv"])
         self.assertIn("GrazieInspection", own_call["profile"])
         self.assertEqual(project_call["argv"][1], "-e")
+        self.assertIn(".idea/inspectionProfiles/Project_Default.xml", project_call["project_files"])
+        self.assertIn(".idea/scopes/Production.xml", project_call["project_files"])
+        self.assertIn(".idea/sqldialects.xml", project_call["project_files"])
         self.assertNotIn("src/app.ts:1 ", own.stdout)
         self.assertNotIn("src/app.ts:2 ", own.stdout)
         self.assertIn("src/app.ts:3 ", own.stdout)
@@ -424,8 +524,8 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("left out by filter: 1 in files Git ignores", out.stdout)
 
     @ON_MACOS
-    def test_findings_in_ignored_output_the_run_creates_are_left_out(self):
-        self.webstorm({"JSUnusedGlobalSymbols": [problem("src/app.ts", 2), problem("out/gen.js", 3)]},
+    def test_findings_in_ignored_output_the_run_writes_into_the_copy_are_left_out(self):
+        self.intellij({"JSUnusedGlobalSymbols": [problem("src/app.ts", 2), problem("out/gen.js", 3)]},
                       create=["out/gen.js"])
         repo = self.repo()
         repo.write(".gitignore", "out/\n")
@@ -582,8 +682,8 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertIn("  src/app.ts:3 — Unused ?[2Jx?", out.stdout.splitlines())
 
     @ON_MACOS
-    def test_secrets_folders_and_links_to_them_stay_out_of_the_clone(self):
-        webstorm = self.webstorm()
+    def test_secrets_folders_and_links_to_them_stay_out_of_the_copy(self):
+        intellij = self.intellij()
         outside = self.root / "outside"
         outside.mkdir(mode=0o755)
         (outside / "token").write_text("t")
@@ -596,8 +696,8 @@ class JetBrainsInspectTest(unittest.TestCase):
         out = self.run_on(repo)
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        [call] = webstorm.calls()
-        self.assertFalse([f for f in call["clone_files"] if "secrets" in f], call["clone_files"])
+        [call] = intellij.calls()
+        self.assertFalse([f for f in call["tree_files"] if "secrets" in f], call["tree_files"])
         self.assertEqual(outside.stat().st_mode & 0o777, 0o755)
         self.assertTrue((repo.path / "_support" / "secrets").is_symlink())
 
@@ -636,8 +736,8 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertEqual((len(webstorm.calls()), len(goland.calls())), (0, 1))
 
     @ON_MACOS
-    def test_env_folders_and_credential_files_leave_the_clone_but_virtual_environments_stay(self):
-        webstorm = self.webstorm()
+    def test_env_folders_and_credential_files_leave_the_copy_but_virtual_environments_stay(self):
+        intellij = self.intellij()
         repo = self.repo()
         repo.write(".envs/.production/.django", "SECRET=x\n")
         for name in (".npmrc", "config/credentials.json", "certs/server.pem", "deploy/id_ed25519"):
@@ -648,11 +748,168 @@ class JetBrainsInspectTest(unittest.TestCase):
         out = self.run_on(repo)
 
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        [call] = webstorm.calls()
-        self.assertFalse([f for f in call["clone_files"] if f.startswith(".envs")], call["clone_files"])
-        self.assertIn(".env/pyvenv.cfg", call["clone_files"])
+        [call] = intellij.calls()
+        self.assertFalse([f for f in call["tree_files"] if f.startswith(".envs")], call["tree_files"])
+        self.assertIn(".env/pyvenv.cfg", call["tree_files"])
         for name in (".npmrc", "config/credentials.json", "certs/server.pem", "deploy/id_ed25519"):
-            self.assertNotIn(name, call["clone_files"])
+            self.assertNotIn(name, call["tree_files"])
+
+    @ON_MACOS
+    def test_worktree_run_through_the_project_leaves_the_shared_git_directory_untouched(self):
+        webstorm = self.webstorm({"JSUnusedLocalSymbols": [problem("src/fresh.ts", 1)]})
+        main = self.repo("main")
+        worktree = self.root / "feature"
+        main.git("worktree", "add", "-q", "-b", "feature", str(worktree))
+        (worktree / "src" / "fresh.ts").write_text("x\n")
+        shared = main.path / ".git"
+        shared_before = {str(p.relative_to(shared)): p.stat().st_mtime_ns for p in shared.rglob("*")}
+
+        out = self.script("run", "--repo", str(worktree))
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(webstorm.calls()[0]["tree"], str(worktree))
+        self.assertIn("  src/fresh.ts:1 — Problem x found", out.stdout.splitlines())
+        self.assertEqual({str(p.relative_to(shared)): p.stat().st_mtime_ns for p in shared.rglob("*")},
+                         shared_before)
+
+    @ON_MACOS
+    def test_scope_patterns_take_any_path_and_findings_stay_on_the_changed_files(self):
+        changed = ["app/(tenant)/[id]/page.tsx", "app/@modal/+page.ts", "routes/$id.ts", "src/a  b.ts",
+                   "v1.2/2024-report.ts", "src/ñandú.ts", "src/#tag~old.ts"]
+        webstorm = self.webstorm({"JSUnusedLocalSymbols": [problem(name, 1) for name in changed]
+                                  + [problem("routes/userid.ts", 2), problem("src/app.ts", 3)]})
+        repo = self.repo()
+        repo.commit("routes/userid.ts")
+        for name in changed:
+            repo.write(name)
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = out.stdout.splitlines()
+        for name in changed:
+            self.assertIn(f"  {name}:1 — Problem x found", lines)
+        self.assertNotIn("routes/userid.ts", out.stdout)
+        self.assertNotIn("src/app.ts", out.stdout)
+        self.assertIn("1 outside the changed files", out.stdout)
+
+    @ON_MACOS
+    def test_report_paths_map_back_to_the_repository_in_every_form(self):
+        webstorm = self.webstorm({"JSUnusedLocalSymbols": [
+            problem("src/a.ts", 1), {**problem("src/b.ts", 2), "form": "home"},
+            {**problem("src/c.ts", 3), "form": "url"}, {**problem("src/d.ts", 4), "form": "absolute"},
+            {"raw": "/elsewhere/e.ts", "line": 5}]})
+        repo = Repo(self.home / "work" / "repo")
+        repo.commit("README.md")
+        for name in ("src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"):
+            repo.write(name)
+
+        out = self.run_on(repo, "--path", ".")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = out.stdout.splitlines()
+        for name, line in (("src/a.ts", 1), ("src/b.ts", 2), ("src/c.ts", 3), ("src/d.ts", 4)):
+            self.assertIn(f"  {name}:{line} — Problem x found", lines)
+        self.assertIn("  /elsewhere/e.ts:5 — Problem x found", lines)
+        self.assertIn("1 findings name a path outside the repository", out.stdout)
+
+    @ON_MACOS
+    def test_mixed_run_copies_the_repository_only_for_the_ide_that_needs_it(self):
+        webstorm = self.webstorm({"JSUnusedLocalSymbols": [problem("src/app.ts", 3)]})
+        intellij = self.intellij({"UnusedDeclaration": [problem("src/Main.java", 4), problem("out/gen.js", 5)]},
+                                 create=["out/gen.js"])
+        repo = self.repo()
+        repo.write(".gitignore", "out/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        repo.write("src/app.ts", "changed\n")
+        repo.write("src/Main.java")
+        before = repo.state()
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [ws_call], [iu_call] = webstorm.calls(), intellij.calls()
+        self.assertEqual(ws_call["tree"], str(repo.path))
+        self.assertNotIn("repo", ws_call["work_files"])
+        self.assertTrue(iu_call["tree"].startswith(str(self.temp)))
+        self.assertEqual(iu_call["argv"][3], "-changes")
+        self.assertIn("src/Main.java", iu_call["clone_diff"])
+        lines = out.stdout.splitlines()
+        self.assertIn("  src/app.ts:3 — Problem x found", lines)
+        self.assertIn("  src/Main.java:4 — Problem x found", lines)
+        self.assertNotIn("out/gen.js", out.stdout)
+        self.assertIn("1 in files Git ignores", out.stdout)
+        self.assertEqual(repo.state(), before)
+        self.assert_only_report_left()
+
+    @ON_MACOS
+    def test_generated_project_excludes_linked_folders_and_files_and_nested_support_secrets(self):
+        webstorm = self.webstorm()
+        outside = self.root / "outside"
+        (outside / "dir").mkdir(parents=True)
+        (outside / "token.json").write_text("{}")
+        repo = self.repo()
+        repo.write("secrets/app.ts")
+        repo.write("pkg/_support/secrets/app.ts")
+        (repo.path / "link").symlink_to(repo.path / "secrets")
+        (repo.path / "ext").symlink_to(outside / "dir")
+        (repo.path / "src" / "settings.json").symlink_to(outside / "token.json")
+        (repo.path / "src" / "alias.ts").symlink_to(repo.path / "src" / "app.ts")
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        folders, patterns = self.excluded(webstorm.calls()[0])
+        for folder in ("link", "ext", "pkg/_support/secrets", "secrets"):
+            self.assertIn(folder, folders)
+        self.assertIn("settings.json", patterns)
+        self.assertNotIn("alias.ts", patterns)
+
+    @ON_MACOS
+    def test_folder_name_an_xml_file_cannot_hold_is_refused(self):
+        webstorm = self.webstorm()
+        repo = self.repo()
+        repo.write(".gitignore", "bad*/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        repo.write("bad\x01dir/a.js")
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("Refused", out.stdout)
+        self.assertEqual(webstorm.calls(), [])
+
+    @ON_MACOS
+    def test_changes_too_many_for_one_scope_inspect_the_repository_and_keep_the_changed_files(self):
+        webstorm = self.webstorm({"JSUnusedLocalSymbols": [problem("src/app.ts", 1), problem("README.md", 2)]})
+        repo = self.repo()
+        deep = "/".join(["d" * 200] * 4)
+        for n in range(320):
+            repo.write(f"{deep}/file{n:03d}.ts")
+        repo.write("src/app.ts", "changed\n")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [call] = webstorm.calls()
+        self.assertEqual(call["argv"][3:5], ["-d", str(repo.path)])
+        self.assertIn("  src/app.ts:1 — Problem x found", out.stdout.splitlines())
+        self.assertNotIn("README.md:2", out.stdout)
+
+    @ON_MACOS
+    def test_changed_file_with_a_control_character_stays_in_the_summary(self):
+        self.webstorm({"JSUnusedLocalSymbols": [problem("src/a\tb.ts", 1)]})
+        repo = self.repo()
+        repo.write("src/a\tb.ts")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("  src/a?b.ts:1 — Problem x found", out.stdout.splitlines())
 
     @ON_MACOS
     def test_summary_stays_under_8_kb_on_a_realistic_report(self):
