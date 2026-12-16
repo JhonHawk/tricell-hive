@@ -10,16 +10,27 @@ Contents/bin/inspect.sh: "<name> <version> · <productCode> · <technologies>".
 It exits 0, or 1 with one line when none is found. Without --apps-dir it
 searches /Applications and ~/Applications.
 
-`run` inspects the uncommitted changes of the repository (inspect.sh -changes),
-or the folder --path names relative to it (inspect.sh -d). Each file's
+`run` inspects the uncommitted changes of the repository, new untracked files
+included, or the folder --path names relative to it (inspect.sh -d). Each file's
 extension names its technology, each technology picks one installed IDE, and
-each IDE runs once on a copy-on-write clone of the repository in the
-temporary folder, never on the repository. The clone leaves out .env* files, files
-that usually hold credentials (.npmrc, .netrc, credentials.json, *.pem,
-*.key, SSH keys and others CREDENTIAL_FILE names),
-.env* folders other than Python virtual environments, and the secrets and
-_support/secrets folders, and marks its untracked files with git add -N
-so -changes sees them. The IDE runs with its own temporary configuration
+each IDE runs once.
+
+WebStorm, GoLand and DataGrip open a project this script generates in the
+temporary folder, whose one content root is the repository: it excludes the
+folders Git ignores (node_modules stays, as the library that resolves
+imports), the repository's .idea and the secrets and _support/secrets folders,
+and the names in CREDENTIAL_NAMES, .env* included, wherever they are. It has no
+vcs.xml, so the IDE runs no git; the uncommitted changes are passed as a -scope
+file pattern, and the repository's .idea/inspectionProfiles, .idea/scopes and
+.idea/sqldialects.xml are copied into it. The IDE writes nothing in the repository or its Git directory.
+
+IntelliJ IDEA, Android Studio and PyCharm, which can import a Gradle or Maven
+build or an interpreter that writes into the tree, run on a copy-on-write clone
+of the repository instead (inspect.sh -changes for the changes), which leaves
+out the same names and folders, keeps Python virtual environments, and marks
+its untracked files with git add -N; it is made only when one of them runs.
+
+Each IDE runs with its own temporary configuration
 (a copy of the user's, which carries the licence), system, log and plugin
 paths, passed through <envVarBaseName>_PROPERTIES, so it leaves no trace in
 the user's settings or caches and runs while the same IDE is open. The
@@ -27,19 +38,22 @@ repository's .idea/inspectionProfiles is
 used when present (-e); otherwise a profile this script writes to the
 temporary folder, the IDE defaults with grammar and spelling inspections off.
 
-It leaves out the findings in files Git ignores, such as dependencies and build
-output, which inspect.sh -d also inspects, and counts them. It prints a summary
+It leaves out and counts the findings in files Git ignores, such as dependencies,
+and, for the changes, the findings outside the changed files, which a widened
+-scope pattern or -changes can report. A finding whose path does not map to the
+repository is kept as the IDE wrote it and counted. It prints a summary
 of at most 8,000 bytes: counts per inspection and severity, then the findings as "path:line — description", then how many were
 left out, then "Full report: <dir>", the folder that keeps the raw JSON, each
 IDE's log and findings.txt with every finding the filters keep. Exit codes:
 0 when the inspection ran, whatever it found; 2 for a refusal, with one line naming the
 cause and what to do, nothing run; 1 when an IDE run fails, times out or is
-interrupted, a refusal after an earlier IDE ran included. The clone and the
-IDE's temporary folders are deleted in every case except a SIGKILL of this
+interrupted, a refusal after an earlier IDE ran included. The generated
+project, the clone and the IDE's temporary folders are deleted in every case except a SIGKILL of this
 script.
 """
 
 import argparse
+import fnmatch
 import html
 import json
 import os
@@ -50,6 +64,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 SUMMARY_LIMIT = 8000
@@ -77,6 +92,9 @@ IDE_CHOICE = {
     "SQL": ("DB",),
     "Python": ("PY",),
 }
+# These IDEs open a generated project on the repository; the others, which can import a build or an
+# interpreter that writes into the tree, open a copy of it.
+PROJECT_CODES = ("WS", "GO", "DB")
 PRODUCT_NAMES = {"WS": "WebStorm", "IU": "IntelliJ IDEA", "GO": "GoLand", "DB": "DataGrip",
                  "PY": "PyCharm", "AI": "Android Studio"}
 CONFIG_VENDOR = {"AI": "Google"}
@@ -86,8 +104,17 @@ SEVERITY_ORDER = ["ERROR", "WARNING", "WEAK WARNING", "INFORMATION", "INFO", "TY
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testdata", "e2e"}
 TEST_FILE = re.compile(r"(\.(test|spec)\.[^.]+$|_test\.(go|py)$|^test_[^/]*\.py$|Tests?\.(java|kt)$)")
 HTML_TAG = re.compile(r"<[^>]+>")
-CREDENTIAL_FILE = re.compile(r"^(\.npmrc|\.netrc|\.pypirc|\.git-credentials|credentials\.json|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$"
-                             r"|\.(pem|key|p12|pfx|keystore|jks)$")
+# File names that usually hold credentials, as IntelliJ exclude patterns (* and ? wildcards on the name).
+CREDENTIAL_NAMES = (".npmrc", ".netrc", ".pypirc", ".git-credentials", "credentials.json",
+                    "id_rsa", "id_rsa.pub", "id_ed25519", "id_ed25519.pub", "id_ecdsa", "id_ecdsa.pub",
+                    "id_dsa", "id_dsa.pub", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks")
+SECRET_FOLDERS = ("secrets", "_support/secrets")
+# The repository's .idea entries that set what the inspections report, copied into the generated project:
+# the profile, the scopes it names and the SQL dialect of each file. Nothing that connects or runs.
+PROJECT_SETTINGS = ("inspectionProfiles", "scopes", "sqldialects.xml")
+# Characters a -scope file pattern takes as they are (FilePatternPackageSetParserExtension of 2026.3.1);
+# any other one becomes *, which matches any run of characters.
+SCOPE_UNSAFE = re.compile(r"[^A-Za-z0-9_./~#-]|(?<![A-Za-z0-9_])[0-9]+")
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                           "GIT_OBJECT_DIRECTORY")
@@ -277,6 +304,10 @@ def copy_tree(source, target, what):
                       "or check the folder, then run again.")
 
 
+def is_credential_file(name):
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in CREDENTIAL_NAMES)
+
+
 def drop_secrets(clone):
     for folder, dirs, files in os.walk(clone):
         here = Path(folder)
@@ -296,7 +327,7 @@ def drop_secrets(clone):
                     remove_tree(here / name)
                 dirs.remove(name)
         for name in files:
-            if name.startswith(".env") or CREDENTIAL_FILE.search(name):
+            if name.startswith(".env") or is_credential_file(name):
                 (here / name).unlink()
 
 
@@ -338,6 +369,41 @@ def mark_untracked(clone):
     untracked = git(clone, "ls-files", "-z", "--others", "--exclude-standard")
     if untracked.strip(b"\0"):
         git(clone, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=untracked)
+
+
+def xml_text(text):
+    return html.escape(text, quote=True)
+
+
+def write_project(repo, project, ignored):
+    """Write a JetBrains project whose one content root is the repository, with the excluded folders and names."""
+    idea = project / ".idea"
+    idea.mkdir(parents=True)
+    for name in PROJECT_SETTINGS:
+        if (repo / ".idea" / name).exists():
+            copy_tree(repo / ".idea" / name, idea / name, f"the repository's .idea/{name}")
+    folders = sorted({entry.rstrip("/") for entry in ignored
+                      if entry.endswith("/") and entry.rstrip("/").split("/")[-1] != "node_modules"}
+                     | {".idea", *SECRET_FOLDERS})
+    root = f"file://{repo}"
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<module type="WEB_MODULE" version="4">',
+             '  <component name="NewModuleRootManager">', f'    <content url="{xml_text(root)}">']
+    lines += [f'      <excludeFolder url="{xml_text(root + "/" + folder)}" />' for folder in folders]
+    lines += [f'      <excludePattern pattern="{xml_text(pattern)}" />' for pattern in (".env*", *CREDENTIAL_NAMES)]
+    lines += ["    </content>", '    <orderEntry type="sourceFolder" forTests="false" />', "  </component>",
+              "</module>"]
+    (idea / "jetbrains-inspect.iml").write_text("\n".join(lines) + "\n", encoding="utf-8",
+                                                errors="surrogateescape")
+    (idea / "modules.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<project version="4">\n'
+        '  <component name="ProjectModuleManager">\n    <modules>\n'
+        '      <module fileurl="file://$PROJECT_DIR$/.idea/jetbrains-inspect.iml"'
+        ' filepath="$PROJECT_DIR$/.idea/jetbrains-inspect.iml" />\n'
+        '    </modules>\n  </component>\n</project>\n', encoding="utf-8")
+
+
+def scope_pattern(files):
+    return "||".join("file:" + SCOPE_UNSAFE.sub("*", path) for path in files)
 
 
 def properties_value(path):
@@ -423,16 +489,33 @@ def strip_html(text, element):
     return text if len(text) <= DESCRIPTION_LIMIT else text[:DESCRIPTION_LIMIT - 1] + "…"
 
 
-def relative_file(raw, clone):
+def user_homes():
+    homes = {str(Path.home())}
+    try:
+        import pwd
+        homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        pass
+    return sorted(homes)
+
+
+def relative_file(raw, project, root):
+    """Return the finding's path relative to the inspected root, and whether it maps there."""
     path = raw[len("file://"):] if raw.startswith("file://") else raw
-    path = path.replace("$PROJECT_DIR$", str(clone))
-    for root in (str(clone), os.path.realpath(clone)):
-        if path.startswith(root + "/"):
-            return path[len(root) + 1:]
-    return path
+    candidates = [path.replace("$PROJECT_DIR$", str(project))]
+    if "$USER_HOME$" in path:
+        candidates = [candidates[0].replace("$USER_HOME$", home) for home in user_homes()]
+    for candidate in candidates:
+        if not candidate.startswith("/"):
+            continue
+        for full in (os.path.normpath(candidate), os.path.realpath(candidate)):
+            for base in (str(root), os.path.realpath(root)):
+                if full.startswith(base + "/"):
+                    return full[len(base) + 1:], True
+    return path, False
 
 
-def read_findings(out_dir, clone, code):
+def read_findings(out_dir, project, root, code, ignored):
     findings, unreadable = [], 0
     for report in sorted(out_dir.glob("*.json")):
         if report.name.startswith("."):
@@ -450,8 +533,11 @@ def read_findings(out_dir, clone, code):
             if not isinstance(problem, dict):
                 continue
             problem_class = problem.get("problem_class") or {}
+            path, inside = relative_file(str(problem.get("file") or "?"), project, root)
             findings.append({
-                "file": CONTROL_CHARS.sub("?", relative_file(str(problem.get("file") or "?"), clone)),
+                "file": CONTROL_CHARS.sub("?", path),
+                "inside": inside,
+                "ignored": inside and ignored_by_git(path, ignored),
                 "line": problem.get("line") if isinstance(problem.get("line"), int) else "?",
                 "inspection": problem_class.get("id") or report.stem,
                 "severity": str(problem_class.get("severity") or "?").upper(),
@@ -472,9 +558,7 @@ def severity_rank(severity):
 
 
 def ignored_paths(repo):
-    """Return the files and folders (ending in /) Git ignores, folders collapsed into one entry.
-
-    Read in the clone after the IDE runs, so it covers the tree the IDE inspected, output it wrote included."""
+    """Return the files and folders (ending in /) Git ignores, folders collapsed into one entry."""
     return set(nul_list(git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                             "--directory")))
 
@@ -484,14 +568,21 @@ def ignored_by_git(path, ignored):
     return path in ignored or any("/".join(parts[:end]) + "/" in ignored for end in range(1, len(parts)))
 
 
-def filter_findings(findings, owner, own_profile, ignored):
+def same_path(path):
+    return unicodedata.normalize("NFC", path)
+
+
+def filter_findings(findings, owner, own_profile, changed):
     kept, seen = [], set()
-    left_out = {"in files Git ignores": 0, "grammar and spelling": 0, "DuplicatedCode in tests": 0,
-                "duplicates": 0}
+    left_out = {"in files Git ignores": 0, "outside the changed files": 0, "grammar and spelling": 0,
+                "DuplicatedCode in tests": 0, "duplicates": 0}
+    changed = None if changed is None else {same_path(path) for path in changed}
     for finding in findings:
         tech = technology_of(finding["file"])
-        if ignored_by_git(finding["file"], ignored):
+        if finding["ignored"]:
             left_out["in files Git ignores"] += 1
+        elif changed is not None and finding["inside"] and same_path(finding["file"]) not in changed:
+            left_out["outside the changed files"] += 1
         elif own_profile and finding["inspection"] in GRAMMAR_INSPECTIONS:
             left_out["grammar and spelling"] += 1
         elif finding["inspection"] == "DuplicatedCode" and is_test_file(finding["file"]):
@@ -628,38 +719,51 @@ def command_run(args):
     work = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-")))
     report_dir = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-report-")))
     head = [f"JetBrains inspections · {scope}"
-            + (" (-changes also reports earlier problems in the changed files)" if folder is None else "")]
+            + (" (every problem in the changed files, not only new ones)" if folder is None else "")]
     findings, unreadable, ran = [], 0, False
     try:
         for signum in STOP_SIGNALS:
             signal.signal(signum, raise_interrupted)
-        clone = work / "repo" / repo.name
-        clone.parent.mkdir()
-        copy_tree(repo, clone, "the repository")
-        standalone_git_dir(repo, clone)
-        drop_secrets(clone)
-        if folder is None:
-            mark_untracked(clone)
         profile_path = work / "inspection-profile.xml"
-        profile_path.write_text(OWN_PROFILE, encoding="utf-8")
+        if own_profile:
+            profile_path.write_text(OWN_PROFILE, encoding="utf-8")
+        project = clone = None
         for ide, technologies in runs:
+            on_copy = ide.code not in PROJECT_CODES
+            if on_copy and clone is None:
+                clone = work / "repo" / repo.name
+                clone.parent.mkdir()
+                copy_tree(repo, clone, "the repository")
+                standalone_git_dir(repo, clone)
+                drop_secrets(clone)
+                if folder is None:
+                    mark_untracked(clone)
+            if not on_copy and project is None:
+                project = work / "project"
+                project_ignored = ignored_paths(repo)
+                write_project(repo, project, project_ignored)
+            opened, root = (clone, clone) if on_copy else (project, repo)
             env = isolate(ide, work)
             out_dir = report_dir / ide.code
             out_dir.mkdir()
             profile = ["-e"] if not own_profile else [str(profile_path)]
-            target = ["-changes"] if folder is None else ["-d", str(clone / folder)]
-            command = [str(ide.inspect), str(clone), *profile, str(out_dir), *target,
+            if folder is not None:
+                target = ["-d", str(root / folder)]
+            else:
+                target = ["-changes"] if on_copy else ["-scope", scope_pattern(files)]
+            command = [str(ide.inspect), str(opened), *profile, str(out_dir), *target,
                        "-format", "json", "-v0"]
             run_started = time.monotonic()
             ran = True
             run_ide(ide, command, env, report_dir / f"{ide.code}.log", deadline)
             remove_tree(work / f"ide-{ide.code}")
-            found, bad = read_findings(out_dir, clone, ide.code)
+            ignored = ignored_paths(clone) if on_copy else project_ignored
+            found, bad = read_findings(out_dir, opened, root, ide.code, ignored)
             findings.extend(found)
             unreadable += bad
             head.append(f"Ran: {ide.label} ({ide.code}) on {', '.join(technologies) or 'the whole scope'}"
+                        f"{' on a copy of the repository' if on_copy else ''}"
                         f" · {round(time.monotonic() - run_started)} s")
-        ignored = ignored_paths(clone)
     except Interrupted as stop:
         raise RunFailure(f"Interrupted by {stop}; the run was stopped and its temporary folders "
                          f"deleted. Report folder: {report_dir}")
@@ -682,7 +786,10 @@ def command_run(args):
         head.append("Profile: the repository's .idea/inspectionProfiles")
     if unreadable:
         head.append(f"{unreadable} report files could not be read; see {report_dir}.")
-    kept, left_out = filter_findings(findings, owner, own_profile, ignored)
+    kept, left_out = filter_findings(findings, owner, own_profile, files if folder is None else None)
+    outside = sum(not finding["inside"] for finding in kept)
+    if outside:
+        head.append(f"{outside} findings name a path outside the repository; they are shown as the IDE wrote it.")
     write_findings(report_dir, kept)
     print("\n".join(summary(head, kept, left_out, report_dir)))
     return 0
