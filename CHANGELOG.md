@@ -12,6 +12,16 @@ raise the minor or the patch version.
 
 ### Changed
 
+- `jetbrains-inspect` no longer copies the repository for WebStorm, GoLand and
+  DataGrip. It generates a JetBrains project in the temporary folder whose
+  content root is the repository, excluding the folders Git ignores (except
+  `node_modules`), the repository's `.idea`, the secrets folders and the
+  `.env*` and credential files, and passes the uncommitted changes as a
+  `-scope` file pattern, so the IDE runs no Git command and writes nothing in
+  the repository. IntelliJ IDEA, Android Studio and PyCharm keep the
+  copy-on-write clone. The summary also leaves out and counts the findings in
+  files Git ignores and, for the changes, those in other files.
+
 - The gate questions (delivery mode, code review, security review and
   validation) carry their own ID, `G1`, `G2`… numbered through the session,
   beside their header, such as `❓ **G1 · Delivery mode** - **How is this

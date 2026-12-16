@@ -1,6 +1,6 @@
 ---
 name: jetbrains-inspect
-description: "Run the code inspections of the JetBrains IDEs installed on this Mac, such as WebStorm, GoLand, IntelliJ IDEA or DataGrip, with no IDE window open, on a copy of the repository, and report what they find (errors, redundant code, suggestions) in a short summary. Use only when the user types this skill's command or names it; never on your own initiative. Not for fixing the findings, for CI, or for Qodana."
+description: "Run the code inspections of the JetBrains IDEs installed on this Mac, such as WebStorm, GoLand, IntelliJ IDEA or DataGrip, with no IDE window open and without writing to the repository, and report what they find (errors, redundant code, suggestions) in a short summary. Use only when the user types this skill's command or names it; never on your own initiative. Not for fixing the findings, for CI, or for Qodana."
 disable-model-invocation: true
 ---
 
@@ -35,9 +35,9 @@ The command is a complete request, as [hive-mode](../hive-mode/SKILL.md) step 0 
 
 ## What the run leaves untouched
 
-- **The repository.** The script inspects a copy-on-write clone in a new temporary folder, with no `.env*` file, no file that usually holds credentials (such as `.npmrc`, `credentials.json`, `*.pem` or an SSH key), no `.env*` folder other than a Python virtual environment, and no `secrets` or `_support/secrets` folder, and deletes it at the end; it never writes to the repository or its Git index.
+- **The repository.** WebStorm, GoLand and DataGrip open a project the script generates in a new temporary folder, whose content root is the repository. That project leaves out the folders Git ignores except `node_modules`, which resolves imports, the repository's `.idea`, the `secrets` and `_support/secrets` folders, and every `.env*` file or folder and file that usually holds credentials (such as `.npmrc`, `credentials.json`, `*.pem` or an SSH key). It has no Git settings, so the IDE runs no Git command. The repository's inspection profile, scopes and SQL dialects are copied into it. IntelliJ IDEA, Android Studio and PyCharm, which can import a Gradle or Maven build or a Python interpreter that writes into the tree, inspect a copy-on-write clone instead, with the same files and folders left out except Python virtual environments, made only when one of them runs. The script deletes both at the end and never writes to the repository or its Git index.
 - **The IDE's own settings and caches.** Each run uses a temporary copy of the IDE's configuration, licence included, plus temporary cache and log folders, all deleted at the end, also when the run fails or is stopped by a signal it can catch; a forced kill (`kill -9`) leaves them in the temporary folder. The user's recent projects, indexes and logs stay as they were.
-- **The project's inspection profile.** When the repository has `.idea/inspectionProfiles/`, the run uses that profile. Otherwise it uses the profile built into the script, which turns off grammar and spelling checks. The summary and the full report also leave out duplicated code in test files, and count and leave out the findings in files Git ignores, such as dependencies and build output, which the IDE inspects along with a folder.
+- **The project's inspection profile.** When the repository has `.idea/inspectionProfiles/`, the run uses that profile. Otherwise it uses the profile built into the script, which turns off grammar and spelling checks. The summary and the full report also leave out duplicated code in test files, and count and leave out the findings in files Git ignores, such as dependencies, which the IDE inspects along with a folder, and, for the uncommitted changes, the findings in other files.
 
 ## Limits
 
