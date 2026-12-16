@@ -51,6 +51,9 @@ if spec.get("git_write"):
         subprocess.run(["git", "-C", sys.argv[1], *args], capture_output=True,
                        env=dict(os.environ, GIT_AUTHOR_NAME="I", GIT_AUTHOR_EMAIL="i@example.com",
                                 GIT_COMMITTER_NAME="I", GIT_COMMITTER_EMAIL="i@example.com"))
+for name in spec.get("create", []):
+    (clone / name).parent.mkdir(parents=True, exist_ok=True)
+    (clone / name).write_text("generated\\n")
 if spec.get("hang"):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     with open(here / "calls.jsonl", "a") as log:
@@ -372,6 +375,68 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertFalse([line for line in lines if "app.test.ts:" in line or "__tests__/a.ts:" in line])
         self.assertIn("  src/app.ts:6 — Problem x found", lines)
         self.assertEqual(lines.count("  src/app.ts:9 — Problem x found"), 1)
+
+    @ON_MACOS
+    def test_findings_in_files_git_ignores_are_left_out_and_counted(self):
+        self.webstorm({"JSUnusedGlobalSymbols": [
+            problem("src/app.ts", 2), problem("src/new.ts", 3), problem("dist/bundle.js", 4),
+            problem("node_modules/lib/index.js", 5)]})
+        repo = self.repo()
+        repo.write(".gitignore", "dist/\nnode_modules/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        repo.write("src/new.ts")
+        repo.write("dist/bundle.js")
+        repo.write("node_modules/lib/index.js")
+
+        out = self.run_on(repo, "--path", ".")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertIn("  src/app.ts:2 — Problem x found", lines)
+        self.assertIn("  src/new.ts:3 — Problem x found", lines)
+        self.assertFalse([line for line in lines if "dist/" in line or "node_modules/" in line])
+        self.assertIn("left out by filter: 2 in files Git ignores", out.stdout)
+        findings = (self.report_dir(out) / "findings.txt").read_text()
+        self.assertNotIn("dist/bundle.js", findings)
+        self.assertIn("src/new.ts", findings)
+
+    @ON_MACOS
+    def test_findings_git_does_not_list_as_ignored_are_kept(self):
+        self.webstorm({"JSUnusedGlobalSymbols": [
+            problem("vendor/lib/a.ts", 1), problem("src", 2), problem("$MODULE_DIR$/src/Main.kt", 3),
+            problem("dist/bundle.js", 4)]})
+        repo = self.repo()
+        repo.write(".gitignore", "dist/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+        nested = Repo(repo.path / "vendor" / "lib")
+        nested.commit("a.ts")
+        repo.write("dist/bundle.js")
+
+        out = self.run_on(repo, "--path", ".")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertIn("  vendor/lib/a.ts:1 — Problem x found", lines)
+        self.assertIn("  src:2 — Problem x found", lines)
+        self.assertIn("  $MODULE_DIR$/src/Main.kt:3 — Problem x found", lines)
+        self.assertIn("left out by filter: 1 in files Git ignores", out.stdout)
+
+    @ON_MACOS
+    def test_findings_in_ignored_output_the_run_creates_are_left_out(self):
+        self.webstorm({"JSUnusedGlobalSymbols": [problem("src/app.ts", 2), problem("out/gen.js", 3)]},
+                      create=["out/gen.js"])
+        repo = self.repo()
+        repo.write(".gitignore", "out/\n")
+        repo.git("add", ".gitignore")
+        repo.git("commit", "-q", "-m", "ignore")
+
+        out = self.run_on(repo, "--path", ".")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("out/gen.js", out.stdout)
+        self.assertIn("left out by filter: 1 in files Git ignores", out.stdout)
 
     @ON_MACOS
     def test_description_html_is_stripped(self):

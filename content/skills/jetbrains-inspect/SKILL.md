@@ -37,7 +37,7 @@ The command is a complete request, as [hive-mode](../hive-mode/SKILL.md) step 0 
 
 - **The repository.** The script inspects a copy-on-write clone in a new temporary folder, with no `.env*` file, no file that usually holds credentials (such as `.npmrc`, `credentials.json`, `*.pem` or an SSH key), no `.env*` folder other than a Python virtual environment, and no `secrets` or `_support/secrets` folder, and deletes it at the end; it never writes to the repository or its Git index.
 - **The IDE's own settings and caches.** Each run uses a temporary copy of the IDE's configuration, licence included, plus temporary cache and log folders, all deleted at the end, also when the run fails or is stopped by a signal it can catch; a forced kill (`kill -9`) leaves them in the temporary folder. The user's recent projects, indexes and logs stay as they were.
-- **The project's inspection profile.** When the repository has `.idea/inspectionProfiles/`, the run uses that profile. Otherwise it uses the profile built into the script, which turns off grammar and spelling checks. The summary also leaves out duplicated code in test files.
+- **The project's inspection profile.** When the repository has `.idea/inspectionProfiles/`, the run uses that profile. Otherwise it uses the profile built into the script, which turns off grammar and spelling checks. The summary and the full report also leave out duplicated code in test files, and count and leave out the findings in files Git ignores, such as dependencies and build output, which the IDE inspects along with a folder.
 
 ## Limits
 
