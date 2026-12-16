@@ -292,6 +292,15 @@ raise the minor or the patch version.
 
 ### Added
 
+- The `jetbrains-inspect` skill, which runs only when you type its command or
+  name it. It runs the code inspections of the JetBrains IDEs installed on a
+  Mac, such as WebStorm or GoLand, with no IDE window open, on a copy-on-write
+  clone of the repository and with a temporary copy of the IDE's settings, so
+  neither the repository nor the IDE keeps any trace. Its script picks one
+  installed IDE per technology of the uncommitted changes or of a named folder
+  and prints a summary of at most 8 KB, with the full report in a folder it
+  names. Its own profile turns off grammar and spelling checks unless the
+  project has one.
 - `git_state.py commit` refuses a new file that Git ignores, even one already
   forced into the index, or that lies in `_support/workspace/`,
   `_support/evidence/` or a top-level `evidence/` folder that no `.gitignore`

@@ -1,0 +1,702 @@
+#!/usr/bin/env python3
+"""Run the code inspections of installed JetBrains IDEs without their interface.
+
+Usage:
+  python3 -I jetbrains_inspect.py ides [--apps-dir DIR]...
+  python3 -I jetbrains_inspect.py run --repo PATH [--path DIR] [--ide CODE] [--apps-dir DIR]...
+
+`ides` prints one line per installed IntelliJ-platform IDE that has
+Contents/bin/inspect.sh: "<name> <version> · <productCode> · <technologies>".
+It exits 0, or 1 with one line when none is found. Without --apps-dir it
+searches /Applications and ~/Applications.
+
+`run` inspects the uncommitted changes of the repository (inspect.sh -changes),
+or the folder --path names relative to it (inspect.sh -d). Each file's
+extension names its technology, each technology picks one installed IDE, and
+each IDE runs once on a copy-on-write clone of the repository in the
+temporary folder, never on the repository. The clone leaves out .env* files, files
+that usually hold credentials (.npmrc, .netrc, credentials.json, *.pem,
+*.key, SSH keys and others CREDENTIAL_FILE names),
+.env* folders other than Python virtual environments, and the secrets and
+_support/secrets folders, and marks its untracked files with git add -N
+so -changes sees them. The IDE runs with its own temporary configuration
+(a copy of the user's, which carries the licence), system, log and plugin
+paths, passed through <envVarBaseName>_PROPERTIES, so it leaves no trace in
+the user's settings or caches and runs while the same IDE is open. The
+repository's .idea/inspectionProfiles is
+used when present (-e); otherwise a profile this script writes to the
+temporary folder, the IDE defaults with grammar and spelling inspections off.
+
+It prints a summary of at most 8,000 bytes: counts per inspection and
+severity, then the findings as "path:line — description", then how many were
+left out, then "Full report: <dir>", the folder that keeps the raw JSON, each
+IDE's log and findings.txt with every finding the filters keep. Exit codes:
+0 when the inspection ran, whatever it found; 2 for a refusal, with one line naming the
+cause and what to do, nothing run; 1 when an IDE run fails, times out or is
+interrupted, a refusal after an earlier IDE ran included. The clone and the
+IDE's temporary folders are deleted in every case except a SIGKILL of this
+script.
+"""
+
+import argparse
+import html
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+SUMMARY_LIMIT = 8000
+COUNTS_LIMIT = SUMMARY_LIMIT // 2
+DESCRIPTION_LIMIT = 300
+TOTAL_SECONDS = 540
+KILL_GRACE_SECONDS = 10
+
+TECHNOLOGIES = {
+    "TypeScript": (".ts", ".tsx", ".mts", ".cts"),
+    "JavaScript": (".js", ".jsx", ".mjs", ".cjs"),
+    "Go": (".go",),
+    "Java": (".java",),
+    "Kotlin": (".kt", ".kts"),
+    "SQL": (".sql",),
+    "Python": (".py",),
+}
+# Product codes from product-info.json, in order of preference per technology.
+IDE_CHOICE = {
+    "TypeScript": ("WS", "IU"),
+    "JavaScript": ("WS", "IU"),
+    "Go": ("GO",),
+    "Java": ("IU", "AI"),
+    "Kotlin": ("IU", "AI"),
+    "SQL": ("DB",),
+    "Python": ("PY",),
+}
+PRODUCT_NAMES = {"WS": "WebStorm", "IU": "IntelliJ IDEA", "GO": "GoLand", "DB": "DataGrip",
+                 "PY": "PyCharm", "AI": "Android Studio"}
+CONFIG_VENDOR = {"AI": "Google"}
+GRAMMAR_INSPECTIONS = {"GrazieInspection", "GrazieStyle", "LanguageDetectionInspection",
+                       "SpellCheckingInspection"}
+SEVERITY_ORDER = ["ERROR", "WARNING", "WEAK WARNING", "INFORMATION", "INFO", "TYPO"]
+TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testdata", "e2e"}
+TEST_FILE = re.compile(r"(\.(test|spec)\.[^.]+$|_test\.(go|py)$|^test_[^/]*\.py$|Tests?\.(java|kt)$)")
+HTML_TAG = re.compile(r"<[^>]+>")
+CREDENTIAL_FILE = re.compile(r"^(\.npmrc|\.netrc|\.pypirc|\.git-credentials|credentials\.json|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$"
+                             r"|\.(pem|key|p12|pfx|keystore|jks)$")
+CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                          "GIT_OBJECT_DIRECTORY")
+OWN_PROFILE = """<component name="InspectionProjectProfileManager">
+  <profile version="1.0">
+    <option name="myName" value="jetbrains-inspect" />
+""" + "".join(f'    <inspection_tool class="{name}" enabled="false" level="WARNING" enabled_by_default="false" />\n'
+              for name in sorted(GRAMMAR_INSPECTIONS)) + """  </profile>
+</component>
+"""
+
+
+class Refusal(Exception):
+    """A reason not to run, raised before anything runs."""
+
+
+class RunFailure(Exception):
+    """An IDE run that failed, timed out or was interrupted."""
+
+
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
+
+
+class Interrupted(Exception):
+    def __init__(self, signum):
+        super().__init__(signal.Signals(signum).name)
+
+
+class Ide:
+    def __init__(self, app, info):
+        self.app = app
+        self.name = info.get("name") or app.stem
+        self.version = info.get("version") or "?"
+        self.code = info.get("productCode") or "?"
+        self.env_base = info.get("envVarBaseName")
+        self.data_dir = info.get("dataDirectoryName")
+        self.inspect = app / "Contents" / "bin" / "inspect.sh"
+
+    @property
+    def technologies(self):
+        return [tech for tech, codes in IDE_CHOICE.items() if self.code in codes]
+
+    @property
+    def label(self):
+        return f"{self.name} {self.version}"
+
+
+def find_ides(apps_dirs):
+    ides, seen = [], set()
+    for folder in apps_dirs:
+        if not folder.is_dir():
+            continue
+        for app in sorted(folder.glob("*.app")):
+            info_file = app / "Contents" / "Resources" / "product-info.json"
+            if not (app / "Contents" / "bin" / "inspect.sh").is_file() or not info_file.is_file():
+                continue
+            try:
+                info = json.loads(info_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            real = os.path.realpath(app)
+            if isinstance(info, dict) and real not in seen:
+                seen.add(real)
+                ides.append(Ide(app, info))
+    return ides
+
+
+def default_apps_dirs():
+    return [Path("/Applications"), Path.home() / "Applications"]
+
+
+def command_ides(args):
+    ides = find_ides(args.apps_dirs)
+    if not ides:
+        print("No JetBrains IDE with bin/inspect.sh found in " + ", ".join(map(str, args.apps_dirs))
+              + "; install one from JetBrains Toolbox or pass --apps-dir.")
+        return 1
+    for ide in ides:
+        technologies = ", ".join(ide.technologies) or "no technology mapped yet"
+        print(f"{ide.label} · {ide.code} · {technologies}")
+    return 0
+
+
+def git_env():
+    env = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    return env
+
+
+def git(repo, *args, stdin=None):
+    out = subprocess.run(["git", "-C", str(repo), *args], env=git_env(), input=stdin,
+                         capture_output=True)
+    if out.returncode != 0:
+        cause = out.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Refusal(f"Refused: git {args[0]} failed in {repo}"
+                      + (f" ({cause[-1]})" if cause else "") + "; check the repository with git status.")
+    return out.stdout
+
+
+def nul_list(raw):
+    return [item for item in raw.decode("utf-8", "surrogateescape").split("\0") if item]
+
+
+def changed_files(repo):
+    entries = nul_list(git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all"))
+    files, skip_next = [], False
+    for entry in entries:
+        if skip_next:
+            skip_next = False
+            continue
+        status, path = entry[:2], entry[3:]
+        if "R" in status or "C" in status:
+            skip_next = True
+        if (repo / path).is_file():
+            files.append(path)
+    return files
+
+
+def folder_files(repo, folder):
+    return nul_list(git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                        "--", folder))
+
+
+def technology_of(path):
+    suffix = os.path.splitext(path)[1].lower()
+    for tech, suffixes in TECHNOLOGIES.items():
+        if suffix in suffixes:
+            return tech
+    return None
+
+
+def plan_runs(files, ides, forced_code):
+    """Return [(ide, technologies)], the technologies no installed IDE covers, and the owner of each technology."""
+    by_code = {}
+    for ide in ides:
+        by_code.setdefault(ide.code, ide)
+    technologies = sorted({tech for tech in map(technology_of, files) if tech})
+    if forced_code:
+        wanted = forced_code.replace(" ", "").upper()
+        ide = by_code.get(wanted) or next(
+            (ide for ide in ides if ide.name.replace(" ", "").upper() == wanted), None)
+        if ide is None:
+            raise Refusal(f"Refused: no installed IDE named or with product code {forced_code} has bin/inspect.sh;"
+                          " the ides command lists the installed ones.")
+        return [(ide, technologies)], [], {tech: ide.code for tech in technologies}
+    runs, uncovered, owner = {}, [], {}
+    for tech in technologies:
+        ide = next((by_code[code] for code in IDE_CHOICE[tech] if code in by_code), None)
+        if ide is None:
+            uncovered.append(tech)
+            continue
+        owner[tech] = ide.code
+        runs.setdefault(ide.code, (ide, []))[1].append(tech)
+    order = [code for tech in IDE_CHOICE for code in IDE_CHOICE[tech]]
+    ordered = sorted(runs.values(), key=lambda run: order.index(run[0].code))
+    return ordered, uncovered, owner
+
+
+def install_hint(technologies):
+    products = sorted({PRODUCT_NAMES[IDE_CHOICE[tech][0]] for tech in technologies})
+    return " or ".join(products)
+
+
+def remove_tree(path):
+    def retry(function, target, _error):
+        try:
+            if os.path.islink(target):
+                os.unlink(target)
+                return
+            os.chmod(os.path.dirname(target), 0o700)
+            os.chmod(target, 0o700)
+            function(target)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry)
+    else:
+        shutil.rmtree(path, onerror=retry)
+
+
+def copy_tree(source, target, what):
+    out = subprocess.run(["cp", "-cR", str(source), str(target)], capture_output=True, text=True)
+    if out.returncode != 0:
+        cause = out.stderr.strip().splitlines()[-1] if out.stderr.strip() else f"cp exit {out.returncode}"
+        raise Refusal(f"Refused: could not copy {what} to {target} ({cause}); free disk space "
+                      "or check the folder, then run again.")
+
+
+def drop_secrets(clone):
+    for folder, dirs, files in os.walk(clone):
+        here = Path(folder)
+        for name in list(dirs):
+            if name in (".git", "node_modules"):
+                dirs.remove(name)
+            elif name.startswith(".env") and not (here / name / "pyvenv.cfg").exists():
+                if (here / name).is_symlink():
+                    (here / name).unlink()
+                else:
+                    remove_tree(here / name)
+                dirs.remove(name)
+            elif name == "secrets" and (here == clone or here.name == "_support"):
+                if (here / name).is_symlink():
+                    (here / name).unlink()
+                else:
+                    remove_tree(here / name)
+                dirs.remove(name)
+        for name in files:
+            if name.startswith(".env") or CREDENTIAL_FILE.search(name):
+                (here / name).unlink()
+
+
+def standalone_git_dir(repo, clone):
+    """Give a clone of a worktree or submodule its own git directory, so no git write in the clone reaches the original.
+
+    A worktree's clone gets copies of the shared config and refs and reads the shared objects through
+    objects/info/alternates, read-only, as git clone --reference does."""
+    dot_git = clone / ".git"
+    if not dot_git.is_file():
+        return
+    git_dir = git(repo, "rev-parse", "--absolute-git-dir").decode().strip()
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()
+    dot_git.unlink()
+    copy_tree(git_dir, dot_git, "the repository's git directory")
+    if os.path.realpath(git_dir) != os.path.realpath(common):
+        for name in ("commondir", "gitdir"):
+            (dot_git / name).unlink(missing_ok=True)
+        shared = Path(common)
+        for name in ("config", "packed-refs", "shallow", "refs", "info"):
+            own = dot_git / name
+            if not (shared / name).exists() or (own.exists() and not own.is_dir()):
+                continue
+            mine = dot_git / f"{name}.worktree"
+            if own.is_dir():
+                own.rename(mine)
+            copy_tree(shared / name, own, "the repository's shared git data")
+            if mine.is_dir():
+                copy_tree(Path(f"{mine}/."), own, "the worktree's own git data")
+                remove_tree(mine)
+        (dot_git / "objects" / "info").mkdir(parents=True, exist_ok=True)
+        (dot_git / "objects" / "info" / "alternates").write_text(
+            os.path.realpath(shared / "objects") + "\n", encoding="utf-8")
+    subprocess.run(["git", "config", "--file", str(dot_git / "config"), "--unset", "core.worktree"],
+                   env=git_env(), capture_output=True)
+
+
+def mark_untracked(clone):
+    untracked = git(clone, "ls-files", "-z", "--others", "--exclude-standard")
+    if untracked.strip(b"\0"):
+        git(clone, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=untracked)
+
+
+def properties_value(path):
+    return str(path).replace("\\", "\\\\")
+
+
+def isolate(ide, work):
+    """Write the IDE's temporary configuration and return the environment that points the IDE to it."""
+    root = work / f"ide-{ide.code}"
+    root.mkdir()
+    config = root / "config"
+    source = Path.home() / "Library" / "Application Support" / CONFIG_VENDOR.get(ide.code, "JetBrains") / ide.data_dir
+    if source.is_dir():
+        copy_tree(source, config, f"{ide.name}'s configuration")
+    else:
+        config.mkdir()
+    paths = {"idea.config.path": config, "idea.plugins.path": config / "plugins",
+             "idea.system.path": root / "system", "idea.log.path": root / "log"}
+    properties = root / "idea.properties"
+    properties.write_text("".join(f"{key}={properties_value(value)}\n" for key, value in paths.items()),
+                          encoding="utf-8")
+    env = git_env()
+    env[f"{ide.env_base}_PROPERTIES"] = str(properties)
+    return env
+
+
+def signal_group(process, signum):
+    try:
+        os.killpg(process.pid, signum)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def stop_group(process):
+    """Stop every process left in the IDE's process group: SIGTERM, then SIGKILL after a grace period."""
+    if not signal_group(process, signal.SIGTERM):
+        return
+    end = time.monotonic() + KILL_GRACE_SECONDS
+    try:
+        process.wait(timeout=KILL_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    while time.monotonic() < end:
+        if not signal_group(process, 0):
+            return
+        time.sleep(0.2)
+    signal_group(process, signal.SIGKILL)
+    try:
+        process.wait(timeout=KILL_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_ide(ide, command, env, log_path, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RunFailure(f"{ide.label} did not start: the {TOTAL_SECONDS // 60}-minute limit was spent "
+                         "by the runs before it; narrow the scope with --path or --ide.")
+    with open(log_path, "wb") as log:
+        process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            code = process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            ignore_stop_signals()
+            stop_group(process)
+            raise RunFailure(f"{ide.label} did not finish within the {TOTAL_SECONDS // 60}-minute "
+                             f"limit and was stopped; its log is {log_path}. Narrow the scope with --path.")
+        except BaseException:
+            ignore_stop_signals()
+            stop_group(process)
+            raise
+        stop_group(process)
+    if code != 0:
+        raise RunFailure(f"{ide.label} exited with code {code}; its log is {log_path}.")
+
+
+def strip_html(text, element):
+    text = text.replace("#ref", element or "").replace("#loc", "")
+    text = html.unescape(HTML_TAG.sub("", text))
+    text = CONTROL_CHARS.sub("?", " ".join(text.split()))
+    return text if len(text) <= DESCRIPTION_LIMIT else text[:DESCRIPTION_LIMIT - 1] + "…"
+
+
+def relative_file(raw, clone):
+    path = raw[len("file://"):] if raw.startswith("file://") else raw
+    path = path.replace("$PROJECT_DIR$", str(clone))
+    for root in (str(clone), os.path.realpath(clone)):
+        if path.startswith(root + "/"):
+            return path[len(root) + 1:]
+    return path
+
+
+def read_findings(out_dir, clone, code):
+    findings, unreadable = [], 0
+    for report in sorted(out_dir.glob("*.json")):
+        if report.name.startswith("."):
+            continue
+        try:
+            data = json.loads(report.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            unreadable += 1
+            continue
+        problems = data.get("problems", []) if isinstance(data, dict) else data
+        if not isinstance(problems, list):
+            unreadable += 1
+            continue
+        for problem in problems:
+            if not isinstance(problem, dict):
+                continue
+            problem_class = problem.get("problem_class") or {}
+            findings.append({
+                "file": CONTROL_CHARS.sub("?", relative_file(str(problem.get("file") or "?"), clone)),
+                "line": problem.get("line") if isinstance(problem.get("line"), int) else "?",
+                "inspection": problem_class.get("id") or report.stem,
+                "severity": str(problem_class.get("severity") or "?").upper(),
+                "description": strip_html(str(problem.get("description") or ""),
+                                          str(problem.get("highlighted_element") or "")),
+                "ide": code,
+            })
+    return findings, unreadable
+
+
+def is_test_file(path):
+    parts = path.split("/")
+    return any(part in TEST_DIRS for part in parts[:-1]) or bool(TEST_FILE.search(parts[-1]))
+
+
+def severity_rank(severity):
+    return SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else len(SEVERITY_ORDER)
+
+
+def filter_findings(findings, owner, own_profile):
+    kept, seen = [], set()
+    left_out = {"grammar and spelling": 0, "DuplicatedCode in tests": 0, "duplicates": 0}
+    for finding in findings:
+        tech = technology_of(finding["file"])
+        if own_profile and finding["inspection"] in GRAMMAR_INSPECTIONS:
+            left_out["grammar and spelling"] += 1
+        elif finding["inspection"] == "DuplicatedCode" and is_test_file(finding["file"]):
+            left_out["DuplicatedCode in tests"] += 1
+        elif tech in owner and owner[tech] != finding["ide"]:
+            left_out["duplicates"] += 1
+        elif (finding["file"], finding["line"], finding["inspection"], finding["description"]) in seen:
+            left_out["duplicates"] += 1
+        else:
+            seen.add((finding["file"], finding["line"], finding["inspection"], finding["description"]))
+            kept.append(finding)
+    kept.sort(key=lambda f: (severity_rank(f["severity"]), f["file"],
+                             f["line"] if isinstance(f["line"], int) else 0))
+    return kept, left_out
+
+
+def finding_line(finding):
+    return f"{finding['file']}:{finding['line']} — {finding['description']}"
+
+
+def size(lines):
+    return sum(len(line.encode("utf-8")) + 1 for line in lines)
+
+
+def summary(head, findings, left_out, report_dir):
+    counts = {}
+    for finding in findings:
+        key = (finding["severity"], finding["inspection"])
+        counts[key] = counts.get(key, 0) + 1
+    by_severity = {}
+    for finding in findings:
+        by_severity[finding["severity"]] = by_severity.get(finding["severity"], 0) + 1
+    totals = ", ".join(f"{severity} {count}" for severity, count in
+                       sorted(by_severity.items(), key=lambda item: severity_rank(item[0])))
+    filtered = ", ".join(f"{count} {what}" for what, count in left_out.items() if count)
+    lines = list(head)
+    lines.append(f"Findings: {len(findings)}" + (f" ({totals})" if totals else "")
+                 + (f"; left out by filter: {filtered}" if filtered else ""))
+    if not findings:
+        lines.append(f"Full report: {report_dir}")
+        return lines
+    lines.append("By inspection:")
+    ordered = sorted(counts.items(), key=lambda item: (severity_rank(item[0][0]), -item[1], item[0][1]))
+    for shown, ((severity, inspection), count) in enumerate(ordered):
+        line = f"  {count:>5}  {severity:<12} {inspection}"
+        if size(lines) + size([line]) > COUNTS_LIMIT:
+            lines.append(f"  … {len(ordered) - shown} more inspections in findings.txt")
+            break
+        lines.append(line)
+    tail_budget = 200 + len(str(report_dir).encode("utf-8"))
+    lines.append("Findings:")
+    current, written = None, 0
+    for finding in findings:
+        block = []
+        if finding["severity"] != current:
+            block.append(f"{finding['severity']}:")
+        block.append("  " + finding_line(finding))
+        if size(lines) + size(block) + tail_budget > SUMMARY_LIMIT:
+            break
+        lines.extend(block)
+        current = finding["severity"]
+        written += 1
+    if written < len(findings):
+        lines.append(f"{len(findings) - written} findings left out of this summary to keep it under "
+                     f"{SUMMARY_LIMIT:,} bytes; findings.txt in the report lists them all.")
+    lines.append(f"Full report: {report_dir}")
+    return lines
+
+
+def write_findings(report_dir, findings):
+    with open(report_dir / "findings.txt", "w", encoding="utf-8") as out:
+        for finding in findings:
+            out.write(f"{finding['severity']}\t{finding['inspection']}\t{finding_line(finding)}\n")
+
+
+def resolve_repo(raw):
+    repo = Path(raw).expanduser()
+    if not repo.is_dir() or not (repo / ".git").exists():
+        raise Refusal(f"Refused: {raw} is not the top folder of a Git repository; pass --repo with "
+                      "the folder that holds .git.")
+    git(repo, "rev-parse", "--git-dir")
+    return Path(os.path.realpath(repo))
+
+
+def resolve_folder(repo, raw):
+    if raw is None:
+        return None
+    folder = Path(raw)
+    target = Path(os.path.realpath(repo / folder))
+    if folder.is_absolute() or not target.is_dir() or (target != repo and repo not in target.parents):
+        raise Refusal(f"Refused: --path {raw} is not a folder inside the repository; give an "
+                      "existing folder relative to the repository.")
+    return target.relative_to(repo).as_posix()
+
+
+def raise_interrupted(signum, _frame):
+    raise Interrupted(signum)
+
+
+def ignore_stop_signals():
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
+def command_run(args):
+    started = time.monotonic()
+    deadline = started + TOTAL_SECONDS
+    if sys.platform != "darwin":
+        raise Refusal("Refused: jetbrains-inspect runs only on macOS for now; nothing was run.")
+    repo = resolve_repo(args.repo)
+    folder = resolve_folder(repo, args.path)
+    files = folder_files(repo, folder) if folder is not None else changed_files(repo)
+    scope = f"folder {folder}" if folder is not None else "uncommitted changes"
+    if not files:
+        print(f"Nothing to inspect: the {scope} hold no files." + ("" if folder is not None else
+              " Pass --path to inspect a folder."))
+        return 0
+    runs, uncovered, owner = plan_runs(files, find_ides(args.apps_dirs), args.ide)
+    if not runs:
+        if uncovered:
+            raise Refusal(f"Refused: no installed IDE inspects {', '.join(uncovered)}; install "
+                          f"{install_hint(uncovered)} from JetBrains Toolbox, or pass --ide with "
+                          "an installed product code.")
+        print(f"Nothing to inspect: none of the {len(files)} files in the {scope} is in a technology "
+              f"this script maps ({', '.join(TECHNOLOGIES)}); pass --ide to choose an IDE.")
+        return 0
+    for ide, _ in runs:
+        if not ide.env_base or not ide.data_dir:
+            raise Refusal(f"Refused: {ide.name}'s product-info.json lacks envVarBaseName or "
+                          "dataDirectoryName, so its run could not be kept out of your IDE settings; "
+                          "update the IDE.")
+    own_profile = not (repo / ".idea" / "inspectionProfiles").is_dir()
+
+    work = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-")))
+    report_dir = Path(os.path.realpath(tempfile.mkdtemp(prefix="jetbrains-inspect-report-")))
+    head = [f"JetBrains inspections · {scope}"
+            + (" (-changes also reports earlier problems in the changed files)" if folder is None else "")]
+    findings, unreadable, ran = [], 0, False
+    try:
+        for signum in STOP_SIGNALS:
+            signal.signal(signum, raise_interrupted)
+        clone = work / "repo" / repo.name
+        clone.parent.mkdir()
+        copy_tree(repo, clone, "the repository")
+        standalone_git_dir(repo, clone)
+        drop_secrets(clone)
+        if folder is None:
+            mark_untracked(clone)
+        profile_path = work / "inspection-profile.xml"
+        profile_path.write_text(OWN_PROFILE, encoding="utf-8")
+        for ide, technologies in runs:
+            env = isolate(ide, work)
+            out_dir = report_dir / ide.code
+            out_dir.mkdir()
+            profile = ["-e"] if not own_profile else [str(profile_path)]
+            target = ["-changes"] if folder is None else ["-d", str(clone / folder)]
+            command = [str(ide.inspect), str(clone), *profile, str(out_dir), *target,
+                       "-format", "json", "-v0"]
+            run_started = time.monotonic()
+            ran = True
+            run_ide(ide, command, env, report_dir / f"{ide.code}.log", deadline)
+            remove_tree(work / f"ide-{ide.code}")
+            found, bad = read_findings(out_dir, clone, ide.code)
+            findings.extend(found)
+            unreadable += bad
+            head.append(f"Ran: {ide.label} ({ide.code}) on {', '.join(technologies) or 'the whole scope'}"
+                        f" · {round(time.monotonic() - run_started)} s")
+    except Interrupted as stop:
+        raise RunFailure(f"Interrupted by {stop}; the run was stopped and its temporary folders "
+                         f"deleted. Report folder: {report_dir}")
+    except RunFailure as failure:
+        raise RunFailure(f"{failure} Report folder: {report_dir}")
+    except Refusal as refusal:
+        if ran:
+            raise RunFailure(f"{refusal} An earlier IDE had already run. Report folder: {report_dir}")
+        remove_tree(report_dir)
+        raise
+    finally:
+        ignore_stop_signals()
+        remove_tree(work)
+        if work.exists():
+            print(f"Could not delete the temporary folder {work}; delete it by hand.", file=sys.stderr)
+    if uncovered:
+        head.append(f"Not inspected: {', '.join(uncovered)}, which no installed IDE covers; install "
+                    f"{install_hint(uncovered)} from JetBrains Toolbox.")
+    if not own_profile:
+        head.append("Profile: the repository's .idea/inspectionProfiles")
+    if unreadable:
+        head.append(f"{unreadable} report files could not be read; see {report_dir}.")
+    kept, left_out = filter_findings(findings, owner, own_profile)
+    write_findings(report_dir, kept)
+    print("\n".join(summary(head, kept, left_out, report_dir)))
+    return 0
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description="Run JetBrains IDE inspections without their interface.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("ides", "run"):
+        sub = commands.add_parser(name)
+        sub.add_argument("--apps-dir", dest="apps_dirs", action="append", type=Path,
+                         help="folder holding IDE .app bundles; repeatable")
+        if name == "run":
+            sub.add_argument("--repo", required=True, help="top folder of the Git repository")
+            sub.add_argument("--path", help="folder to inspect, relative to the repository")
+            sub.add_argument("--ide", help="product code of the IDE to use, such as WS or GO")
+    args = parser.parse_args(argv)
+    args.apps_dirs = args.apps_dirs or default_apps_dirs()
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        return command_ides(args) if args.command == "ides" else command_run(args)
+    except Refusal as refusal:
+        print(refusal)
+        return 2
+    except RunFailure as failure:
+        print(f"Failed: {failure}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
