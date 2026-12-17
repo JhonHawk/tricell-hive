@@ -18,7 +18,7 @@ The command is a complete request, as [hive-mode](../hive-mode/SKILL.md) step 0 
 
 `/jetbrains-inspect [path] [ide]`
 
-- No path: the uncommitted changes, new untracked files included. JetBrains reports every problem in a changed file, including the ones that were already there.
+- No path: the uncommitted changes, new untracked files included. JetBrains reports every problem in a changed file, including the ones that were already there. With no uncommitted changes, nothing runs and the script lists the folders to choose from, as step 4 sets.
 - A path: that folder, relative to the repository root.
 - An IDE, by name or product code, such as `GoLand` or `GO`: that IDE only. Without it, the script picks one installed IDE per technology of the scope, such as WebStorm for TypeScript and GoLand for Go, and runs each IDE once.
 
@@ -28,7 +28,8 @@ The command is a complete request, as [hive-mode](../hive-mode/SKILL.md) step 0 
 2. When the scope holds Java or Kotlin, say in one line, before the run, that opening a Gradle or Maven project without the IDE window can run its build scripts and download its dependencies.
 3. Run `python3 -I <this skill's folder>/scripts/jetbrains_inspect.py run --repo <repository root>`, adding `--path <folder>` and `--ide <code>` from the arguments. Give the command a 10-minute timeout, or run it in the background as [waits](../hive-core/build/background-wait.md) sets: one IDE takes about one or two minutes, and the script stops itself before 10 minutes.
 4. Read the exit status:
-   - `0`: the inspection ran. Report as step 5 sets.
+   - `0` with a first line that starts `Nothing to inspect`: no IDE ran, so report no counts. When the script lists folders, which it does for the uncommitted changes of a clean tree, ask which one to inspect as [questions](../hive-core/messages/questions.md) sets, with one option per listed folder and one for the whole repository, the path `.`, and once answered run steps 2 and 3 again with `--path` set to it. When it lists none but suggests `--path .`, offer the whole repository as the one option. Otherwise pass on its line and stop.
+   - `0` otherwise: the inspection ran. Report as step 5 sets.
    - `2`: the script refused and ran nothing, such as when no installed IDE covers a technology of the scope. Pass on its line with what the user can do, such as installing that IDE, and stop.
    - `1`: an IDE run failed or timed out. Report it as a blocker with the script's line, as [reasons and blockers](../hive-core/messages/reasons-and-blockers.md) sets.
 5. Report the findings, ending as [report endings](../hive-core/messages/report-endings.md) sets for an analysis: the counts by severity, then the errors and warnings with `path:line` and what each says, then the weaker ones grouped by inspection, and the path of the full report the script names. Point out a finding that contradicts the code you can see, such as a variable the code keeps on purpose, instead of passing it on as a defect. One reply of the block can name the findings to fix.
