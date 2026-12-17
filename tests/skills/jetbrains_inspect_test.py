@@ -369,6 +369,40 @@ class JetBrainsInspectTest(unittest.TestCase):
         self.assertNotIn("tools", out.stdout)
 
     @ON_MACOS
+    def test_clean_tree_with_code_only_at_the_root_offers_the_whole_repository(self):
+        self.goland()
+        repo = Repo(self.root / "flat")
+        repo.commit("go.mod", "main.go", "docs/README.md")
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("pass --path . to inspect the whole repository", out.stdout)
+
+    @ON_MACOS
+    def test_clean_tree_with_no_ide_for_its_code_suggests_no_run(self):
+        repo = self.repo()
+
+        out = self.run_on(repo)
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("--path .", out.stdout)
+        self.assertIn("No installed IDE inspects", out.stdout)
+
+    @ON_MACOS
+    def test_clean_tree_lists_the_folders_for_the_ide_the_user_named(self):
+        self.webstorm()
+        self.goland()
+        repo = self.repo()
+
+        out = self.run_on(repo, "--ide", "GO")
+
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertIn("  src — TypeScript · GoLand", lines)
+        self.assertIn("  tools — Go · GoLand", lines)
+
+    @ON_MACOS
     def test_path_inspects_the_folder_of_the_repository_without_a_copy(self):
         webstorm = self.webstorm()
         repo = self.repo()

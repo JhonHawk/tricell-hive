@@ -284,12 +284,11 @@ def plan_runs(files, ides, forced_code):
     return ordered, uncovered, owner
 
 
-def inspectable_folders(repo, ides):
+def inspectable_folders(repo, files, ides, forced_code):
     """Return [(folder, technologies, IDE names)] for the folders an installed IDE inspects.
 
     The folders are the outermost projects below the root, found by their manifest, or the
     top-level folders when the repository holds no such project."""
-    files = folder_files(repo, ".")
     roots = sorted({os.path.dirname(path) for path in files
                     if os.path.basename(path) in PROJECT_MANIFESTS} - {""})
     roots = [root for root in roots if not any(root.startswith(other + "/") for other in roots)]
@@ -304,9 +303,9 @@ def inspectable_folders(repo, ides):
             by_root.setdefault(root, []).append(path)
     folders = []
     for root in roots:
-        runs, _, _ = plan_runs(by_root.get(root, []), ides, None)
-        if runs:
-            technologies = sorted({tech for _, techs in runs for tech in techs})
+        runs, _, _ = plan_runs(by_root.get(root, []), ides, forced_code)
+        technologies = sorted({tech for _, techs in runs for tech in techs})
+        if technologies:
             folders.append((root, technologies, [ide.name for ide, _ in runs]))
     return folders
 
@@ -779,11 +778,14 @@ def command_run(args):
         print(f"Nothing to inspect: the {scope} hold no files.")
         return 0
     if not files:
-        folders = inspectable_folders(repo, find_ides(args.apps_dirs))
+        ides, every_file = find_ides(args.apps_dirs), folder_files(repo, ".")
+        folders = inspectable_folders(repo, every_file, ides, args.ide)
         print("Nothing to inspect: the uncommitted changes hold no files, so no IDE ran.")
         if not folders:
-            print("No folder holds a technology an installed IDE inspects; pass --path . to inspect "
-                  "the whole repository.")
+            whole = any(techs for _, techs in plan_runs(every_file, ides, args.ide)[0])
+            print("No project folder holds code an installed IDE inspects; pass --path . to inspect "
+                  "the whole repository." if whole else
+                  "No installed IDE inspects the code of this repository.")
             return 0
         print("Folders an installed IDE inspects; pass one with --path, or --path . for the whole "
               "repository:")
