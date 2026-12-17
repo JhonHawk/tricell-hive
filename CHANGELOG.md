@@ -23,6 +23,11 @@ raise the minor or the patch version.
   missing `go.sum` entry into the tree. The summary also leaves out and counts the findings in
   files Git ignores and, for the changes, those in other files.
 
+- `jetbrains-inspect` with no path on a tree without uncommitted changes no
+  longer reports zero findings: no IDE runs, the script lists the project
+  folders an installed IDE inspects, and the skill asks which one to inspect,
+  or the whole repository.
+
 - The gate questions (delivery mode, code review, security review and
   validation) carry their own ID, `G1`, `G2`… numbered through the session,
   beside their header, such as `❓ **G1 · Delivery mode** - **How is this

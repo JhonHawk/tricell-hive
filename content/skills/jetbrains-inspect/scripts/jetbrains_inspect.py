@@ -98,6 +98,10 @@ IDE_CHOICE = {
 # These IDEs open a generated project on the repository; the others, which can import a build, sync Go
 # modules (GoLand 2026.3.1 wrote a missing go.sum entry into the tree) or set up an interpreter, open a copy.
 PROJECT_CODES = ("WS", "DB")
+# A folder below the root holding one of these files is a project the user can name with --path.
+PROJECT_MANIFESTS = {"package.json", "go.mod", "pyproject.toml", "setup.py", "pom.xml", "build.gradle",
+                     "build.gradle.kts"}
+FOLDER_LIST_LIMIT = 40
 PRODUCT_NAMES = {"WS": "WebStorm", "IU": "IntelliJ IDEA", "GO": "GoLand", "DB": "DataGrip",
                  "PY": "PyCharm", "AI": "Android Studio"}
 CONFIG_VENDOR = {"AI": "Google"}
@@ -278,6 +282,33 @@ def plan_runs(files, ides, forced_code):
     order = [code for tech in IDE_CHOICE for code in IDE_CHOICE[tech]]
     ordered = sorted(runs.values(), key=lambda run: order.index(run[0].code))
     return ordered, uncovered, owner
+
+
+def inspectable_folders(repo, ides):
+    """Return [(folder, technologies, IDE names)] for the folders an installed IDE inspects.
+
+    The folders are the outermost projects below the root, found by their manifest, or the
+    top-level folders when the repository holds no such project."""
+    files = folder_files(repo, ".")
+    roots = sorted({os.path.dirname(path) for path in files
+                    if os.path.basename(path) in PROJECT_MANIFESTS} - {""})
+    roots = [root for root in roots if not any(root.startswith(other + "/") for other in roots)]
+    if not roots:
+        roots = sorted({path.split("/")[0] for path in files if "/" in path})
+    known, by_root = set(roots), {}
+    for path in files:
+        parts = path.split("/")
+        root = next((prefix for prefix in ("/".join(parts[:end]) for end in range(1, len(parts)))
+                     if prefix in known), None)
+        if root is not None:
+            by_root.setdefault(root, []).append(path)
+    folders = []
+    for root in roots:
+        runs, _, _ = plan_runs(by_root.get(root, []), ides, None)
+        if runs:
+            technologies = sorted({tech for _, techs in runs for tech in techs})
+            folders.append((root, technologies, [ide.name for ide, _ in runs]))
+    return folders
 
 
 def install_hint(technologies):
@@ -744,9 +775,22 @@ def command_run(args):
     folder = resolve_folder(repo, args.path)
     files = folder_files(repo, folder) if folder is not None else changed_files(repo)
     scope = f"folder {folder}" if folder is not None else "uncommitted changes"
+    if not files and folder is not None:
+        print(f"Nothing to inspect: the {scope} hold no files.")
+        return 0
     if not files:
-        print(f"Nothing to inspect: the {scope} hold no files." + ("" if folder is not None else
-              " Pass --path to inspect a folder."))
+        folders = inspectable_folders(repo, find_ides(args.apps_dirs))
+        print("Nothing to inspect: the uncommitted changes hold no files, so no IDE ran.")
+        if not folders:
+            print("No folder holds a technology an installed IDE inspects; pass --path . to inspect "
+                  "the whole repository.")
+            return 0
+        print("Folders an installed IDE inspects; pass one with --path, or --path . for the whole "
+              "repository:")
+        for name, technologies, names in folders[:FOLDER_LIST_LIMIT]:
+            print(f"  {CONTROL_CHARS.sub('?', name)} — {', '.join(technologies)} · {', '.join(names)}")
+        if len(folders) > FOLDER_LIST_LIMIT:
+            print(f"  … and {len(folders) - FOLDER_LIST_LIMIT} more")
         return 0
     runs, uncovered, owner = plan_runs(files, find_ides(args.apps_dirs), args.ide)
     if not runs:
