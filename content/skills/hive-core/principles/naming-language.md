@@ -1,17 +1,17 @@
 # Naming language
 
-Read before naming a new identifier, file, route, key, table or field, in code, a spec or a plan, and when reviewing the names a plan or a candidate introduces. The global guidance's «Language» holds the invariant; this leaf holds its detail. A name written in another language is implemented as written, and renaming it later costs a migration.
+Read before naming a new identifier, file, route, key, table, field, service or topic, in code or a document, and when reviewing the names a plan or a candidate introduces. The global guidance's «Language» holds the invariant; this leaf holds its detail. A name written in another language is implemented as written, and renaming it later costs a migration.
 
 ## What is written in English
 
 - Identifiers (variables, functions, types, constants), file and directory names, code comments and docstrings, test names, descriptions and assertion messages, log messages and the errors a developer reads.
 - Navigation routes and URL segments with their route and query parameters, route files and folders, and navigation ids used as a segment, those of public pages included: a URL path is an identifier, not text for the user.
-- i18n keys, API names (paths, fields, parameters, error codes), database objects, environment variables, feature flags, event names and CSS classes.
-- Each such name a spec or a plan introduces, even when its prose is in another language.
+- i18n keys, API names (paths, fields, parameters, error codes), database objects, service, topic and cloud resource names, environment variables, feature flags, event names and CSS classes.
+- Each such name a spec, a plan, a diagram or a design document introduces, such as the name in a box, node or participant that stands for a service, table, column, topic or endpoint, even when its prose is in another language or it is written for a customer: a build implements it as written.
 
 ## What follows the product or session language
 
-Interface text and the values of an i18n dictionary, the errors an end user reads, customer-facing documentation, and test fixtures and seed data. Commit messages and branch names follow the repository's convention, English by default.
+Interface text and the values of an i18n dictionary, the errors an end user reads, the prose, titles, captions, legends and human actors of customer-facing documentation, and test fixtures and seed data. Commit messages and branch names follow the repository's convention, English by default.
 
 ## How to name
 
