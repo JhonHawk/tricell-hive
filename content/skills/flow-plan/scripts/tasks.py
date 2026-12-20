@@ -168,12 +168,17 @@ STATUS_ROW = re.compile(r"^(\|\s*(?:Status|Estado|Estatus)\s*\|)\s*([^|]*?)\s*(\
 
 
 EFFECTS_HEADING = re.compile(r"^##\s+(?:Effects|Efectos)\s*$")
-SCOPE_LINE = re.compile(r"^\s*[-*]\s+(\S.*)$")
+SCOPE_LINE = re.compile(r"^(\s*)[-*]\s+(\S.*)$")
+ANSWER_FIELD = re.compile(r"^[*_`]*answer[*_`]*\s*:(.*)$", re.IGNORECASE)
 ANSWERED = re.compile(r"^[\s*_`]*(?:approved|refused)\b", re.IGNORECASE)
 
 
 def unanswered_scopes(lines):
-    """`line <n>: <scope>` for each list line of `## Effects` whose `answer:` field is not approved or refused."""
+    """`line <n>: <scope>` for each scope line of `## Effects` whose `answer:` field is not approved or refused.
+
+    A scope line is a top-level list item, or a nested one with `·` fields; a `None:` item and
+    a nested note are not scopes.
+    """
     start = next((i for i, line in enumerate(lines) if EFFECTS_HEADING.match(line)), None)
     if start is None:
         return []
@@ -184,8 +189,10 @@ def unanswered_scopes(lines):
         match = SCOPE_LINE.match(lines[i])
         if not match:
             continue
-        fields = [field.strip() for field in match.group(1).split("·")]
-        answer = next((field.split(":", 1)[1] for field in fields if field.lstrip("*_`").lower().startswith("answer:")), "")
+        fields = [field.strip() for field in match.group(2).split("·")]
+        if (match.group(1) and len(fields) == 1) or fields[0].lstrip("*_`").lower().startswith("none:"):
+            continue
+        answer = next((found_answer.group(1) for found_answer in map(ANSWER_FIELD.match, fields) if found_answer), "")
         if not ANSWERED.match(answer):
             found.append(f"line {i + 1}: {fields[0]}")
     return found
