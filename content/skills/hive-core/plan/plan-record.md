@@ -10,7 +10,7 @@ Earlier plans in the repository are context, not a model: the template and this 
 
 - the header table, `## Decisions` and `## Business rules`. Decisions carries the user's decisions and the assumptions taken without asking. Business rules carries the rules the work adopts ([business rules](../business/business-rules.md));
 - `## Request` with the user's words and the ticket's criteria quoted, `## Objective`, and `## Scope and acceptance` with the numbered criteria;
-- `## Prerequisites`, `## Verified context` with each external fact and its measurement, `## Effects` with each class of effect and its answer, and `## Delivery`;
+- `## Prerequisites`, `## Verified context` with each external fact and its measurement, `## Effects` with each scope and its answer, and `## Delivery`;
 - `## Design`, only with the design decisions: approaches, UI and copy, impact and recovery;
 - `## Tasks`, each with its `Closes:` line and check, and `## Delivery units` when it applies;
 - `## Checkpoint`, which `tasks.py` writes, and `## Review status and progress` last, one line per event.

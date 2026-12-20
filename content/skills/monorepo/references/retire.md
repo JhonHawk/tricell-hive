@@ -1,6 +1,6 @@
 # Retire the origins
 
-Read at [monorepo](../SKILL.md) step 9. It sets the order in which each origin stops being the source of truth, so that every step until the archive can be undone and nothing is lost on the way. Each effect is one of the effects round's classes or, when it cannot be undone, its own question, as [effects round](../../hive-core/plan/external-effects.md) sets.
+Read at [monorepo](../SKILL.md) step 9. It sets the order in which each origin stops being the source of truth, so that every step until the archive can be undone and nothing is lost on the way. Each effect belongs to the scope the effects round asks, one that cannot be undone under its own warning, as [effects round](../../hive-core/plan/external-effects.md) sets.
 
 ## Before the first step
 
