@@ -32,7 +32,7 @@ Group the record rows by file, then by subject (starting the stack, isolated sta
 
 ## 4. Ask what to keep
 
-Before writing anything, list in the message text every group with its rows numbered, each with its session count and last date, and the **discard** class as one more group (in curate mode, each existing entry with its proposal and the line it would become). Then ask through the host's native question tool, as [questions](../../hive-core/messages/questions.md) sets, one question per group, with these options: `A - (★) Keep the recommended` (the numbers you recommend, named in the option); `B - Keep all`; `C - Discard all`; `D - Choose by number`.
+Before writing anything, list in the message text every group with its rows numbered, each with its session count and last date, and the **discard** class as one more group (in curate mode, each existing entry with its proposal and the line it would become). Then ask, as [questions](../../hive-core/messages/questions.md) sets, one question per group, with these options: `A - (★) Keep the recommended` (the numbers you recommend, named in the option); `B - Keep all`; `C - Discard all`; `D - Choose by number`.
 
 - A `D` answer needs the user's numbers in the chat: finish the round's cards, then ask in one message for the numbers of each group or file answered `D`; that message after the last card is this reference's exception to the rule that the turn ends with the round's last card.
 - In curate mode, also ask one question per file about its existing entries (`A - (★) Apply the proposals`; `B - Keep every entry as it is`; `D - Choose by number`); an existing entry is split, relocated or retired only when the answer applies its proposal.
