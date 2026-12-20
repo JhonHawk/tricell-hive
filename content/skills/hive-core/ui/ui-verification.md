@@ -15,7 +15,14 @@ Exercise changed screens, each state the change adds or alters and each existing
 
 Drive each step a criterion judges with the input its users give, such as clicks, typing and navigation: a script in the page, such as an `eval` that writes a value or calls a handler, may prepare data or a server response, but a step it performs closes no criterion. Once each criterion a changed flow serves passes, walk that flow again with at least two actions off its intended path, such as cancelling, undoing or repeating an action, going back, reloading midway or entering a value the form does not expect, and report what breaks there as a finding. Take an off-path action only when every effect it can cause, such as a message or a charge, including one a reload or a step back resubmits, stays within those the walk may already take.
 
-Record which widths, themes and states were checked, and claim no coverage for one that was not exercised.
+Record which widths and themes were checked, and claim no coverage for a width, theme, state or action that was not exercised. The request to validate a UI change and its delivery report carry what the walk exercised beyond the intended path, in this block, headed in the session language; the delivery report adds each state the UX review lists as not covered:
+
+```markdown
+**<Beyond the intended path, in the session language>**
+
+- <flow or screen>: states <those exercised>; off its path <each action> → <what happened>
+- Not covered: <state, action or field check>, <its reason>
+```
 
 For a correction, check and recapture only the affected screens and states, including neighbors, widths or themes whose layout can change; keep earlier evidence for unaffected views and distinguish the new revision. Repeat a complete mobile journey only when navigation or the flow changed or the user asks.
 
