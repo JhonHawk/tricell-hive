@@ -65,7 +65,7 @@ Situation: <the target, whether it is a production one, and the tasks that act o
 
 | Scope | <target> |
 | --- | --- |
-| Includes | <each kind of action the tasks take on it> |
+| Includes | <each kind of action the tasks take on it; a warned case counts only in its own row> |
 | ⚠️ Warning | <one row per warned case: the effect, its exact target, and what is lost or who is interrupted> |
 | Ceiling | <amount, or 0> |
 | Revert | <how each change is reverted> |
