@@ -3026,6 +3026,18 @@ func TestAuditGateScopeAndDripMeasures(t *testing.T) {
 		}
 		wantWait(t, got[gateSingleDecisionRuns], 120, 30)
 	})
+	t.Run("one-question cards in a row are a run inside one turn, and a header in either Spanish wording is an effects stop", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		for i, title := range []string{"D1", "G2 · Permiso de alcance", "D3"} {
+			id, q := fmt.Sprintf("c%d", i), "Build · ❓ "+title+" - Which way? Situation: a fact."
+			g.card(fmt.Sprintf("11:0%d:00.000", i+1), id, gateQ(q, "x", "A - (★) One", "B - Two")).answer(fmt.Sprintf("11:0%d:30.000", i+1), id, q, "A - (★) One")
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "effects", "1/1/1/1/1")
+		if c := got[gateSingleDecisionRuns]; c.Runs != 1 || c.Stops != 3 {
+			t.Fatalf("single_decision_runs = %+v, want 1 run of 3 stops", c)
+		}
+	})
 	t.Run("two such turns, a round of two decisions or a turn that asks nothing make no run", func(t *testing.T) {
 		two := gateAsk("D3", "Which way?") + "\n\n---\n\n" + gateAsk("D4", "Which size?")
 		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
@@ -3052,7 +3064,7 @@ func TestAuditGateScopeAndDripMeasures(t *testing.T) {
 		if err := auditGatesMain("claude", []string{filepath.Join(root, "s1", "session.jsonl")}, auditOptions{}, false, &out); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"authorization_like      3      3        3           3      3       90.0      30.0", "single_decision_runs: 1 run of 3 or more turns in a row that each end in one decision · 3 stops · 90.0 s waiting"} {
+		for _, want := range []string{"authorization_like      3      3        3           3      3       90.0      30.0", "single_decision_runs: 1 run of 3 or more stops in a row that each ask one decision or scope permission · 3 stops · 90.0 s waiting"} {
 			if !strings.Contains(out.String(), want) {
 				t.Fatalf("report lacks %q:\n%s", want, out.String())
 			}
