@@ -14,7 +14,7 @@ Read before you write a decision, finding, blocker or list for the user, before 
   - **e.** It rests on a fact that only access you lack, a person, production or spend can verify; verify any other fact first.
   - **f.** It contradicts the user, the ticket or the specs.
 - Rounds other rules set stay asked: effects, the [gate questions](questions/gate.md) (a review mechanism the project names is stated instead, as [delivery questions](../git/delivery-ask.md) sets), validation, findings, Figma approval and `proposed` rules, a plan's approach, create-issue and create-prd, an unanswered card, an external project, test infrastructure.
-- Ask in one round every decision whose prerequisites are settled. A decision is a prerequisite when one of its answers would change or void another's question or options; the dependent one waits for a later round unless its options hold under every answer.
+- Ask in one round every decision whose prerequisites are settled. A decision is a prerequisite when one of its answers would change or void another's question or options; the dependent one waits for a later round unless its options hold under every answer. A one-decision round that follows another of the same stage names in `Situation:` the answer it waited on.
 - An open question about what the user wants, as [hive-mode](../../hive-mode/SKILL.md) step 3 asks it, goes in the text, one per message, with why you ask and an offer to start without the answer, and no IDs, options or "ok" line.
 
 ## Format
@@ -51,7 +51,7 @@ B - **<two to five words>**: <…>
 
 ## Channel
 
-First do what [waits](../build/background-wait.md) sets. Ask a round through the host's question tool when it waits for the answer, such as Claude Code's question tool or Codex's `request_user_input`; otherwise ask the full round in the final reply and wait, as «Format» sets. The round appears once per turn, in the card or in the text, since a repeated round makes the user read and answer it twice; the one exception is a card that closed by itself, as [unanswered card](questions/unanswered.md) sets.
+First do what [waits](../build/background-wait.md) sets. Ask a round through the host's question tool when it waits for the answer; otherwise ask the full round in the final reply and wait, as «Format» sets. The round appears once per turn, in the card or in the text, since a repeated round makes the user read and answer it twice; the one exception is a card that closed by itself, as [unanswered card](questions/unanswered.md) sets.
 
 - A choice asked as a prose question or reply offer, such as "interactive or hold?" or "reply «automatic» and I start", is a failure on every host and in every mode: a decision is asked in the round's format, through the card or in the text.
 - A waiting card without option descriptions carries each option's effect in its label. With no waiting card, the round goes in the text in full; a form the host requires keeps the ID or header, the letters, the effects and the `(★)` option with its reason. There is no waiting card when:

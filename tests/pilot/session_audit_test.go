@@ -2984,6 +2984,94 @@ func TestAuditGateAnswers(t *testing.T) {
 	})
 }
 
+// gateAsk is a text round of one question with its own wording.
+func gateAsk(title, question string) string {
+	return fmt.Sprintf("❓ **%s** - **%s**\n\nSituation: a fact.\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", title, question)
+}
+
+func TestAuditGateScopeAndDripMeasures(t *testing.T) {
+	t.Run("the scope permission header is an effects stop in English and Spanish", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateAsk("G3 · Scope permission", "Do you approve this work's effects on the staging account?")).
+			user("11:01:10.000", "A").
+			text("11:01:20.000", gateAsk("G4 · Permiso de ámbito", "¿Apruebas los efectos de este trabajo en la cuenta de pruebas?")).
+			user("11:02:20.000", "B")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "effects", "2/2/1/2/2")
+		wantGate(t, got, "decision", "0/0/0/0/0")
+		wantGate(t, got, gateAuthorizationLike, "0/0/0/0/0")
+	})
+	t.Run("a decision that opens by asking for authorization is also counted apart", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateAsk("D3", "¿Autorizas el acceso temporal al servidor?")).
+			user("11:01:10.000", "A").
+			text("11:01:20.000", gateAsk("D4", "¿Cómo administramos las direcciones autorizadas?")).
+			user("11:02:20.000", "A").
+			card("11:03:00.000", "c1", gateQ("Build · ❓ D5 - Do you authorize the restart? Situation: a fact.", "D5", "A - (★) Yes", "B - No")).
+			answer("11:03:30.000", "c1", "Build · ❓ D5 - Do you authorize the restart? Situation: a fact.", "B - No")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "3/3/2/3/3")
+		wantGate(t, got, gateAuthorizationLike, "2/2/1/2/2")
+		wantWait(t, got[gateAuthorizationLike], 90, 60)
+		wantGate(t, got, gateAllStops, "3/3/2/3/3")
+	})
+	t.Run("three turns in a row that each end in one decision are a run", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		for i := 1; i <= 4; i++ {
+			g.text(fmt.Sprintf("11:0%d:10.000", i), gateAsk(fmt.Sprintf("D%d", i), "Which way?")).user(fmt.Sprintf("11:0%d:40.000", i), "A")
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		if c := got[gateSingleDecisionRuns]; c.Runs != 1 || c.Stops != 4 || c.WaitsObserved != 4 {
+			t.Fatalf("single_decision_runs = %+v, want 1 run of 4 stops with their waits", c)
+		}
+		wantWait(t, got[gateSingleDecisionRuns], 120, 30)
+	})
+	t.Run("one-question cards in a row are a run inside one turn, and a header in either Spanish wording is an effects stop", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		for i, title := range []string{"D1", "G2 · Permiso de alcance", "D3"} {
+			id, q := fmt.Sprintf("c%d", i), "Build · ❓ "+title+" - Which way? Situation: a fact."
+			g.card(fmt.Sprintf("11:0%d:00.000", i+1), id, gateQ(q, "x", "A - (★) One", "B - Two")).answer(fmt.Sprintf("11:0%d:30.000", i+1), id, q, "A - (★) One")
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "effects", "1/1/1/1/1")
+		if c := got[gateSingleDecisionRuns]; c.Runs != 1 || c.Stops != 3 {
+			t.Fatalf("single_decision_runs = %+v, want 1 run of 3 stops", c)
+		}
+	})
+	t.Run("two such turns, a round of two decisions or a turn that asks nothing make no run", func(t *testing.T) {
+		two := gateAsk("D3", "Which way?") + "\n\n---\n\n" + gateAsk("D4", "Which size?")
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:01:00.000", gateAsk("D1", "Which way?")).user("11:01:30.000", "A").
+			text("11:02:00.000", gateAsk("D2", "Which way?")).user("11:02:30.000", "A").
+			text("11:03:00.000", two).user("11:03:30.000", "A, A").
+			text("11:04:00.000", gateAsk("D5", "Which way?")).user("11:04:30.000", "A").
+			text("11:05:00.000", gateAsk("D6", "Which way?")).user("11:05:30.000", "A").
+			text("11:06:00.000", "Done with that part.").user("11:06:30.000", "Continue").
+			text("11:07:00.000", gateAsk("D7", "Which way?")).user("11:07:30.000", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		if c := got[gateSingleDecisionRuns]; c.Runs != 0 || c.Stops != 0 {
+			t.Fatalf("single_decision_runs = %+v, want none", c)
+		}
+		wantGate(t, got, "decision", "7/7/7/6/6")
+	})
+	t.Run("the report prints both measures", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		for i := 1; i <= 3; i++ {
+			g.text(fmt.Sprintf("11:0%d:10.000", i), gateAsk(fmt.Sprintf("D%d", i), "¿Autorizas el acceso temporal?")).user(fmt.Sprintf("11:0%d:40.000", i), "A")
+		}
+		root := writeFiles(t, map[string]string{"s1/session.jsonl": g.String()})
+		var out bytes.Buffer
+		if err := auditGatesMain("claude", []string{filepath.Join(root, "s1", "session.jsonl")}, auditOptions{}, false, &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"authorization_like      3      3        3           3      3       90.0      30.0", "single_decision_runs: 1 run of 3 or more stops in a row that each ask one decision or scope permission · 3 stops · 90.0 s waiting"} {
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("report lacks %q:\n%s", want, out.String())
+			}
+		}
+	})
+}
+
 func TestAuditGateAnswersAppearInBothViews(t *testing.T) {
 	g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A")
 	path := writeSession(t, "claude", g.String())

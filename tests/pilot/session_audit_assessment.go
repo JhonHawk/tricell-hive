@@ -321,6 +321,8 @@ type gateCount struct {
 	WaitsObserved  int      `json:"waits_observed"`
 	WaitSeconds    *float64 `json:"wait_seconds"`
 	MaxWaitSeconds *float64 `json:"max_wait_seconds"`
+	// Runs is set only under gateSingleDecisionRuns.
+	Runs int `json:"runs,omitempty"`
 }
 
 // gateAnswers maps each kind of stop to its count, plus gateAllStops, which
@@ -329,11 +331,22 @@ type gateAnswers map[string]gateCount
 
 const gateAllStops = "all_stops"
 
+// Two measures count stops a second time, as all_stops does, and are no kind:
+// gateAuthorizationLike holds the decision questions that open by asking for an
+// authorization, an approximation read from the question's first words, and
+// gateSingleDecisionRuns the stops of each run of gateRunLength or more stops
+// in a row that each ask one decision or scope permission.
+const (
+	gateAuthorizationLike  = "authorization_like"
+	gateSingleDecisionRuns = "single_decision_runs"
+	gateRunLength          = 3
+)
+
 // gateTypes are the kinds of stop, in the order a report lists them.
 var gateTypes = []string{"delivery", "review", "security_review", "validation", "effects", "findings", "decision", "route", "other"}
 
 func newGateAnswers() gateAnswers {
-	g := gateAnswers{gateAllStops: {}}
+	g := gateAnswers{gateAllStops: {}, gateAuthorizationLike: {}, gateSingleDecisionRuns: {}}
 	for _, t := range gateTypes {
 		g[t] = gateCount{}
 	}
@@ -361,6 +374,7 @@ func (c *gateCount) add(o gateCount) {
 	c.Recommended += o.Recommended
 	c.AnswersUnread += o.AnswersUnread
 	c.Stops += o.Stops
+	c.Runs += o.Runs
 	c.WaitsObserved += o.WaitsObserved
 	if o.WaitSeconds != nil {
 		total := *o.WaitSeconds
@@ -403,11 +417,15 @@ type gateQuestion struct {
 	// unread says the host's answer format is not read, so answered and
 	// recommended stay false without meaning nobody answered.
 	unread bool
+	// authorization says a decision's wording opens by asking for one.
+	authorization bool
 }
 
 type gateStop struct {
 	questions []gateQuestion
 	wait      *float64
+	// turn and at place the stop: its user turn and its event's index.
+	turn, at int
 }
 
 var (
@@ -421,7 +439,10 @@ var (
 	gateReviewTitle     = regexp.MustCompile(`(?i)review|revisi`)
 	gateDeliveryTitle   = regexp.MustCompile(`(?i)deliver|entrega`)
 	gateValidationTitle = regexp.MustCompile(`(?i)validat|validaci`)
-	gateEffectsTitle    = regexp.MustCompile(`(?i)effect|efecto`)
+	gateEffectsTitle    = regexp.MustCompile(`(?i)effect|efecto|scope permission|permiso de (?:[áa]mbito|alcance)`)
+	// gateAuthorizationWords opens the wording of a question that asks for an
+	// authorization, such as "¿Autorizas el acceso?" or "Do you authorize it?".
+	gateAuthorizationWords = regexp.MustCompile(`(?i)^[\s*_"“«¿]*(?:do you )?(?:authori[sz]|autoriz)`)
 	// gateRoundTitle is a round's title line in text, "❓ **<title>** -", at the
 	// start of a line; a ❓ inside a paragraph opens no stop.
 	gateRoundTitle = regexp.MustCompile(`(?m)^[ \t>#*_-]*❓\x{FE0F}?[ \t]*\**([^*\n]+?)\**[ \t]+[—–-]`)
@@ -493,6 +514,13 @@ func gateKind(title string, route bool, options string) string {
 	return gateKindByOptions(options)
 }
 
+// gateAsksAuthorization reports whether a decision's wording, the text after
+// its title's dash, opens by asking for an authorization. Only a decision
+// counts: a scope permission is already an effects stop.
+func gateAsksAuthorization(kind, wording string) bool {
+	return kind == "decision" && gateAuthorizationWords.MatchString(wording)
+}
+
 // gateElapsed returns the seconds between two normalized times, and false when
 // either is missing or the second is earlier.
 func gateElapsed(from, to string) (float64, bool) {
@@ -527,7 +555,7 @@ func gateCardStops(s auditSession) []gateStop {
 			continue
 		}
 		result, answeredCard := cardResult(events, i)
-		stop := gateStop{}
+		stop := gateStop{turn: s.Turn[i], at: i}
 		for _, q := range in.Questions {
 			var labels []string
 			var words strings.Builder
@@ -539,10 +567,12 @@ func gateCardStops(s auditSession) []gateStop {
 			if text == "" {
 				text = q.Prompt
 			}
-			if m := gateCardTitle.FindStringSubmatch(text); m != nil {
-				title = m[1]
+			wording := text
+			if m := gateCardTitle.FindStringSubmatchIndex(text); m != nil {
+				title, wording = text[m[2]:m[3]], text[m[1]:]
 			}
 			question := gateQuestion{kind: gateKind(title, false, words.String()), unread: s.Host == "grok"}
+			question.authorization = gateAsksAuthorization(question.kind, wording)
 			if answeredCard && !q.MultiSelect && !question.unread {
 				if label := chosenLabel(s.Host, result, q.ID, q.Question, labels); label != "" {
 					question.answered = true
@@ -781,10 +811,13 @@ func gateTextStops(s auditSession) []gateStop {
 			}
 		}
 		choices := gateReplyChoices(reply, blocks)
-		stop := gateStop{}
+		stop := gateStop{turn: s.Turn[i], at: i}
 		for n, b := range blocks {
 			options := gateOptions(b.body)
 			q := gateQuestion{kind: gateKind(b.title, b.route, b.body)}
+			if m := gateRoundTitle.FindStringIndex(b.body); m != nil && !b.route {
+				q.authorization = gateAsksAuthorization(q.kind, b.body[m[1]:])
+			}
 			switch star, ok := options[choices[n].letter]; {
 			case choices[n].accept && replyTurn > 0:
 				q.answered, q.recommended = true, b.recommends()
@@ -810,10 +843,23 @@ func gateAnswersOf(s auditSession) gateAnswers {
 		return out
 	}
 	stops := append(gateCardStops(s), gateTextStops(s)...)
+	out[gateSingleDecisionRuns] = gateSingleDecisionRunsOf(s, stops)
 	for _, stop := range stops {
 		kinds := map[string]bool{}
 		all := out[gateAllStops]
 		for _, q := range stop.questions {
+			if q.authorization {
+				a := out[gateAuthorizationLike]
+				a.Asked++
+				if q.answered {
+					a.Answered++
+				}
+				if q.recommended {
+					a.Recommended++
+				}
+				out[gateAuthorizationLike] = a
+				kinds[gateAuthorizationLike] = true
+			}
 			c := out[q.kind]
 			c.Asked++
 			all.Asked++
@@ -846,6 +892,58 @@ func gateAnswersOf(s auditSession) gateAnswers {
 		}
 		out[gateAllStops] = all
 	}
+	return out
+}
+
+// gateSingleDecisionRunsOf counts the runs of gateRunLength or more stops in a
+// row that each ask exactly one question, a decision or an effect: the stops of
+// those runs, and their waits. Stops follow each other in event order, so cards
+// asked one after another inside a turn count as text rounds across turns do.
+// A stop that asks several questions or another kind ends a run, and so does a
+// user turn with no stop; a task notification is no turn.
+func gateSingleDecisionRunsOf(s auditSession, stops []gateStop) gateCount {
+	byTurn := map[int][]gateStop{}
+	for _, stop := range stops {
+		byTurn[stop.turn] = append(byTurn[stop.turn], stop)
+	}
+	var turns []int
+	for t := range s.Prompts {
+		if !s.Notifications[t] {
+			turns = append(turns, t)
+		}
+	}
+	sort.Ints(turns)
+	var out gateCount
+	var run []gateStop
+	closeRun := func() {
+		if len(run) >= gateRunLength {
+			out.Runs++
+			for _, stop := range run {
+				out.Stops++
+				out.Asked++
+				if stop.wait != nil {
+					out.addWait(*stop.wait)
+				}
+			}
+		}
+		run = nil
+	}
+	for _, t := range turns {
+		in := byTurn[t]
+		if len(in) == 0 {
+			closeRun()
+			continue
+		}
+		sort.Slice(in, func(a, b int) bool { return in[a].at < in[b].at })
+		for _, stop := range in {
+			if len(stop.questions) == 1 && (stop.questions[0].kind == "decision" || stop.questions[0].kind == "effects") {
+				run = append(run, stop)
+				continue
+			}
+			closeRun()
+		}
+	}
+	closeRun()
 	return out
 }
 
@@ -908,7 +1006,20 @@ func auditGatesMain(host string, paths []string, opts auditOptions, full bool, s
 			gateRow(stdout, k, c)
 		}
 	}
+	if c := total[gateAuthorizationLike]; c.Asked > 0 {
+		gateRow(stdout, gateAuthorizationLike, c)
+	}
 	fmt.Fprintln(stdout, "Waits count only stops with both times; a stop holding several kinds waits once in each and once in all_stops.")
+	if total[gateAuthorizationLike].Asked > 0 {
+		fmt.Fprintln(stdout, "authorization_like: decision questions whose wording opens by asking for an authorization, also counted in decision; read from their first words, so approximate.")
+	}
+	if c := total[gateSingleDecisionRuns]; c.Runs > 0 {
+		noun := "runs"
+		if c.Runs == 1 {
+			noun = "run"
+		}
+		fmt.Fprintf(stdout, "single_decision_runs: %d %s of %d or more stops in a row that each ask one decision or scope permission · %d stops · %s s waiting\n", c.Runs, noun, gateRunLength, c.Stops, formatGateSeconds(c.WaitSeconds))
+	}
 	if total[gateAllStops].AnswersUnread > 0 {
 		fmt.Fprintf(stdout, "+? marks %d questions on a host whose card answers are not read (Grok): their answers are not observed, not zero.\n", total[gateAllStops].AnswersUnread)
 	}
