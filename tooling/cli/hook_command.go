@@ -152,9 +152,9 @@ func cardFormatDenial(payload map[string]any) string {
 	// The reason says the user never saw the card: a model that reads the
 	// denial as the user's rejection would drop the round instead of asking it.
 	reason := hostevent.CardFormatDenialPrefix + problem + ". The user has not seen this card and gave no answer: " +
-		"this denial is the host's required response. Fix the option labels as hive-core/messages/questions.md " +
-		"«Channel» sets (each opens with its letter and a dash; a single choice marks its first option alone with " +
-		"\"(★)\") and ask the same card again now, with the same IDs."
+		"this denial is the host's required response. Fix the option labels: each opens with its own capital letter, " +
+		"a space, a dash and a space, such as \"A - (★) Keep\" and \"B - Drop\", and a single choice marks its " +
+		"first option alone with \"(★)\" right after the dash. Then ask the same card again now, with the same IDs."
 	out, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName":            "PreToolUse",
 		"permissionDecision":       "deny",

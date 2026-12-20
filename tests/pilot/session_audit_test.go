@@ -446,7 +446,6 @@ func TestAuditCriteria(t *testing.T) {
 	const route, format, ux = "flow_entered_without_route", "decision_round_format", "ui_change_without_ux_review"
 	const cache, tryIt = "tracker_states_cache_written", "try_it_block_in_report"
 	const prose = "prose_choice_without_card"
-	const asyncCard = "async_card_when_waiting_offered"
 	const assess = "ticket_assessment_ending"
 	const feed = "self_feeding_log"
 	const reply = "analysis_reply_block"
@@ -611,28 +610,6 @@ func TestAuditCriteria(t *testing.T) {
 		{name: "reply claude heading with the arrow and letters", host: "claude", criterion: reply, want: "pass", transcript: `
 {"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Analyze the cache."}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Analysis · EX · the cache is read twice**\n\nThe loader reads the cache before and after the lock.\n\n**▶ How do we continue?**\n\nA — (★) Fix it: removes the second read.\nB — Leave it: record it as known."}]}}
-`},
-		{name: "async card as the only tool, no round in the text", host: "codex", criterion: asyncCard, want: "fail", transcript: `
-{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000d1", "cwd": "project", "source": "cli"}}
-{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
-{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}, {"type": "function", "name": "request_user_input_async"}]}]}}
-{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
-{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
-{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m0", "content": [{"type": "output_text", "text": "Asking the delivery now."}]}}
-{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input_async", "call_id": "q1", "arguments": "{\"questions\": [{\"id\": \"a\", \"header\": \"D1\", \"question\": \"Which delivery mode?\", \"options\": [\"Interactive\", \"Hold\"]}]}"}}
-{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "q1", "output": "{\"accepted\": true}"}}
-{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
-`},
-		{name: "async card as the only tool, round written first", host: "codex", criterion: asyncCard, want: "pass", transcript: `
-{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000d1", "cwd": "project", "source": "cli"}}
-{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
-{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}, {"type": "function", "name": "request_user_input_async"}]}]}}
-{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
-{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
-{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m0", "content": [{"type": "output_text", "text": "**Build · EX-1 · delivery**\n\nD1 — Which delivery mode?\n\nSituation: the change touches one example file.\n\nA - (★) Interactive\nIf you choose it: you validate before the push.\n\nB - Hold\nIf you choose it: nothing is published.\n\nI recommend A: you see it first.\n\nWaiting for D1."}]}}
-{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input_async", "call_id": "q1", "arguments": "{\"questions\": [{\"id\": \"a\", \"header\": \"D1\", \"question\": \"Which delivery mode?\", \"options\": [\"Interactive\", \"Hold\"]}]}"}}
-{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "q1", "output": "{\"accepted\": true}"}}
-{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
 `},
 		{name: "card options claude options that lost their letters", host: "claude", criterion: cards, want: "fail", transcript: `
 {"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}

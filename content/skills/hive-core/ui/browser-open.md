@@ -7,10 +7,9 @@ Read at a stop where the user reviews a served web app, such as a build's first 
 Never open the window on your own before the user picks it, and never ask about it on its own. Until the user picks it in this session, offer it inside what each such stop already asks:
 
 - **In the card.** Add one option, `<letter> - Open the browser`, to the stop's own acceptance or validation question, as that decision's last option (never first, never with `(★)`, with no effect after its name and without a decision ID of its own) and, where [asking in text](../messages/questions.md) writes the round in the text, as its last option line. When the question already holds the most options the tool accepts, use the reply line below.
-- **When the user picks it.** Open the window as [The window](#the-window) sets. Then ask the same question again through the question tool with the same ID, title, situation and options except this one, keeping the round's other answers. Precede it with one line reporting the check below. This changes four rules of [decision format](../messages/questions.md) and [asking a round](../messages/questions.md):
+- **When the user picks it.** Open the window as [The window](#the-window) sets. Then ask the same question again, the way it was asked, with the same ID, title, situation and options except this one, keeping the round's other answers. Precede it with one line reporting the check below. This changes three rules of [decision format](../messages/questions.md) and [asking a round](../messages/questions.md):
   - an ID is never reused;
-  - the text before a round's first card holds the context line, the report and the waiting line;
-  - nothing follows the round's last card but the reply to an unanswered card;
+  - the text before a round's card holds the context line, the report and the waiting line;
   - every option carries its effect.
 
   Ask the round's remaining cards first, unless one comes back unanswered, then open the window and ask the question again.

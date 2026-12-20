@@ -50,9 +50,6 @@ type auditSession struct {
 	// Sidechain: a Claude Code child transcript, which holds only sidechain
 	// messages. Only the newer criteria skip it; the older ones keep judging it.
 	Sidechain bool
-	// QuestionOffered: the host listed its waiting question tool in a mode
-	// that allows it (Codex additional_tools in Default or Plan mode).
-	QuestionOffered bool
 	// Prompts holds, per turn, the text the user typed to open it (injected
 	// context excluded), so a criterion can tell a reply from a typed command.
 	Prompts map[int]string
@@ -385,11 +382,9 @@ func claudePromptText(raw json.RawMessage) string {
 // --- Codex rollout ---
 
 type codexBuilder struct {
-	s          auditSession
-	turn       int
-	msgSeq     int
-	toolListed bool
-	modeAllows bool
+	s      auditSession
+	turn   int
+	msgSeq int
 	// ts is the normalized time of the line being read.
 	ts string
 }
@@ -437,10 +432,6 @@ func loadCodexSession(data []byte) (auditSession, error) {
 				b.s.Model = str(p["model"])
 				b.s.ModelConfigured = b.s.Model != ""
 			}
-			// request_user_input says it is "only available in Default or Plan mode".
-			if mode := str(object(p["collaboration_mode"])["mode"]); mode == "default" || mode == "plan" {
-				b.modeAllows = true
-			}
 		case "event_msg":
 			switch str(p["type"]) {
 			case "task_started":
@@ -458,7 +449,6 @@ func loadCodexSession(data []byte) (auditSession, error) {
 	if b.s.Model == "" {
 		b.s.Model = "not_observed"
 	}
-	b.s.QuestionOffered = b.toolListed && b.modeAllows
 	b.s.First, b.s.Last = tr.first, tr.last
 	b.s.stampEventTimes(times)
 	return b.s, nil
@@ -466,10 +456,6 @@ func loadCodexSession(data []byte) (auditSession, error) {
 
 func (b *codexBuilder) codexItem(line int, p map[string]any) {
 	switch str(p["type"]) {
-	case "additional_tools":
-		if listsTool(p["tools"], "request_user_input") {
-			b.toolListed = true
-		}
 	case "message":
 		var parts []string
 		for _, raw := range list(p["content"]) {
@@ -587,17 +573,6 @@ func (b *codexBuilder) codexCompletedItem(line int, item map[string]any) {
 			b.add(traceEvent{Line: line, Kind: "write_item", Tool: "apply_patch", Path: path})
 		}
 	}
-}
-
-// listsTool reports whether a tool list, or a namespace inside it, names the tool.
-func listsTool(v any, name string) bool {
-	for _, raw := range list(v) {
-		tool := object(raw)
-		if str(tool["name"]) == name || listsTool(tool["tools"], name) {
-			return true
-		}
-	}
-	return false
 }
 
 func codexMemoryTool(name string) bool {
@@ -2256,7 +2231,7 @@ func skillNamedAsReason(s auditSession) criterionAssessment {
 
 func auditCriteria(s auditSession, base string) []criterionAssessment {
 	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s), localFactsBeforeAction(s),
-		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), visibleBrowserOutsideUserWindow(s), checksInVisibleBrowser(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), asyncCardWhenWaitingOffered(s), routeScopeLine(s))
+		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), visibleBrowserOutsideUserWindow(s), checksInVisibleBrowser(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), routeScopeLine(s))
 }
 
 var (

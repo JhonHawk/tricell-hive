@@ -51,24 +51,10 @@ B - **<two to five words>**: <…>
 
 ## Channel
 
-First do what [waits](../build/background-wait.md) sets. Ask a round through the host's question tool when it waits for the answer; otherwise ask the full round in the final reply and wait, as «Format» sets. The round appears once per turn, in the card or in the text, since a repeated round makes the user read and answer it twice; the one exception is a card that closed by itself, as [unanswered card](questions/unanswered.md) sets.
+First do what [waits](../build/background-wait.md) sets. Ask a round through the host's question tool or written in the text as «Format» sets, as you choose; it goes in the text when no tool waits for the answer, when the card fails other than by the user's dismissal, and in a headless run, a child or unattended work. The round appears once per turn, in the card or in the text, since a repeated round makes the user read and answer it twice; the one exception is a card that closed by itself, as [unanswered card](questions/unanswered.md) sets.
 
 - A choice asked as a prose question or reply offer, such as "interactive or hold?" or "reply «automatic» and I start", is a failure on every host and in every mode: a decision is asked in the round's format, through the card or in the text.
-- A waiting card without option descriptions carries each option's effect in its label. With no waiting card, the round goes in the text in full; a form the host requires keeps the ID or header, the letters, the effects and the `(★)` option with its reason. There is no waiting card when:
-  - none exists in this mode;
-  - one returns at once, such as `request_user_input_async` in a mode with no `request_user_input`;
-  - one fails other than by the user's dismissal;
-  - the run is headless, a child or unattended work.
-- Through the card: write first, as visible text, the context line, the report the round needs and the waiting line, never the decisions themselves; then, with no tool call between, ask each decision or finding as one question, in one call up to the tool's limit (four on Claude Code, three on Codex) or consecutive calls with no message between. The turn ends with the card. Each question stands alone:
-
-```
-question:    <Stage> · <ticket> · ❓ D<n> - <the question?> Situation: <…>
-label:       A - (★) <two to five words>[: <its effect>, on a card without descriptions]
-description: > <what the user gets, and its cost>; the starred one ends with ➡️ <the reason> and what stays uncertain
-label:       B - <two to five words>
-description: > <…>
-```
-
+- Through the card, the text before it holds the context line, the report the round needs and the waiting line, never the decisions themselves. Each decision or finding is one question, with its ID, the question and its `Situation:`. Each option's label opens with its letter and a dash, `A - (★) <two to five words>`, and a single choice marks its first option alone with `(★)`; an option's effect goes in its description, or in its label on a card without descriptions, and the starred one ends with `➡️` and its reason.
 - One tool per pending question: never repeat it through an asynchronous and a waiting tool, nor send another card while one waits. A receipt is not an answer. A plain acceptance, such as "ok" or "dale", applies the starred options of the decisions the user was shown; free text still answers, a decision a reply leaves out or one not shown stays open, and a listed one follows «Decide and list».
 
 ## A card returns unanswered

@@ -182,6 +182,7 @@ value and each raise are recorded beside the constant in the test. Since 2026-12
 ratchet: the test also fails when the union is more than 500 B below the ceiling, so a change that shrinks the
 union lowers the constant in the same pull request. The prune round of 2026-12-09 (decision D6) was the
 first to lower it: the union went from 205,374 B to 192,957 B and the ceiling from 205,400 B to 193,400 B.
+The free question channel of 2026-12-20 lowered it again: the union went to 192,705 B and the ceiling to 193,100 B.
 Each flow's entry load, the global guidance plus its `SKILL.md` plus the leaves its `assets/stage.json`
 names, went in bytes from 59,552 to 56,391 for `hive-mode`, 62,635 to 60,659 for `flow-plan`, 61,726 to
 60,038 for `flow-build`, 76,250 to 72,964 for `flow-verify`, 54,379 to 50,726 for `flow-close`, 54,007 to

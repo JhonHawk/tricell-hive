@@ -21,9 +21,10 @@ var (
 const CardFormatDenialPrefix = "Hive card format: "
 
 // CardOptionsOutOfFormat says why a question's option labels leave the card
-// format of content/skills/hive-core/messages/questions.md «Channel», or ""
-// when they keep it: each label opens with its own letter and a dash, and a
-// single choice marks its first option, and only it, as recommended.
+// format, or "" when they keep it: each label opens with its own letter and a
+// dash, and a single choice marks its first option, and only it, as
+// recommended. The hook's denial states this format to the model, so it holds
+// whether or not the guidance that also states it was read.
 func CardOptionsOutOfFormat(labels []string, multi bool) string {
 	seen := map[byte]bool{}
 	for _, l := range labels {

@@ -174,8 +174,10 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// (D16 A) for hive-build-code, which merges three builder roles, and
 				// to 205400 B on 2026-12-08 (D18 A) for that merge's review fixes.
 				// The prune round of 2026-12-09 (D6) lowered it to 193400 B, which
-				// the user kept as its maximum the same day (D8 A).
-				const planBuildReadingCeiling = 193400
+				// the user kept as its maximum the same day (D8 A). The free question
+				// channel of 2026-12-20 (D6 A) took the union to 192705 B and the
+				// ceiling to 193100 B.
+				const planBuildReadingCeiling = 193100
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
 					t.Error(problem)

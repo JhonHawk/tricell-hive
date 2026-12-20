@@ -43,7 +43,7 @@ verified.
   you, not a hang.
 - While a card is open it covers the screen (an open Claude Code issue), so each
   card carries the context needed to answer on its own.
-- Each round of decisions comes in the card when it waits for your answer, after the agent's report, and the round appears once per turn, not also as text, unless the card closed by itself.
+- A round of decisions comes in the card or in the message, as the agent chooses, after its report; the round appears once per turn, not in both, unless the card closed by itself.
   Dismissing the card with Esc stops the turn, and what the agent does next
   depends on what you write: see «If you cancel a card» below.
 - A session isolated in a worktree has its `Edit` and `Write` of the main
@@ -73,22 +73,21 @@ verified.
   this hook "Hive: add message formats as developer context and report session
   start"; approve it there for the entry to arrive, and again after a Hive update
   that changes it.
-- **A decision round is asked once, through the waiting card or in the chat in
-  full, also in Default mode.**
+- **A decision round is asked once, in the card or in the chat, as the agent
+  chooses, also in Default mode.**
   Codex's Default-mode instructions reserve the card for optional questions and
-  ask required input as a concise question in chat. Hive uses
-  `request_user_input` for a round when the mode offers it and the card waits and
-  takes a description per option; otherwise, or when the agent writes the round
-  in the chat, the whole round goes there with its full format: a `❓ **D<n>**`
-  title (`❓ **G<n> · <header>**` for a gate question), options with their effects and the recommended one marked (★), and a
-  `➡️` reason. The round appears once per turn, in one of the two. A choice asked
-  as loose prose or a reply offer, such as "interactive or hold?" or "reply
-  «automatic»", is the one form that fails, on every host. Sessions observed on
-  2026-11-19 and 2026-11-24 (Codex 0.170.0 and 0.172) showed that form for the
-  delivery question. While Codex offers `request_user_input`, Hive does not use
-  the asynchronous card, which returns at once. The Default-mode form stays for
-  Codex's own sandbox and approval requests. An unanswered card grants no
-  permission.
+  ask required input as a concise question in chat. Hive leaves the choice of
+  channel to the agent: it can use `request_user_input` when the mode offers it
+  and the card waits, or write the round in the chat with its full format (a
+  `❓` title, options with their effects, the recommended one marked (★), and a
+  `➡️` reason). The round goes in the chat when no tool waits for your answer and
+  in a headless run, a helper or unattended work.
+  The round appears once per turn, in one of the two. A choice asked as loose
+  prose or a reply offer, such as "interactive or hold?" or "reply «automatic»",
+  is the one form that fails, on every host. Sessions observed on 2026-11-19 and
+  2026-11-24 (Codex 0.170.0 and 0.172) showed that form for the delivery
+  question. The Default-mode form stays for Codex's own sandbox and approval
+  requests. An unanswered card grants no permission.
 - A Default-mode waiting card left untouched closes after about 120 seconds:
   60 seconds hidden, then a 60-second visible countdown. Pressing a key in the
   card stops that. Esc interrupts the turn. The feature
@@ -134,7 +133,7 @@ verified.
 ## Pi
 
 - Pi has no built-in question tool. Cards exist only if you install the
-  third-party `rpiv-ask-user-question` extension, and then each round comes in the
+  third-party `rpiv-ask-user-question` extension, and then a round can come in the
   card; without it the agent writes the full options in the message and you
   answer in text.
 - Helper roles need the `pi-subagents` package. Hive declares it with
@@ -222,8 +221,8 @@ response format; where it leaves those choices to Hive, the agent acts on what
 you write next:
 
 - You answer by ID (for example `D4 A, D5 B`) or write "ok": those answers
-  apply, and anything still open is asked again in a card.
-- You say it was a mistake, or ask for the questions again: the same card
+  apply, and anything still open is asked again.
+- You say it was a mistake, or ask for the questions again: the same round
   comes back.
 - You say the work is going the wrong way, or your free text changes a question
   or one of its options: the agent drops the questions that touches, rethinks
@@ -236,4 +235,4 @@ you write next:
 - You have said nothing about the open decisions yet (you declined and the
   turn went on, answered only part of the card, or chose to talk without saying
   about what): one line names the open decisions and tells you to say "ask
-  again" for the card, or what to change.
+  again" for them, or what to change.

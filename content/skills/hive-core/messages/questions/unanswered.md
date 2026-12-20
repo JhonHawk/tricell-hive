@@ -14,9 +14,9 @@ Follow the host's required response first. The answers the card did return stand
 
   For these cases: Never write the round out on your own; act on what they said:
 
-  - Answers by ID or a plain acceptance: apply them and ask the rest through the card again; if the cancel was a mistake or they ask for the questions, ask the same round again, same IDs.
+  - Answers by ID or a plain acceptance: apply them and ask the rest again; if the cancel was a mistake or they ask for the questions, ask the same round again, same IDs.
   - The direction or premise changed, or a decision or option was added, removed or replaced: rework those decisions and ask them as a new round with new IDs.
   - They drop the questions: drop them, except one a later step cannot do without, asked again with that reason.
-  - Another subject or question: answer it and end with one line naming the decisions still open and how to get them back; ask them through the card when the user says so or asks to continue work that needs them.
+  - Another subject or question: answer it and end with one line naming the decisions still open and how to get them back; ask them when the user says so or asks to continue work that needs them.
 
-  With nothing said about the decisions, reply with that one line alone. A decision asked again keeps its ID, after one line naming which return. Later rounds still go through the card.
+  With nothing said about the decisions, reply with that one line alone. A decision asked again keeps its ID, after one line naming which return.
