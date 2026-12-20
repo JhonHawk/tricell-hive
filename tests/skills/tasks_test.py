@@ -362,6 +362,30 @@ class TasksScriptTest(unittest.TestCase):
             self.assertEqual(self.run_tasks(change, "status-set", "Done").returncode, 2)
             self.assertEqual(self.run_tasks(self.folder(Path(tmp) / "x"), "status-set", "Completed").returncode, 2)
 
+    def test_status_set_ready_refuses_an_unanswered_scope(self):
+        header = "| Field | Value |\n| --- | --- |\n| Status | Draft |\n\n"
+        line = "- staging account · target: org-a staging · includes: access rules · warnings: none · ceiling: 0 · growth: extend · tasks: T2 · answer: {}\n\n"
+
+        def plan(effects):
+            return header + PLAN_MD.replace("## Tareas", "## Effects\n\n" + effects + "## Tareas")
+
+        ready = ("status-set", "Ready for flow-build")
+        with tempfile.TemporaryDirectory() as tmp:
+            pending = self.folder(Path(tmp) / "pending", tasks=plan(line.format("unanswered")))
+            refused = self.run_tasks(pending, *ready)
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertIn("line 18", refused.stderr)
+            self.assertIn("staging account", refused.stderr)
+            self.assertIn("| Status | Draft |", self.text(pending))
+            self.assertEqual(self.run_tasks(pending, "status-set", "In build").returncode, 0)
+
+            answered = self.folder(Path(tmp) / "answered", tasks=plan(line.format("approved (G3 A)")))
+            self.assertEqual(self.run_tasks(answered, *ready).returncode, 0)
+            self.assertIn("| Status | Ready for flow-build |", self.text(answered))
+
+            none = self.folder(Path(tmp) / "none", tasks=plan("None: the tasks take no effect on an external system.\n\n"))
+            self.assertEqual(self.run_tasks(none, *ready).returncode, 0)
+
 
 class ExecutionRecordTest(unittest.TestCase):
     """The CLI owns this persisted contract; fixtures use real Git and files."""
