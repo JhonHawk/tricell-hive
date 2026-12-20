@@ -2,7 +2,7 @@
 
 Read before a work item's first edit, when no delivery answers are in force for this session and repository, or when the delivery in force is `hold` and the working tree holds uncommitted changes of an earlier work item. The modes and what each authorizes stay in the global guidance's «Delivery». These are gate questions: write and ask them with the templates of [gate questions](../messages/questions/gate.md), under their `G<n>` ID and header.
 
-- **When.** Ask the delivery mode and the code review mechanism once per session and repository, in one round, before the first edit of the first work item that needs them: `flow-plan` at its step 4, beside each plan's own effects round, and `flow-build` before the first edit of work without a plan. Later work items reuse the answers in force, named in one line.
+- **When.** Ask the delivery mode and the code review mechanism once per session and repository, in one round, before the first edit of the first work item that needs them: `flow-plan` at its step 4, beside each plan's own effects round, asked per plan, and `flow-build` before the first edit of work without a plan. Later work items reuse the answers in force, named in one line.
 - **Ask again.** Ask one again, alone, in any of these cases:
   - the user asks to change it;
   - the delivery in force is `hold` and the working tree holds uncommitted changes of an earlier work item (the delivery, in the same round as the where-to-work question of [git-workflow](../../git-workflow/SKILL.md) step 3 when both apply);

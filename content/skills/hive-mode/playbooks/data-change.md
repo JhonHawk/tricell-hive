@@ -1,6 +1,6 @@
 # Playbook: data-change
 
-Read from [hive-mode](../SKILL.md#pick-the-playbook) when the work changes stored data: a schema, a migration, a backfill, a value the code stops reading, or a correction of records. A database dump or export that leaves no repository change is an operational task, which keeps its plan in the conversation and still asks each critical effect.
+Read from [hive-mode](../SKILL.md#pick-the-playbook) when the work changes stored data: a schema, a migration, a backfill, a value the code stops reading, or a correction of records. A database dump or export that leaves no repository change is an operational task, which keeps its plan in the conversation and asks a scope permission for its effects.
 
 **Stages.** The full chain, with `flow-plan` always, since stored data is a risky change under the global guidance's «Proportionality», and `flow-deploy` for each environment the change reaches.
 

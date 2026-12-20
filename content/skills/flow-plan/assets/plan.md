@@ -67,7 +67,7 @@ None: the build needs nothing from outside the repository.
 
 ## Effects
 
-<!-- One line per scope asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per scope. -->
+<!-- One line per scope asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per scope. Keep `answer:` and its values `approved`, `refused` and `unanswered` in English: `scripts/tasks.py status-set` reads them. -->
 
 None: the tasks take no effect on an external system.
 

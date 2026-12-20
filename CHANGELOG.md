@@ -19,8 +19,9 @@ raise the minor or the patch version.
   users, irreversible effect, infrastructure replacement, change to data the
   task did not create and account created in a shared environment that the
   scope includes. The same answer says whether an effect the table does not
-  name extends the scope, when it acts on the same target, can be reverted and
-  stays within the ceiling, or stops the work; a warned case the table does
+  name extends the scope, when it acts on the same target, can be reverted,
+  exposes no data, widens no access and stays within the ceiling, or stops the
+  work; a warned case the table does
   not name always stops. An approved scope is not asked again during the build
   or at `flow-deploy` step 4. A round of one decision that follows another
   names the answer it waited on, `tasks.py status-set "Ready for flow-build"`
