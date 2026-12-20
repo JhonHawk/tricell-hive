@@ -386,6 +386,20 @@ class TasksScriptTest(unittest.TestCase):
             none = self.folder(Path(tmp) / "none", tasks=plan("None: the tasks take no effect on an external system.\n\n"))
             self.assertEqual(self.run_tasks(none, *ready).returncode, 0)
 
+            for n, answer in enumerate(("**unanswered**", "sin responder", "not asked yet", "<approved, refused or unanswered>")):
+                loose = self.folder(Path(tmp) / f"loose{n}", tasks=plan(line.format(answer)))
+                self.assertEqual(self.run_tasks(loose, *ready).returncode, 2, answer)
+            for n, effects in enumerate(("- staging account · target: org-a staging · tasks: T2\n\n",
+                                         "  * staging account · respuesta: aprobado\n\n")):
+                loose = self.folder(Path(tmp) / f"shape{n}", tasks=plan(effects))
+                self.assertEqual(self.run_tasks(loose, *ready).returncode, 2, effects)
+            refused = self.folder(Path(tmp) / "refused", tasks=plan(line.format("**refused** (G3 C)")))
+            self.assertEqual(self.run_tasks(refused, *ready).returncode, 0)
+            started = time.monotonic()
+            spaces = self.folder(Path(tmp) / "spaces", tasks=plan("- " + " " * 20000 + "\n\n"))
+            self.assertEqual(self.run_tasks(spaces, *ready).returncode, 0)
+            self.assertLess(time.monotonic() - started, 5)
+
 
 class ExecutionRecordTest(unittest.TestCase):
     """The CLI owns this persisted contract; fixtures use real Git and files."""
