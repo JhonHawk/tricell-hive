@@ -12,6 +12,14 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A decision round goes through the host's question card or in the text, as
+  the model chooses, instead of through the card whenever one waits for the
+  answer. The card's template and the list of cases with no waiting card are
+  gone; the round's format, asking it once, never asking in prose and the
+  rule for a card that closes by itself stay. The hook that denies a card with
+  malformed option labels now states the label format in its denial instead
+  of citing a guidance section, and the session auditor no longer fails a
+  session for the channel it chose.
 - The effects round asks one scope permission per target instead of one
   decision per class of effect. Its table names what the work does on that
   target, the spending ceiling and how each change is reverted, with a warning
