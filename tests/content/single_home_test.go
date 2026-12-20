@@ -40,7 +40,7 @@ var homePhrases = []homePhrase{
 	{"it says so before the first write and writes nothing", "content/skills/hive-core/delegation/delegated-tracker-writes.md"},
 	{"Measure each one with a read-only read", "content/skills/hive-core/plan/external-facts.md"},
 	{"run a project check only when its result would change an unresolved design choice", "content/skills/flow-plan/SKILL.md"},
-	{"A class the user approved is the user's instruction for each effect of that class", "content/skills/hive-core/plan/external-effects.md"},
+	{"An approved scope is the user's instruction for each effect its table names", "content/skills/hive-core/plan/external-effects.md"},
 	{"Never start or restart the viewer service", "content/skills/hive-core/ui/viewer.md"},
 	{"Never open the window on your own before the user picks it, and never ask about it on its own", "content/skills/hive-core/ui/browser-open.md"},
 	{"Never run `set viewport` or `set device` in this session", "content/skills/hive-core/ui/browser-open.md"},

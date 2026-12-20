@@ -67,11 +67,11 @@ None: the build needs nothing from outside the repository.
 
 ## Effects
 
-<!-- One line per class of effect asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per class. -->
+<!-- One line per scope asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per scope. -->
 
 None: the tasks take no effect on an external system.
 
-- <class of effect> · target: <account, repository or environment> · ceiling: <amount, or 0> · tasks: <T<n>> · answer: <approved, refused or unanswered, with the decision ID and letter when answered>
+- <scope> · target: <account, repository or environment> · includes: <kinds of action> · warnings: <each warned effect, or none> · ceiling: <amount, or 0> · growth: <extend or stop> · tasks: <T<n>> · answer: <approved, refused or unanswered, with the gate ID and letter when answered>
 
 ## Delivery
 
