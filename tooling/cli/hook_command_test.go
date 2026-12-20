@@ -877,6 +877,12 @@ func TestHookDeniesAQuestionCardOutOfFormat(t *testing.T) {
 				!strings.Contains(got.PermissionDecisionReason, "The user has not seen this card") {
 				t.Fatalf("decision %+v", got)
 			}
+			// The reason states the label format itself: a pointer to a guidance
+			// section would send the model to a file it may not have read.
+			if r := got.PermissionDecisionReason; !strings.Contains(r, `"A - (★) `) || !strings.Contains(r, "first option alone") ||
+				strings.Contains(r, "questions.md") || strings.Contains(r, "Channel") {
+				t.Fatalf("the reason must state the label format and cite no guidance section: %q", r)
+			}
 			if names := hostEventQueueNames(filepath.Join(state, "hooks", "queue")); len(names) != 0 {
 				t.Fatalf("a denied card must send no viewer event: %v", names)
 			}
