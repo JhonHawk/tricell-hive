@@ -17,6 +17,14 @@ raise the minor or the patch version.
   Failures observed on Opus 5.6 and Sonnet 5.6 now count toward corrections.
   Those already counted on the 5.5 versions keep counting, and later ones
   seen only on 5.5 do not.
+- The merge gate reads a pull request with one command,
+  `git_state.py merge-gate --pr N`, instead of a chain of `gh` and `git`
+  calls. It prints what holds the merge (a base that moved, a draft, a
+  conflict, a branch protection requirement, a requested reviewer, a person
+  without a standing approval), what needs a decision (a check that failed or
+  still runs, a workflow that waits for approval, an approval of an earlier
+  commit) and exits 0 only when it finds neither. It never merges; the merge
+  then names the commit the gate read.
 - A decision round goes through the host's question card or in the text, as
   the model chooses, instead of through the card whenever one waits for the
   answer. The card's template and the list of cases with no waiting card are
@@ -343,6 +351,11 @@ raise the minor or the patch version.
 
 ### Added
 
+- `go run ./tooling/refresh` brings a maintainer's local installation to the
+  landed base of a checkout. Without arguments it lists the commits the
+  installed binary and the deployed content lack; with `--apply <commit>` it
+  rebuilds the binary, moves it into place and deploys the content, and refuses
+  when the base moved since the list.
 - The `sharpen` skill, which runs only when you type its command or name it.
   It makes one task deeper instead of bigger before you send it: what a top
   practitioner of the task's field would do that you did not ask for, the raw
