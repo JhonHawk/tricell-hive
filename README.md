@@ -48,9 +48,9 @@ Code principles follow the same pattern: the hidden
 principle with the moment it applies, and the visible
 [`hive-typescript`](content/skills/hive-typescript/SKILL.md) skill covers `.ts` and `.tsx` files, and the
 [Go principle](content/skills/hive-core/principles/go.md) covers `.go` files; the agent reads each when a description or the index sends it there, not automatically.
-The guidance is written for Claude Opus 5.5 and OpenAI gpt-6.2-sol, the writing target of the
+The guidance is written for Claude Opus 5.6 and OpenAI gpt-6.2-sol, the writing target of the
 [support floor](_support/docs/harness-engineering/model-floor.md); failures observed one tier above
-(Fable 5.2, gpt-6.3-astra), one tier below (Sonnet 5.5, gpt-6.1-terra) and on Grok 4.7 also count toward corrections.
+(Fable 5.2, gpt-6.3-astra), one tier below (Sonnet 5.6, gpt-6.1-terra) and on Grok 4.7 also count toward corrections.
 
 OpenCode V2 also receives an **optional, inactive context loader** at user scope in
 `<OpenCodeHome>/hive/context-loader/{index.js,context-loader.json}`, outside

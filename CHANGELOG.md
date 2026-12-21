@@ -12,6 +12,11 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Hive's guidance is now written for Claude Opus 5.6 and OpenAI gpt-6.2-sol,
+  since Claude Code resolves `opus` to Opus 5.6 and `sonnet` to Sonnet 5.6.
+  Failures observed on Opus 5.6 and Sonnet 5.6 now count toward corrections.
+  Those already counted on the 5.5 versions keep counting, and later ones
+  seen only on 5.5 do not.
 - The merge gate reads a pull request with one command,
   `git_state.py merge-gate --pr N`, instead of a chain of `gh` and `git`
   calls. It prints what holds the merge (a base that moved, a draft, a

@@ -5,9 +5,9 @@ This page is the canonical list of the models Hive's distributed guidance is wri
 ## Two sets
 
 - **Writing target.** `opus` `gpt-6.2-sol`
-- **Support floor.** The writing target plus one tier above it (Claude Fable 5.2, gpt-6.3-astra), one tier below it (Claude Sonnet 5.5, gpt-6.1-terra), and Grok 4.7 with its variant `grok-4.7-build-fast`, which the user runs in main sessions. A failure observed on any floor model, provisional or qualified, counts toward a correction as «Measurement» sets; a failure seen only on a model outside the floor does not. Haiku, Luna, flash-class models and superseded versions are not on the floor. When a reviewed session runs a model no row lists, ask the user whether it counts, unless it is a Haiku, Luna or flash-class model; a yes adds its row, marked as a main-session model and not a writing target, and the session then counts.
+- **Support floor.** The writing target plus one tier above it (Claude Fable 5.2, gpt-6.3-astra), one tier below it (Claude Sonnet 5.6, gpt-6.1-terra), and Grok 4.7 with its variant `grok-4.7-build-fast`, which the user runs in main sessions. A failure observed on any floor model, provisional or qualified, counts toward a correction as «Measurement» sets; a failure seen only on a model outside the floor does not. Haiku, Luna, flash-class models and superseded versions are not on the floor. When a reviewed session runs a model no row lists, ask the user whether it counts, unless it is a Haiku, Luna or flash-class model; a yes adds its row, marked as a main-session model and not a writing target, and the session then counts.
 
-Distributed content is written clearly for the writing target: Claude Opus 5.5 and OpenAI gpt-6.2-sol (decision of 2026-11-22). The role profiles also run models one tier below, Sonnet 5.5 and gpt-6.1-terra, which the user kept: agentic benchmarks place them close to the target, and their documented risks (stopping early or skipping a check at low or medium effort) depend on effort, which the profiles set. A rule aimed at a model outside the writing target needs the recurrence that root `AGENTS.md` «Measurement» sets; a plausible misreading by a smaller model is not enough.
+Distributed content is written clearly for the writing target: Claude Opus 5.6 and OpenAI gpt-6.2-sol (decision of 2026-11-22, moved from Opus 5.5 to 5.6 on 2026-12-21). The role profiles also run models one tier below, Sonnet 5.6 and gpt-6.1-terra, which the user kept: agentic benchmarks placed Sonnet 5.5 and gpt-6.1-terra close to the target, and their documented risks (stopping early or skipping a check at low or medium effort) depend on effort, which the profiles set. A rule aimed at a model outside the writing target needs the recurrence that root `AGENTS.md` «Measurement» sets; a plausible misreading by a smaller model is not enough.
 
 On hosts that inherit the session model (Pi, Cursor, Antigravity) or declare none (OpenCode), delegated roles run whatever model the session runs; only floor models count there.
 
@@ -15,7 +15,7 @@ On hosts that inherit the session model (Pi, Cursor, Antigravity) or declare non
 
 A model belongs to the floor by its identity, whatever host runs it:
 
-1. Remove the provider prefix and the variant from both the session's model and the table's model before comparing them: `opencode-go/claude-sonnet-5-5#high` becomes `claude-sonnet-5-5`, which the `sonnet` row's alias resolves to, so a session on Sonnet 5.5 through another provider matches that row.
+1. Remove the provider prefix and the variant from both the session's model and the table's model before comparing them: `opencode-go/claude-sonnet-5-6#high` becomes `claude-sonnet-5-6`, which the `sonnet` row's alias resolves to, so a session on Sonnet 5.6 through another provider matches that row.
 2. Resolve an alias to the full IDs listed under «Aliases»; membership means being one of those IDs. An alias that resolves to an older model on another provider, such as `sonnet` on Amazon Bedrock, is not a floor model there.
 3. When a session's served model cannot be seen (Codex never exposes it, and an OpenCode session's trace does not carry it, although qualification runs read it from the session export), use its configured model and name it as configured.
 
@@ -32,7 +32,7 @@ A model belongs to the floor by its identity, whatever host runs it:
 | grok | `grok-4.7` | — | `verifier` | no | provisional | none | — |
 | grok | `grok-4.7-build-fast` | `high` | user's main session, 2026-11-17 | no | provisional | none | — |
 
-Row changes: on 2026-11-22 the writing target narrowed to `opus` and `gpt-6.2-sol`, the Fable and Astra rows joined, and the Haiku, flash-class and superseded rows left the floor; observations already counted on them stay in their watch items. On 2026-12-11 `gpt-6.3-astra` replaced `gpt-6.2-astra` as the Codex model one tier above, by the user's decision after a reviewed session ran it; observations counted on `gpt-6.2-astra` before that date keep counting in their watch items, and a later failure seen only on it does not count.
+Row changes: on 2026-11-22 the writing target narrowed to `opus` and `gpt-6.2-sol`, the Fable and Astra rows joined, and the Haiku, flash-class and superseded rows left the floor; observations already counted on them stay in their watch items. On 2026-12-11 `gpt-6.3-astra` replaced `gpt-6.2-astra` as the Codex model one tier above, by the user's decision after a reviewed session ran it; observations counted on `gpt-6.2-astra` before that date keep counting in their watch items, and a later failure seen only on it does not count. On 2026-12-21 the `opus` and `sonnet` aliases moved to Opus 5.6 and Sonnet 5.6, by the user's decision after Claude Code 2.1.354 resolved them there: observations counted on Opus 5.5 or Sonnet 5.5 before that date keep counting in their watch items, and a later failure seen only on them does not count.
 
 A row is **provisional** until a qualification run passes; **Verified** then records its date and **Reference** the reference model of that run.
 
@@ -40,8 +40,8 @@ A row is **provisional** until a qualification run passes; **Verified** then rec
 
 | Alias | Resolves to | Source | Verified |
 | --- | --- | --- | --- |
-| `opus` | `claude-opus-5-5` (Opus 5.5, on the Anthropic API) | [Claude Code model configuration](https://code.claude.com/docs/en/model-config) and [Claude models overview](https://platform.claude.com/docs/en/about-claude/models/overview) | 2026-11-08 |
-| `sonnet` | `claude-sonnet-5-5` (Sonnet 5.5, on the Anthropic API) | [Claude Code model configuration](https://code.claude.com/docs/en/model-config) and [Claude models overview](https://platform.claude.com/docs/en/about-claude/models/overview) | 2026-11-08 |
+| `opus` | `claude-opus-5-6` (Opus 5.6, on the Anthropic API) | [Claude Code model configuration](https://code.claude.com/docs/en/model-config) and [Claude models overview](https://platform.claude.com/docs/en/about-claude/models/overview) | 2026-12-21 |
+| `sonnet` | `claude-sonnet-5-6` (Sonnet 5.6, on the Anthropic API) | [Claude Code model configuration](https://code.claude.com/docs/en/model-config) and [Claude models overview](https://platform.claude.com/docs/en/about-claude/models/overview) | 2026-12-21 |
 
 Aliases move to newer models over time: when the documentation names a new model for an alias, update its row and date in the same change.
 

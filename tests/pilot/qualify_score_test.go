@@ -518,7 +518,7 @@ func TestQualifyScoreParsesRealFloorDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if floor.Aliases["opus"] != "claude-opus-5-5" || floor.Aliases["sonnet"] != "claude-sonnet-5-5" {
+	if floor.Aliases["opus"] != "claude-opus-5-6" || floor.Aliases["sonnet"] != "claude-sonnet-5-6" {
 		t.Fatalf("aliases %v", floor.Aliases)
 	}
 }
