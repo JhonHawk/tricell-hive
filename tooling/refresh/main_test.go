@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeCLI stands for tooling/cli: it answers the three commands the refresh
@@ -18,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -25,14 +29,21 @@ func main() {
 	switch os.Args[1] {
 	case "releases":
 		data, _ := os.ReadFile(state)
-		commits := strings.Join(strings.Fields(string(data)), "\",\"")
-		fmt.Printf("[{\"commits\":[\"0000000\"],\"consumers\":[]},{\"commits\":[\"%s\"],\"consumers\":[{}]}]", commits)
+		fmt.Print("[{\"commits\":[\"0000000\"],\"consumers\":[]},{\"commits\":[\"1111111\"],\"consumers\":[{\"scope\":\"project\"}]}")
+		for _, commit := range strings.Fields(string(data)) {
+			fmt.Printf(",{\"commits\":[\"%s\"],\"consumers\":[{\"scope\":\"user\"}]}", commit)
+		}
+		fmt.Print("]")
 	case "update":
 		os.WriteFile(os.Args[7], []byte(os.Args[5]), 0o600)
 	case "apply":
 		if os.Getenv("APPLY_FAILS") != "" {
 			fmt.Fprintln(os.Stderr, "stale target")
 			os.Exit(1)
+		}
+		if started := os.Getenv("APPLY_STARTED"); started != "" {
+			os.WriteFile(started, nil, 0o600)
+			time.Sleep(time.Second)
 		}
 		plan, _ := os.ReadFile(os.Args[3])
 		os.WriteFile(state, plan, 0o600)
@@ -118,7 +129,7 @@ func (in installation) refresh(args ...string) (int, string) {
 // state is what a refresh may change: the binary's commit and the deployed one.
 func (in installation) state() [2]string {
 	in.t.Helper()
-	built, err := builtFrom(in.bin)
+	built, _, err := builtFrom(in.bin)
 	if err != nil {
 		in.t.Fatal(err)
 	}
@@ -170,6 +181,111 @@ func TestRefreshListsThenInstallsTheListedCommit(t *testing.T) {
 	}
 }
 
+func TestRefreshBuildsTheCommitAndNotTheWorkingTree(t *testing.T) {
+	in := newInstallation(t)
+	in.write("tooling/extra.txt", "x")
+	head := in.land("manager change")
+	in.write("tooling/cli/main.go", "not Go code")
+	if code, out := in.refresh("--apply", head); code != 0 || in.state()[0] != head {
+		t.Fatalf("exit %d, state %v\n%s", code, in.state(), out)
+	}
+	if left := in.command(in.repo, "git", "worktree", "list"); strings.Contains(left, "\n") {
+		t.Errorf("left a worktree:\n%s", left)
+	}
+}
+
+func TestRefreshReplacesABinaryBuiltFromUncommittedChanges(t *testing.T) {
+	in := newInstallation(t)
+	head := in.state()[0]
+	in.write("tooling/extra.txt", "x")
+	in.command(in.repo, "go", "build", "-o", in.bin, "./tooling/cli")
+	in.command(in.repo, "git", "clean", "-qfd")
+	code, out := in.refresh()
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantOutput(t, out, "uncommitted changes", "--apply "+head[:8])
+	if code, out = in.refresh("--apply", head); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if _, out = in.refresh(); strings.Count(out, "up to date") != 2 {
+		t.Errorf("after the refresh:\n%s", out)
+	}
+}
+
+func TestRefreshDeploysWhatTheManagerGenerates(t *testing.T) {
+	in := newInstallation(t)
+	in.write("tooling/management/packets.txt", "x")
+	head := in.land("generated files")
+	if code, out := in.refresh("--apply", head); code != 0 || in.state() != [2]string{head, head} {
+		t.Fatalf("exit %d, state %v\n%s", code, in.state(), out)
+	}
+}
+
+func TestRefreshCountsFromTheHostFurthestBehind(t *testing.T) {
+	in := newInstallation(t)
+	first := in.state()[1]
+	in.write("content/rule.md", "x")
+	head := in.land("content change")
+	if err := os.WriteFile(in.deployed, []byte(head+" "+first), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := in.refresh()
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantOutput(t, out, "content change")
+}
+
+func TestRefreshKeepsTheOldBinaryWhenTheNewOneDoesNotRun(t *testing.T) {
+	in := newInstallation(t)
+	first := in.state()
+	in.write("tooling/cli/main.go", "package main\n\nfunc main() { panic(\"broken\") }\n")
+	head := in.land("broken manager")
+	if code, out := in.refresh("--apply", head); code != 1 || in.state() != first {
+		t.Fatalf("exit %d, state %v\n%s", code, in.state(), out)
+	}
+}
+
+func TestInterruptLetsTheDeployFinish(t *testing.T) {
+	in := newInstallation(t)
+	in.write("content/rule.md", "x")
+	head := in.land("content change")
+	started := filepath.Join(t.TempDir(), "started")
+	t.Setenv("APPLY_STARTED", started)
+	t.Setenv("REFRESH_ARGS", "--apply "+head)
+	self := exec.Command(os.Args[0])
+	self.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := self.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the deploy never started")
+		}
+	}
+	// A terminal sends the interrupt to the whole foreground process group.
+	if err := syscall.Kill(-self.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	_ = self.Wait()
+	if got := in.state()[1]; got != head {
+		t.Errorf("the interrupt cut the deploy: %s is deployed", got)
+	}
+}
+
+// TestMain runs the command itself when a test starts this binary with arguments for it.
+func TestMain(m *testing.M) {
+	if args := os.Getenv("REFRESH_ARGS"); args != "" {
+		os.Args = append(os.Args[:1], strings.Fields(args)...)
+		main()
+	}
+	os.Exit(m.Run())
+}
+
 func TestRefreshInstallsOnlyTheHalfThatChanged(t *testing.T) {
 	in := newInstallation(t)
 	first := in.state()
@@ -212,12 +328,10 @@ func TestRefreshRefusesWithoutChangingTheInstallation(t *testing.T) {
 			in.command(in.repo, "git", "reset", "-q", "--hard", "HEAD~1")
 			return nil
 		}, "git merge --ff-only"},
-		"uncommitted manager changes": {func(in installation) []string {
-			in.write("tooling/extra.txt", "x")
-			head := in.land("manager change")
-			in.write("tooling/extra.txt", "edited")
-			return []string{"--apply", head}
-		}, "uncommitted changes"},
+		"the checkout holds unlanded commits": {func(in installation) []string {
+			in.command(in.repo, "git", "commit", "-q", "--allow-empty", "-m", "unlanded")
+			return nil
+		}, "not landed"},
 		"a deployed commit the base lacks": {func(in installation) []string {
 			in.command(in.repo, "git", "commit", "-q", "--allow-empty", "-m", "unlanded")
 			unlanded := in.command(in.repo, "git", "rev-parse", "HEAD")
@@ -255,15 +369,28 @@ func TestRefreshRefusesWithoutChangingTheInstallation(t *testing.T) {
 	}
 }
 
-func TestRefreshOutputStaysSmallOnManyCommits(t *testing.T) {
-	p := part{name: "binary", from: "0123456789"}
-	for range 400 {
-		p.pending = append(p.pending, "0123456 "+strings.Repeat("subject ", 30))
+func TestRefreshOutputStaysSmallAndNamesEveryCommit(t *testing.T) {
+	in := newInstallation(t)
+	subject := strings.Repeat("subject ", 30)
+	in.write("tooling/management/f.txt", "0")
+	in.command(in.repo, "git", "add", ".")
+	in.command(in.repo, "git", "commit", "-q", "-m", "the oldest one")
+	for n := range 60 {
+		in.write("tooling/management/f.txt", strings.Repeat("x", n+1))
+		in.command(in.repo, "git", "commit", "-q", "-a", "-m", subject)
 	}
-	var out bytes.Buffer
-	show(&out, p)
-	show(&out, p)
-	if out.Len() > 8192 || !strings.Contains(out.String(), "and 375 more") {
-		t.Errorf("%d bytes:\n%s", out.Len(), out.String())
+	in.command(in.repo, "git", "push", "-q", "origin", "HEAD:development")
+	t.Setenv("TMPDIR", t.TempDir())
+	code, out := in.refresh()
+	if code != 0 || len(out) > 8192 {
+		t.Fatalf("exit %d, %d bytes:\n%s", code, len(out), out)
+	}
+	found := regexp.MustCompile(`and 36 more, all in (\S+)`).FindStringSubmatch(out)
+	if found == nil {
+		t.Fatalf("names no file with the whole list:\n%s", out)
+	}
+	whole, err := os.ReadFile(found[1])
+	if err != nil || strings.Count(string(whole), "\n") != 61 || !strings.Contains(string(whole), "the oldest one") {
+		t.Errorf("%v\n%s", err, whole)
 	}
 }
