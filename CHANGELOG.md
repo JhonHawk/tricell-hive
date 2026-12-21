@@ -346,6 +346,11 @@ raise the minor or the patch version.
 
 ### Added
 
+- `go run ./tooling/refresh` brings a maintainer's local installation to the
+  landed base of a checkout. Without arguments it lists the commits the
+  installed binary and the deployed content lack; with `--apply <commit>` it
+  rebuilds the binary, moves it into place and deploys the content, and refuses
+  when the base moved since the list.
 - The `sharpen` skill, which runs only when you type its command or name it.
   It makes one task deeper instead of bigger before you send it: what a top
   practitioner of the task's field would do that you did not ask for, the raw
