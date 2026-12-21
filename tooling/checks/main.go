@@ -6,7 +6,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -59,6 +58,10 @@ func quote(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
+// noBytecode keeps the Python tests from writing __pycache__ folders into the
+// content the Go tests walk and copy at the same time.
+var noBytecode = []string{"PYTHONDONTWRITEBYTECODE=1"}
+
 var groups = map[string][]step{
 	"text": {
 		{argv: []string{"go", "test", "-count=1", "./tests/content/...", "./integrations/..."}},
@@ -66,7 +69,7 @@ var groups = map[string][]step{
 		{argv: []string{"go", "test", "-count=1", "-run", "TestFrozenInputsIncludeRuntimeAndLocalDependencies", "./tooling/package/"}},
 		{argv: []string{"go", "test", "-count=1", "-run", "TestVoiceListShowsRepositoryVoices", "./tooling/cli/"}},
 	},
-	"skills":  {{argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}}},
+	"skills":  {{env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}}},
 	"content": {{argv: []string{"go", "test", "-count=1", "./tests/content/..."}}},
 	"pilot":   {{argv: []string{"go", "test", "-count=1", "./tests/pilot/"}}},
 	"site": {
@@ -84,7 +87,7 @@ var groups = map[string][]step{
 	"full": {
 		{argv: []string{"go", "vet", "./..."}},
 		{env: []string{"HIVE_CHECKS_FULL=1"}, argv: []string{"go", "test", "./..."}},
-		{alongside: true, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}},
+		{alongside: true, env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}},
 	},
 }
 
@@ -176,30 +179,40 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 
 // runTogether runs the steps at the same time and returns the status of the
 // first one, in the listed order, that failed. A single step streams its
-// output; several show theirs whole as each ends, so no two mix.
+// output; each of several writes to a file named at the start, shown whole and
+// removed when it ends. A file, unlike a pipe, outlives this process, so a
+// helper still records its result and its output stays readable when the
+// process is killed.
 func runTogether(name string, steps []step, root string, fresh bool, stdout, stderr io.Writer) int {
 	if len(steps) == 1 {
 		return runStep(name, steps[0], root, fresh, stdout, stderr)
 	}
-	fmt.Fprintf(stdout, "== %s: %d commands at the same time, each shown when it ends\n", name, len(steps))
-	type result struct {
-		index, code int
-		out, err    bytes.Buffer
+	files := make([]*os.File, len(steps))
+	for i := range steps {
+		file, err := os.CreateTemp("", "hive-checks-*.out")
+		if err != nil {
+			fmt.Fprintf(stderr, "checks: cannot create an output file: %v\n", err)
+			return 1
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		files[i] = file
 	}
-	ended := make(chan *result)
+	type result struct{ index, code int }
+	ended := make(chan result)
 	for i, s := range steps {
+		fmt.Fprintf(stdout, "started with the others: %s\n  output until it ends: %s\n", s, files[i].Name())
 		go func() {
-			r := &result{index: i}
-			r.code = runStep(name, s, root, fresh, &r.out, &r.err)
-			ended <- r
+			ended <- result{i, runStep(name, s, root, fresh, files[i], files[i])}
 		}()
 	}
 	codes := make([]int, len(steps))
 	for range steps {
 		r := <-ended
 		codes[r.index] = r.code
-		_, _ = r.out.WriteTo(stdout)
-		_, _ = r.err.WriteTo(stderr)
+		if err := show(files[r.index].Name(), stdout); err != nil {
+			fmt.Fprintf(stderr, "checks: cannot show the output of %s: %v\n", steps[r.index], err)
+		}
 	}
 	for _, code := range codes {
 		if code != 0 {
@@ -207,6 +220,16 @@ func runTogether(name string, steps []step, root string, fresh bool, stdout, std
 		}
 	}
 	return 0
+}
+
+func show(path string, w io.Writer) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	_, err = io.Copy(w, file)
+	return err
 }
 
 func runStep(name string, s step, root string, fresh bool, stdout, stderr io.Writer) int {

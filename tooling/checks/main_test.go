@@ -156,6 +156,15 @@ print('output of ' + name)
 			t.Errorf("stdout lacks the whole block %q:\n%s", want, out.String())
 		}
 	}
+	files := regexp.MustCompile(`output until it ends: (\S+)`).FindAllStringSubmatch(out.String(), -1)
+	if len(files) != 2 {
+		t.Errorf("stdout names %d output files, want 2:\n%s", len(files), out.String())
+	}
+	for _, m := range files {
+		if _, err := os.Stat(m[1]); err == nil {
+			t.Errorf("output file %s was left behind", m[1])
+		}
+	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(helper), "never.started")); err == nil {
 		t.Error("a command started after the failure")
 	}
