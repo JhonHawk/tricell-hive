@@ -4,6 +4,7 @@
 Usage:
   python3 -I git_state.py --base BRANCH [--repo DIR] [--remote NAME] [--fetch]
                           [--pr N | --no-pr] [--since ISO-8601] [--timeout SECONDS] [--full]
+  python3 -I git_state.py merge-gate --pr N [--repo DIR] [--remote NAME] [--timeout SECONDS]
 
 Read-only: it changes nothing but the remote-tracking refs that --fetch
 updates. It reports facts and decides nothing: which commits belong to the
@@ -24,6 +25,18 @@ prints every field.
 Exit status: 0 when every source answered, 1 when one failed (its field holds
 `error`; the others are kept), 2 on invalid usage or when DIR is not a Git
 repository.
+
+`merge-gate` reads one pull request from GitHub, changes nothing and never
+merges. It prints one JSON line: `repo` and `head` (what it read),
+`base_current` (the head contains the live base branch), `holds` (what stops
+the merge), `to_check` (what needs a decision, such as a check that failed or
+still runs, a workflow that waits for approval or an approval of an earlier
+commit),
+`pending_bots` (bots asked for a review, which hold nothing), `auto_merge` and
+the counts of checks, reviews and comments. `verdict` is `clear`, `hold`, `check` or, when a
+source failed, `unknown` with its `errors`. The merge-gate rule decides what a
+grant or a delivery mode lifts. Exit status: 0 only for `clear`, 3 for `hold`
+or `check`, 1 for `unknown`, 2 on invalid usage.
 """
 
 import argparse
@@ -48,6 +61,9 @@ BODY_LIMIT = 1200
 SUMMARY_CAP = 8192
 SUMMARY_MARGIN = 256
 COMMENT_LISTS = ("reviews", "review_comments", "comments")
+GATE_NAMES = 10
+GATE_NAME_LENGTH = 60
+PASSED_CHECKS = ("success", "neutral", "skipped")
 FILE_SCAN_CHUNK = 1024 * 1024
 FILE_SCAN_OVERLAP = 4096
 EMPTY_TREE = {
@@ -265,21 +281,24 @@ class State:
         except ValueError:
             raise ApiError(f"gh api {path} returned no JSON")
 
+    def github_repo(self):
+        """The remote's owner and name; sets the host gh_api calls."""
+        if not self.gh:
+            raise ApiError("gh not found")
+        code, url, err = self.git_run("remote", "get-url", self.args.remote)
+        if code != 0:
+            raise ApiError(err or "no remote")
+        slug = parse_remote(url.strip())
+        if not slug:
+            raise ApiError(f"remote {self.args.remote} is not a GitHub repository")
+        self.host, owner, name = slug
+        return owner, name
+
     def pr_state(self, git):
         pr = {"available": False, "reason": None}
-        if not self.gh:
-            pr["reason"] = "gh not found"
-            self.failed = True
-            return pr
-        code, url, err = self.git_run("remote", "get-url", self.args.remote)
-        slug = parse_remote(url.strip()) if code == 0 else None
-        if not slug:
-            pr["reason"] = f"remote {self.args.remote} is not a GitHub repository" if code == 0 else (err or "no remote")
-            self.failed = True
-            return pr
-        self.host, owner, name = slug
-        repo = f"repos/{owner}/{name}"
         try:
+            owner, name = self.github_repo()
+            repo = f"repos/{owner}/{name}"
             if self.args.pr is not None:
                 data = self.gh_api(f"{repo}/pulls/{self.args.pr}")
             else:
@@ -332,6 +351,100 @@ class State:
                       "conclusion": s.get("state")} for s in page.get("statuses", [])]
         return runs
 
+    def merge_gate(self):
+        number = self.args.pr
+        gate = {"pr": number, "verdict": "unknown", "holds": [], "to_check": [], "errors": []}
+        try:
+            owner, name = self.github_repo()
+            gate["repo"] = f"{owner}/{name}"
+            repo = f"repos/{owner}/{name}"
+            pr = self.gh_api(f"{repo}/pulls/{number}")
+        except ApiError as exc:
+            gate["errors"].append(f"pull request: {exc}")
+            return gate
+        head, base = pr["head"]["sha"], pr["base"]["ref"]
+        gate.update(head=head, base=base, auto_merge=pr.get("auto_merge") is not None)
+        if pr["state"] != "open":
+            gate["holds"].append("already merged" if pr.get("merged_at") else "closed")
+            gate["verdict"] = "hold"
+            return gate
+
+        # The second page of a comparison leaves out its files and patches.
+        compared = self.collect(lambda: self.gh_api(
+            f"{repo}/compare/{quote(base)}...{head}?per_page=1&page=2"))
+        checks = self.collect(lambda: self.checks(repo, head))
+        suites = self.collect(lambda: self.suites_without_runs(repo, head))
+        reviews, review_comments, comments = (
+            self.collect(lambda path=path: flatten(self.gh_api(f"{repo}/{path}?per_page=100", paginate=True)))
+            for path in (f"pulls/{number}/reviews", f"pulls/{number}/comments", f"issues/{number}/comments"))
+        if pr.get("mergeable") is None:
+            # GitHub computes it after the first read asks for it.
+            again = self.collect(lambda: self.gh_api(f"{repo}/pulls/{number}"))
+            if "error" not in again and again["head"]["sha"] == head:
+                pr = again
+        for source, value in (("base comparison", compared), ("checks", checks), ("check suites", suites),
+                              ("reviews", reviews),
+                              ("review comments", review_comments), ("comments", comments)):
+            if isinstance(value, dict) and "error" in value:
+                gate["errors"].append(f"{source}: {value['error']}")
+            elif source not in ("base comparison", "check suites"):
+                gate[source.replace(" ", "_") + "_count"] = len(value)
+
+        holds, to_check = gate["holds"], gate["to_check"]
+        if "error" not in compared:
+            behind = compared["behind_by"]
+            gate["base_current"] = behind == 0
+            if behind != 0:
+                holds.append(f"base: {behind} commits of {base} are missing from the head")
+        if pr.get("draft"):
+            holds.append("draft")
+        if pr.get("mergeable") is False:
+            holds.append("conflicts with the base")
+        elif pr.get("mergeable") is None:
+            to_check.append("GitHub is still computing conflicts; run it again")
+        if pr.get("mergeable_state") == "blocked":
+            holds.append("blocked by a branch protection or ruleset requirement")
+        if isinstance(checks, list):
+            pending = [c["name"] for c in checks if c["status"] != "completed"]
+            failed = [c["name"] for c in checks if c["status"] == "completed" and c["conclusion"] not in PASSED_CHECKS]
+            if pending:
+                to_check.append(f"checks running: {name_list(pending)}")
+            if failed:
+                to_check.append(f"checks failed: {name_list(failed)}")
+            if not checks:
+                to_check.append("no check reported on the head")
+        if isinstance(suites, list) and suites:
+            to_check.append(f"check suites that ran nothing: {name_list(suites)}")
+        requested = pr.get("requested_reviewers") or []
+        people = [r["login"] for r in requested if r.get("type") != "Bot"]
+        teams = [t["slug"] for t in pr.get("requested_teams") or []]
+        gate["pending_bots"] = [r["login"] for r in requested if r.get("type") == "Bot"][:GATE_NAMES]
+        if people:
+            holds.append(f"review requested from: {name_list(people)}")
+        if teams:
+            holds.append(f"review requested from teams: {name_list(teams)}")
+        if isinstance(reviews, list):
+            unapproved, earlier = human_approvals(reviews, (pr.get("user") or {}).get("login"), head)
+            if unapproved:
+                holds.append(f"reviewed without a standing approval: {name_list(unapproved)}")
+            if earlier:
+                to_check.append(f"approved an earlier commit: {name_list(earlier)}")
+        merge_state = pr.get("mergeable_state")
+        if not holds and not to_check and merge_state not in ("clean", "has_hooks"):
+            to_check.append(f"GitHub reports the merge state {merge_state}")
+        gate["verdict"] = ("unknown" if gate["errors"] else "hold" if holds else "check" if to_check else "clear")
+        return gate
+
+    def suites_without_runs(self, repo, head):
+        """The check suites that ended with no check run and did not pass, such
+        as a fork's workflows that wait for a maintainer's approval."""
+        found = []
+        for page in self.gh_api(f"{repo}/commits/{head}/check-suites?per_page=100", paginate=True):
+            found += [f"{(s.get('app') or {}).get('slug')} ({s.get('conclusion')})" for s in page.get("check_suites", [])
+                      if s.get("status") == "completed" and not s.get("latest_check_runs_count")
+                      and s.get("conclusion") not in PASSED_CHECKS]
+        return found
+
     def collect(self, read):
         try:
             return read()
@@ -362,6 +475,38 @@ def flatten(pages):
     for page in pages:
         items += page if isinstance(page, list) else [page]
     return items
+
+
+def name_list(names):
+    """Names other people chose, cut and without control or direction marks."""
+    names = sorted({"".join(c if c.isprintable() else "?" for c in str(n))[:GATE_NAME_LENGTH] for n in names})
+    more = f" and {len(names) - GATE_NAMES} more" if len(names) > GATE_NAMES else ""
+    return ", ".join(names[:GATE_NAMES]) + more
+
+
+def human_approvals(reviews, author, head):
+    """The people whose latest review other than a comment is not an approval,
+    and those whose approval is of a commit other than the head."""
+    latest = {}
+    for review in reviews:
+        user = review.get("user") or {}
+        login = user.get("login")
+        if login is None:
+            # Nobody can review again from a deleted account, so only the
+            # changes it requested count, until someone dismisses them.
+            if review["state"] == "CHANGES_REQUESTED":
+                latest[f"a deleted account (review {review.get('id')})"] = review
+            continue
+        # A pending review is an unsent draft that only its writer sees.
+        if user.get("type") == "Bot" or login == author or review["state"] == "PENDING":
+            continue
+        latest.setdefault(login, None)
+        if review["state"] != "COMMENTED":
+            latest[login] = review
+    unapproved = [login for login, r in latest.items() if r is None or r["state"] != "APPROVED"]
+    earlier = [login for login, r in latest.items()
+               if r is not None and r["state"] == "APPROVED" and r.get("commit_id") != head]
+    return unapproved, earlier
 
 
 def item_facts(item):
@@ -862,6 +1007,29 @@ def run_commit(argv):
     return 0 if ok else 1
 
 
+def run_merge_gate(argv):
+    parser = argparse.ArgumentParser(prog="git_state.py merge-gate",
+                                     description="Print what holds a pull request's merge, as one JSON line.")
+    parser.add_argument("--pr", type=int, required=True, help="pull request number")
+    parser.add_argument("--repo", default=".", help="repository directory (default: current)")
+    parser.add_argument("--remote", default="origin")
+    parser.add_argument("--timeout", type=float, help="cap every command at this many seconds")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return 2 if exc.code else 0
+    if args.pr <= 0 or not valid_name(args.remote) or (args.timeout is not None and args.timeout <= 0):
+        print("git_state.py merge-gate: --pr and --timeout must be positive and --remote a plain name", file=sys.stderr)
+        return 2
+    state = State(args)
+    if not state.git:
+        print("git_state.py: git not found", file=sys.stderr)
+        return 2
+    gate = state.merge_gate()
+    print(json.dumps(gate, separators=(",", ":"), ensure_ascii=False))
+    return {"clear": 0, "unknown": 1}.get(gate["verdict"], 3)
+
+
 def extract_commit_argv(argv):
     """If 'commit' is the subcommand (at index 0 or right after --repo DIR), return the remaining args."""
     if not argv:
@@ -878,6 +1046,8 @@ def main(argv=None):
     commit_argv = extract_commit_argv(raw_argv)
     if commit_argv is not None:
         return run_commit(commit_argv)
+    if raw_argv[:1] == ["merge-gate"]:
+        return run_merge_gate(raw_argv[1:])
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True, help="base branch name, such as development")

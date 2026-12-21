@@ -441,6 +441,109 @@ class GitStateTest(unittest.TestCase):
         self.assertIn("502", data["pr"]["reason"])
         self.assertIs(data["base_in_head"], True)
 
+    def gate(self, pull=None, behind=0, runs=None, statuses=(), suites=(), reviews=(), broken=()):
+        """Run merge-gate on pull request 7 of a fake GitHub and return its
+        exit status and its JSON."""
+        repo, head = "repos/acme/widget", "a" * 40
+        self.r.git(self.r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        runs = [{"name": "unit", "status": "completed", "conclusion": "success"}] if runs is None else runs
+        fixture = {
+            f"{repo}/pulls/7": dict({
+                "number": 7, "state": "open", "merged_at": None, "draft": False, "mergeable": True,
+                "mergeable_state": "clean", "auto_merge": None, "user": {"login": "ana", "type": "User"},
+                "head": {"sha": head}, "base": {"ref": "release/1.0"},
+                "requested_reviewers": [], "requested_teams": []}, **(pull or {})),
+            f"{repo}/compare/release/1.0...{head}?per_page=1&page=2": {"behind_by": behind},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": runs},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": list(statuses)},
+            f"{repo}/commits/{head}/check-suites?per_page=100": {"check_suites": list(suites)},
+            f"{repo}/pulls/7/reviews?per_page=100": [
+                {"id": n, "user": {"login": login, "type": kind} if login else None, "state": state,
+                 "commit_id": head if on_head else OLD}
+                for n, (login, kind, state, on_head) in enumerate(reviews)],
+            f"{repo}/pulls/7/comments?per_page=100": [],
+            f"{repo}/issues/7/comments?per_page=100": [{"id": 1}],
+        }
+        for path in fixture:
+            if any(part in path for part in broken):
+                fixture[path] = {"__fail__": "HTTP 502: Bad Gateway"}
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-gate", "--repo", str(self.r.work),
+                               "--pr", "7"], env=self.fake_gh(fixture), capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.stdout.count("\n"), 1, proc.stdout + proc.stderr)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def test_merge_gate_is_clear_only_when_nothing_holds(self):
+        code, gate = self.gate(suites=[{"app": {"slug": "idle-app"}, "status": "queued", "conclusion": None,
+                                        "latest_check_runs_count": 0}],
+                               reviews=[("maria", "User", "CHANGES_REQUESTED", False),
+                                        ("maria", "User", "APPROVED", True),
+                                        ("maria", "User", "COMMENTED", True),
+                                        ("ana", "User", "COMMENTED", True),
+                                        ("review-bot[bot]", "Bot", "CHANGES_REQUESTED", True),
+                                        (None, None, "COMMENTED", True), (None, None, "DISMISSED", True)],
+                               pull={"requested_reviewers": [{"login": "slow-bot[bot]", "type": "Bot"}]})
+        self.assertEqual((code, gate["verdict"], gate["holds"], gate["to_check"]), (0, "clear", [], []))
+        self.assertIs(gate["base_current"], True)
+        self.assertEqual((gate["repo"], gate["head"]), ("acme/widget", "a" * 40))
+        self.assertEqual(gate["pending_bots"], ["slow-bot[bot]"])
+        self.assertEqual((gate["checks_count"], gate["reviews_count"], gate["comments_count"]), (1, 7, 1))
+
+    def test_merge_gate_names_each_hold(self):
+        cases = {
+            "already merged": {"pull": {"state": "closed", "merged_at": "2026-11-08T08:00:00Z"}},
+            "closed": {"pull": {"state": "closed"}},
+            "base: 2 commits of release/1.0 are missing from the head": {"behind": 2},
+            "draft": {"pull": {"draft": True}},
+            "conflicts with the base": {"pull": {"mergeable": False}},
+            "blocked by a branch protection or ruleset requirement": {"pull": {"mergeable_state": "blocked"}},
+            "review requested from: maria": {
+                "pull": {"requested_reviewers": [{"login": "maria", "type": "User"}]}},
+            "review requested from teams: core": {"pull": {"requested_teams": [{"slug": "core"}]}},
+            "reviewed without a standing approval: maria": {"reviews": [("maria", "User", "COMMENTED", True)]},
+            "reviewed without a standing approval: luis": {"reviews": [("luis", "User", "APPROVED", True),
+                                                                       ("luis", "User", "DISMISSED", True)]},
+            "reviewed without a standing approval: a deleted account (review 0)": {
+                "reviews": [(None, None, "CHANGES_REQUESTED", True), (None, None, "APPROVED", True)]},
+        }
+        for hold, setup in cases.items():
+            with self.subTest(hold):
+                code, gate = self.gate(**setup)
+                self.assertEqual((code, gate["verdict"], gate["holds"]), (3, "hold", [hold]))
+
+    def test_merge_gate_leaves_judgment_to_the_reader(self):
+        failed = [{"name": "bot-lint", "status": "completed", "conclusion": "failure"}]
+        running = [{"name": "e2e", "status": "in_progress", "conclusion": None}]
+        unapproved = [{"app": {"slug": "github-actions"}, "status": "completed", "conclusion": "action_required",
+                       "latest_check_runs_count": 0}]
+        cases = {
+            "checks running: e2e": {"runs": running},
+            "checks running: legacy": {"statuses": [{"context": "legacy", "state": "pending"}]},
+            "check suites that ran nothing: github-actions (action_required)": {"suites": unapproved},
+            "GitHub reports the merge state unstable": {"pull": {"mergeable_state": "unstable"}},
+            "checks failed: bot-lint": {"runs": failed},
+            "no check reported on the head": {"runs": []},
+            "approved an earlier commit: maria": {"reviews": [("maria", "User", "APPROVED", False)]},
+            "GitHub is still computing conflicts; run it again": {"pull": {"mergeable": None}},
+        }
+        for item, setup in cases.items():
+            with self.subTest(item):
+                code, gate = self.gate(**setup)
+                self.assertEqual((code, gate["verdict"], gate["holds"], gate["to_check"]), (3, "check", [], [item]))
+
+    def test_merge_gate_is_never_clear_when_a_source_fails(self):
+        for part in ("pulls/7", "compare", "check-runs", "/status", "check-suites", "reviews", "pulls/7/comments", "issues"):
+            with self.subTest(part):
+                code, gate = self.gate(broken=[part])
+                self.assertEqual((code, gate["verdict"]), (1, "unknown"))
+                self.assertIn("502", gate["errors"][0])
+
+    def test_merge_gate_output_stays_small_on_a_large_pull_request(self):
+        runs = [{"name": f"job-{n:03}\u202e\u2028 " + "x" * 2000, "status": "completed", "conclusion": "failure"} for n in range(300)]
+        _, gate = self.gate(runs=runs)
+        self.assertIn("and 290 more", gate["to_check"][0])
+        self.assertTrue(gate["to_check"][0].isprintable())
+        self.assertLess(len(json.dumps(gate)), 8192)
+
     def test_a_slow_gh_is_cut_at_its_time_limit(self):
         r = self.r
         r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
