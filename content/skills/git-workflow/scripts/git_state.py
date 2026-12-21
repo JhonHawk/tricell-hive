@@ -27,9 +27,11 @@ Exit status: 0 when every source answered, 1 when one failed (its field holds
 repository.
 
 `merge-gate` reads one pull request from GitHub, changes nothing and never
-merges. It prints one JSON line: `base_current` (the head contains the live
-base branch), `holds` (what stops the merge), `to_check` (what needs a
-decision, such as a failed check or an approval of an earlier commit),
+merges. It prints one JSON line: `repo` and `head` (what it read),
+`base_current` (the head contains the live base branch), `holds` (what stops
+the merge), `to_check` (what needs a decision, such as a check that failed or
+still runs, a workflow that waits for approval or an approval of an earlier
+commit),
 `pending_bots` (bots asked for a review, which hold nothing), `auto_merge` and
 the counts of checks, reviews and comments. `verdict` is `clear`, `hold`, `check` or, when a
 source failed, `unknown` with its `errors`. The merge-gate rule decides what a
@@ -60,6 +62,7 @@ SUMMARY_CAP = 8192
 SUMMARY_MARGIN = 256
 COMMENT_LISTS = ("reviews", "review_comments", "comments")
 GATE_NAMES = 10
+GATE_NAME_LENGTH = 60
 PASSED_CHECKS = ("success", "neutral", "skipped")
 FILE_SCAN_CHUNK = 1024 * 1024
 FILE_SCAN_OVERLAP = 4096
@@ -353,6 +356,7 @@ class State:
         gate = {"pr": number, "verdict": "unknown", "holds": [], "to_check": [], "errors": []}
         try:
             owner, name = self.github_repo()
+            gate["repo"] = f"{owner}/{name}"
             repo = f"repos/{owner}/{name}"
             pr = self.gh_api(f"{repo}/pulls/{number}")
         except ApiError as exc:
@@ -369,6 +373,7 @@ class State:
         compared = self.collect(lambda: self.gh_api(
             f"{repo}/compare/{quote(base)}...{head}?per_page=1&page=2"))
         checks = self.collect(lambda: self.checks(repo, head))
+        suites = self.collect(lambda: self.suites_without_runs(repo, head))
         reviews, review_comments, comments = (
             self.collect(lambda path=path: flatten(self.gh_api(f"{repo}/{path}?per_page=100", paginate=True)))
             for path in (f"pulls/{number}/reviews", f"pulls/{number}/comments", f"issues/{number}/comments"))
@@ -377,18 +382,19 @@ class State:
             again = self.collect(lambda: self.gh_api(f"{repo}/pulls/{number}"))
             if "error" not in again and again["head"]["sha"] == head:
                 pr = again
-        for source, value in (("base comparison", compared), ("checks", checks), ("reviews", reviews),
+        for source, value in (("base comparison", compared), ("checks", checks), ("check suites", suites),
+                              ("reviews", reviews),
                               ("review comments", review_comments), ("comments", comments)):
             if isinstance(value, dict) and "error" in value:
                 gate["errors"].append(f"{source}: {value['error']}")
-            elif source != "base comparison":
+            elif source not in ("base comparison", "check suites"):
                 gate[source.replace(" ", "_") + "_count"] = len(value)
 
         holds, to_check = gate["holds"], gate["to_check"]
         if "error" not in compared:
             behind = compared["behind_by"]
             gate["base_current"] = behind == 0
-            if behind:
+            if behind != 0:
                 holds.append(f"base: {behind} commits of {base} are missing from the head")
         if pr.get("draft"):
             holds.append("draft")
@@ -402,11 +408,13 @@ class State:
             pending = [c["name"] for c in checks if c["status"] != "completed"]
             failed = [c["name"] for c in checks if c["status"] == "completed" and c["conclusion"] not in PASSED_CHECKS]
             if pending:
-                holds.append(f"checks running: {name_list(pending)}")
+                to_check.append(f"checks running: {name_list(pending)}")
             if failed:
                 to_check.append(f"checks failed: {name_list(failed)}")
             if not checks:
                 to_check.append("no check reported on the head")
+        if isinstance(suites, list) and suites:
+            to_check.append(f"check suites that ran nothing: {name_list(suites)}")
         requested = pr.get("requested_reviewers") or []
         people = [r["login"] for r in requested if r.get("type") != "Bot"]
         teams = [t["slug"] for t in pr.get("requested_teams") or []]
@@ -421,8 +429,21 @@ class State:
                 holds.append(f"reviewed without a standing approval: {name_list(unapproved)}")
             if earlier:
                 to_check.append(f"approved an earlier commit: {name_list(earlier)}")
+        merge_state = pr.get("mergeable_state")
+        if not holds and not to_check and merge_state not in ("clean", "has_hooks"):
+            to_check.append(f"GitHub reports the merge state {merge_state}")
         gate["verdict"] = ("unknown" if gate["errors"] else "hold" if holds else "check" if to_check else "clear")
         return gate
+
+    def suites_without_runs(self, repo, head):
+        """The check suites that ended with no check run and did not pass, such
+        as a fork's workflows that wait for a maintainer's approval."""
+        found = []
+        for page in self.gh_api(f"{repo}/commits/{head}/check-suites?per_page=100", paginate=True):
+            found += [f"{(s.get('app') or {}).get('slug')} ({s.get('conclusion')})" for s in page.get("check_suites", [])
+                      if s.get("status") == "completed" and not s.get("latest_check_runs_count")
+                      and s.get("conclusion") not in PASSED_CHECKS]
+        return found
 
     def collect(self, read):
         try:
@@ -457,7 +478,8 @@ def flatten(pages):
 
 
 def name_list(names):
-    names = sorted(set(names))
+    """Names other people chose, cut and without control or direction marks."""
+    names = sorted({"".join(c if c.isprintable() else "?" for c in str(n))[:GATE_NAME_LENGTH] for n in names})
     more = f" and {len(names) - GATE_NAMES} more" if len(names) > GATE_NAMES else ""
     return ", ".join(names[:GATE_NAMES]) + more
 
@@ -468,7 +490,7 @@ def human_approvals(reviews, author, head):
     latest = {}
     for review in reviews:
         user = review.get("user") or {}
-        login = user.get("login") or "a deleted account"
+        login = user.get("login") or f"a deleted account (review {review.get('id')})"
         # A pending review is an unsent draft that only its writer sees.
         if user.get("type") == "Bot" or login == author or review["state"] == "PENDING":
             continue

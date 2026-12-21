@@ -15,10 +15,11 @@ raise the minor or the patch version.
 - The merge gate reads a pull request with one command,
   `git_state.py merge-gate --pr N`, instead of a chain of `gh` and `git`
   calls. It prints what holds the merge (a base that moved, a draft, a
-  conflict, a branch protection requirement, running checks, a requested
-  reviewer, a person without a standing approval), what needs a decision (a
-  failed check, an approval of an earlier commit) and exits 0 only when it
-  finds neither. It never merges.
+  conflict, a branch protection requirement, a requested reviewer, a person
+  without a standing approval), what needs a decision (a check that failed or
+  still runs, a workflow that waits for approval, an approval of an earlier
+  commit) and exits 0 only when it finds neither. It never merges; the merge
+  then names the commit the gate read.
 - A decision round goes through the host's question card or in the text, as
   the model chooses, instead of through the card whenever one waits for the
   answer. The card's template and the list of cases with no waiting card are
