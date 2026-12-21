@@ -479,13 +479,14 @@ class GitStateTest(unittest.TestCase):
                                         ("maria", "User", "APPROVED", True),
                                         ("maria", "User", "COMMENTED", True),
                                         ("ana", "User", "COMMENTED", True),
-                                        ("review-bot[bot]", "Bot", "CHANGES_REQUESTED", True)],
+                                        ("review-bot[bot]", "Bot", "CHANGES_REQUESTED", True),
+                                        (None, None, "COMMENTED", True), (None, None, "DISMISSED", True)],
                                pull={"requested_reviewers": [{"login": "slow-bot[bot]", "type": "Bot"}]})
         self.assertEqual((code, gate["verdict"], gate["holds"], gate["to_check"]), (0, "clear", [], []))
         self.assertIs(gate["base_current"], True)
         self.assertEqual((gate["repo"], gate["head"]), ("acme/widget", "a" * 40))
         self.assertEqual(gate["pending_bots"], ["slow-bot[bot]"])
-        self.assertEqual((gate["checks_count"], gate["reviews_count"], gate["comments_count"]), (1, 5, 1))
+        self.assertEqual((gate["checks_count"], gate["reviews_count"], gate["comments_count"]), (1, 7, 1))
 
     def test_merge_gate_names_each_hold(self):
         cases = {

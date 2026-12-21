@@ -490,7 +490,13 @@ def human_approvals(reviews, author, head):
     latest = {}
     for review in reviews:
         user = review.get("user") or {}
-        login = user.get("login") or f"a deleted account (review {review.get('id')})"
+        login = user.get("login")
+        if login is None:
+            # Nobody can review again from a deleted account, so only the
+            # changes it requested count, until someone dismisses them.
+            if review["state"] == "CHANGES_REQUESTED":
+                latest[f"a deleted account (review {review.get('id')})"] = review
+            continue
         # A pending review is an unsent draft that only its writer sees.
         if user.get("type") == "Bot" or login == author or review["state"] == "PENDING":
             continue
