@@ -58,8 +58,9 @@ func quote(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
-// noBytecode keeps the Python tests from writing __pycache__ folders into the
-// content the Go tests walk and copy at the same time.
+// noBytecode cuts the __pycache__ files the Python tests write into the content
+// the Go tests walk and copy at the same time. Scripts started with python3 -I
+// ignore it and may still write some.
 var noBytecode = []string{"PYTHONDONTWRITEBYTECODE=1"}
 
 var groups = map[string][]step{
