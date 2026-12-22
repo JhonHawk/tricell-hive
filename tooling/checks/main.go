@@ -25,6 +25,21 @@ type step struct {
 	dir  string
 	env  []string
 	argv []string
+	// alongside starts the step together with the one before it, for commands
+	// that share no output and need no result of each other.
+	alongside bool
+}
+
+func (s step) String() string {
+	words := make([]string, 0, len(s.env)+len(s.argv))
+	for _, a := range append(append([]string{}, s.env...), s.argv...) {
+		words = append(words, quote(a))
+	}
+	shown := strings.Join(words, " ")
+	if s.dir != "" {
+		shown = "(in " + s.dir + ") " + shown
+	}
+	return shown
 }
 
 const helper = "content/skills/hive-core/scripts/checks/run_check.py"
@@ -43,6 +58,11 @@ func quote(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
+// noBytecode cuts the __pycache__ files the Python tests write into the content
+// the Go tests walk and copy at the same time. Scripts started with python3 -I
+// ignore it and may still write some.
+var noBytecode = []string{"PYTHONDONTWRITEBYTECODE=1"}
+
 var groups = map[string][]step{
 	"text": {
 		{argv: []string{"go", "test", "-count=1", "./tests/content/...", "./integrations/..."}},
@@ -50,7 +70,7 @@ var groups = map[string][]step{
 		{argv: []string{"go", "test", "-count=1", "-run", "TestFrozenInputsIncludeRuntimeAndLocalDependencies", "./tooling/package/"}},
 		{argv: []string{"go", "test", "-count=1", "-run", "TestVoiceListShowsRepositoryVoices", "./tooling/cli/"}},
 	},
-	"skills":  {{argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}}},
+	"skills":  {{env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}}},
 	"content": {{argv: []string{"go", "test", "-count=1", "./tests/content/..."}}},
 	"pilot":   {{argv: []string{"go", "test", "-count=1", "./tests/pilot/"}}},
 	"site": {
@@ -68,7 +88,7 @@ var groups = map[string][]step{
 	"full": {
 		{argv: []string{"go", "vet", "./..."}},
 		{env: []string{"HIVE_CHECKS_FULL=1"}, argv: []string{"go", "test", "./..."}},
-		{argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}},
+		{alongside: true, env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}},
 	},
 }
 
@@ -95,7 +115,8 @@ func usage(w io.Writer) {
 }
 
 // run returns the exit status: 0 when every command passed, the status of the
-// first command that failed (which stops the rest), 2 for a usage error.
+// first command that failed, 2 for a usage error. A failure stops the commands
+// not started yet; those running alongside it end and show their result.
 func run(args []string, root string, stdout, stderr io.Writer) int {
 	dryRun, fresh := false, false
 	var names []string
@@ -130,57 +151,116 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 		return 127
 	}
 	for _, name := range names {
-		for _, s := range groups[name] {
+		steps := groups[name]
+		if dryRun {
+			for _, s := range steps {
+				fmt.Fprintf(stdout, "%s: %s\n", name, s)
+			}
+			continue
+		}
+		for len(steps) > 0 {
 			select {
 			case <-interrupted:
 				fmt.Fprintln(stderr, "checks: interrupted")
 				return 130
 			default:
 			}
-			words := make([]string, 0, len(s.env)+len(s.argv))
-			for _, a := range append(append([]string{}, s.env...), s.argv...) {
-				words = append(words, quote(a))
+			end := 1
+			for end < len(steps) && steps[end].alongside {
+				end++
 			}
-			shown := strings.Join(words, " ")
-			if s.dir != "" {
-				shown = "(in " + s.dir + ") " + shown
-			}
-			if dryRun {
-				fmt.Fprintf(stdout, "%s: %s\n", name, shown)
-				continue
-			}
-			fmt.Fprintf(stdout, "== %s: %s\n", name, shown)
-			argv := []string{"-I", filepath.Join(root, helper)}
-			if fresh {
-				argv = append(argv, "--fresh")
-			}
-			cmd := exec.Command("python3", append(append(argv, "--"), s.argv...)...)
-			cmd.Dir = filepath.Join(root, s.dir)
-			cmd.Stdout, cmd.Stderr = stdout, stderr
-			cmd.Env = append(append(os.Environ(), "HIVE_CHECKS_GO_VERSION="+runtime.Version()), s.env...)
-			began := time.Now()
-			err := cmd.Run()
-			code := 0
-			var exit *exec.ExitError
-			switch {
-			case errors.As(err, &exit):
-				code = exit.ExitCode()
-				if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-					code = 128 + int(status.Signal())
-				}
-			case err != nil:
-				fmt.Fprintf(stderr, "checks: cannot run python3: %v\n", err)
-				return 127
-			}
-			note := ""
-			if code == running {
-				note = ", already running elsewhere: wait for it and read its log"
-			}
-			fmt.Fprintf(stdout, "== %s: exit %d%s, %.0f s\n", name, code, note, time.Since(began).Seconds())
-			if code != 0 {
+			if code := runTogether(name, steps[:end], root, fresh, stdout, stderr); code != 0 {
 				return code
 			}
+			steps = steps[end:]
 		}
 	}
 	return 0
+}
+
+// runTogether runs the steps at the same time and returns the status of the
+// first one, in the listed order, that failed. A single step streams its
+// output; each of several writes to a file named at the start, shown whole and
+// removed when it ends. A file, unlike a pipe, outlives this process, so a
+// helper still records its result and its output stays readable when the
+// process is killed.
+func runTogether(name string, steps []step, root string, fresh bool, stdout, stderr io.Writer) int {
+	if len(steps) == 1 {
+		return runStep(name, steps[0], root, fresh, stdout, stderr)
+	}
+	files := make([]*os.File, len(steps))
+	for i := range steps {
+		file, err := os.CreateTemp("", "hive-checks-*.out")
+		if err != nil {
+			fmt.Fprintf(stderr, "checks: cannot create an output file: %v\n", err)
+			return 1
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		files[i] = file
+	}
+	type result struct{ index, code int }
+	ended := make(chan result)
+	for i, s := range steps {
+		fmt.Fprintf(stdout, "started with the others: %s\n  output until it ends: %s\n", s, files[i].Name())
+		go func() {
+			ended <- result{i, runStep(name, s, root, fresh, files[i], files[i])}
+		}()
+	}
+	codes := make([]int, len(steps))
+	for range steps {
+		r := <-ended
+		codes[r.index] = r.code
+		if err := show(files[r.index].Name(), stdout); err != nil {
+			fmt.Fprintf(stderr, "checks: cannot show the output of %s: %v\n", steps[r.index], err)
+		}
+	}
+	for _, code := range codes {
+		if code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+func show(path string, w io.Writer) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	_, err = io.Copy(w, file)
+	return err
+}
+
+func runStep(name string, s step, root string, fresh bool, stdout, stderr io.Writer) int {
+	fmt.Fprintf(stdout, "== %s: %s\n", name, s)
+	argv := []string{"-I", filepath.Join(root, helper)}
+	if fresh {
+		argv = append(argv, "--fresh")
+	}
+	cmd := exec.Command("python3", append(append(argv, "--"), s.argv...)...)
+	cmd.Dir = filepath.Join(root, s.dir)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Env = append(append(os.Environ(), "HIVE_CHECKS_GO_VERSION="+runtime.Version()), s.env...)
+	began := time.Now()
+	err := cmd.Run()
+	code := 0
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		code = exit.ExitCode()
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			code = 128 + int(status.Signal())
+		}
+	case err != nil:
+		fmt.Fprintf(stderr, "checks: cannot run python3: %v\n", err)
+		return 127
+	}
+	note := ""
+	if code == running {
+		note = ", already running elsewhere: wait for it and read its log"
+	}
+	fmt.Fprintf(stdout, "== %s: exit %d%s, %.0f s\n", name, code, note, time.Since(began).Seconds())
+	return code
 }

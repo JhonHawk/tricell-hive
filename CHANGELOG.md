@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- `go run ./tooling/checks full` runs the Go and the Python tests at the same
+  time, after `go vet`, and shows the output of each when it ends. When one
+  fails, the other still ends and shows its result.
 - Hive's guidance is now written for Claude Opus 5.6 and OpenAI gpt-6.2-sol,
   since Claude Code resolves `opus` to Opus 5.6 and `sonnet` to Sonnet 5.6.
   Failures observed on Opus 5.6 and Sonnet 5.6 now count toward corrections.

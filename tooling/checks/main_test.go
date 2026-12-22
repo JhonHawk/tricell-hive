@@ -114,6 +114,62 @@ func TestTheFirstFailureStopsTheGroupAndGivesItsStatus(t *testing.T) {
 	}
 }
 
+// Each stand-in command waits until the other has started, so the group passes
+// that point only when both run at once. "slow" ends after "fails" ended.
+func TestStepsAlongsideRunTogetherAndAFailureLetsTheOtherEnd(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "content", "skills", "hive-core", "scripts", "checks", "run_check.py")
+	if err := os.MkdirAll(filepath.Dir(helper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := `import os, sys, time
+here, name = os.path.dirname(sys.argv[0]), sys.argv[-1]
+def mark(what): open(os.path.join(here, what), 'w').close()
+def wait(what):
+    end = time.monotonic() + 20
+    while not os.path.exists(os.path.join(here, what)):
+        if time.monotonic() > end: sys.exit(9)
+        time.sleep(0.01)
+mark(name + '.started')
+if name == 'slow': wait('fails.ended')
+if name == 'fails':
+    wait('slow.started')
+    print('output of fails', flush=True)
+    mark('fails.ended')
+    sys.exit(3)
+print('output of ' + name)
+`
+	if err := os.WriteFile(helper, []byte(stub), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	groups["test-only"] = []step{{argv: []string{"slow"}}, {alongside: true, argv: []string{"fails"}}, {argv: []string{"never"}}}
+	defer delete(groups, "test-only")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"test-only"}, root, &out, &errOut); code != 3 {
+		t.Fatalf("exit %d, want 3; stdout %s; stderr %s", code, out.String(), errOut.String())
+	}
+	for _, want := range []string{
+		"== test-only: slow\noutput of slow\n== test-only: exit 0, ",
+		"== test-only: fails\noutput of fails\n== test-only: exit 3, ",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("stdout lacks the whole block %q:\n%s", want, out.String())
+		}
+	}
+	files := regexp.MustCompile(`output until it ends: (\S+)`).FindAllStringSubmatch(out.String(), -1)
+	if len(files) != 2 {
+		t.Errorf("stdout names %d output files, want 2:\n%s", len(files), out.String())
+	}
+	for _, m := range files {
+		if _, err := os.Stat(m[1]); err == nil {
+			t.Errorf("output file %s was left behind", m[1])
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(helper), "never.started")); err == nil {
+		t.Error("a command started after the failure")
+	}
+}
+
 func TestAStepsEnvironmentReachesItsCommand(t *testing.T) {
 	root := t.TempDir()
 	helper := filepath.Join(root, "content", "skills", "hive-core", "scripts", "checks", "run_check.py")
