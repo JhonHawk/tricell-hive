@@ -31,6 +31,13 @@ raise the minor or the patch version.
   still runs, a workflow that waits for approval, an approval of an earlier
   commit) and exits 0 only when it finds neither. It never merges; the merge
   then names the commit the gate read.
+- The merge gate no longer holds a pull request because its base has commits
+  that change nothing, such as the merge commits earlier promotions left on an
+  environment branch. It now compares the files of GitHub's test merge with
+  those of the head, and holds only when they differ or GitHub requires the
+  head to contain the base. A promotion whose target does add changes asks
+  how to bring them back, instead of merging the target into the branch it
+  comes from.
 - A decision round goes through the host's question card or in the text, as
   the model chooses, instead of through the card whenever one waits for the
   answer. The card's template and the list of cases with no waiting card are
