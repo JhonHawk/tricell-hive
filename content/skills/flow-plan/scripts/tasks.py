@@ -211,7 +211,7 @@ def cmd_status_set(lines, args):
                 + "): ask its scope permission, or keep the plan Draft and list the scope as open")
         require(not no_growth, "`## Effects` holds an approved scope without `growth: extend` or `growth: stop` ("
                 + "; ".join(no_growth) + "): record the option the user chose; a permission in the user's own words "
-                "for a non-production target is `growth: extend`, and any other is asked")
+                "is `growth: extend` for a non-production target and `growth: stop` for a production one")
     for i, line in enumerate(lines):
         if LEVEL2.match(line):
             break
