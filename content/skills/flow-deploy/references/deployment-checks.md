@@ -29,7 +29,7 @@ The walk runs only when the project declares it, in its `AGENTS.md` or in the pl
 
 Before the walk:
 - read [test accounts](../../hive-core/local/test-accounts.md) before choosing its accounts and records, and drive a browser as [Browser tool](../../hive-core/ui/ui-verification.md#browser-tool) sets;
-- ask for the effects it needs in that environment, such as the accounts, records and configuration it creates, as the global guidance's «Scope and authorization» section sets; an answer left open leaves them unauthorized and the walk blocked;
+- ask for the effects it needs in that environment that no approved scope covers, such as the accounts, records and configuration it creates, as the global guidance's «Scope and authorization» section sets; an answer left open leaves them unauthorized and the walk blocked;
 - run it only after the served identity is verified.
 
 Run the walk:

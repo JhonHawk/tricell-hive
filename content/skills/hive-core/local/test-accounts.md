@@ -12,6 +12,6 @@ Read before a check that signs in or uses existing records. It applies in any fl
   - add the file to the account's row.
 
   In any other environment, setting up a second factor changes an existing account: ask first, as the next point sets.
-- In QA, a shared or cloud development database and deployed environments, create no accounts, records or mock data on your own initiative: use what exists, add each existing account you use to the index, and ask before creating anything a scope the user approved does not name under a warning ([effects round](../plan/external-effects.md)), as «Scope and authorization» sets for shared data.
+- In QA, a shared or cloud development database and deployed environments, create no accounts, records or mock data on your own initiative: use what exists, add each existing account you use to the index, and ask before creating anything a scope the user approved does not cover ([effects round](../plan/external-effects.md)), as «Scope and authorization» sets for shared data.
 - A child does not read or write the index: it uses the rows and secret sources its brief gives, never a value, and reports each account it created, found stale or needed and did not get; the main thread updates the index.
 - At a work item's close, copy the index's rows, without values, to persistent memory under `accounts/index`; this is the close write «Persistent memory» allows.
