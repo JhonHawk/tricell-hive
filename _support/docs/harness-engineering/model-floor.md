@@ -24,9 +24,9 @@ A model belongs to the floor by its identity, whatever host runs it:
 | Host | Model | Efforts | Origin | Writing target | Status | Verified | Reference |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | claude | `opus` | `high` | `reasoning`, `verifier` | yes | provisional | none | — |
-| codex | `gpt-6.2-sol` | `medium`, `high`, `max` | `execution`, `reasoning`, `verifier`; user's main session, 2026-11-17 | yes | provisional | none | — |
+| codex | `gpt-6.2-sol` | `medium`, `high`, `max` | former role model through 2026-12-21; user's main session, 2026-11-17 | yes | provisional | none | — |
 | claude | `claude-fable-5-2` | — | tier above, 2026-11-22 | no | provisional | none | — |
-| codex | `gpt-6.3-astra` | `medium` | tier above, 2026-12-11; user's main session | no | provisional | none | — |
+| codex | `gpt-6.3-astra` | `medium`, `high` | `execution`, `reasoning`, `verifier` since 2026-12-21, tier above, 2026-12-11; user's main session | no | provisional | none | — |
 | claude | `sonnet` | `high` | `execution`, `focused`; tier below | no | provisional | none | — |
 | codex | `gpt-6.1-terra` | `medium` | `focused`; tier below | no | provisional | none | — |
 | grok | `grok-4.7` | — | `verifier` | no | provisional | none | — |
