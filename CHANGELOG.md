@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Codex subagents that used GPT-6.2 Sol now use GPT-6.3 Astra. Each role
+  keeps its reasoning effort. Roles that use GPT-6.1 Terra or inherit the
+  session model are unchanged.
 - `go run ./tooling/checks full` runs the Go and the Python tests at the same
   time, after `go vet`, and shows the output of each when it ends. When one
   fails, the other still ends and shows its result.
