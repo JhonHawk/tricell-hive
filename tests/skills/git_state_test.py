@@ -441,19 +441,25 @@ class GitStateTest(unittest.TestCase):
         self.assertIn("502", data["pr"]["reason"])
         self.assertIs(data["base_in_head"], True)
 
-    def gate(self, pull=None, behind=0, runs=None, statuses=(), suites=(), reviews=(), broken=()):
+    def gate(self, pull=None, behind=0, merged_tree="merged", merged_base="b" * 40, runs=None, statuses=(),
+             suites=(), reviews=(), broken=()):
         """Run merge-gate on pull request 7 of a fake GitHub and return its
-        exit status and its JSON."""
-        repo, head = "repos/acme/widget", "a" * 40
+        exit status and its JSON. GitHub's test merge joins `merged_base` and
+        the head, whose tree is "tested", and holds `merged_tree`."""
+        repo, head, test_merge = "repos/acme/widget", "a" * 40, "c" * 40
         self.r.git(self.r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
         runs = [{"name": "unit", "status": "completed", "conclusion": "success"}] if runs is None else runs
         fixture = {
             f"{repo}/pulls/7": dict({
                 "number": 7, "state": "open", "merged_at": None, "draft": False, "mergeable": True,
                 "mergeable_state": "clean", "auto_merge": None, "user": {"login": "ana", "type": "User"},
-                "head": {"sha": head}, "base": {"ref": "release/1.0"},
+                "head": {"sha": head}, "base": {"ref": "release/1.0"}, "merge_commit_sha": test_merge,
                 "requested_reviewers": [], "requested_teams": []}, **(pull or {})),
-            f"{repo}/compare/release/1.0...{head}?per_page=1&page=2": {"behind_by": behind},
+            f"{repo}/compare/release/1.0...{head}?per_page=1&page=2": {
+                "behind_by": behind, "base_commit": {"sha": "b" * 40}},
+            f"{repo}/git/commits/{head}": {"tree": {"sha": "tested"}, "parents": [{"sha": "d" * 40}]},
+            f"{repo}/git/commits/{test_merge}": {
+                "tree": {"sha": merged_tree}, "parents": [{"sha": merged_base}, {"sha": head}]},
             f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": runs},
             f"{repo}/commits/{head}/status?per_page=100": {"statuses": list(statuses)},
             f"{repo}/commits/{head}/check-suites?per_page=100": {"check_suites": list(suites)},
@@ -487,6 +493,38 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual((gate["repo"], gate["head"]), ("acme/widget", "a" * 40))
         self.assertEqual(gate["pending_bots"], ["slow-bot[bot]"])
         self.assertEqual((gate["checks_count"], gate["reviews_count"], gate["comments_count"]), (1, 7, 1))
+
+    def test_merge_gate_accepts_a_base_whose_missing_commits_change_nothing(self):
+        # Each promotion leaves a merge commit on the environment branch that
+        # the branch it came from never holds.
+        code, gate = self.gate(behind=2, merged_tree="tested")
+        self.assertEqual((code, gate["verdict"], gate["holds"]), (0, "clear", []))
+        self.assertIs(gate["base_current"], True)
+
+    def test_merge_gate_holds_a_base_that_changes_files_or_must_be_in_the_head(self):
+        cases = {
+            "the base changes files": {},
+            "GitHub requires the head to hold the base": {
+                "merged_tree": "tested", "pull": {"mergeable_state": "behind"}},
+        }
+        for case, setup in cases.items():
+            with self.subTest(case):
+                code, gate = self.gate(behind=2, **setup)
+                self.assertEqual((code, gate["verdict"]), (3, "hold"))
+                self.assertEqual(gate["holds"], ["base: 2 commits of release/1.0 are missing from the head"])
+                self.assertIs(gate["base_current"], False)
+
+    def test_merge_gate_asks_for_another_read_without_a_current_test_merge(self):
+        cases = {
+            "it is of an earlier base": {"merged_base": "e" * 40},
+            "GitHub has none": {"pull": {"merge_commit_sha": None}},
+        }
+        for case, setup in cases.items():
+            with self.subTest(case):
+                code, gate = self.gate(behind=2, merged_tree="tested", **setup)
+                self.assertEqual((code, gate["verdict"], gate["holds"]), (3, "check", []))
+                self.assertIsNone(gate["base_current"])
+                self.assertIn("release/1.0", gate["to_check"][0])
 
     def test_merge_gate_names_each_hold(self):
         cases = {
@@ -536,6 +574,10 @@ class GitStateTest(unittest.TestCase):
                 code, gate = self.gate(broken=[part])
                 self.assertEqual((code, gate["verdict"]), (1, "unknown"))
                 self.assertIn("502", gate["errors"][0])
+        with self.subTest("the test merge"):
+            code, gate = self.gate(behind=2, broken=["git/commits"])
+            self.assertEqual((code, gate["verdict"]), (1, "unknown"))
+            self.assertIn("502", gate["errors"][0])
 
     def test_merge_gate_output_stays_small_on_a_large_pull_request(self):
         runs = [{"name": f"job-{n:03}\u202e\u2028 " + "x" * 2000, "status": "completed", "conclusion": "failure"} for n in range(300)]

@@ -28,8 +28,10 @@ repository.
 
 `merge-gate` reads one pull request from GitHub, changes nothing and never
 merges. It prints one JSON line: `repo` and `head` (what it read),
-`base_current` (the head contains the live base branch), `holds` (what stops
-the merge), `to_check` (what needs a decision, such as a check that failed or
+`base_current` (the head contains the live base branch, or merging the two
+leaves the head's files as they are and GitHub does not require the head to
+contain it; null while GitHub's test merge is not of both), `holds` (what
+stops the merge), `to_check` (what needs a decision, such as a check that failed or
 still runs, a workflow that waits for approval or an approval of an earlier
 commit),
 `pending_bots` (bots asked for a review, which hold nothing), `auto_merge` and
@@ -393,9 +395,22 @@ class State:
         holds, to_check = gate["holds"], gate["to_check"]
         if "error" not in compared:
             behind = compared["behind_by"]
-            gate["base_current"] = behind == 0
-            if behind != 0:
-                holds.append(f"base: {behind} commits of {base} are missing from the head")
+            if behind == 0:
+                current = True
+            elif pr.get("mergeable") is False or pr.get("mergeable_state") == "behind":
+                current = False
+            else:
+                current = self.collect(
+                    lambda: self.merge_keeps_head_files(repo, pr, compared["base_commit"]["sha"], head))
+            if isinstance(current, dict):
+                gate["errors"].append(f"test merge: {current['error']}")
+            else:
+                gate["base_current"] = current
+                if current is None:
+                    to_check.append(f"base: {behind} commits of {base} are missing from the head and GitHub has "
+                                    "no test merge of both yet; run it again, or compare the trees with git")
+                elif not current:
+                    holds.append(f"base: {behind} commits of {base} are missing from the head")
         if pr.get("draft"):
             holds.append("draft")
         if pr.get("mergeable") is False:
@@ -434,6 +449,18 @@ class State:
             to_check.append(f"GitHub reports the merge state {merge_state}")
         gate["verdict"] = ("unknown" if gate["errors"] else "hold" if holds else "check" if to_check else "clear")
         return gate
+
+    def merge_keeps_head_files(self, repo, pr, base_head, head):
+        """Whether GitHub's test merge of the live base and the head has the
+        head's tree, so the checks that passed on the head cover the result;
+        None when GitHub has no test merge of those two commits."""
+        if not pr.get("merge_commit_sha"):
+            return None
+        merge = self.gh_api(f"{repo}/git/commits/{pr['merge_commit_sha']}")
+        # GitHub can still name the test merge of an earlier base or head.
+        if [parent["sha"] for parent in merge["parents"]] != [base_head, head]:
+            return None
+        return merge["tree"]["sha"] == self.gh_api(f"{repo}/git/commits/{head}")["tree"]["sha"]
 
     def suites_without_runs(self, repo, head):
         """The check suites that ended with no check run and did not pass, such
