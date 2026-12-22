@@ -395,9 +395,17 @@ class TasksScriptTest(unittest.TestCase):
                 self.assertEqual(self.run_tasks(loose, *ready).returncode, 2, effects)
             refused = self.folder(Path(tmp) / "refused", tasks=plan(line.format("**refused** (G3 C)")))
             self.assertEqual(self.run_tasks(refused, *ready).returncode, 0)
+            for n, growth in enumerate(("", "growth: not asked · ", "growth: <extend or stop> · ", "sin ampliación · ")):
+                scope = line.replace("growth: extend · ", growth).format("approved (G3 A)")
+                narrowed = self.run_tasks(self.folder(Path(tmp) / f"growth{n}", tasks=plan(scope)), *ready)
+                self.assertEqual(narrowed.returncode, 2, growth)
+                self.assertIn("growth: extend", narrowed.stderr)
+                self.assertIn("line 18", narrowed.stderr)
+            declined = line.replace("growth: extend · ", "").format("refused (G3 C)")
+            self.assertEqual(self.run_tasks(self.folder(Path(tmp) / "declined", tasks=plan(declined)), *ready).returncode, 0)
             nested = line.format("approved (G3 A)").rstrip("\n") + "\n  - warning: replaces the staging queue\n\n"
             for n, effects in enumerate((nested, "- None: the tasks take no effect on an external system.\n\n",
-                                         "- staging account · **answer**: approved (G3 A)\n\n")):
+                                         "- staging account · **growth**: stop · **answer**: approved (G3 B)\n\n")):
                 fine = self.folder(Path(tmp) / f"fine{n}", tasks=plan(effects))
                 self.assertEqual(self.run_tasks(fine, *ready).returncode, 0, effects)
             started = time.monotonic()

@@ -37,8 +37,8 @@ lines up to the next `##` or `###` heading.
 - status-set: writes the value of the `| Status | … |` row of the header table, above the first
   `##` heading. The value stays in English whatever the session language. Exit 2 when the row
   or the value is invalid, and for `Ready for flow-build` when a list line of `## Effects`
-  lacks `answer: approved` or `answer: refused`: it names each such line, and the plan stays
-  as it was.
+  lacks `answer: approved` or `answer: refused`, or is approved without `growth: extend` or
+  `growth: stop`: it names each such line, and the plan stays as it was.
 - execution: init, check, update and validate-handoff keep a local execution record (see
   ../references/execution-record.md). Its grant_ref names a section of this plan
   (`<YYYY-MM-DD>-<work>.plan.md#decisiones`), its criteria are the `AC<n>` lines of the plan,
@@ -171,18 +171,21 @@ EFFECTS_HEADING = re.compile(r"^##\s+(?:Effects|Efectos)\s*$")
 SCOPE_LINE = re.compile(r"^(\s*)[-*]\s+(\S.*)$")
 ANSWER_FIELD = re.compile(r"^[*_`]*answer[*_`]*\s*:(.*)$", re.IGNORECASE)
 ANSWERED = re.compile(r"^[\s*_`]*(?:approved|refused)\b", re.IGNORECASE)
+APPROVED = re.compile(r"^[\s*_`]*approved\b", re.IGNORECASE)
+GROWTH_FIELD = re.compile(r"^[*_`]*growth[*_`]*\s*:[\s*_`]*(?:extend|stop)\b", re.IGNORECASE)
 
 
-def unanswered_scopes(lines):
-    """`line <n>: <scope>` for each scope line of `## Effects` whose `answer:` field is not approved or refused.
+def open_scopes(lines):
+    """The scope lines of `## Effects` to settle, as `line <n>: <scope>`, in two lists.
 
-    A scope line is a top-level list item, or a nested one with `·` fields; a `None:` item and
+    The first holds those whose `answer:` field is not approved or refused; the second, the
+    approved ones without `growth: extend` or `growth: stop`. A scope line is a top-level list item, or a nested one with `·` fields; a `None:` item and
     a nested note are not scopes.
     """
     start = next((i for i, line in enumerate(lines) if EFFECTS_HEADING.match(line)), None)
     if start is None:
-        return []
-    found = []
+        return [], []
+    unanswered, no_growth = [], []
     for i in range(start + 1, len(lines)):
         if LEVEL2.match(lines[i]):
             break
@@ -194,16 +197,21 @@ def unanswered_scopes(lines):
             continue
         answer = next((found_answer.group(1) for found_answer in map(ANSWER_FIELD.match, fields) if found_answer), "")
         if not ANSWERED.match(answer):
-            found.append(f"line {i + 1}: {fields[0]}")
-    return found
+            unanswered.append(f"line {i + 1}: {fields[0]}")
+        elif APPROVED.match(answer) and not any(map(GROWTH_FIELD.match, fields)):
+            no_growth.append(f"line {i + 1}: {fields[0]}")
+    return unanswered, no_growth
 
 
 def cmd_status_set(lines, args):
     require(args.value in STATUS_VALUES, f"status must be one of: {', '.join(STATUS_VALUES)}")
     if args.value == "Ready for flow-build":
-        pending = unanswered_scopes(lines)
+        pending, no_growth = open_scopes(lines)
         require(not pending, "`## Effects` holds a scope without `answer: approved` or `answer: refused` (" + "; ".join(pending)
                 + "): ask its scope permission, or keep the plan Draft and list the scope as open")
+        require(not no_growth, "`## Effects` holds an approved scope without `growth: extend` or `growth: stop` ("
+                + "; ".join(no_growth) + "): record the option the user chose; a permission in the user's own words "
+                "is `growth: extend` for a non-production target and `growth: stop` for a production one")
     for i, line in enumerate(lines):
         if LEVEL2.match(line):
             break

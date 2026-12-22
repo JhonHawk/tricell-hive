@@ -12,6 +12,26 @@ raise the minor or the patch version.
 
 ### Changed
 
+- In an environment before production, approving a scope and extending it now
+  also covers interruptions the work itself ends, test accounts and records it
+  creates, and the settings the project's promotion procedure turns on and off,
+  when they expose no data and do not affect production. A
+  permission given in the user's own words, such as "the promotion to QA is
+  approved", counts as that answer: the agent neither asks it again nor records
+  it narrower, and `tasks.py status-set "Ready for flow-build"` refuses an
+  approved scope without `growth: extend` or `growth: stop`. Production,
+  spending over the ceiling, irreversible effects, changes to data the work did
+  not create, data exposure and wider access still ask.
+- A project that requires approving the exact versions gets one question per
+  candidate, together with its activation. In any other, a later fix of the
+  same work reaches the environments before production under the same answer.
+- That a defect blocking authorized work could be fixed in another way is no
+  longer a reason to ask. A fix is still asked when it drops requested
+  behavior, weakens a protection, is not a small understood change, or changes
+  stored data or an outside contract, besides the cases that already asked.
+- Merging without `--admin` with an account that a ruleset allows to update
+  the branch no longer counts as bypassing a protection, when every other rule
+  of the branch is met.
 - Codex subagents that used GPT-6.2 Sol now use GPT-6.3 Astra. Each role
   keeps its reasoning effort. Roles that use GPT-6.1 Terra or inherit the
   session model are unchanged.
