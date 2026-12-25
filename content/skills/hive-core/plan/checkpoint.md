@@ -10,9 +10,9 @@ Keep a checkpoint in the `## Checkpoint` section of the plan file with `tasks.py
 
 When pausing, record with `--unwritten "<text>"` what no file holds yet, such as a decision or a next step known only to this session, and `--unwritten none` once it is written. Each time the flow reads a stage packet or a conditional leaf, record it with `--rules "<flow>/<packet>.md · extra: <leaf>"`, and each code principle that changed a decision with `--principles "<name>"`, or `--principles none`.
 
-With a plan kept in the conversation, or without a plan when the work has an approved example of [create-design](../../create-design/SKILL.md), keep the checkpoint in a file named after the work in the host's temporary location, written at the start and after each task. It adds:
+With a plan kept in the conversation, or without a plan when the work has an approved example of [create-design](../../create-design/SKILL.md) or an [objective](../build/background-wait.md), keep the checkpoint in a file named after the work in the host's temporary location, written at the start and after each task. It adds:
 
-- the decisions, criteria and pending task IDs;
+- the objective, decisions, criteria and pending task IDs;
 - the viewer work key, the worktree's path and branch and the approved example's record, each if any;
 - each resource the work created outside the repository with its location.
 
@@ -22,7 +22,7 @@ A host's native task list mirrors the tasks and is relisted after a compaction w
 
 After a compaction during work, before you reply or end the turn, read in this order:
 
-1. the checkpoint;
+1. the checkpoint and the plan's `## Objective`;
 2. the `HIVE.local.md` files «Local instructions» names;
 3. the packets its `Rules:` line names (or, when a packet is missing, the leaves its flow's entry line names) and its extra leaves;
 4. persistent memory, through the memory's read tools, such as `mem_context`.

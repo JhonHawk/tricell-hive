@@ -4,7 +4,7 @@ Read before ending a message that reports, hands over or closes, or offering a s
 
 | Way of ending | It ends with |
 | --- | --- |
-| Analysis, explanation, review or diagnosis the user asked for without asking for a change | Its findings, then [the reply block](#the-reply-block); it recommends no flow the user did not ask for, and when the findings confirm a defect in the current project, one reply fixes it. |
+| Analysis, explanation, review or diagnosis the user asked for without asking for a change, not one made on the way to approved work, which [waits](../build/background-wait.md#the-users-objective) covers | Its findings, then [the reply block](#the-reply-block); it recommends no flow the user did not ask for, and when the findings confirm a defect in the current project, one reply fixes it. |
 | Assessment of a ticket the user picked for research | When the findings confirm work the ticket asks for, [the next-step block](#the-next-step-block) toward `flow-plan`, or `flow-build` for a small understood change ([proportionality](../plan/proportionality.md)), unless the design stage of [hive-mode](../../hive-mode/SKILL.md) sends it to its own block; otherwise as the first row. |
 | Hand-over to another flow | [The next-step block](#the-next-step-block). |
 | Explicit close | The report, then [the close footer](#the-close-footer), then the waiting line of [questions](questions.md) «Format». |

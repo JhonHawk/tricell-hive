@@ -42,7 +42,7 @@ Repairing the local environment the work needs, such as reinstalling or relinkin
 
 When the user changes the work while it is open, classify the change as [scope changes](../hive-core/plan/scope-changes.md) sets. When a blocker or a failure stops a task, report it as [reasons and blockers](../hive-core/messages/reasons-and-blockers.md) sets.
 
-Between tasks, continue with the next tool call instead of ending the turn with a progress report. Settle a fact the work needs as [questions](../hive-core/messages/questions.md) criterion e sets, instead of asking it. End the turn only:
+Between tasks, continue with the next tool call instead of ending the turn with a progress report, as [waits](../hive-core/build/background-wait.md#the-users-objective) sets for an intermediate result. End the turn only:
 
 - to ask the decisions criteria a–f of [questions](../hive-core/messages/questions.md) send, in the rounds that leaf sets, once no remaining task can proceed without one of them; until then, continue with the tasks that do not depend on them;
 - to ask a round a step of this skill sets or that [questions](../hive-core/messages/questions.md) lists among the rounds other rules set, an effect the [effects round](../hive-core/plan/external-effects.md) does not let you take, or at a stop [first view](references/first-view.md) sets;
