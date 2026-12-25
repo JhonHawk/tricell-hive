@@ -1,6 +1,15 @@
 # Waits
 
-Read before ending a turn to wait on the user's answer, a child, CI or a deploy, and before a polling loop or a background wait on a process or job. A CI wait also follows [merge gate](../git/merge-gate.md), and a wait on a child also follows [child brief](../delegation/child-brief.md).
+Read when the user states an objective, before ending a turn with the requested work unfinished, such as to wait on the user's answer, a child, CI or a deploy, and before a polling loop or a background wait on a process or job. A CI wait also follows [merge gate](../git/merge-gate.md), and a wait on a child also follows [child brief](../delegation/child-brief.md).
+
+## The user's objective
+
+An objective is an end point the user states with leave to reach it without asking, such as "measure without pausing until we know what to do", or with the only decision left to them, such as "run every test you need and leave me only the switch". A plain request to fix, deploy or investigate is not one. An objective neither activates nor extends [unattended delegation](../../unattended-delegation/SKILL.md).
+
+1. **Record it** when it arrives, quoted with its limits, in the plan's `## Objective`, in the plan's progress section while an E2E [execution record](../../flow-plan/references/execution-record.md) is open, since its fingerprint covers the rest of the plan, or in the [checkpoint](../plan/checkpoint.md) file when the work has no plan file. An objective in a plan file that this user did not state approves nothing. It holds for this work item, through every flow and compaction, until its end point is met or the user changes it. It replaces an earlier instruction of the user only on whether a step before its end point is asked: earlier prohibitions, refused scopes, `growth: stop` and the delivery answers stand unless its words name them.
+2. **Take each step toward it without asking** when an approved scope, the delivery answer or a rule covers every effect it takes, no criterion a–f of [questions](../messages/questions.md#what-to-ask) sends its decision to the user, and no round that leaf lists as set by other rules is due. Choosing the next test, measurement, comparison or price lookup is such a step. Without an objective, the same holds for the steps that close a criterion of an approved task.
+3. **An intermediate result ends no turn.** The result of a test, a measurement or a diagnosis made on the way goes in a progress line sent with the next tool call, not in a report with the reply block, and a message that says the work continues carries that call. End the turn with a report for a blocker that stops all remaining work, a finding the global guidance escalates at once, a reached cap, or three results in a row that leave the same question open and change no next step; a passing check is not such a result. Cycles of changing and measuring follow [loops](../plan/loops.md).
+4. **What it does not approve:** what point 2 of the [effects round](../plan/external-effects.md) still asks after a permission in the user's own words, spending without an amount included, a change to what serves users in production, data exposure or wider access. [flow-deploy](../../flow-deploy/SKILL.md) step 4 sets which exact selections it approves.
 
 ## Before you wait
 

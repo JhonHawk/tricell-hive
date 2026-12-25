@@ -43,7 +43,7 @@ verified.
   you, not a hang.
 - While a card is open it covers the screen (an open Claude Code issue), so each
   card carries the context needed to answer on its own.
-- A round of decisions comes in the card or in the message, as the agent chooses, after its report; the round appears once per turn, not in both, unless the card closed by itself.
+- A round of decisions comes in the card or in the message, as the agent chooses, after its report; the round appears once per turn, not in both, unless the card closed by itself or is one that does not wait and is still pending when the turn ends.
   Dismissing the card with Esc stops the turn, and what the agent does next
   depends on what you write: see «If you cancel a card» below.
 - A session isolated in a worktree has its `Edit` and `Write` of the main
@@ -82,7 +82,8 @@ verified.
   `❓` title, options with their effects, the recommended one marked (★), and a
   `➡️` reason). The round goes in the chat when no tool waits for your answer and
   in a headless run, a helper or unattended work.
-  The round appears once per turn, in one of the two. A choice asked as loose
+  The round appears once per turn, in one of the two, except that a card still
+  pending when the turn ends is also written in full in the last message. A choice asked as loose
   prose or a reply offer, such as "interactive or hold?" or "reply «automatic»",
   is the one form that fails, on every host. Sessions observed on 2026-11-19 and
   2026-11-24 (Codex 0.170.0 and 0.172) showed that form for the delivery

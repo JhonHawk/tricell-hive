@@ -30,7 +30,7 @@ rule: <the rule> · screen <name, or none> · <status> · found by <drawer | rev
 
 ## Objective
 
-<What happens today, and what happens when the change is done.>
+<What happens today, and what happens when the change is done. Any objective the user stated, quoted, as the waits leaf sets.>
 
 ## Scope and acceptance
 
