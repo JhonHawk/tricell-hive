@@ -17,10 +17,11 @@ raise the minor or the patch version.
   holds them until that point, in every flow and after a compaction. A test, a
   measurement or a diagnosis on the way is a progress line and no longer ends
   the turn, also when it serves an approved task. Those words also approve the
-  exact versions of the steps before that point; in production, only for a step
-  checked to change nothing that serves users. Spending without an amount,
-  irreversible effects, refused permissions, wider access and production changes
-  still ask, and a plain request to fix or deploy grants none of this.
+  exact versions of the steps before that point and putting them in place; in
+  production, only for a step checked to change nothing that serves users.
+  Spending without an amount, irreversible effects, wider access and production
+  changes still ask, a permission you refused stays refused, and a plain request
+  to fix or deploy grants none of this.
 - A question card that is still pending when the agent ends its turn is also
   written in full in the last message, instead of a line that only names its ID.
 - In an environment before production, approving a scope and extending it now

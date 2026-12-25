@@ -22,7 +22,7 @@ A host's native task list mirrors the tasks and is relisted after a compaction w
 
 After a compaction during work, before you reply or end the turn, read in this order:
 
-1. the checkpoint and the plan's `## Objective`;
+1. the checkpoint and the user's objective;
 2. the `HIVE.local.md` files «Local instructions» names;
 3. the packets its `Rules:` line names (or, when a packet is missing, the leaves its flow's entry line names) and its extra leaves;
 4. persistent memory, through the memory's read tools, such as `mem_context`.
