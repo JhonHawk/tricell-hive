@@ -20,7 +20,7 @@ Before step 1, open [ticket status](playbooks/ticket-status.md) when the user as
    - A request whose deliverable is a requirement document, such as the PRD, the functional requirements or the business rules of a module or feature, or the validation of one someone else wrote, continues into [create-prd](../create-prd/SKILL.md) in the same turn, which reads the source and asks its own questions.
    - When one bounded lookup (as the global guidance's «Proportionality» defines it) answers a question, report the answer with its source and uncertainty, and stop.
 1. **Read before asking.** Before the first read, unless the reads fit one bounded lookup, write in the message the aspects the answer needs, the sources each takes and which go to a child under step 4. Then read the code, the ticket with its comments (also when a child reads it for you), and the configuration and verified memory the request touches; these reads count toward step 4's limits.
-2. **Play the request back.** State in your words what the user wants, for whom and why, with what you found: a conflict, a false premise, a cheaper path, or that the request is really several. Name the playbook you pick, or that none fits ([Pick the playbook](#pick-the-playbook)).
+2. **Play the request back.** State in your words what the user wants, for whom, why and where the result must be real, with what you found: a conflict, a false premise, a cheaper path, or that the request is really several. Name the playbook you pick, or that none fits ([Pick the playbook](#pick-the-playbook)).
    - When the user selects two or more tickets to assess or work on, read [multi-ticket](references/multi-ticket.md).
 3. **Ask what is missing.** When something that changes what gets built is still open, such as why now, what success looks like, what must not happen or what they already tried, ask an open question as [asking a round](../hive-core/messages/questions.md) sets.
 4. **Investigate what is unknown.**
@@ -56,10 +56,10 @@ Pick at most one and read its file in `playbooks/`, when it has one, before step
 
 | Playbook | Work and what is specific to it |
 | --- | --- |
-| `feature` | new behavior, no screen (a screen is `ui-change`): `flow-plan`, or `flow-build` for a small understood change; `flow-deploy` only when the user asks to promote |
+| `feature` | new behavior, no screen (a screen is `ui-change`): `flow-plan`, or `flow-build` for a small understood change; `flow-deploy` when the user asks to promote or the plan's route reaches an environment |
 | `ui-change` | a screen added or changed: [playbook](playbooks/ui-change.md) |
 | `bugfix` | a defect to fix: `flow-build` for a small understood change, otherwise `flow-plan`. A fix that changes stored data, or whose cause lies in it, continues as `data-change`; a restructuring the fix needs is a separate `refactor` |
-| `hotfix` | a production defect that cannot wait: `flow-build` for the fix, `flow-verify`, then `flow-deploy` through [urgent fixes](../flow-deploy/references/urgent-fixes.md), which owns the definition, the mitigation rules, the hotfix branch and the postmortem. Each environment asks its own authorization, and before each one the other commits it would carry are listed and asked about |
+| `hotfix` | a production defect that cannot wait: `flow-build` for the fix, `flow-verify`, then `flow-deploy` through [urgent fixes](../flow-deploy/references/urgent-fixes.md), which owns the definition, the mitigation rules, the hotfix branch and the postmortem. Each environment no approved scope covers asks its own authorization, and before each one the other commits it would carry are listed and asked about |
 | `data-change` | stored data or a migration: [playbook](playbooks/data-change.md) |
 | `dependency-security` | a dependency or a published advisory: [playbook](playbooks/dependency-security.md) |
 | `infra-ci` | infrastructure, CI or tooling: `flow-plan`, `flow-build`, `flow-verify`, `flow-deploy` when the change reaches an environment. Name the run of the changed pipeline as the place a criterion is observed, and read [infrastructure naming](../hive-core/plan/infra-naming.md) before choosing or creating a resource or repository name, or when infrastructure code generates it |

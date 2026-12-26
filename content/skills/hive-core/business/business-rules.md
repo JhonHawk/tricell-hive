@@ -13,7 +13,7 @@ A rule is **stated** when the request, the ticket (description, criteria or comm
 When a decision, or a rule you or a child assumed, adds, replaces or cancels a business rule, record it in the same turn, in any flow:
 
 - The user decides a rule no source stated, or one that replaces a stated or recorded rule: write it `approved`, and the replaced rule `cancelled`.
-- The main thread adopts a rule without asking: write it `assumption` and list it as [questions](../messages/questions.md) «Decide and list» sets; an answer can turn it into a decision. A rule that fails the `assumption` test of the [rule record](business-record.md) is asked as a decision, as [decision format](../messages/questions.md) sets.
+- The main thread adopts a rule without asking: write it `assumption` and list it as [questions](../messages/questions.md) «Decide and list» sets; an answer can turn it into a decision. A rule that fails the `assumption` test of the [rule record](business-record.md) is asked as a decision, as [decision format](../messages/questions.md) sets; on an approved route it is taken and listed too, unless [when to stop](../build/background-wait.md#when-to-stop) sends it.
 - A child reports a rule it had to assume: check it against the sources, record it the same way and state it. A child never writes the record, the ticket or the design file; the brief of a child that builds or draws asks it to report each such rule.
 - A flow starts after research: write as `approved` each rule the user decided in research that no source states. Research itself writes no record and no ticket.
 

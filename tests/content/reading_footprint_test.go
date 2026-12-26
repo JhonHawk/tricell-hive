@@ -176,8 +176,10 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// The prune round of 2026-12-09 (D6) lowered it to 193400 B, which
 				// the user kept as its maximum the same day (D8 A). The free question
 				// channel of 2026-12-20 (D6 A) took the union to 192705 B and the
-				// ceiling to 193100 B.
-				const planBuildReadingCeiling = 193100
+				// ceiling to 193100 B. The route to the end point of 2026-12-25 (D4 A)
+				// moved the stop list to a leaf this route does not read, and the ceiling
+				// went to 192888 B.
+				const planBuildReadingCeiling = 192888
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
 					t.Error(problem)

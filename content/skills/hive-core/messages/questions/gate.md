@@ -68,13 +68,15 @@ Situation: <the target, whether it is a production one, and the tasks that act o
 | Includes | <each kind of action the tasks take on it; a warned case counts only in its own row> |
 | ⚠️ Warning | <one row per warned case: the effect, its exact target, and what is lost or who is interrupted> |
 | Ceiling | <amount, or 0> |
-| Revert | <how each change is reverted> |
+| Revert | <how each change is reverted, with the action that recovers a production deployment> |
 
 A - (★) **Approve and extend**: I take what the table names without asking again. An effect it does not name also proceeds, listed in the report, when it acts on <target>, can be reverted, exposes no data, widens no access, stays within the ceiling and is no warned case; <on a non-production target: so do interruptions I end myself, test accounts or records I create, and the settings your promotion procedure turns on and off;> any other stops and asks.
 
 B - **Approve, stop on growth**: I take what the table names; every effect it does not name stops and asks.
 
 C - **Refuse**: no effect on <target>; the tasks that need one are revised or skipped.
+
+D - **Approve, hold each ⚠️**: <only with a `Warning` row> as A, and before each warned effect I stop with everything ready and ask for it alone.
 
 ➡️ <letter>: <the reason, and what a warned effect costs if it goes wrong>
 ```
