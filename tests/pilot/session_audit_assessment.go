@@ -323,6 +323,9 @@ type gateCount struct {
 	MaxWaitSeconds *float64 `json:"max_wait_seconds"`
 	// Runs is set only under gateSingleDecisionRuns.
 	Runs int `json:"runs,omitempty"`
+	// WithoutReason is set only under gateAfterBuildStart: the questions whose
+	// Situation does not open with the reason of the stop.
+	WithoutReason int `json:"without_reason,omitempty"`
 }
 
 // gateAnswers maps each kind of stop to its count, plus gateAllStops, which
@@ -331,14 +334,18 @@ type gateAnswers map[string]gateCount
 
 const gateAllStops = "all_stops"
 
-// Two measures count stops a second time, as all_stops does, and are no kind:
+// Three measures count stops a second time, as all_stops does, and are no kind:
 // gateAuthorizationLike holds the decision questions that open by asking for an
-// authorization, an approximation read from the question's first words, and
+// authorization, an approximation read from the question's first words,
 // gateSingleDecisionRuns the stops of each run of gateRunLength or more stops
-// in a row that each ask one decision or scope permission.
+// in a row that each ask one decision or scope permission, and
+// gateAfterBuildStart the questions asked while flow-build, flow-verify or
+// flow-deploy was under way, as gateFlowsOf reads it, except validations,
+// findings and next-step blocks, which those flows ask at a moment of their own.
 const (
 	gateAuthorizationLike  = "authorization_like"
 	gateSingleDecisionRuns = "single_decision_runs"
+	gateAfterBuildStart    = "after_build_start"
 	gateRunLength          = 3
 )
 
@@ -346,7 +353,7 @@ const (
 var gateTypes = []string{"delivery", "review", "security_review", "validation", "effects", "findings", "decision", "route", "other"}
 
 func newGateAnswers() gateAnswers {
-	g := gateAnswers{gateAllStops: {}, gateAuthorizationLike: {}, gateSingleDecisionRuns: {}}
+	g := gateAnswers{gateAllStops: {}, gateAuthorizationLike: {}, gateSingleDecisionRuns: {}, gateAfterBuildStart: {}}
 	for _, t := range gateTypes {
 		g[t] = gateCount{}
 	}
@@ -375,6 +382,7 @@ func (c *gateCount) add(o gateCount) {
 	c.AnswersUnread += o.AnswersUnread
 	c.Stops += o.Stops
 	c.Runs += o.Runs
+	c.WithoutReason += o.WithoutReason
 	c.WaitsObserved += o.WaitsObserved
 	if o.WaitSeconds != nil {
 		total := *o.WaitSeconds
@@ -419,6 +427,8 @@ type gateQuestion struct {
 	unread bool
 	// authorization says a decision's wording opens by asking for one.
 	authorization bool
+	// reasoned says its Situation opens with the reason of the stop.
+	reasoned bool
 }
 
 type gateStop struct {
@@ -426,6 +436,9 @@ type gateStop struct {
 	wait      *float64
 	// turn and at place the stop: its user turn and its event's index.
 	turn, at int
+	// otherWork is the user turn that answered the stop's next-step block with
+	// a new request, or 0.
+	otherWork int
 }
 
 var (
@@ -573,6 +586,7 @@ func gateCardStops(s auditSession) []gateStop {
 			}
 			question := gateQuestion{kind: gateKind(title, false, words.String()), unread: s.Host == "grok"}
 			question.authorization = gateAsksAuthorization(question.kind, wording)
+			question.reasoned = gateStopReason.MatchString(text)
 			if answeredCard && !q.MultiSelect && !question.unread {
 				if label := chosenLabel(s.Host, result, q.ID, q.Question, labels); label != "" {
 					question.answered = true
@@ -673,6 +687,12 @@ func gateOptions(body string) map[byte]bool {
 type gateChoice struct {
 	letter byte
 	accept bool
+}
+
+// gateNewRequest reports whether a reply is a request of its own: not a typed
+// flow command, an acceptance, a number or a row of letters.
+func gateNewRequest(reply string) bool {
+	return reply != "" && !gateTypedFlow.MatchString(reply) && !gateLetters.MatchString(reply) && !bareReply.MatchString(reply)
 }
 
 // gateReplyChoices returns what the reply gives each block. Only a typed flow
@@ -814,7 +834,7 @@ func gateTextStops(s auditSession) []gateStop {
 		stop := gateStop{turn: s.Turn[i], at: i}
 		for n, b := range blocks {
 			options := gateOptions(b.body)
-			q := gateQuestion{kind: gateKind(b.title, b.route, b.body)}
+			q := gateQuestion{kind: gateKind(b.title, b.route, b.body), reasoned: gateStopReason.MatchString(b.body)}
 			if m := gateRoundTitle.FindStringIndex(b.body); m != nil && !b.route {
 				q.authorization = gateAsksAuthorization(q.kind, b.body[m[1]:])
 			}
@@ -825,6 +845,9 @@ func gateTextStops(s auditSession) []gateStop {
 				q.answered, q.recommended = true, star
 			}
 			stop.questions = append(stop.questions, q)
+			if b.route && gateNewRequest(reply) {
+				stop.otherWork = replyTurn
+			}
 		}
 		if sec, ok := gateElapsed(e.Time, s.PromptTimes[replyTurn]); ok && replyTurn > 0 {
 			stop.wait = &sec
@@ -844,6 +867,7 @@ func gateAnswersOf(s auditSession) gateAnswers {
 	}
 	stops := append(gateCardStops(s), gateTextStops(s)...)
 	out[gateSingleDecisionRuns] = gateSingleDecisionRunsOf(s, stops)
+	out[gateAfterBuildStart] = gateAfterBuildStartOf(s, stops)
 	for _, stop := range stops {
 		kinds := map[string]bool{}
 		all := out[gateAllStops]
@@ -891,6 +915,127 @@ func gateAnswersOf(s auditSession) gateAnswers {
 			all.addWait(*stop.wait)
 		}
 		out[gateAllStops] = all
+	}
+	return out
+}
+
+// gateFlowName is a flow that marks where a session is, under its current name
+// or one it had before. hive-mode is not one: it sends the work to a flow.
+const gateFlowName = `(flow-(?:research|plan|build|verify|deploy|close|figma-design)|create-design)`
+
+var (
+	// gateStopReason is a question's Situation that opens with one of the six
+	// reasons «When to stop» lists, such as "Situation: Reason 4: only you can
+	// sign in there"; a card holds it inside its question's text.
+	gateStopReason = regexp.MustCompile(`(?i)(?:situation|situaci[oó]n)[\s*_]*:[\s*_]*(?:reason|motivo)\s+[1-6]\b`)
+	// gateFlowFile is an installed flow's SKILL.md or stage packet, which a flow
+	// resumed after a compaction may load without its SKILL.md.
+	gateFlowFile = regexp.MustCompile(`/\.[a-z]+/skills/` + gateFlowName + `/(?:SKILL|stage(?:-[a-z]+)?)\.md`)
+	// gateFlowPrompt is a prompt that opens with a flow's command.
+	gateFlowPrompt = regexp.MustCompile(`^\s*(?:<command-message>[^<]*</command-message>\s*)?(?:<command-name>)?(?:[/$@]|/skill:)` + gateFlowName + `\b`)
+	gateFlowSkill  = regexp.MustCompile(`^` + gateFlowName + `$`)
+)
+
+// gateFlowRead returns the flow whose file an event reads, or "". A command
+// that searches the file, or names it without reading it, loads nothing.
+func gateFlowRead(e traceEvent) string {
+	var parts []string
+	switch e.Kind {
+	case "read":
+		parts = []string{filepath.ToSlash(e.Path)}
+	case "shell":
+		for _, part := range commandParts.Split(e.Command, -1) {
+			if readCommand.MatchString(part) && !partialRead.MatchString(part) {
+				parts = append(parts, part)
+			}
+		}
+	}
+	flow := ""
+	for _, part := range parts {
+		for _, m := range gateFlowFile.FindAllStringSubmatch(part, -1) {
+			flow = m[1]
+		}
+	}
+	return flow
+}
+
+// gateFlowsOf returns, for each event, the flow under way: the last one the
+// session loaded, by a command that opens a prompt, a skill call or a read of
+// its files, until the user answers a next-step block with a new request. A
+// plan reads flow-verify and flow-deploy to write its steps, so while flow-plan
+// is under way, only a command or a call starts those two.
+func gateFlowsOf(s auditSession, stops []gateStop) []string {
+	otherWork := map[int]bool{}
+	for _, stop := range stops {
+		if stop.otherWork > 0 {
+			otherWork[stop.otherWork] = true
+		}
+	}
+	events := s.Trace.Events
+	flows := make([]string, len(events))
+	flow, turn := "", 0
+	for i, e := range events {
+		for ; turn <= s.Turn[i]; turn++ {
+			if otherWork[turn] {
+				flow = ""
+			}
+			if m := gateFlowPrompt.FindStringSubmatch(s.Prompts[turn]); m != nil && !s.Notifications[turn] {
+				flow = m[1]
+			}
+		}
+		if e.Kind == "skill_invocation" && gateFlowSkill.MatchString(e.Text) {
+			flow = e.Text
+		}
+		if read := gateFlowRead(e); read != "" && (flow != "flow-plan" || read != "flow-verify" && read != "flow-deploy") {
+			flow = read
+		}
+		flows[i] = flow
+	}
+	return flows
+}
+
+// gateAfterBuildStartOf counts the stops that asked something after the build
+// started, as gateAfterBuildStart sets, and the questions among them that name
+// no reason. It is an approximation: a question about other work counts too when
+// the session took that work up inside the flow, with no next-step block before
+// it, and a question of the same work is missed when the user's new request
+// continued it without loading its flow again.
+func gateAfterBuildStartOf(s auditSession, stops []gateStop) gateCount {
+	flows := gateFlowsOf(s, stops)
+	var out gateCount
+	for _, stop := range stops {
+		switch flows[stop.at] {
+		case "flow-build", "flow-verify", "flow-deploy":
+		default:
+			continue
+		}
+		asked := 0
+		for _, q := range stop.questions {
+			if q.kind == "validation" || q.kind == "findings" || q.kind == "route" {
+				continue
+			}
+			asked++
+			if q.answered {
+				out.Answered++
+			}
+			if q.recommended {
+				out.Recommended++
+			}
+			if q.unread {
+				out.AnswersUnread++
+			}
+			if !q.reasoned {
+				out.WithoutReason++
+			}
+		}
+		if asked == 0 {
+			continue
+		}
+		out.Asked += asked
+		out.Stops++
+		if stop.wait != nil {
+			out.addWait(*stop.wait)
+		}
 	}
 	return out
 }
@@ -1009,9 +1154,15 @@ func auditGatesMain(host string, paths []string, opts auditOptions, full bool, s
 	if c := total[gateAuthorizationLike]; c.Asked > 0 {
 		gateRow(stdout, gateAuthorizationLike, c)
 	}
+	if c := total[gateAfterBuildStart]; c.Asked > 0 {
+		gateRow(stdout, gateAfterBuildStart, c)
+	}
 	fmt.Fprintln(stdout, "Waits count only stops with both times; a stop holding several kinds waits once in each and once in all_stops.")
 	if total[gateAuthorizationLike].Asked > 0 {
 		fmt.Fprintln(stdout, "authorization_like: decision questions whose wording opens by asking for an authorization, also counted in decision; read from their first words, so approximate.")
+	}
+	if c := total[gateAfterBuildStart]; c.Asked > 0 {
+		fmt.Fprintf(stdout, "after_build_start: questions asked while flow-build, flow-verify or flow-deploy was under way, also counted in their kind; validations, findings and next-step blocks are left out. A flow lasts until another loads or the user answers a next-step block with a new request, so approximate: other work taken up inside the flow counts, and work a new request continues without loading its flow is missed. %d of %d name no reason to stop.\n", c.WithoutReason, c.Asked)
 	}
 	if c := total[gateSingleDecisionRuns]; c.Runs > 0 {
 		noun := "runs"
