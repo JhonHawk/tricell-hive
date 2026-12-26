@@ -22,7 +22,7 @@ On an approved [route](../../flow-plan/references/route.md), stop for the user o
 5. a stop the delivery or [first view](../../flow-build/references/first-view.md) sets, such as the validation of a screen;
 6. at once: what the global guidance escalates, a reached cap, or three results in a row that leave the same question open and change no next step, a passing check not being one.
 
-Every other choice takes its recommended option, one that adds or drops no behavior against the plan, and goes in the list of decisions taken, which on a route has no maximum; an addition worth making, such as a check a rule proposes, is a finding. The approval also confirms the long checks its steps or tasks name. While [unattended delegation](../../unattended-delegation/SKILL.md) is active, its steps decide instead.
+Every other choice takes its recommended option, one that adds or drops no behavior against the plan, and goes in the list of decisions taken, which on a route has no maximum; an addition worth making, such as a check a rule proposes, is a finding. The approval also confirms the checks over 30 minutes its steps or tasks name; what a check spends or changes outside the repository needs its scope. Waiting on a child, CI or a job is no stop for the user and follows [before you wait](#before-you-wait). While [unattended delegation](../../unattended-delegation/SKILL.md) is active, its steps decide instead.
 
 Without an approved route, a turn stops for reasons 4 to 6, to ask the decisions criteria a–f send once no remaining task can proceed without one of them, to ask a round that a step of the flow or questions sets, or for an effect the [effects round](../plan/external-effects.md) does not let you take.
 

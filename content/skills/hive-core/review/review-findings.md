@@ -14,7 +14,7 @@ Read when a verify's reviews and the user's answer are in.
 
   - before the push when the delivery stops for validation;
   - at the `ready` stop with the pull request open, so a fix-now answer joins it, after which the pull request goes through [merge gate](../git/merge-gate.md) again before stopping;
-  - otherwise, including a finding that arrives after the push and the `automatic`, `direct-base` and `hold` deliveries, in the delivery report, or the update for findings received after delivery; on an approved [route](../../flow-plan/references/route.md), one asked on its own is asked before the first production deployment that carries it. Offer the findings decisions under [findings](../close/close-report.md#findings-at-the-close); the user may act on them independently of close.
+  - otherwise, including a finding that arrives after the push and the `automatic`, `direct-base` and `hold` deliveries, in the delivery report, or the update for findings received after delivery; on an approved route, one asked on its own is asked before the first production deployment that carries it. Offer the findings decisions under [findings](../close/close-report.md#findings-at-the-close); the user may act on them independently of close.
 
   When the delivery does not stop for validation, the final report lists each difference from the approved example that remains.
 - **States the UX reviewer did not cover:** cover each in your own walk, or report it as not verified, in the validation round or, when the delivery does not stop for validation, in the final report.
