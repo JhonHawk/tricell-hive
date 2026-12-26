@@ -30,7 +30,7 @@ pages: 3
 
 `format`, `lang`, `title` and `footer` are required, and an unknown key is an error.
 
-**Allowed markup.** `header main section div p h1 h2 h3 h4 ul ol li table thead tbody tfoot tr th td figure figcaption br span b strong em s small sup sub code a img`, and inside `svg`: `g rect circle ellipse line path polyline polygon text tspan title desc`. Attributes: `class` and `id`; `colspan`, `rowspan` and `scope` in a cell; `href` to `#id`, `http`, `https` or `mailto`; `src` and `alt` of an image; the shape's own geometry, `viewBox`, `transform`, `role`, `aria-label` and `aria-hidden` in a drawing; and the `data-` attributes of the catalog. A class is one of the catalog. There is no `style`, no script, no color and no entity the browser would fetch. An image is a PNG, JPEG, WebP or SVG file inside the folder of the content file. Anything else stops the run and names its line.
+**Allowed markup.** `header main section div p h1 h2 h3 h4 ul ol li table thead tbody tfoot tr th td figure figcaption br span b strong em i s small sup sub code a img`, and inside `svg`: `g rect circle ellipse line path polyline polygon text tspan title desc`. Attributes: `class` and `id`; `colspan`, `rowspan` and `scope` in a cell; `href` to `#id`, `http`, `https` or `mailto`; `src` and `alt` of an image; the shape's own geometry, `viewBox`, `transform`, `role`, `aria-label` and `aria-hidden` in a drawing; and the `data-` attributes of the catalog. A class is one of the catalog. There is no `style`, no script, no color and no entity the browser would fetch. An image is a PNG, JPEG, WebP or SVG file inside the folder of the content file. Anything else stops the run and names its line.
 
 `{{p:ID}}` prints the page of the element with that `id`.
 
@@ -42,6 +42,7 @@ pages: 3
 - **Short blocks.** At most 75 words in a paragraph, a cell or a list item; 25 in a list item is a good length. Split what is longer into rows with a bold start.
 - **State is a word and a color.** `good` done or met, `warn` missing, waiting or to confirm, `bad` late, failed or blocking, and no color for a neutral word such as “No date”. A solid bar is agreed or done; an outline is estimated, optional or open.
 - **Say what is missing.** A datum the source lacks prints as “No date”, “No owner” or the like, with `warn`. Never fill it with a guess.
+- **One language.** Everything the reader sees is in the document's language, the headings and labels of the examples included.
 - **Keep the codes.** Cite the rule, ticket and task codes the source has, with `code`, so every area finds the same thing in its own tool.
 - **It is paper.** Name the page or the section instead of “click here”; a link that matters prints its address.
 
@@ -97,7 +98,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 - A plain `table` with `thead` needs no class. `number` aligns a figure to the right in its `th` and its `td`, `figure` is a figure in large type, `before` a value that no longer holds, `status` the cell of a `state`, `total` the closing row, and `data-width` the millimeters of a column.
 - `<table class="terms">` holds label and value rows, `<tr><th>Who reviews</th><td>…</td><td class="status">…</td></tr>`.
 - `<span class="state good">Done</span>`: `good`, `warn`, `bad` or neither.
-- `area-1` to `area-5` color a row, a bar, a block or a section by area or phase. Keep each area's number through the document. `area-5` is a dark neutral, for work that crosses the others.
+- `area-1` to `area-5` tell areas or phases apart by color. They go on a row of `bars`, a part of a `share-bar` or of `units`, a row of the schedule or a section of `scope`. Keep each area's number through the document. `area-5` is a dark neutral, for work that crosses the others.
 
 ### Bars, dates and parts
 
@@ -123,8 +124,8 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 <p class="legend"><i class="done"></i>done <i class="open"></i>open <i class="partial"></i>done part of an open term</p>
 ```
 
-- `schedule` is for equal periods. `block` names the first and the last period it fills, and a milestone's `data-at` the period it closes, `0` for the start. Up to 3 milestones fit under a schedule; show more payments as a `share-bar`.
-- `timeline` is for real dates. A `track` without a `period` says why in words, such as “No date in the plan”.
+- `schedule` is for equal periods. `block` names the first and the last period it fills, and a milestone's `data-at` the period it closes, `0` for the start. Up to 3 milestones fit under a schedule, a quarter of its length apart or more; show other payments as a `share-bar`. Above 10 periods, label each head with its number alone.
+- `timeline` is for real dates. A `track` holds one `period`, or two when part of the row ended and the rest is still open: a filled one to the last date that closed, then `period open` from it. Without a `period` it says why in words, such as “No date in the plan”.
 - `segments` draws a piece per unit up to 20 units, and one continuous bar above that.
 
 | Where | Attribute | Value |
@@ -154,7 +155,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 <div class="columns scope" data-cols="2"><div><section class="area-1"><h3>Web app <span>120 h</span></h3><h4>Member</h4><p class="row"><b>Search.</b> By date, time and size.</p></section></div></div>
 ```
 
-- A `ul` without a class is a bulleted list. `callout` is a light box for a proposal or terms, and `panel` a dark one for the action the reader must take, with up to three columns in `<div class="panel-columns">`; one `panel` per document.
+- A `ul` without a class is a bulleted list and an `ol` a numbered one. The typefaces have no italic: use `b` for what must stand out. A `tile` holds up to 4 blocks and its `tile-foot`, which lines up with the others. `callout` is a light box for a proposal or terms, and `panel` a dark one for the action the reader must take, with up to three columns in `<div class="panel-columns">`; one `panel` per document.
 - `<ul class="checklist"><li>…</li></ul>` prints boxes to tick, and `<div class="choices"><span>Accepted</span><span>With remarks</span></div>` a choice.
 - Signatures: `<div class="signatures" data-cols="2"><div><p>For Example Company</p><p class="line">Name<br><span class="muted">Position</span></p></div></div>`.
 
@@ -172,8 +173,25 @@ Leave 16 units between a text and the edge of its box, and end each wire on an e
 
 Each one appears only when the source has its data; without data, leave out the block and its heading.
 
-- **What changed since the version you read**, right after the cover, from the second version on: a table with what, before and now.
-- **What is missing**: a table with what is missing, what it stops, who answers and by when. On the first page when it stops the reader's decision, otherwise before the acceptance or the signature. A missing owner or date prints as such, with `warn`.
-- **Sources**, the last line: each source with the date it was read, and what was not read.
+**What changed since the version you read**, right after the cover, from the second version on:
+
+```html
+<h2>What changed since September 30</h2>
+<table><thead><tr><th>What</th><th>Before</th><th>Now</th></tr></thead><tbody>
+<tr><td><b>Price</b></td><td class="before">$17,600.00 USD</td><td>$16,000.00 USD, without the use reports</td></tr>
+</tbody></table>
+```
+
+**What is missing**, on the first page when it stops the reader's decision, otherwise before the acceptance or the signature. The heading counts the items and those without a date:
+
+```html
+<div class="heading-row"><h2>What is missing</h2><span class="state warn">2 items, 1 with no date</span></div>
+<table><thead><tr><th>What is missing</th><th>What it stops</th><th>Who answers</th><th>By</th></tr></thead><tbody>
+<tr><td><b>Mail account</b></td><td>Notices, ABC-58</td><td>Ana, Example Library</td><td>October 15</td></tr>
+<tr><td><b>Stands of the tablets</b></td><td>Installation in two branches</td><td><span class="state warn">No owner</span></td><td><span class="state warn">No date</span></td></tr>
+</tbody></table>
+```
+
+**Sources**, the last line, in a `sources` paragraph: each source with the date it was read, and what was not read.
 
 The document's typefaces are in [their license](license-print-fonts.md).
