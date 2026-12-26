@@ -24,6 +24,12 @@ Choose the asset that matches what the reader receives:
 
 Copy an asset and replace its placeholders with accurate content in the session language, keeping its responsive and print behavior unless the report needs a deliberate alternative. Put the report in the destination the workspace guidance resolves; do not invent one or overwrite a retained record without authorization.
 
+## Printed documents
+
+Before writing or changing a document that prints as PDF from a content file, read [printed documents](references/print-documents.md): its markup, its components and how to compose it to be read.
+
+## HTML reports
+
 Reports are offline by default: keep styles, scripts, images and diagrams in the file. If an external asset is necessary, add `<meta name="flow-report-assets" content="external">`, name the dependency in the report, and make the readable content work without it. Include a short provenance footer with the date, inputs and relevant paths.
 
 Run [the self-check](scripts/self_check.py) with `python3 <skill-dir>/scripts/self_check.py <report.html>` after writing and fix failures. For inline SVG diagrams, also run [the geometry check](scripts/verify_geometry.py) with `python3 <skill-dir>/scripts/verify_geometry.py <report.html>`. Read [the diagram grammar](references/diagram-grammar.md) before drawing or modifying an SVG diagram, and [the SVG construction rules](references/diagram-svg-construction.md) before writing or changing SVG markup.
