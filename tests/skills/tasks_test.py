@@ -362,56 +362,139 @@ class TasksScriptTest(unittest.TestCase):
             self.assertEqual(self.run_tasks(change, "status-set", "Done").returncode, 2)
             self.assertEqual(self.run_tasks(self.folder(Path(tmp) / "x"), "status-set", "Completed").returncode, 2)
 
-    def test_status_set_ready_refuses_an_unanswered_scope(self):
-        header = "| Field | Value |\n| --- | --- |\n| Status | Draft |\n\n"
-        line = "- staging account · target: org-a staging · includes: access rules · warnings: none · ceiling: 0 · growth: extend · tasks: T2 · answer: {}\n\n"
+    STARTS = ("Ready for flow-build", "In build")
+    SCOPE = ("- staging account · target: org-a staging · includes: access rules · warnings: none · ceiling: 0"
+             " · growth: extend · tasks: T2 · answer: approved (G3 A)\n")
+    STEP = ("- [ ] S1 — staging serves the change · on: org-a staging · permission: staging account"
+            " · unknown: none · check: the export lists every row\n")
 
-        def plan(effects):
-            return header + PLAN_MD.replace("## Tareas", "## Effects\n\n" + effects + "## Tareas")
+    def plan(self, effects=None, route=None, prerequisites="", execution=None, heading="Prerequisites"):
+        """A Draft plan whose first scope is line 18; a section left None is absent."""
+        text = PLAN_MD
+        if execution:
+            text = text.replace("**Closes:** AC2\n", f"**Closes:** AC2\n\n**Execution:** {execution}\n")
+        sections = f"## Effects\n\n{effects}\n" if effects is not None else ""
+        if route is not None:
+            sections += f"## Route\n\n**End point:** staging lists every row\n\n{route}- After: production · needs: nothing\n\n"
+        if prerequisites:
+            sections += f"## {heading}\n\n{prerequisites}\n"
+        return "| Field | Value |\n| --- | --- |\n| Status | Draft |\n\n" + text.replace("## Tareas", sections + "## Tareas")
 
-        ready = ("status-set", "Ready for flow-build")
+    def assert_starts(self, plan, *refusals):
+        """Both starting values refuse the plan and print every given text, or accept it when none is given."""
+        for value in self.STARTS:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                change = self.folder(tmp, tasks=plan)
+                result = self.run_tasks(change, "status-set", value)
+                self.assertEqual(result.returncode, 2 if refusals else 0, result.stdout + result.stderr)
+                for text in refusals:
+                    self.assertIn(text, result.stderr)
+                self.assertIn(f"| Status | {'Draft' if refusals else value} |", self.text(change))
+
+    def test_status_set_refuses_a_scope_left_open(self):
+        def scope(old="", new=""):
+            return self.plan(self.SCOPE.replace(old, new), self.STEP)
+
+        self.assert_starts(scope())
+        for answer in ("unanswered", "**unanswered**", "sin responder", "not asked yet", "<approved, refused, delegated or unanswered>"):
+            self.assert_starts(scope("approved (G3 A)", answer), "line 18: staging account", "answer: approved")
+        self.assert_starts(scope("staging account", "<scope>").replace("approved (G3 A)", "unanswered"), "line 18: <scope>")
+        for effects in ("- staging account · target: org-a staging · tasks: T2\n", "  * staging account · respuesta: aprobado\n"):
+            self.assert_starts(self.plan(effects), "line 18: staging account", "answer: approved")
+        for growth in ("", "growth: not asked · ", "growth: <extend or stop> · ", "sin ampliación · "):
+            self.assert_starts(scope("growth: extend · ", growth), "line 18: staging account", "growth: extend")
+
+    def test_status_set_accepts_a_settled_scope(self):
+        for answer in ("**refused** (G3 C)", "refused (G3 C)"):
+            declined = self.SCOPE.replace("growth: extend · ", "").replace("approved (G3 A)", answer)
+            self.assert_starts(self.plan(declined))
+        self.assert_starts(self.plan("- None: the tasks take no effect on an external system.\n"))
+        self.assert_starts(self.plan(self.SCOPE + "  - note: the access rules are restored after the run\n", self.STEP))
+        self.assert_starts(self.plan("- staging account · **growth**: stop · **answer**: approved (G3 B)\n", self.STEP))
+        self.assert_starts(self.plan("- **staging account** · growth: n/a · answer: delegated\n", self.STEP))
+        started = time.monotonic()
+        self.assert_starts(self.plan("- " + " " * 20000 + "\n"))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_status_set_refuses_an_approved_scope_with_warnings_and_no_held_field(self):
+        def warned(held):
+            return self.plan(self.SCOPE.replace("warnings: none", "warnings: restarts the queue" + held), self.STEP)
+
+        for held in ("", " · held:", " · held: <none, or each warned effect held>"):
+            self.assert_starts(warned(held), "line 18: staging account", "held: none")
+        for held in (" · held: none", " · held: restarts the queue"):
+            self.assert_starts(warned(held))
+        self.assert_starts(self.plan(self.SCOPE.replace("warnings: none", "warnings: restarts the queue")
+                                     .replace("approved (G3 A)", "delegated"), self.STEP))
+
+    def test_status_set_requires_a_route_for_an_approved_scope_or_a_deployment(self):
+        delegated = self.SCOPE.replace("approved (G3 A)", "delegated")
+        for effects in (self.SCOPE, delegated):
+            for route in (None, ""):
+                self.assert_starts(self.plan(effects, route), "## Route", "S<n>", "line 18: staging account")
+        for execution in ("flow-deploy", "main thread, with `flow-deploy`", "main thread · flow-deploy"):
+            self.assert_starts(self.plan(execution=execution), "## Route", "T2 — Second thing")
+            self.assert_starts(self.plan(execution=execution, route=self.STEP.replace("staging account", "delivery")))
+        self.assert_starts(self.plan())
+        self.assert_starts(self.plan("None: the tasks take no effect on an external system.\n", execution="main thread"))
+
+    def test_status_set_refuses_a_step_with_a_missing_or_empty_field(self):
+        for field, value in (("on", "org-a staging"), ("permission", "staging account"), ("unknown", "none"),
+                             ("check", "the export lists every row")):
+            whole = f" · {field}: {value}"
+            self.assertIn(whole, self.STEP)
+            for left in ("", f" · {field}:", f" · {field}: <what goes here>"):
+                self.assert_starts(self.plan(self.SCOPE, self.STEP.replace(whole, left)), f"line 24: S1 lacks `{field}:`")
+        bare = self.STEP + "- [x] **S2** — production serves it\n"
+        self.assert_starts(self.plan(self.SCOPE, bare), "line 25: S2 lacks `on:`, `permission:`, `unknown:`, `check:`")
+
+    def test_status_set_refuses_a_permission_that_is_no_settled_scope(self):
+        scopes = (self.SCOPE + "- queue, shared · growth: extend · answer: delegated\n"
+                  "- billing account · growth: stop · answer: refused (G4 C)\n")
+
+        def step(permission):
+            return self.plan(scopes, self.STEP.replace("permission: staging account", f"permission: {permission}"))
+
+        for permission in ("none", "delivery", "`staging account`", "queue, shared", "delivery, staging account, queue, shared"):
+            self.assert_starts(step(permission))
+        for permission, unknown in (("billing account", "billing account"), ("staging", "staging"),
+                                    ("staging account, mail", "mail"), ("none, staging account", "none")):
+            self.assert_starts(step(permission), f"line 26: S1 names `{unknown}`", "`staging account`; `queue, shared`")
+
+    def test_status_set_refuses_an_unknown_that_nothing_settles(self):
+        def step(unknown):
+            return self.plan(self.SCOPE, self.STEP.replace("unknown: none", f"unknown: {unknown}"))
+
+        for unknown in ("None", "settled 2026-12-25", "T1"):
+            self.assert_starts(step(unknown))
+        for unknown in ("T9", "the quota", "settled", "settled 2026-13-45", "settled soon"):
+            self.assert_starts(step(unknown), f"line 24: S1 has `unknown: {unknown}`", "settled <YYYY-MM-DD>")
+
+    def test_status_set_refuses_an_open_prerequisite_of_a_route(self):
+        for heading in ("Prerequisites", "Prerrequisitos"):
+            def needs(line, route=self.STEP, effects=self.SCOPE):
+                return self.plan(effects, route, line, heading=heading)
+
+            for left in ("", " · accepted:", " · accepted: D<n>", " · accepted: yes"):
+                self.assert_starts(needs(f"- [ ] API key · owner: the user{left}\n"), "line 29: API key", "accepted: D<n>")
+            for line in ("- [x] API key · owner: the user\n", "- [ ] API key · owner: the user · accepted: D4\n",
+                         "- [ ] API key · owner: the user · accepted: G2 A\n",
+                         "- [ ] API key · owner: the user · accepted: delegated\n",
+                         "None: the build needs nothing from outside the repository.\n"):
+                self.assert_starts(needs(line))
+            self.assert_starts(needs("- [ ] API key · owner: the user\n", route=None, effects=None))
+
+    def test_status_set_prints_every_refusal_of_a_large_plan_under_8_kb(self):
+        long = " with the settings, accounts and limits that its owner described at length in the last review" * 3
+        effects = "".join(f"- scope {n}{long} · growth: extend · answer: unanswered\n" for n in range(10)) + self.SCOPE
+        route = "".join(f"- [ ] S{n} — state {n}{long} · on: org-a · permission: scope {n}\n" for n in range(1, 16))
+        prerequisites = "".join(f"- [ ] need {n}{long} · owner: the user\n" for n in range(10))
+        plan = self.plan(effects, route, prerequisites)
+        self.assert_starts(plan, *(f": scope {n} " for n in range(10)), *(f": S{n} lacks" for n in range(1, 16)),
+                           *(f": S{n} names" for n in range(1, 16)), *(f": need {n} " for n in range(10)))
         with tempfile.TemporaryDirectory() as tmp:
-            pending = self.folder(Path(tmp) / "pending", tasks=plan(line.format("unanswered")))
-            refused = self.run_tasks(pending, *ready)
-            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-            self.assertIn("line 18", refused.stderr)
-            self.assertIn("staging account", refused.stderr)
-            self.assertIn("| Status | Draft |", self.text(pending))
-            self.assertEqual(self.run_tasks(pending, "status-set", "In build").returncode, 0)
-
-            answered = self.folder(Path(tmp) / "answered", tasks=plan(line.format("approved (G3 A)")))
-            self.assertEqual(self.run_tasks(answered, *ready).returncode, 0)
-            self.assertIn("| Status | Ready for flow-build |", self.text(answered))
-
-            none = self.folder(Path(tmp) / "none", tasks=plan("None: the tasks take no effect on an external system.\n\n"))
-            self.assertEqual(self.run_tasks(none, *ready).returncode, 0)
-
-            for n, answer in enumerate(("**unanswered**", "sin responder", "not asked yet", "<approved, refused or unanswered>")):
-                loose = self.folder(Path(tmp) / f"loose{n}", tasks=plan(line.format(answer)))
-                self.assertEqual(self.run_tasks(loose, *ready).returncode, 2, answer)
-            for n, effects in enumerate(("- staging account · target: org-a staging · tasks: T2\n\n",
-                                         "  * staging account · respuesta: aprobado\n\n")):
-                loose = self.folder(Path(tmp) / f"shape{n}", tasks=plan(effects))
-                self.assertEqual(self.run_tasks(loose, *ready).returncode, 2, effects)
-            refused = self.folder(Path(tmp) / "refused", tasks=plan(line.format("**refused** (G3 C)")))
-            self.assertEqual(self.run_tasks(refused, *ready).returncode, 0)
-            for n, growth in enumerate(("", "growth: not asked · ", "growth: <extend or stop> · ", "sin ampliación · ")):
-                scope = line.replace("growth: extend · ", growth).format("approved (G3 A)")
-                narrowed = self.run_tasks(self.folder(Path(tmp) / f"growth{n}", tasks=plan(scope)), *ready)
-                self.assertEqual(narrowed.returncode, 2, growth)
-                self.assertIn("growth: extend", narrowed.stderr)
-                self.assertIn("line 18", narrowed.stderr)
-            declined = line.replace("growth: extend · ", "").format("refused (G3 C)")
-            self.assertEqual(self.run_tasks(self.folder(Path(tmp) / "declined", tasks=plan(declined)), *ready).returncode, 0)
-            nested = line.format("approved (G3 A)").rstrip("\n") + "\n  - warning: replaces the staging queue\n\n"
-            for n, effects in enumerate((nested, "- None: the tasks take no effect on an external system.\n\n",
-                                         "- staging account · **growth**: stop · **answer**: approved (G3 B)\n\n")):
-                fine = self.folder(Path(tmp) / f"fine{n}", tasks=plan(effects))
-                self.assertEqual(self.run_tasks(fine, *ready).returncode, 0, effects)
-            started = time.monotonic()
-            spaces = self.folder(Path(tmp) / "spaces", tasks=plan("- " + " " * 20000 + "\n\n"))
-            self.assertEqual(self.run_tasks(spaces, *ready).returncode, 0)
-            self.assertLess(time.monotonic() - started, 5)
+            result = self.run_tasks(self.folder(tmp, tasks=plan), "status-set", "In build")
+            self.assertLess(len((result.stdout + result.stderr).encode()), 8000)
 
 
 class ExecutionRecordTest(unittest.TestCase):

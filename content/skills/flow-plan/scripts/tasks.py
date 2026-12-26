@@ -36,9 +36,17 @@ lines up to the next `##` or `###` heading.
   Boxes under `## Delivery units` belong to no task: `done` never ticks them.
 - status-set: writes the value of the `| Status | … |` row of the header table, above the first
   `##` heading. The value stays in English whatever the session language. Exit 2 when the row
-  or the value is invalid, and for `Ready for flow-build` when a list line of `## Effects`
-  lacks `answer: approved` or `answer: refused`, or is approved without `growth: extend` or
-  `growth: stop`: it names each such line, and the plan stays as it was.
+  or the value is invalid. `Ready for flow-build` and `In build` also exit 2, naming every line
+  at fault and what to write, and leave the plan as it was, when:
+  - a scope of `## Effects` lacks `answer: approved`, `refused` or `delegated`, or an approved one
+    lacks `growth: extend` or `growth: stop`, or `held:` when it has warnings;
+  - a scope is approved or delegated, or a task's `**Execution:**` names flow-deploy, and
+    `## Route` has no `S<n>` step;
+  - a step lacks `on:`, `permission:`, `unknown:` or `check:`; its permission is not `none`, or
+    `delivery` and names of approved or delegated scopes; or its unknown is not `none`,
+    `settled <YYYY-MM-DD>` or a task of the plan;
+  - the plan has `## Route` and an open box of `## Prerequisites` (or `## Prerrequisitos`)
+    lacks `accepted:` with the ID of the user's answer (`D<n>` or `G<n>`) or `delegated`.
 - execution: init, check, update and validate-handoff keep a local execution record (see
   ../references/execution-record.md). Its grant_ref names a section of this plan
   (`<YYYY-MM-DD>-<work>.plan.md#decisiones`), its criteria are the `AC<n>` lines of the plan,
@@ -167,51 +175,156 @@ STATUS_VALUES = ("Draft", "Ready for flow-build", "In build", "Completed")
 STATUS_ROW = re.compile(r"^(\|\s*(?:Status|Estado|Estatus)\s*\|)\s*([^|]*?)\s*(\|.*)$")
 
 
+START_VALUES = ("Ready for flow-build", "In build")
 EFFECTS_HEADING = re.compile(r"^##\s+(?:Effects|Efectos)\s*$")
-SCOPE_LINE = re.compile(r"^(\s*)[-*]\s+(\S.*)$")
-ANSWER_FIELD = re.compile(r"^[*_`]*answer[*_`]*\s*:(.*)$", re.IGNORECASE)
-ANSWERED = re.compile(r"^[\s*_`]*(?:approved|refused)\b", re.IGNORECASE)
-APPROVED = re.compile(r"^[\s*_`]*approved\b", re.IGNORECASE)
-GROWTH_FIELD = re.compile(r"^[*_`]*growth[*_`]*\s*:[\s*_`]*(?:extend|stop)\b", re.IGNORECASE)
+ROUTE_HEADING = re.compile(r"^##\s+Route\s*$")
+PREREQUISITES_HEADING = re.compile(r"^##\s+(?:Prerequisites|Prerrequisitos)\s*$")
+LIST_ITEM = re.compile(r"^(\s*)[-*]\s+(\S.*)$")
+STEP_LINE = re.compile(r"^\s*[-*]\s+(?:\[[ xX]\]\s*[*_`]*(S\d+)\b|[*_`]*(S\d+)[*_`]*(?:\s*[—–:]|\s+-))")
+STEP_FIELDS = ("on", "permission", "unknown", "check")
+PLACEHOLDER = re.compile(r"<(?![A-Za-z][A-Za-z0-9+.-]*:)[^>]*>")
+ANSWER = re.compile(r"(approved|refused|delegated)\b", re.IGNORECASE)
+GROWTH = re.compile(r"(?:extend|stop)\b", re.IGNORECASE)
+NO_WARNING = re.compile(r"(?:none|ninguna|ninguno)(?:\s*[.,;:(—–].*)?", re.IGNORECASE)
+SETTLED = re.compile(r"settled (\d{4}-\d{2}-\d{2})", re.IGNORECASE)
+ACCEPTED = re.compile(r"(?:[DG]\d+|delegated)\b")
 
 
-def open_scopes(lines):
-    """The scope lines of `## Effects` to settle, as `line <n>: <scope>`, in two lists.
+def bare(value):
+    """The value without its Markdown emphasis and closing period."""
+    return value.strip(" \t*_`.")
 
-    The first holds those whose `answer:` field is not approved or refused; the second, the
-    approved ones without `growth: extend` or `growth: stop`. A scope line is a top-level list item, or a nested one with `·` fields; a `None:` item and
-    a nested note are not scopes.
+
+def plain(value):
+    """The bare value; empty for a `<placeholder>` left from the template."""
+    value = bare(value)
+    return "" if PLACEHOLDER.fullmatch(value) else value
+
+
+def field(line, name):
+    """The plain value of the first `<name>: <value>` among the `·` parts of a line, or "" without one."""
+    pattern = re.compile(rf"^[*_`]*{name}[*_`]*\s*:(.*)$", re.IGNORECASE)
+    return next((plain(found.group(1)) for found in (pattern.match(part.strip()) for part in line.split("·")) if found), "")
+
+
+def section_lines(lines, heading):
+    """The (line number, text) pairs under a level-2 heading, or None without that heading."""
+    bounds = section_bounds(lines, heading)
+    return None if bounds is None else [(i + 1, lines[i]) for i in range(bounds[0] + 1, bounds[1])]
+
+
+def at(number, text):
+    """`line <n>: <text>`, shortened so that a long line does not hide the others."""
+    return f"line {number}: {text if len(text) <= 80 else text[:79].rstrip() + '…'}"
+
+
+def plan_scopes(lines):
+    """The scopes of `## Effects`: {number, line, name, answer}, the answer lowercase or None when unanswered.
+
+    A scope is a top-level list item, or a nested one with `·` fields; a `None:` item and a nested note are not.
     """
-    start = next((i for i, line in enumerate(lines) if EFFECTS_HEADING.match(line)), None)
-    if start is None:
-        return [], []
-    unanswered, no_growth = [], []
-    for i in range(start + 1, len(lines)):
-        if LEVEL2.match(lines[i]):
-            break
-        match = SCOPE_LINE.match(lines[i])
-        if not match:
+    scopes = []
+    for number, line in section_lines(lines, EFFECTS_HEADING) or []:
+        item = LIST_ITEM.match(line)
+        if not item or (item.group(1) and "·" not in line):
             continue
-        fields = [field.strip() for field in match.group(2).split("·")]
-        if (match.group(1) and len(fields) == 1) or fields[0].lstrip("*_`").lower().startswith("none:"):
+        name = bare(item.group(2).split("·")[0])
+        if name.lower().startswith("none:"):
             continue
-        answer = next((found_answer.group(1) for found_answer in map(ANSWER_FIELD.match, fields) if found_answer), "")
-        if not ANSWERED.match(answer):
-            unanswered.append(f"line {i + 1}: {fields[0]}")
-        elif APPROVED.match(answer) and not any(map(GROWTH_FIELD.match, fields)):
-            no_growth.append(f"line {i + 1}: {fields[0]}")
-    return unanswered, no_growth
+        answer = ANSWER.match(field(item.group(2), "answer"))
+        scopes.append({"number": number, "line": item.group(2), "name": name, "answer": answer and answer.group(1).lower()})
+    return scopes
+
+
+def unknown_names(value, names):
+    """The comma-separated names of `value` that are not in `names`, which may hold commas themselves."""
+    parts, missing = [part.strip() for part in value.split(",")], []
+    while parts:
+        size = next((n for n in range(len(parts), 0, -1) if bare(", ".join(parts[:n])) in names), 0)
+        if not size:
+            missing.append(bare(parts[0]))
+        parts = parts[size or 1:]
+    return missing
+
+
+def settles(unknown, task_ids):
+    settled = SETTLED.fullmatch(unknown)
+    if settled:
+        try:
+            datetime.date.fromisoformat(settled.group(1))
+            return True
+        except ValueError:
+            return False
+    return unknown.lower() == "none" or unknown in task_ids
+
+
+def start_refusals(lines):
+    """What a plan still lacks before its build starts: one paragraph per kind, with what to do and each plan line."""
+    refusals = []
+
+    def refuse(what, places):
+        if places:
+            refusals.append("\n  ".join([what, *places]))
+
+    scopes, tasks = plan_scopes(lines), parse_tasks(lines)
+    approved = [s for s in scopes if s["answer"] == "approved"]
+    usable = [s for s in scopes if s["answer"] in ("approved", "delegated")]
+    refuse("`## Effects` holds a scope without `answer: approved`, `refused` or `delegated`: ask its scope permission and "
+           "record the answer, or keep the plan Draft and list the scope as open; indent under its scope a bullet that is only a note",
+           [at(s["number"], s["name"]) for s in scopes if not s["answer"]])
+    refuse("`## Effects` holds an approved scope without `growth: extend` or `growth: stop`: record the option the user "
+           "chose; a permission in the user's own words is `growth: extend` for a non-production target and "
+           "`growth: stop` for a production one",
+           [at(s["number"], s["name"]) for s in approved if not GROWTH.match(field(s["line"], "growth"))])
+    refuse("`## Effects` holds an approved scope with warnings and no `held:`: write `held: none`, or each warned effect "
+           "the user keeps for its moment; ask when the answer does not say it",
+           [at(s["number"], s["name"]) for s in approved if not field(s["line"], "held")
+            and field(s["line"], "warnings?") and not NO_WARNING.fullmatch(field(s["line"], "warnings?"))])
+
+    route = section_lines(lines, ROUTE_HEADING)
+    steps = [(n, line, found.group(1) or found.group(2)) for n, line in route or [] for found in [STEP_LINE.match(line)] if found]
+    if not steps:
+        deployments = [t for t in tasks if any(field(line, "Execution") and re.search(r"\bflow-deploy\b", line)
+                                               for line in lines[t["start"]:t["end"]])]
+        refuse("the plan has no `## Route` with an `S<n>` step, which these lines need: write the route to the end point as "
+               "flow-plan's references/route.md sets, one line per step: `- [ ] S1 — <state> · on: <target> · permission: "
+               "<none, or delivery and scope names> · unknown: <none, settled <YYYY-MM-DD> or T<n>> · check: <observation>`",
+               [at(s["number"], s["name"]) for s in usable]
+               + [at(t["start"] + 1, f"{t['id']} — {t['title']}") for t in deployments])
+
+    lacking, unnamed, unsettled = [], [], []
+    names = list(dict.fromkeys(s["name"] for s in usable))
+    for number, line, step in steps:
+        values = {name: field(line, name) for name in STEP_FIELDS}
+        missing = [f"`{name}:`" for name in STEP_FIELDS if not values[name]]
+        if missing:
+            lacking.append(at(number, f"{step} lacks {', '.join(missing)}"))
+        if values["permission"].lower() not in ("", "none"):
+            unnamed += [at(number, f"{step} names `{name}`") for name in unknown_names(values["permission"], ["delivery", *names])]
+        if values["unknown"] and not settles(values["unknown"], {t["id"] for t in tasks}):
+            unsettled.append(at(number, f"{step} has `unknown: {values['unknown']}`"))
+    refuse("`## Route` holds a step with a missing or empty field: write each one on the step's own line", lacking)
+    refuse("`## Route` holds a step whose `permission:` is not `none`, or `delivery` and the first field of approved or "
+           "delegated scopes of `## Effects`, separated by commas; those scopes are: "
+           + ("; ".join(f"`{name}`" for name in names) or "none")
+           + ". Write one of them, or add the scope and ask its permission", unnamed)
+    refuse("`## Route` holds a step whose `unknown:` is not `none`, `settled <YYYY-MM-DD>` or one task of this plan: write "
+           "the date its trial settled it, or the `T<n>` that settles it", unsettled)
+
+    if route is not None:
+        refuse("the prerequisites hold an open box: ask the user for it and tick it once met, or write `accepted: D<n>` with "
+               "the decision to start without it (`accepted: delegated` under unattended delegation)",
+               [at(number, bare(BOX.match(line).group(3)[1:].split("·")[0]))
+                for number, line in section_lines(lines, PREREQUISITES_HEADING) or []
+                if BOX.match(line) and BOX.match(line).group(2) == " " and not ACCEPTED.match(field(line, "accepted"))])
+    return refusals
 
 
 def cmd_status_set(lines, args):
     require(args.value in STATUS_VALUES, f"status must be one of: {', '.join(STATUS_VALUES)}")
-    if args.value == "Ready for flow-build":
-        pending, no_growth = open_scopes(lines)
-        require(not pending, "`## Effects` holds a scope without `answer: approved` or `answer: refused` (" + "; ".join(pending)
-                + "): ask its scope permission, or keep the plan Draft and list the scope as open")
-        require(not no_growth, "`## Effects` holds an approved scope without `growth: extend` or `growth: stop` ("
-                + "; ".join(no_growth) + "): record the option the user chose; a permission in the user's own words "
-                "is `growth: extend` for a non-production target and `growth: stop` for a production one")
+    if args.value in START_VALUES:
+        refusals = start_refusals(lines)
+        require(not refusals, f"the plan stays as it was, since it is not ready for `{args.value}`:\n" + "\n".join(refusals))
     for i, line in enumerate(lines):
         if LEVEL2.match(line):
             break
