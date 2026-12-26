@@ -1,0 +1,790 @@
+#!/usr/bin/env python3
+"""Print a content file as a PDF with the look of assets/print.
+
+    print_report.py <content.html> [--out FILE.pdf] [--paper letter|a4] [--browser PATH]
+
+`references/print-documents.md` documents the content file: its keys, its
+markup and its catalog. Standard library only; installs nothing.
+
+The content is untrusted: it may carry text or markup someone else wrote.
+Only the elements, attributes, classes and values of the contract are
+accepted, and the printed page is written again from the parsed tree, so
+nothing the check did not see reaches the browser. The page also carries a
+content policy that forbids scripts and network loads.
+
+Exit codes: 0 PDF written · 2 usage, unreadable file or content that is not
+allowed · 3 no browser found · 4 the browser failed or a file could not be
+written · 5 a check failed. After 3 and 4 the printable page is left beside
+the content file, as <name>.print.html. Except after 0, a PDF that was
+already at the destination stays as it was.
+"""
+
+import argparse
+import datetime
+import difflib
+import html
+import importlib.util
+import re
+import shutil
+import sys
+import tempfile
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Callable, NamedTuple
+
+
+def sibling(name):
+    """Load a module of this folder by path: `python3 -I` puts no script folder on the import path."""
+    spec = importlib.util.spec_from_file_location("hive_" + name, str(Path(__file__).resolve().with_name(name + ".py")))
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True  # an installed skill folder gains no __pycache__
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+engine = sibling("print_engine")
+
+FORMATS = ("quote", "status-report", "delivery-report", "audit-report", "architecture-document", "prd-document")
+REQUIRED_KEYS = ("format", "lang", "title", "footer")
+KEYS = REQUIRED_KEYS + ("issuer", "brand", "paper", "pages")
+
+VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+HEADINGS = {"h1", "h2", "h3", "h4"}
+INLINE = set("br span b strong em i s small sup sub code a img svg".split())
+TAGS = INLINE | HEADINGS | set("header main section div p ul ol li table thead tbody tfoot tr th td figure figcaption".split())
+GEOMETRY = {"rect": "x y width height rx ry", "circle": "cx cy r", "ellipse": "cx cy rx ry", "line": "x1 y1 x2 y2",
+            "path": "d", "polyline": "points", "polygon": "points", "text": "x y dx dy", "tspan": "x y dx dy"}
+DRAWING_TAGS = set(GEOMETRY) | {"g", "title", "desc"}
+# A browser moves whatever breaks these out of its place, so the page would not be the one that was checked.
+CHILDREN = {"table": {"thead", "tbody", "tfoot", "tr"}, "thead": {"tr"}, "tbody": {"tr"}, "tfoot": {"tr"},
+            "tr": {"th", "td"}, "ul": {"li"}, "ol": {"li"}}
+PARENTS = {"thead": {"table"}, "tbody": {"table"}, "tfoot": {"table"}, "tr": {"table", "thead", "tbody", "tfoot"},
+           "th": {"tr"}, "td": {"tr"}, "li": {"ul", "ol"}, "figcaption": {"figure"}, "tspan": {"text", "tspan"}}
+DEEPEST = 60
+
+# Classes of base.css that only this program writes.
+PROGRAM_CLASS = re.compile(r"cover-art|logo|wordmark|footer-font|unit-blocks|at-start|at-end"
+                           r"|label-left|label-right|art-.+|title-[0-9]+|tight-[0-9]+|format-.+")
+NEW_PAGE = "new-page"
+NEW_PAGE_TAGS = HEADINGS | {"main", "section", "div", "p", "ul", "ol", "table", "figure"}
+PROGRAM_IDS = {"arrow", "arrow-warn"}
+
+PAGE_OF = re.compile(r"\{\{p:([^{}]*)\}\}")
+
+
+class Kind(NamedTuple):
+    """The values an attribute takes: `read` turns its text into the value, or None when it is not allowed."""
+    allowed: str
+    read: Callable
+
+
+def matching(pattern, allowed):
+    return Kind(allowed, lambda text: text if re.fullmatch(pattern, text) else None)
+
+
+def one_of(*values):
+    return Kind(", ".join(values), lambda text: text if text in values else None)
+
+
+def numeric(pattern, convert, low, high, allowed):
+    def read(text):
+        value = convert(text) if re.fullmatch(pattern, text) else None
+        return value if value is not None and low <= value and (high is None or value <= high) else None
+    return Kind(allowed, read)
+
+
+def whole(low, high=None):
+    return numeric("[0-9]{1,9}", int, low, high,
+                   "a whole number, " + ("%d to %d" % (low, high) if high is not None else "%d or more" % low))
+
+
+def number(low, high=None, unit="", smallest=None):
+    allowed = "%d to %d" % (low, high) if high is not None else "%d or more" % low if smallest is None else "more than 0"
+    return numeric(r"[0-9]{1,12}(\.[0-9]{1,6})?", float, low if smallest is None else smallest, high,
+                   allowed + unit + ", digits with a decimal point only")
+
+
+def read_date(text):
+    try:
+        return datetime.date(*map(int, text.split("-"))) if re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", text) else None
+    except ValueError:
+        return None
+
+
+ANY = Kind("any text", lambda text: text)
+FILLED = Kind("text that is not empty", lambda text: text if text.strip() else None)
+DATE = Kind("a date, YYYY-MM-DD", read_date)
+ID = matching("[A-Za-z][A-Za-z0-9_-]*", "a letter, then letters, digits, - or _, without accents")
+LINK = matching(r"#[A-Za-z][A-Za-z0-9_-]*|(?i:https?)://[^\s\x00-\x1f\x7f/?#\\][^\s\x00-\x1f\x7f]*|(?i:mailto):[^\s\x00-\x1f\x7f]+",
+                "#id of an element, or an address with http://, https:// or mailto:")
+ONE_NUMBER = r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+COORDINATE = matching(ONE_NUMBER, "a number without unit")
+SHAPE = {"d": matching(r"[MmLlHhVvCcSsQqTtAaZzeE0-9\s,.+-]+", "path commands and numbers"),
+         "points": matching(r"[0-9eE\s,.+-]+", "numbers"),
+         "transform": matching(r"\s*((translate|scale|rotate|skewX|skewY|matrix)\([0-9eE\s,.+-]+\)[\s,]*)+",
+                               "translate, scale, rotate, skewX, skewY or matrix with numbers")}
+VIEW_BOX = Kind("four numbers, the last two more than 0", lambda text: (
+    lambda parts: text if len(parts) == 4 and all(re.fullmatch(ONE_NUMBER, part) for part in parts)
+    and float(parts[2]) > 0 and float(parts[3]) > 0 else None)(re.split(r"[\s,]+", text.strip())))
+CELL = {"colspan": whole(1, 20), "rowspan": whole(1, 100), "scope": one_of("row", "col", "rowgroup", "colgroup")}
+DRAWING = {"transform": SHAPE["transform"], "role": one_of("img", "presentation", "none"), "aria-label": FILLED,
+           "aria-hidden": one_of("true", "false")}
+MILLIMETERS = ", millimeters"
+
+
+def shown(text, limit=60):
+    """A value from the file on one line, short and without control characters, for a message."""
+    flat = "".join(c if c.isprintable() else "\\x%02x" % ord(c) for c in " ".join(text.split()))
+    return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
+class Node:
+    def __init__(self, tag, attrs=(), line=0):
+        self.tag, self.attrs, self.line = tag, dict(attrs), line
+        self.children, self.parent = [], None
+        self.data = {}  # the data-* attributes, already read as numbers and dates
+
+    def add(self, child, at=None):
+        if isinstance(child, Node):
+            child.parent = self
+        self.children.insert(len(self.children) if at is None else at, child)
+        return child
+
+    @property
+    def classes(self):
+        return self.attrs.get("class", "").split()
+
+    def mark(self, name):
+        self.attrs["class"] = " ".join(self.classes + [name])
+
+    def set(self, name, value):
+        self.attrs["style"] = (self.attrs.get("style", "") + ";--%s:%s" % (name, value)).lstrip(";")
+
+    def nodes(self):
+        return [child for child in self.children if isinstance(child, Node)]
+
+    def walk(self):
+        for child in self.nodes():
+            yield child
+            for inner in child.walk():
+                yield inner
+
+    def text(self):
+        return "".join(child if isinstance(child, str) else child.text() for child in self.children)
+
+    def ancestors(self):
+        node = self.parent
+        while node is not None and node.tag is not None:
+            yield node
+            node = node.parent
+
+    def inside(self, name):
+        """The nearest ancestor with a class."""
+        return next((node for node in self.ancestors() if name in node.classes), None)
+
+    def inside_tag(self, *tags):
+        return next((node for node in self.ancestors() if node.tag in tags), None)
+
+    def __str__(self):
+        name = shown(self.attrs.get("class", ""), 40)
+        return "<%s%s>" % (self.tag, ' class="%s"' % name if name else "")
+
+
+class TooDeep(Exception):
+    pass
+
+
+class Markup(HTMLParser):
+    """The tree of a content file, and what is wrong with how its elements open, close and nest."""
+
+    def __init__(self, text):
+        HTMLParser.__init__(self, convert_charrefs=True)
+        self.root = self.at = Node(None)
+        self.depth, self.problems, self.pages = 0, [], []
+        opened = text.rfind("<!--")
+        if opened > text.rfind("-->"):
+            self.problems.append((text.count("\n", 0, opened) + 1, "a comment that starts with <!-- never closes with -->"))
+        # The parser drops declarations and instructions as if they were comments.
+        bare = re.sub(r"(?s)<!--.*?(?:-->|\Z)", lambda comment: "\n" * comment.group().count("\n"), text)
+        self.problems += [(bare.count("\n", 0, found.start()) + 1, "%s is not allowed; write < as &lt; in text" % shown(found.group()))
+                          for found in re.finditer(r"<(?:[!?]|/(?![A-Za-z]))[^>]*>?", bare)]
+        try:
+            self.feed(text)
+            if re.match("<[A-Za-z/]", self.rawdata):
+                self.problem("a tag never closes with >: %s" % shown(self.rawdata))
+            self.close()
+        except TooDeep:
+            self.problem("elements nest more than %d deep; the rest of the file was not read" % DEEPEST)
+        else:
+            while self.at.tag is not None:
+                self.problems.append((self.at.line, "%s is never closed" % self.at))
+                self.at = self.at.parent
+
+    def problem(self, text):
+        self.problems.append((self.getpos()[0], text))
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "p" and self.at.tag == "p":
+            self.problems.append((self.at.line, "%s is not closed before the next <p>, on line %d" % (self.at, self.getpos()[0])))
+            self.at = self.at.parent
+        node = self.handle_startendtag(tag, attrs)
+        if tag not in VOID:
+            self.at = node
+            if sum(1 for _ in node.ancestors()) >= DEEPEST:
+                raise TooDeep()
+
+    def handle_startendtag(self, tag, attrs):
+        attrs = [(name, value or "") for name, value in attrs]
+        for name in sorted({name for name, _ in attrs if [other for other, _ in attrs].count(name) > 1}):
+            self.problem("<%s> repeats the attribute %s; write it once" % (shown(tag), shown(name)))
+        return self.at.add(Node(tag, attrs, self.getpos()[0]))
+
+    def handle_endtag(self, tag):
+        if tag in VOID:
+            return self.problem("</%s> is not allowed: <%s> has no closing tag" % (tag, tag))
+        waiting = [self.at] + list(self.at.ancestors())
+        match = next((node for node in waiting if node.tag == tag), None)
+        if match is None:
+            return self.problem("</%s> closes nothing that is open" % shown(tag))
+        for node in waiting[:waiting.index(match)]:
+            self.problems.append((node.line, "%s is not closed before the </%s> of line %d" % (node, tag, self.getpos()[0])))
+        self.at = match.parent
+
+    def handle_data(self, data):
+        line = self.getpos()[0]
+        if self.at.tag in CHILDREN and data.strip():
+            blank = data[:len(data) - len(data.lstrip())].count("\n")
+            self.problems.append((line + blank, "text directly inside %s: “%s”; put it in a %s" % (
+                self.at, shown(data, 40), " or ".join("<%s>" % name for name in sorted(CHILDREN[self.at.tag])))))
+        self.pages += [(line + data.count("\n", 0, found.start()), found.group(1)) for found in PAGE_OF.finditer(data)]
+        self.at.add(data)
+
+
+class Document(NamedTuple):
+    keys: dict
+    root: Node
+    targets: list  # the ids whose page the text prints
+
+
+class Reading(NamedTuple):
+    document: Document
+    problems: list  # (line, text): what the contract does not allow, code 2
+    failed: list  # (line, text): the checks of the finished document that need no browser, code 5
+
+
+def data_rules(node):
+    """The data-* attributes this element takes, without their prefix: their kind and whether it needs them."""
+    names, parent = set(node.classes), set(node.parent.classes)
+    rules = {}
+    if names & {"columns", "tiles", "steps", "checks", "signatures"}:
+        rules["cols"] = (whole(1, 6), False)
+    if "split" in names:
+        rules["side"] = (number(20, 140, MILLIMETERS), False)
+    if node.tag in ("th", "td"):
+        rules["width"] = (number(5, 150, MILLIMETERS), False)
+    if "bar" in names or "column-chart" in parent:
+        rules["value"] = (number(0), True)
+    if "share-bar" in parent:
+        rules["share"] = (number(0, smallest=0.000001), True)
+    if "units" in parent:
+        rules["count"] = (whole(1, 24), True)
+    if "schedule" in names:
+        rules["periods"] = (whole(2, 26), True)
+    if "milestones" in parent:
+        rules["at"] = (number(0, 26), True)
+    if "timeline" in names:
+        rules.update(start=(DATE, True), end=(DATE, True))
+    if "timeline-mark" in names or (node.tag == "span" and node.inside("timeline-head")):
+        rules["on"] = (DATE, True)
+    if "period" in names:
+        rules.update({"from": (DATE, True), "to": (DATE, True)})
+        if "open" in names:
+            rules["done"] = (number(0, 100), False)
+    if "segments" in names:
+        rules.update(done=(whole(0), True), partial=(whole(0), False), total=(whole(1), True))
+    if "block" in names:
+        rules.update({"from": (whole(1, 26), True), "to": (whole(1, 26), True)})
+    return rules
+
+
+def attribute_kinds(node):
+    """Every attribute this element takes but `class` and `src`, which depend on more than their text."""
+    kinds = {"id": ID}
+    if node.tag in ("th", "td"):
+        kinds.update(CELL)
+    if node.tag == "a":
+        kinds["href"] = LINK
+    if node.tag == "img":
+        kinds["alt"] = ANY
+    if node.tag == "svg":
+        kinds.update(DRAWING, viewbox=VIEW_BOX)
+    elif node.inside_tag("svg"):
+        kinds.update(DRAWING)
+        kinds.update({name: SHAPE.get(name, COORDINATE) for name in GEOMETRY.get(node.tag, "").split()})
+    kinds.update({"data-" + name: kind for name, (kind, _) in data_rules(node).items()})
+    return kinds
+
+
+def content_classes():
+    """The classes a content file may use: those base.css styles, but the ones only this program writes."""
+    css = re.sub(r"(?s)/\*.*?\*/", "", (engine.ASSETS / "base.css").read_text(encoding="utf-8"))
+    css = re.sub(r'"(?:\\.|[^"\\])*"', '""', css)
+    names = {name for selector in re.findall(r"([^{};]*)\{", css) for name in re.findall(r"\.([A-Za-z_][\w-]*)", selector)}
+    return {name for name in names if not PROGRAM_CLASS.fullmatch(name)}
+
+
+def closest(name, names):
+    found = difflib.get_close_matches(name, sorted(names), 1)
+    return "; did you mean %s?" % found[0] if found else ""
+
+
+def read_keys(raw):
+    """The keys of the comment at the start of the file, and their problems."""
+    keys, problems = {}, []
+    head = re.match(r"(?s)\s*<!--(.*?)-->", raw)
+    if head is None:
+        return keys, [(1, "the file does not start with its comment of keys, <!-- and one “key: value” per line; "
+                          "required: %s" % ", ".join(REQUIRED_KEYS))]
+    first = raw.count("\n", 0, head.start(1)) + 1
+    for line, text in enumerate(head.group(1).split("\n"), first):
+        name, colon, value = (part.strip() for part in text.partition(":"))
+        if not text.strip():
+            continue
+        if not colon or name not in KEYS:
+            problems.append((line, "“%s” is not a key; allowed: %s" % (shown(name), ", ".join(KEYS))))
+        elif name in keys:
+            problems.append((line, "the key %s is repeated; write it once" % name))
+        else:
+            keys[name] = value
+            kind = {"format": one_of(*FORMATS), "paper": one_of(*engine.PAPERS), "pages": whole(1),
+                    "lang": matching("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*", "a language code, such as en, es or es-MX")}.get(name, FILLED)
+            if kind.read(value) is None:
+                problems.append((line, "%s: “%s” is not allowed; allowed: %s" % (name, shown(value), kind.allowed)))
+            elif "{{p:" in value:
+                problems.append((line, "%s: {{p:ID}} works only in the text of the document" % name))
+            elif name == "brand":
+                problems.append((line, "brand: this version prints no brand profile yet; use issuer: with the name of who signs"))
+    problems += [(first, "the key %s is missing" % name) for name in REQUIRED_KEYS if name not in keys]
+    if "issuer" not in keys and "brand" not in keys:
+        problems.append((first, "the key issuer is missing: the name of who signs the document"))
+    return keys, problems
+
+
+def read_attributes(node, classes, folder):
+    """Check the attributes of an allowed element; leave its data read and its image embedded. Return the problems."""
+    problems, kinds, taken = [], attribute_kinds(node), {"img": ["src"]}.get(node.tag, [])
+    for name, value in list(node.attrs.items()):
+        if "{{p:" in value:
+            problems.append("%s: {{p:ID}} works only in text, not in %s" % (node, shown(name)))
+        elif name == "class":
+            for word in node.classes:
+                if word not in classes:
+                    problems.append("%s: the class “%s” is not allowed%s" % (node, shown(word), closest(word, classes)))
+        elif name == "src" and node.tag == "img":
+            try:
+                node.attrs["src"] = engine.embedded_image(value, folder)
+            except ValueError as error:
+                problems.append("<img src=\"%s\"> %s; allowed: a PNG, JPEG, WebP or SVG file inside the folder of the "
+                                "content file" % (shown(value), error))
+        elif name not in kinds:
+            problems.append("%s: the attribute %s is not allowed here; allowed: %s" % (
+                node, shown(name), ", ".join(["class"] + taken + sorted(kinds)).replace("viewbox", "viewBox")))
+        else:
+            read = kinds[name].read(value)
+            if read is None:
+                problems.append("%s: %s=\"%s\" is not allowed; allowed: %s" % (
+                    node, name.replace("viewbox", "viewBox"), shown(value), kinds[name].allowed))
+            elif name.startswith("data-"):
+                node.data[name[5:]] = read
+    needed = [("data-" + name, kind) for name, (kind, must) in data_rules(node).items() if must]
+    needed += {"a": [("href", LINK)], "svg": [("viewbox", VIEW_BOX)],
+               "img": [("src", Kind("the name of an image file", None))]}.get(node.tag, [])
+    problems += ["%s needs %s: %s" % (node, name.replace("viewbox", "viewBox"), kind.allowed)
+                 for name, kind in needed if name not in node.attrs]
+    return problems
+
+
+def place_problem(node):
+    """Why this allowed element cannot be where it is, or None."""
+    parent = node.parent.tag
+    if node.tag in PARENTS and parent not in PARENTS[node.tag]:
+        return "belongs directly inside %s" % " or ".join("<%s>" % name for name in sorted(PARENTS[node.tag]))
+    if parent in CHILDREN and node.tag not in CHILDREN[parent]:
+        return "cannot be directly inside <%s>, which takes %s" % (
+            parent, " and ".join("<%s>" % name for name in sorted(CHILDREN[parent])))
+    if parent in ("title", "desc"):
+        return "cannot be inside <%s>, which takes only text" % parent
+    paragraph = node.inside_tag("p")
+    if paragraph and node.tag in TAGS - INLINE:
+        return "cannot be inside the <p> of line %d, which takes only text; close it first or make it a <div>" % paragraph.line
+    heading = node.inside_tag(*HEADINGS)
+    if heading and node.tag in HEADINGS:
+        return "cannot be inside the <%s> of line %d" % (heading.tag, heading.line)
+    if node.tag == "a" and node.inside_tag("a"):
+        return "cannot be inside another <a>"
+    for name, home in (("block", "schedule"), ("milestones", "schedule"), ("period", "timeline"),
+                       ("timeline-mark", "timeline"), ("timeline-head", "timeline")):
+        if name in node.classes and not node.inside(home):
+            return "belongs inside an element of class %s" % home
+    if "bar" in node.classes and not node.inside_tag("table"):
+        return "belongs in a cell of a table"
+    if NEW_PAGE in node.classes:
+        if node.tag not in NEW_PAGE_TAGS:
+            return "cannot take new-page; put it on a heading or a block"
+        holder = next((up for up in node.ancestors() if [name for name in up.classes if not name.startswith("area-")]), None)
+        if holder:
+            return "cannot take new-page inside %s; put it on that element or on a block outside it" % holder
+    return None
+
+
+def data_problems(node):
+    """What the values of an element say wrong together; values that were not allowed on their own are skipped."""
+    names, data = node.classes, node.data
+    if "segments" in names and {"done", "total"} <= set(data) and data["done"] + data.get("partial", 0) > data["total"]:
+        yield "data-done and data-partial add up to %d, more than data-total, %d" % (data["done"] + data.get("partial", 0), data["total"])
+    schedule, timeline = node.inside("schedule"), node.inside("timeline")
+    periods = schedule.data.get("periods") if schedule else None
+    if "block" in names:
+        yield from order_problems(data, 1, periods, "the periods of its schedule, 1 to %s" % periods)
+    if "at" in data and periods and data["at"] > periods:
+        yield "data-at is %s; allowed: 0 to %d, the periods of its schedule" % (plain(data["at"]), periods)
+    if "timeline" in names and {"start", "end"} <= set(data) and data["start"] >= data["end"]:
+        yield "data-end, %s, must be after data-start, %s" % (data["end"], data["start"])
+    if timeline:
+        start, end = timeline.data.get("start"), timeline.data.get("end")
+        yield from order_problems(data, start, end, "the dates of its timeline, %s to %s" % (start, end))
+    counts = {"flow-steps": (3, 5, "steps"), "milestones": (0, 3, "milestones"), "panel-columns": (1, 3, "columns"),
+              "track": (0, 2, "periods"), "tile": (1, 4, "blocks besides its tile-foot")}
+    pieces = [child for child in node.nodes() if "tile-foot" not in child.classes]
+    for name, (low, high, what) in counts.items():
+        if name in names and not low <= len(pieces) <= high:
+            yield "has %d %s; allowed: %d to %d" % (len(pieces), what, low, high)
+    if "milestones" in names and periods:
+        spots = sorted(item.data["at"] for item in pieces if "at" in item.data)
+        for left, right in zip(spots, spots[1:]):
+            if (right - left) / periods < .25:
+                yield ("data-at %s and %s are nearer than a quarter of the schedule, %s of its %d periods; "
+                       "show the payments as a share-bar" % (plain(left), plain(right), plain(periods / 4), periods))
+    if node.tag == "svg" and node.inside_tag("figure"):
+        box = re.split(r"[\s,]+", node.attrs.get("viewbox", "").strip())
+        if len(box) == 4 and box[2] != "700":
+            yield "viewBox is %s wide; a drawing in a <figure> is 700 wide" % shown(box[2])
+        if node.attrs.get("role") != "img" or "aria-label" not in node.attrs:
+            yield 'needs role="img" and an aria-label that says what connects with what'
+
+
+def order_problems(data, low, high, allowed):
+    for name in ("from", "to", "on"):
+        if isinstance(data.get(name), type(low)) and high is not None and not low <= data[name] <= high:
+            yield "data-%s is %s; allowed: %s" % (name, data[name], allowed)
+    if "from" in data and "to" in data and data["from"] > data["to"]:
+        yield "data-from, %s, is after data-to, %s" % (data["from"], data["to"])
+
+
+def document_problems(root):
+    """What the whole document needs: its cover first, one panel, ids that exist once."""
+    problems, everything = [], list(root.walk())
+    covers = [node for node in everything if "cover" in node.classes]
+    first = root.nodes()[0] if root.nodes() else None
+    if first is None or first.tag != "header" or "cover" not in first.classes:
+        problems.append((first.line if first else 1, "the document does not start with its cover, <header class=\"cover\">"))
+    problems += [(node.line, "%s: a document has one cover" % node) for node in covers[1:]]
+    for cover in covers[:1]:
+        inner = list(cover.walk())
+        if len([node for node in inner if "masthead" in node.classes]) != 1:
+            problems.append((cover.line, "the cover needs one <div class=\"masthead\">, where the issuer's name goes"))
+        if not any(node.tag == "h1" for node in inner):
+            problems.append((cover.line, "the cover needs its <h1>"))
+    problems += [(node.line, "%s: a document has one panel" % node)
+                 for node in [node for node in everything if "panel" in node.classes][1:]]
+    ids = {}
+    for node in everything:
+        name = node.attrs.get("id")
+        if name in PROGRAM_IDS:
+            problems.append((node.line, "id=\"%s\" is one the program uses; choose another" % name))
+        elif name in ids:
+            problems.append((node.line, "id=\"%s\" is already on line %d; an id is used once" % (shown(name), ids[name])))
+        elif name is not None:
+            ids[name] = node.line
+    for node in everything:
+        link = node.attrs.get("href", "")
+        if node.tag == "a" and link.startswith("#") and link[1:] not in ids:
+            problems.append((node.line, "<a href=\"%s\">: no element has that id" % shown(link)))
+    return problems, ids
+
+
+def read_document(raw, folder):
+    """Read a content file whole: its document and everything wrong with it, by line."""
+    keys, problems = read_keys(raw)
+    markup = Markup(raw)
+    classes = content_classes()
+    problems += markup.problems
+    for node in markup.root.walk():
+        svg, parent = node.inside_tag("svg"), node.parent.tag
+        allowed = DRAWING_TAGS if svg else TAGS
+        if node.tag not in allowed:
+            where = " inside <svg>" if svg else " outside <svg>" if node.tag in DRAWING_TAGS else ""
+            problems.append((node.line, "<%s> is not allowed%s; allowed: %s" % (shown(node.tag), where, " ".join(sorted(allowed)))))
+            continue
+        problems += [(node.line, text) for text in read_attributes(node, classes, folder)]
+        misplaced = place_problem(node) if parent is None or parent in TAGS | DRAWING_TAGS else None
+        if misplaced:
+            problems.append((node.line, "%s %s" % (node, misplaced)))
+    for node in markup.root.walk():
+        problems += [(node.line, "%s: %s" % (node, text)) for text in data_problems(node)]
+    found, ids = document_problems(markup.root)
+    failed = [(line, "{{p:%s}} names no element: no id is “%s”%s" % (shown(name), shown(name), closest(name, ids)))
+              for line, name in markup.pages if name not in ids]
+    targets = sorted({name for _, name in markup.pages})
+    by_line = lambda problem: problem[0]
+    return Reading(Document(keys, markup.root, targets), sorted(problems + found, key=by_line), sorted(failed, key=by_line))
+
+
+def plain(value):
+    """A number for a message or a style, without the zeros a float adds."""
+    return ("%.3f" % value).rstrip("0").rstrip(".")
+
+
+def title_class(length, narrow):
+    """The size of the cover's title by its length; `narrow` is a cover with a score beside it."""
+    steps = ((28, 3), (45, 4)) if narrow else ((14, 1), (18, 2), (38, 3), (60, 4))
+    return "title-%d" % next((size for most, size in steps if length <= most), 5)
+
+
+# A figure and its unit stay on one line.
+UNIT = re.compile(r"([0-9]) (?=(?:%|h|hrs?|min|s|ms|KB|MB|GB|TB|mm|cm|m|km|MXN|USD|EUR|pt|px)(?!\w))")
+AS_WRITTEN = ("cols", "side", "width", "share", "count", "periods")
+
+
+def cover_art(format_name):
+    """The drawing of a format, or None."""
+    drawings = Markup((engine.ASSETS / "cover-art.html").read_text(encoding="utf-8")).root.nodes()
+    return next((drawing for drawing in drawings if drawing.attrs["data-format"] == format_name), None)
+
+
+def lay_out(document):
+    """Add to the tree the pieces the program owns and turn its data into the properties base.css reads.
+
+    Return the CSS custom properties of the whole document.
+    """
+    root, keys = document.root, document.keys
+    codes = [len(node.text().strip()) for node in root.walk() if "code" in node.classes]
+    for node in root.walk():
+        names, data = node.classes, node.data
+        for name in AS_WRITTEN:
+            if name in data:
+                node.set(name, plain(data[name]))
+        if "cover" in names and not any("cover-split" in inner.classes for inner in node.walk()):
+            art = cover_art(keys["format"])
+            if art:
+                node.add(art, 0)
+        if "masthead" in names:
+            node.add(Node("span", {"class": "wordmark"}), 0).add(keys["issuer"])
+        if node.tag == "h1" and node.inside("cover"):
+            node.mark(title_class(len(node.text().strip()), node.inside("cover-split")))
+        if "segments" in names:
+            add_segments(node)
+        if "bar" in names:
+            values = [bar.data["value"] for bar in node.inside_tag("table").walk() if "bar" in bar.classes]
+            node.set("share", percent(data["value"], max(values)))
+        if "column-chart" in names:
+            top = max([column.data["value"] for column in node.nodes()] or [0])
+            for column in node.nodes():
+                column.set("share", percent(column.data["value"], top))
+                figure = next((at for at, child in enumerate(column.children) if isinstance(child, Node) and child.tag == "b"), -1)
+                column.add(Node("i"), figure + 1)
+        if "units" in names:
+            node.set("total", sum(part.data["count"] for part in node.nodes()))
+            for part in node.nodes():
+                blocks = part.add(Node("div", {"class": "unit-blocks"}), 0)
+                for _ in range(part.data["count"]):
+                    blocks.add(Node("i"))
+        if "block" in names:
+            node.set("from", data["from"])
+            node.set("to", data["to"])
+        if "milestones" in names:
+            label_milestones(node.nodes(), node.inside("schedule").data["periods"])
+        if node.inside("timeline"):
+            place_dates(node, node.inside("timeline").data)
+        if "timeline" in names:
+            part_labels(node)
+        node.children = [UNIT.sub("\\1\u00a0", child) if isinstance(child, str) else child for child in node.children]
+    return {"code": max(codes or [7])}
+
+
+def percent(value, top):
+    return plain(100 * value / top) if top else "0"
+
+
+def add_segments(node):
+    """A piece per unit up to 20 units; above that, a piece per state as wide as its count."""
+    done, partial, total = node.data["done"], node.data.get("partial", 0), node.data["total"]
+    for name, count in (("done", done), ("partial", partial), ("open", total - done - partial)):
+        if total <= 20:
+            for _ in range(count):
+                node.add(Node("i", {"class": name}))
+        elif count:
+            node.add(Node("i", {"class": name})).set("n", count)
+
+
+def place_dates(node, line):
+    """Place an element of a timeline by its dates."""
+    place = lambda date: percent((date - line["start"]).days, (line["end"] - line["start"]).days)
+    for name, variable in (("on", "at"), ("from", "from"), ("to", "to")):
+        if isinstance(node.data.get(name), datetime.date):
+            node.set(variable, place(node.data[name]))
+    if "period" in node.classes and "done" in node.data:
+        node.set("done", plain(node.data["done"]))
+
+
+def label_milestones(items, periods):
+    """Place each milestone at its period; its label starts or ends at the dot where centering it would not fit."""
+    items = sorted(items, key=lambda item: item.data["at"])
+    places = [100 * item.data["at"] / periods for item in items]
+    for item, place, before, after in zip(items, places, [-100] + places, places[1:] + [200]):
+        item.set("at", plain(item.data["at"]))
+        if place < 14:
+            item.mark("at-start")
+        elif place > 86 or after - place < 36:
+            item.mark("at-end")
+        elif place - before < 36:
+            item.mark("at-start")
+
+
+def part_labels(line):
+    """Send the labels of two near marks to opposite sides."""
+    marks = sorted((node for node in line.nodes() if "timeline-mark" in node.classes), key=lambda mark: mark.data["on"])
+    for left, right in zip(marks, marks[1:]):
+        if (right.data["on"] - left.data["on"]).days < .24 * (line.data["end"] - line.data["start"]).days:
+            left.mark("label-left")
+            right.mark("label-right")
+
+
+def markup_of(node, numbers):
+    """Write the tree as HTML, every character of its text escaped and each {{p:ID}} replaced; “?” while unknown."""
+    if isinstance(node, str):
+        return html.escape(PAGE_OF.sub(lambda found: str(numbers.get(found.group(1), "?")), node), quote=False)
+    inner = "".join(markup_of(child, numbers) for child in node.children)
+    if node.tag is None:
+        return inner
+    head = "<%s%s>" % (node.tag, "".join(' %s="%s"' % (name, html.escape(value)) for name, value in node.attrs.items()))
+    return head if node.tag in VOID else "%s%s</%s>" % (head, inner, node.tag)
+
+
+def renderer(document, paper):
+    """The function that writes the document's page for a spacing level and the page number of each target."""
+    variables = lay_out(document)
+    keys = document.keys
+
+    def render(level, numbers):
+        return engine.page_html(markup_of(document.root, numbers), keys["lang"], keys["title"], keys["footer"], paper,
+                                keys["format"], level, variables, document.targets)
+    return render
+
+
+def say(*lines):
+    print(engine.capped(["print_report: " + lines[0]] + list(lines[1:]), "print-report"), file=sys.stderr)
+
+
+def spacing(level):
+    return "spacing level %d of %d%s" % (level, engine.TIGHTEST, " (normal)" if level == 0 else "")
+
+
+def refusal(reading, source):
+    """The lines that name everything to correct in a content file."""
+    found = sorted(reading.problems + reading.failed, key=lambda problem: problem[0])
+    lines = ["%d problem%s in %s; nothing was printed. Correct them all and run it again." % (
+        len(found), "" if len(found) == 1 else "s", source)]
+    if any("the class “" in text for _, text in reading.problems):
+        lines.append("Classes allowed: %s" % " ".join(sorted(content_classes())))
+    return lines + ["line %d: %s" % problem for problem in found]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Print a content file as a PDF with an installed browser.")
+    parser.add_argument("content", help="the content file, as references/print-documents.md describes it")
+    parser.add_argument("--out", help="the PDF to write, or the folder to write it in (default: beside the content file)")
+    parser.add_argument("--paper", choices=sorted(engine.PAPERS), help="paper size; replaces the paper key of the file")
+    parser.add_argument("--browser", help="browser executable or command to use; skips the search")
+    args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
+
+    source = Path(args.content)
+    pdf = Path(args.out) if args.out else source.with_suffix(".pdf")
+    if pdf.is_dir():
+        pdf = pdf / (source.stem + ".pdf")
+    if pdf.suffix.lower() != ".pdf":
+        say("--out %s is neither a .pdf file nor a folder that exists." % pdf)
+        return 2
+    if pdf.resolve() == source.resolve():
+        say("%s is the content file; name another PDF with --out." % pdf)
+        return 2
+    try:
+        raw = source.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError) as error:
+        say("cannot read %s: %s" % (source, getattr(error, "strerror", None) or "it is not UTF-8 text"))
+        return 2
+    reading = read_document(raw, source.parent)
+    if reading.problems or reading.failed:
+        say(*refusal(reading, source))
+        return 2 if reading.problems else 5
+    document = reading.document
+    paper = args.paper or document.keys.get("paper", "letter")
+    goal = int(document.keys["pages"]) if "pages" in document.keys else None
+    render = renderer(document, paper)
+
+    # Its own name: the page never replaces the content file.
+    fallback = source.with_name(source.stem + ".print.html")
+
+    def leave_page(reason, code):
+        fallback.write_text(render(0, {}), encoding="utf-8")
+        say("%s. No PDF was written." % reason,
+            "The printable page is at %s: open it in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % fallback,
+            "It was not measured: check its pages%s%s." % (
+                ", %d allowed" % goal if goal else "", ", and the page numbers that read “?”" if document.targets else ""),
+            *(["%s is from an earlier run." % pdf] if pdf.exists() else []))
+        return code
+
+    work = Path(tempfile.mkdtemp(prefix="print-report-"))
+    rejected = False
+    try:
+        browser = engine.find_browser(args.browser)
+        if browser is None:
+            return leave_page("the browser given with --browser was not found: %s" % args.browser if args.browser
+                              else "no Chromium-family browser found (Chrome, Edge, Chromium or Brave)", 3)
+        made = work / (source.stem + ".pdf")
+        try:
+            printed = engine.print_fitted(browser, render, source.stem, made, goal, document.targets)
+        except engine.PrintError as error:
+            return leave_page(str(error), 4)
+        failed = ["the page of id “%s” cannot be read from the PDF, so its {{p:%s}} has no number; put the id on a "
+                  "heading or a block" % (name, name) for name in printed.unresolved]
+        if goal is not None and printed.tried[-1] > goal:
+            failed.append("pages: it takes %d at the tightest spacing and %d at the normal one; allowed: %d. Shorten the "
+                          "text, or raise the pages key" % (printed.tried[-1], printed.tried[0], goal))
+        if failed:
+            rejected = True
+            say("%s was not delivered." % pdf, *failed + ["The rejected PDF is at %s." % made])
+            return 5
+        try:
+            engine.deliver(made, pdf.resolve())
+        except OSError as error:
+            return leave_page("cannot write %s: %s" % (pdf, error.strerror or error), 4)
+        count = len(printed.pdf.sizes)
+        print("%s · %d page%s · %s · %s" % (pdf, count, "" if count == 1 else "s", paper, spacing(printed.level)))
+        return 0
+    except OSError as error:
+        say("cannot write %s: %s" % (error.filename or fallback, error.strerror or error))
+        return 4
+    finally:
+        if not rejected:
+            shutil.rmtree(str(work), ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

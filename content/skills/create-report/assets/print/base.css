@@ -6,7 +6,7 @@
 :root{
   /* Brand: neutral until a profile replaces it */
   --deep:#1d242d; --deep2:#2a3440; --on2:#c6ced9; --hi:#8fc0ff; --key:#3b7de0; --accent:#1f5fbf; --tint:#eef3fb;
-  --area-1:#1f5fbf; --area-2:#b4560f; --area-3:#08795a; --area-4:#7d3c98; --area-5:color-mix(in srgb,var(--deep2) 86%,#fff);
+  --area-1:#1f5fbf; --area-2:#b1540a; --area-3:#08795a; --area-4:#7d3c98; --area-5:color-mix(in srgb,var(--deep2) 86%,#fff);
   /* Reading */
   --ink:#171d29; --muted:#535e6f; --line:#ccd3dc; --hair:#e4e8ed;
   /* State */
@@ -28,7 +28,7 @@
 html{ font:10pt/1.45 var(--sans); color:var(--ink); -webkit-print-color-adjust:exact; print-color-adjust:exact; }
 body{ margin:0; padding:0 var(--edge); }
 @media screen{ body{ width:var(--page-width); margin:0 auto; } }
-.page-break{ break-before:page; } .page-break + *{ margin-top:0 !important; }
+.new-page{ break-before:page; margin-top:0 !important; }
 .keep{ break-inside:avoid; }
 .footer-font{ position:absolute; visibility:hidden; font:500 8pt Figtree; } /* Chrome loads a font of the page margins only when the body uses it */
 
