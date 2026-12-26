@@ -424,6 +424,9 @@ class TasksScriptTest(unittest.TestCase):
             self.assert_starts(warned(held), "line 18: staging account", "held: none")
         for held in (" · held: none", " · held: restarts the queue"):
             self.assert_starts(warned(held))
+        for warnings in ("none, except that it restarts the queue", "None. It restarts the queue", "none (it restarts the queue)"):
+            self.assert_starts(self.plan(self.SCOPE.replace("warnings: none", f"warnings: {warnings}"), self.STEP),
+                               "line 18: staging account", "held: none")
         self.assert_starts(self.plan(self.SCOPE.replace("warnings: none", "warnings: restarts the queue")
                                      .replace("approved (G3 A)", "delegated"), self.STEP))
 
@@ -447,6 +450,11 @@ class TasksScriptTest(unittest.TestCase):
                 self.assert_starts(self.plan(self.SCOPE, self.STEP.replace(whole, left)), f"line 24: S1 lacks `{field}:`")
         bare = self.STEP + "- [x] **S2** — production serves it\n"
         self.assert_starts(self.plan(self.SCOPE, bare), "line 25: S2 lacks `on:`, `permission:`, `unknown:`, `check:`")
+
+    def test_status_set_refuses_a_route_box_that_is_no_step(self):
+        for box in ("- [ ] Step 2 — production serves it\n", "- [x] production serves it\n"):
+            self.assert_starts(self.plan(self.SCOPE, self.STEP + box), "line 25: ", "production serves it", "S<n>")
+        self.assert_starts(self.plan(self.SCOPE, self.STEP + "  - [ ] a note of the step\n"))
 
     def test_status_set_refuses_a_permission_that_is_no_settled_scope(self):
         scopes = (self.SCOPE + "- queue, shared · growth: extend · answer: delegated\n"

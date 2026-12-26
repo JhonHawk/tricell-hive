@@ -42,9 +42,9 @@ lines up to the next `##` or `###` heading.
     lacks `growth: extend` or `growth: stop`, or `held:` when it has warnings;
   - a scope is approved or delegated, or a task's `**Execution:**` names flow-deploy, and
     `## Route` has no `S<n>` step;
-  - a step lacks `on:`, `permission:`, `unknown:` or `check:`; its permission is not `none`, or
-    `delivery` and names of approved or delegated scopes; or its unknown is not `none`,
-    `settled <YYYY-MM-DD>` or a task of the plan;
+  - a box of `## Route` is no `S<n>` step, or a step lacks `on:`, `permission:`, `unknown:` or
+    `check:`; its permission is not `none`, or `delivery` and names of approved or delegated
+    scopes; or its unknown is not `none`, `settled <YYYY-MM-DD>` or a task of the plan;
   - the plan has `## Route` and an open box of `## Prerequisites` (or `## Prerrequisitos`)
     lacks `accepted:` with the ID of the user's answer (`D<n>` or `G<n>`) or `delegated`.
 - execution: init, check, update and validate-handoff keep a local execution record (see
@@ -185,7 +185,7 @@ STEP_FIELDS = ("on", "permission", "unknown", "check")
 PLACEHOLDER = re.compile(r"<(?![A-Za-z][A-Za-z0-9+.-]*:)[^>]*>")
 ANSWER = re.compile(r"(approved|refused|delegated)\b", re.IGNORECASE)
 GROWTH = re.compile(r"(?:extend|stop)\b", re.IGNORECASE)
-NO_WARNING = re.compile(r"(?:none|ninguna|ninguno)(?:\s*[.,;:(—–].*)?", re.IGNORECASE)
+NO_WARNING = re.compile(r"none|ninguna|ninguno", re.IGNORECASE)
 SETTLED = re.compile(r"settled (\d{4}-\d{2}-\d{2})", re.IGNORECASE)
 ACCEPTED = re.compile(r"(?:[DG]\d+|delegated)\b")
 
@@ -276,8 +276,8 @@ def start_refusals(lines):
            "chose; a permission in the user's own words is `growth: extend` for a non-production target and "
            "`growth: stop` for a production one",
            [at(s["number"], s["name"]) for s in approved if not GROWTH.match(field(s["line"], "growth"))])
-    refuse("`## Effects` holds an approved scope with warnings and no `held:`: write `held: none`, or each warned effect "
-           "the user keeps for its moment; ask when the answer does not say it",
+    refuse("`## Effects` holds an approved scope with warnings and no `held:`: write `held: none` when the user "
+           "approved the whole scope or named the effect, or each warned effect they keep for its moment",
            [at(s["number"], s["name"]) for s in approved if not field(s["line"], "held")
             and field(s["line"], "warnings?") and not NO_WARNING.fullmatch(field(s["line"], "warnings?"))])
 
@@ -292,6 +292,9 @@ def start_refusals(lines):
                [at(s["number"], s["name"]) for s in usable]
                + [at(t["start"] + 1, f"{t['id']} — {t['title']}") for t in deployments])
 
+    refuse("`## Route` holds a box that is no step: open it with its ID, `- [ ] S<n> — <state>`, and give it its fields",
+           [at(n, bare(BOX.match(line).group(3)[1:])) for n, line in route or []
+            if BOX.match(line) and not line[0].isspace() and not STEP_LINE.match(line)])
     lacking, unnamed, unsettled = [], [], []
     names = list(dict.fromkeys(s["name"] for s in usable))
     for number, line, step in steps:
@@ -312,8 +315,8 @@ def start_refusals(lines):
            "the date its trial settled it, or the `T<n>` that settles it", unsettled)
 
     if route is not None:
-        refuse("the prerequisites hold an open box: ask the user for it and tick it once met, or write `accepted: D<n>` with "
-               "the decision to start without it (`accepted: delegated` under unattended delegation)",
+        refuse("the prerequisites hold an open box: ask the user for it and tick it once met, or write `accepted: D<n>` or "
+               "`accepted: G<n>`, the answer that starts without it (`accepted: delegated` under unattended delegation)",
                [at(number, bare(BOX.match(line).group(3)[1:].split("·")[0]))
                 for number, line in section_lines(lines, PREREQUISITES_HEADING) or []
                 if BOX.match(line) and BOX.match(line).group(2) == " " and not ACCEPTED.match(field(line, "accepted"))])
