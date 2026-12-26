@@ -25,7 +25,7 @@ Each TTF becomes a WOFF 1.0 file: every table is compressed with zlib, or kept a
 
 The WOFF goes in base64 in a `data:` URL, with `+` and `/` written as `%2B` and `%2F`, so its text cannot match a word a scan of the repository looks for.
 
-The three Outfit faces also declare `ascent-override:94.5%` and `descent-override:20.5%`. The font's own values, 100% and 26%, make its box taller than the 1.15 line of a heading, and Chrome then paints a heading that starts a page on both pages, which repeats its bookmark. The declared ones add up to that line and keep every baseline in its place.
+The three Outfit faces also declare `ascent-override:87%` and `descent-override:13%`. The font's own values, 100% and 26%, make its box taller than the line of a title, which goes from 1 to 1.2, and Chrome then paints a heading that starts a page on both pages, which repeats its bookmark. The declared ones add up to that line and keep every baseline in its place.
 
 ## SIL Open Font License
 
