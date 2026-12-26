@@ -44,6 +44,8 @@ verified.
 - While a card is open it covers the screen (an open Claude Code issue), so each
   card carries the context needed to answer on its own.
 - A round of decisions comes in the card or in the message, as the agent chooses, after its report; the round appears once per turn, not in both, unless the card closed by itself or is one that does not wait and is still pending when the turn ends.
+  When Claude Code shows a plan in its side panel, the plan can stay there, but
+  the agent still asks its open decisions in the card or in the message.
   Dismissing the card with Esc stops the turn, and what the agent does next
   depends on what you write: see «If you cancel a card» below.
 - A session isolated in a worktree has its `Edit` and `Write` of the main
