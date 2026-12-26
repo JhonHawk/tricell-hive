@@ -50,6 +50,9 @@ raise the minor or the patch version.
   to fix or deploy grants none of this.
 - A question card that is still pending when the agent ends its turn is also
   written in full in the last message, instead of a line that only names its ID.
+- When the agent leaves a plan in a file or in a side panel, such as the one
+  Claude Code opens, it still asks you the open decisions in the conversation,
+  in the question card or in the message.
 - In an environment before production, approving a scope and extending it now
   also covers interruptions the work itself ends, test accounts and records it
   creates, and the settings the project's promotion procedure turns on and off,
