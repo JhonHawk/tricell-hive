@@ -1,6 +1,6 @@
 # <TICKET, or the work name without a ticket> — <one-line title>
 
-<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**` and `**Risk:**`, and the headings `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
+<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**`, `**Risk:**` and `**Execution:**`, and the headings `## Prerequisites`, `## Route`, `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
 
 | Field | Value |
 | --- | --- |
@@ -30,7 +30,7 @@ rule: <the rule> · screen <name, or none> · <status> · found by <drawer | rev
 
 ## Objective
 
-<What happens today, and what happens when the change is done. Any objective the user stated, quoted, as the waits leaf sets.>
+<What happens today, and what happens when the change is done. Any objective the user stated, quoted, or the answer that approved the route, with its date, as the waits leaf sets.>
 
 ## Scope and acceptance
 
@@ -43,11 +43,20 @@ rule: <the rule> · screen <name, or none> · <status> · found by <drawer | rev
 
 ## Prerequisites
 
-<!-- What the build needs from outside the repository, such as an API key, an account, an access grant or data. Never write a secret's value: name where it is stored. When there are none, keep only the next line. -->
+<!-- What the build needs from outside the repository, such as an API key, an account, an access grant or data. Never write a secret's value: name where it is stored. With a route, `accepted:` and the ID of the user's answer, such as `D4`, marks one they chose to start without. When there are none, keep only the next line. -->
 
 None: the build needs nothing from outside the repository.
 
 - [ ] <what is needed> · owner: <who provides it> · needed by: <T<n>>
+
+## Route
+
+<!-- Only when the route reference of flow-plan applies; delete the section otherwise. Keep this heading and the field names in English: `scripts/tasks.py status-set` reads them. -->
+
+**End point:** <where the result is real, with the observation that shows it>
+
+- [ ] S1 — <the state once it is done> · on: <target> · permission: <none, or delivery and each scope of ## Effects by name, separated by commas> · unknown: <none, settled <date>, or T<n>> · check: <the observation that shows it, with the limit it accepts>
+- After: <environment after the end point> · needs: <key, quota, migration, or nothing>
 
 ## Verified context
 
@@ -67,11 +76,11 @@ None: the build needs nothing from outside the repository.
 
 ## Effects
 
-<!-- One line per scope asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per scope. Keep `growth:` with `extend` or `stop`, and `answer:` with `approved`, `refused` or `unanswered`, in English: `scripts/tasks.py status-set` reads them. -->
+<!-- One line per scope asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per scope. Keep `warnings:`, `growth:` with `extend` or `stop`, `held:` with the warned effects the user keeps for their moment, and `answer:` with `approved`, `refused`, `delegated` (only under unattended delegation) or `unanswered`, in English: `scripts/tasks.py status-set` reads them. -->
 
 None: the tasks take no effect on an external system.
 
-- <scope> · target: <account, repository or environment> · includes: <kinds of action> · warnings: <each warned effect, or none> · ceiling: <amount, or 0> · growth: <extend or stop> · tasks: <T<n>> · answer: <approved, refused or unanswered, with the gate ID and letter when answered>
+- <scope> · target: <account, repository or environment> · includes: <kinds of action> · warnings: <each warned effect, or none> · held: <none, or each warned effect held> · ceiling: <amount, or 0> · growth: <extend or stop> · tasks: <T<n>> · answer: <approved, refused, delegated or unanswered, with the gate ID and letter when answered>
 
 ## Delivery
 

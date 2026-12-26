@@ -408,7 +408,7 @@ flowchart TD
     Build -->|Mechanical change| Delivery["Delivery"]
     Verify --> Delivery
     Delivery -.->|User requests close| Close["flow-close"]
-    Verify -->|Promotion requested| Deploy["flow-deploy"]
+    Verify -->|Promotion requested or in the approved plan| Deploy["flow-deploy"]
 
     Build -.->|scope grows| Plan
     Deploy -.->|defect| Build
@@ -457,7 +457,9 @@ lists where each flow loops.
   or refreshes `DESIGN.md`. It does not publish to the viewer.
 - [Plan](https://hive.tricell.tech/flows/plan/) ([skill](content/skills/flow-plan/SKILL.md)) settles the how: it presents two or
   three approaches before the tasks, resolves the decisions that are yours, and
-  defines contracts, verifiable tasks, and acceptance criteria.
+  defines contracts, verifiable tasks, and acceptance criteria. It plans as far as the
+  place where the result is real, such as QA, and asks in one round for what it needs
+  from you to get there.
 - [Build](https://hive.tricell.tech/flows/build/) ([skill](content/skills/flow-build/SKILL.md)) reconciles current state and
   implements authorized work. It ends at a built candidate and hands it to Verify.
 - [Verify](https://hive.tricell.tech/flows/verify/) ([skill](content/skills/flow-verify/SKILL.md)) checks the candidate at a level

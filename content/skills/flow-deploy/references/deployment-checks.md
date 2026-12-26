@@ -25,7 +25,7 @@ A mismatch or an unfinished rollout leaves the deployment not verified, as step 
 
 ### Functional walk
 
-The walk runs only when the project declares it, in its `AGENTS.md` or in the plan of the work, or when the user asked to validate the deployment; a promotion or deployment request alone does not ask for it, and you do not offer it. Otherwise report it as not run. A criterion whose `Observed in:` names this environment does not declare the walk. When the walk runs, it closes those criteria as [flow-plan](../../flow-plan/SKILL.md#acceptance-criteria) sets.
+The walk runs only when the project declares it, in its `AGENTS.md` or in the plan of the work, or when the user asked to validate the deployment; a promotion or deployment request alone does not ask for it, and you do not offer it. Otherwise report it as not run. A criterion whose `Observed in:` names this environment does not declare the walk; a [route](../../flow-plan/references/route.md#steps) step whose check uses the product there does. When the walk runs, it closes those criteria as [flow-plan](../../flow-plan/SKILL.md#acceptance-criteria) sets.
 
 Before the walk:
 - read [test accounts](../../hive-core/local/test-accounts.md) before choosing its accounts and records, and drive a browser as [Browser tool](../../hive-core/ui/ui-verification.md#browser-tool) sets;

@@ -3049,6 +3049,165 @@ func TestAuditGateScopeAndDripMeasures(t *testing.T) {
 	})
 }
 
+// call writes a call of a tool with its input and an empty result.
+func (g *gateTranscript) call(ts, id, tool string, input map[string]any) *gateTranscript {
+	g.n++
+	g.line(g.stamp(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("m%d", g.n), "role": "assistant", "model": "claude-example-1", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": tool, "input": input}}}}, ts))
+	g.line(g.stamp(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": false}}}}, ts))
+	return g
+}
+
+// gateReasoned is a text round whose Situation opens as given.
+func gateReasoned(id, situation string) string {
+	return fmt.Sprintf("❓ **%s** - **Which way?**\n\nSituation: %s\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", id, situation)
+}
+
+func TestAuditGateAfterBuildStart(t *testing.T) {
+	// want is written stops/questions/questions that name no reason.
+	check := func(t *testing.T, host, transcript, want string) {
+		t.Helper()
+		c := auditTranscript(t, host, auditOptions{}, transcript).GateAnswers[gateAfterBuildStart]
+		if have := fmt.Sprintf("%d/%d/%d", c.Stops, c.Asked, c.WithoutReason); have != want {
+			t.Fatalf("%s = %s, want %s", gateAfterBuildStart, have, want)
+		}
+	}
+	skill := func(name string) map[string]any { return map[string]any{"skill": name} }
+	read := func(path string) map[string]any { return map[string]any{"file_path": path} }
+	shell := func(command string) map[string]any { return map[string]any{"command": command} }
+	const skills = "/home/example/.agents/skills/"
+
+	t.Run("a question counts while build, verify or deploy is the last flow loaded", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, prompt string
+			load         func(g *gateTranscript)
+			want         string
+		}{
+			{"no flow", "Continue", func(g *gateTranscript) {}, "0/0/0"},
+			{"build", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-build")) }, "1/1/1"},
+			{"verify", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-verify")) }, "1/1/1"},
+			{"deploy", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-deploy")) }, "1/1/1"},
+			{"plan", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-plan")) }, "0/0/0"},
+			{"typed command", "<command-message>flow-build</command-message>\n<command-name>/flow-build</command-name>\n<command-args>x</command-args>", func(g *gateTranscript) {}, "1/1/1"},
+			{"a skill that is no flow", "/flow-build x", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("git-workflow")) }, "1/1/1"},
+			{"a plan after the build", "/flow-build x", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-plan")) }, "0/0/0"},
+			{"the close after the build", "/flow-build x", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Read", read(skills+"flow-close/SKILL.md")) }, "0/0/0"},
+			{"a stage packet read", "Continue", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Read", read(skills+"flow-verify/stage-entry.md"))
+			}, "1/1/1"},
+			{"a shell read", "Continue", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Bash", shell("cat "+skills+"flow-build/SKILL.md"))
+			}, "1/1/1"},
+			{"a shell search", "Continue", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Bash", shell("rg -n stop "+skills+"flow-build/SKILL.md"))
+			}, "0/0/0"},
+			{"a plan that consults the deploy", "/flow-plan x", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Read", read(skills+"flow-deploy/SKILL.md"))
+			}, "0/0/0"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := (&gateTranscript{}).user("11:00:00.000", tc.prompt)
+				tc.load(g)
+				g.text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A")
+				check(t, "claude", g.String(), tc.want)
+			})
+		}
+	})
+	t.Run("a question asked before the build is not counted with one asked after", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A").
+			call("11:00:30.000", "s1", "Skill", skill("flow-build")).
+			text("11:00:40.000", gateRound("❓", "D2")).user("11:00:50.000", "A")
+		check(t, "claude", g.String(), "1/1/1")
+	})
+	t.Run("validations, findings and next-step blocks are left out", func(t *testing.T) {
+		finding := "❓ **H1** - **Found a thing**\n\nA - Fix now\n\nB - Ticket"
+		g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+			text("11:00:10.000", gateRound("❓", "G3 · Validation")).user("11:00:20.000", "A").
+			text("11:00:30.000", finding).user("11:00:40.000", "A").
+			text("11:00:50.000", "**▶ D2 — Next step**\n\nA - (★) Close: `/flow-close`").user("11:01:00.000", "A")
+		check(t, "claude", g.String(), "0/0/0")
+		g.text("11:01:10.000", finding+"\n\n---\n\n"+gateRound("❓", "D3")).user("11:01:20.000", "A, A")
+		check(t, "claude", g.String(), "1/1/1")
+	})
+	t.Run("a new request in reply to a next-step block ends the flow", func(t *testing.T) {
+		nextStep := "**▶ D2 — Next step: build (recommended)**\n\n`/flow-build fix the export`\n\nA - Fix the import first"
+		for _, tc := range []struct {
+			name, reply string
+			load        bool
+			want        string
+		}{
+			{"a new request", "The report shows the wrong month, look at it", false, "0/0/0"},
+			{"an option of the block", "A", false, "1/1/1"},
+			{"an acceptance of the block", "ok", false, "1/1/1"},
+			{"the command of the block", "/flow-build fix the export", false, "1/1/1"},
+			{"a new request that loads a build", "The report shows the wrong month, look at it", true, "1/1/1"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+					text("11:00:10.000", nextStep).user("11:00:20.000", tc.reply)
+				if tc.load {
+					g.text("11:00:30.000", gateRound("❓", "D3")).user("11:00:40.000", "A").
+						call("11:00:50.000", "s1", "Skill", skill("flow-build"))
+				}
+				g.text("11:01:00.000", gateRound("❓", "D4")).user("11:01:10.000", "A")
+				check(t, "claude", g.String(), tc.want)
+			})
+		}
+		t.Run("codex", func(t *testing.T) {
+			check(t, "codex", `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000ee", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "$flow-build x"}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a1", "content": [{"type": "output_text", "text": `+strconv.Quote(nextStep)+`}]}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "The report shows the wrong month, look at it"}]}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a2", "content": [{"type": "output_text", "text": `+strconv.Quote(gateRound("❓", "D3"))+`}]}}
+`, "0/0/0")
+		})
+	})
+	t.Run("a question names its reason where its Situation opens", func(t *testing.T) {
+		for situation, want := range map[string]string{
+			"Reason 4: only you can sign in there.":      "1/1/0",
+			"Motivo 2: el plan no nombra este dato.":     "1/1/0",
+			"**Reason 1**: no approved scope covers it.": "1/1/0",
+			"a fact.":                            "1/1/1",
+			"Reason 7: there is no such reason.": "1/1/1",
+			"we do not know the reason 3 of them failed.": "1/1/1",
+		} {
+			g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+				text("11:00:10.000", gateReasoned("D1", situation)).user("11:00:20.000", "A")
+			check(t, "claude", g.String(), want)
+		}
+		spanish := strings.Replace(gateReasoned("D1", "Motivo 2: el plan no nombra este dato."), "Situation:", "Situación:", 1)
+		check(t, "claude", (&gateTranscript{}).user("11:00:00.000", "/flow-build x").text("11:00:10.000", spanish).String(), "1/1/0")
+	})
+	t.Run("each question of a card names its own reason", func(t *testing.T) {
+		one, two := "❓ D1 - Which way? Situation: Reason 4: only you can sign in there.", "❓ D2 - Which size? Situation: a fact."
+		g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+			card("11:00:10.000", "c1", gateQ(one, "D1", "A - (★) One", "B - Two"), gateQ(two, "D2", "A - (★) Big", "B - Small")).
+			answer("11:00:40.000", "c1", one, "A - (★) One", two, "B - Small")
+		check(t, "claude", g.String(), "1/2/1")
+	})
+	t.Run("codex", func(t *testing.T) {
+		round := func(id, situation string) string { return strconv.Quote(gateReasoned(id, situation)) }
+		check(t, "codex", `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000dd", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a1", "content": [{"type": "output_text", "text": `+round("D1", "a fact.")+`}]}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "A, with $flow-build"}, {"type": "skill", "name": "flow-build"}]}}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a2", "content": [{"type": "output_text", "text": `+round("D2", "Motivo 4: solo tú puedes entrar.")+`}]}}
+{"timestamp": "2026-01-01T11:00:08.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t3"}}
+{"timestamp": "2026-01-01T11:00:09.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "x1", "input": "await tools.exec_command({cmd: \"sed -n '1,200p' /home/example/.agents/skills/flow-deploy/SKILL.md\"})"}}
+{"timestamp": "2026-01-01T11:00:10.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a3", "content": [{"type": "output_text", "text": `+round("D3", "a fact.")+`}]}}
+{"timestamp": "2026-01-01T11:00:11.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t4"}}
+{"timestamp": "2026-01-01T11:00:12.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "$flow-plan the next one"}]}}
+{"timestamp": "2026-01-01T11:00:13.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a4", "content": [{"type": "output_text", "text": `+round("D4", "a fact.")+`}]}}
+`, "2/2/1")
+	})
+}
+
 func TestAuditGateAnswersAppearInBothViews(t *testing.T) {
 	g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A")
 	path := writeSession(t, "claude", g.String())
@@ -3074,7 +3233,7 @@ func TestAuditGateAnswersAppearInBothViews(t *testing.T) {
 func TestAuditGatesSumsSessionsWithinItsCap(t *testing.T) {
 	files := map[string]string{"bad/session.jsonl.zst": "not json at all\n"}
 	for i := 0; i < 200; i++ {
-		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+		g := (&gateTranscript{}).user("11:00:00.000", "/flow-build add the gate").
 			text("11:00:10.000", gateRound("❓", "D1")).user("11:01:10.000", "A").
 			card("11:02:00.000", "c1", gateQ("Plan · ❓ Modo de entrega - Which?", "x", "A - (★) interactive", "B - hold")).
 			answer("11:02:30.000", "c1", "Plan · ❓ Modo de entrega - Which?", "B - hold")
@@ -3103,10 +3262,15 @@ func TestAuditGatesSumsSessionsWithinItsCap(t *testing.T) {
 		"decision":   "decision 200 200 200 200 200 12000.0 60.0",
 		"delivery":   "delivery 200 200 200 0 200 6000.0 30.0",
 		gateAllStops: "all_stops 400 400 400 200 400 18000.0 60.0",
+
+		gateAfterBuildStart: "after_build_start 400 400 400 200 400 18000.0 60.0",
 	} {
 		if rows[kind] != want {
 			t.Fatalf("row %s = %q, want %q:\n%s", kind, rows[kind], want, out.String())
 		}
+	}
+	if !strings.Contains(out.String(), "400 of 400 name no reason to stop") {
+		t.Fatalf("output lacks the questions without a reason:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "200 of 201 sessions read · 1 skipped") {
 		t.Fatalf("output lacks the skipped count:\n%s", out.String())

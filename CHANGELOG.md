@@ -12,6 +12,32 @@ raise the minor or the patch version.
 
 ### Changed
 
+- A plan now reaches the place where its result is real: the one you name, such
+  as QA or production, or the last place where a criterion has to be observed.
+  When that place comes after the merge, or a task touches a system outside the
+  repository, the plan holds a `## Route` with one line per step: its target,
+  the permission it uses, what is still unknown and its check. The agent
+  follows each step on paper against its real target before writing the tasks,
+  and asks everything the route needs from you in one round. A doubt that no
+  read settles gets a small trial while planning, with your permission and one
+  spending cap for all of them, or without asking when it spends nothing and
+  stays in a scratch folder. A ticket's text does not count as you naming a
+  place, and a plan that ends at the merge says that the change waits for the
+  grouped promotion.
+- On an approved route the agent stops for you only for one of six reasons,
+  which the question names, and takes every other choice with its recommended
+  option and lists it. An approved permission holds until the end point, for
+  each run of a rehearsal it names and for corrected versions in the
+  environments before production. A permission with warnings can be approved
+  keeping each warned effect for its moment. The agent adds no approval step of
+  its own to the scripts or workflows it writes.
+- `tasks.py status-set` now also checks a plan before `In build`. It refuses,
+  naming the line and what to write or ask, a permission without an answer, an
+  approved one without a route, an incomplete step and, with a route, a
+  prerequisite still open that you did not accept. A plan already in build
+  stops there once, to complete its route.
+- `--audit-gates` reports `after_build_start`: the questions asked while Build,
+  Verify or Deploy ran, and how many of them name no reason.
 - You can tell the agent how far to go without asking, such as "run every test
   you need and leave me only the switch". It keeps your words with the plan and
   holds them until that point, in every flow and after a compaction. A test, a
@@ -363,12 +389,6 @@ raise the minor or the patch version.
   `git status` show, and turns a reviewer finding that names a failure the build
   can introduce or a consumer the plan missed into a criterion, a `Locations:`
   entry or a `Verification:` line.
-- A plan adds a promotion task only when your request asks to deploy or promote
-  or names the environment where the change must land, or when the work is
-  infrastructure or pipeline work whose criterion is observed in a deployed
-  environment. A ticket's text adds
-  none, and the plan summary says in one line that the change waits for the
-  grouped promotion.
 - An effect no approved class foresaw, arriving in attended work, is asked once
   as a new class with the remaining tasks that take it, instead of one effect
   at a time. The cases that keep their own question do not change.
