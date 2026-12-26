@@ -999,7 +999,8 @@ func gateFlowsOf(s auditSession, stops []gateStop) []string {
 // no reason. It is an approximation: a question about other work counts too when
 // the session took that work up inside the flow, with no next-step block before
 // it, and a question of the same work is missed when the user's new request
-// continued it without loading its flow again.
+// continued it without loading its flow again, or when the session had read
+// flow-plan's files only to consult them.
 func gateAfterBuildStartOf(s auditSession, stops []gateStop) gateCount {
 	flows := gateFlowsOf(s, stops)
 	var out gateCount
