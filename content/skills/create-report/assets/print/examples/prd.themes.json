@@ -1,0 +1,18 @@
+{
+  "themes": [
+    {"name": "Booking a room", "sections": [
+      {"name": "Who books, and for how long", "rules": "R1-R5"},
+      {"name": "Move and cancel", "rules": "R6-R7"},
+      {"name": "Schools", "rules": "R9"}
+    ]},
+    {"name": "At the door", "sections": [
+      {"name": "The tablet", "rules": "R10, R14, R15, R18"},
+      {"name": "Check-in", "rules": "R11-R13"},
+      {"name": "Closings", "rules": "R16-R17"}
+    ]},
+    {"name": "Notices and reports", "sections": [
+      {"name": "Mail and reminders", "rules": "R19-R22"},
+      {"name": "Use of the rooms", "rules": "R23-R24"}
+    ]}
+  ]
+}
