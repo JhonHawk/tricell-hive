@@ -1,5 +1,7 @@
 """Turn a requirement document read by prd_reader.py into the markup of its two PDFs.
 
+prd_annexes.py writes what each annex holds, with the pieces of the layout here.
+
 Standard library only; it reads the assets of the skill and prints nothing. Every text of the document goes
 through `inline` or `whole`, which escape it. A page number is not known until the browser prints, so the
 markup carries a mark that `resolve` replaces: \\x02 and \\x03 around an id, characters the reader removes
@@ -32,6 +34,7 @@ def sibling(name):
 
 reader = sibling("prd_reader")
 report = sibling("print_report")
+annexes = sibling("prd_annexes")
 engine, markdown = report.engine, reader.markdown
 
 FORMAT = "prd-document"
@@ -73,7 +76,8 @@ class Booklet(NamedTuple):
     footer: str
     parts: List[Part]
     targets: List[str]  # the ids whose page the markup or the spacing needs
-    page: Callable  # page(levels, numbers): the whole page to print
+    turns: List[str]  # the ids that end their page when they fall below its middle
+    page: Callable  # page(levels, numbers, turned): the whole page to print; `turned` are the ids of `turns` that end theirs
 
 
 def drop_unsafe_links(text):
@@ -217,6 +221,12 @@ class Layout:
             else:
                 out.append(self.convert(block.text))
         return "".join(out)
+
+    def whole_blocks(self, blocks):
+        return self.whole(reader.join(blocks))
+
+    def rule_text(self, rule, lead=False):
+        return self.whole(rule.text, LONG_RULE, lead)
 
     def item_text(self, item):
         """The text of an item, its bold start included."""
@@ -468,20 +478,6 @@ class Layout:
         return self.heading(self.labels["reading"], "reading") + "<p>%s</p>" % self.label(
             "readingText", assumption=chip("stateAssumption", ""), toDecide=chip("stateToDecide", " warn"))
 
-    def notes(self):
-        """What the document says before its first section and before its first rule, except its terms."""
-        out, notes = [], []
-        for block in self.prd.notes:
-            name = block.text[:-1] if block.kind == "text" and re.fullmatch(r"[^\n.]{1,60}:", block.text) else None
-            if name is None:
-                notes.append(block)
-                continue
-            out.append(self.whole(reader.join(notes)))
-            notes = []
-            out.append(self.heading(name, level=3))
-        out.append(self.whole(reader.join(notes)))
-        return "".join(out)
-
     def terms(self):
         if not self.prd.terms:
             return ""
@@ -529,7 +525,7 @@ class Layout:
             beside.append(self.inline(rule.state_rest))
         if rule.verdict_kind == "contradicts":
             beside.append("<b>%s</b> %s" % (self.labels["contradicts"], self.inline(self.dated(rule.verdict_rest))))
-        text = self.whole(rule.text, LONG_RULE, lead=True)
+        text = self.rule_text(rule, lead=True)
         if source != shared:
             own = '<span class="source%s">%s</span>' % (" long" if len(source) > 60 else "", self.inline(self.dated(source)) or self.labels["noSource"])
             last = re.search(r"</p>$|</li></ul>$|</li>\n</ul>$", text)
@@ -611,8 +607,8 @@ class Layout:
                     "question" if coded else "question no-code"))
         return "".join(out)
 
-    def main(self, annexes):
-        """The main PDF. `annexes` are the names of the annexes and their pages in the other one."""
+    def main(self, listed_annexes):
+        """The main PDF. `listed_annexes` are the names of the annexes and their pages in the other one."""
         labels, prd = self.labels, self.prd
         self.linked = self.numbers
         chapters = [Part("theme-%d" % (at + 1), theme.name, self.theme(at, theme), str(at + 1)) for at, theme in enumerate(self.themes)]
@@ -634,72 +630,21 @@ class Layout:
         listed += [(part.key, part.name) for part in rest if part.key == "questions"]
         pending = self.pending()
         parts = [Part("cover", prd.title, self.cover() + pending + self.changes(), first_page="end-pending" if pending else ""),
-                 Part("opening", labels["contents"], self.contents([part.key for part in chapters], listed, annexes)
+                 Part("opening", labels["contents"], self.contents([part.key for part in chapters], listed, listed_annexes)
+                      + ('<i class="part-end\x02turn:end-contents\x03" id="end-contents"></i>' if any(markup for _, _, markup in opening) else "")
                       + "".join(markup for _, _, markup in opening))]
         return self.booklet(plain(prd.title), parts + chapters + rest)
 
-    # The annexes.
-
-    def cancelled_rules(self):
-        rows = []
-        for rule in self.cancelled:
-            beside = [self.inline(self.dated(self.source(rule)))] if rule.source else []
-            if rule.verdict and rule.verdict_kind != "not-checked":
-                beside.append(self.inline(self.dated(rule.verdict[0].upper() + rule.verdict[1:])))
-            if rule.state_rest:
-                beside.append(self.inline(rule.state_rest))
-            rows.append('<tr id="%s"><td class="code">%s</td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
-                rule.key, rule.code, self.whole(rule.text, LONG_RULE), '<p class="beside">%s</p>' % " · ".join(beside) if beside else "",
-                html.escape(rule.cancelled_in), self.codes(rule.replaced_by) if rule.replaced_by else self.labels["noReplacement"]))
-        labels = self.labels
-        return '<table class="cancelled-rules"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
-            labels["rule"], labels["itSaid"], labels["versionColumn"], labels["replacedBy"], "".join(rows))
-
-    def provenance(self):
-        """The rules whose theme does not hold their whole source or their verdict."""
-        rows = []
-        for theme in self.themes:
-            for rule in (rule for section in theme.sections for rule in section.rules):
-                compared = rule.verdict if rule.verdict_kind != "not-checked" else rule.verdict_rest
-                if compared or self.source(rule) != self.short_source(rule):
-                    rows.append('<tr><td class="code">%s</td><td>%s</td><td>%s</td></tr>' % (
-                        rule.code, self.inline(self.dated(self.source(rule))),
-                        self.inline(self.dated(compared[:1].upper() + compared[1:]))))
-        labels = self.labels
-        note = '<p class="note">%s</p>' % labels["provenanceNote"] if len(rows) < len(self.live) else ""
-        return len(rows), '%s<table class="provenance"><thead><tr><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
-            note, labels["rule"], labels["source"], labels["comparison"], "".join(rows))
-
-    def history(self):
-        return '<div class="two-columns history">%s</div>' % "".join(
-            self.heading_text(version.title) + self.whole(self.dated(version.raw)) for version in self.prd.versions)
-
-    def heading_text(self, text):
-        return "<h3>%s</h3>" % self.inline(self.dated(text))
-
-    def outside(self, blocks):
-        return "".join(self.entry('<span class="line">%s</span>' % self.label("line", line=block.line), self.convert(block.text)) for block in blocks)
+    # The annexes. prd_annexes.py writes what each one holds.
 
     def annexes(self, unplaced):
         """The PDF of the annexes and the name of each one. `unplaced` is the text that stands nowhere else."""
-        labels, found = self.labels, []
+        labels = self.labels
         self.linked = {rule.number for rule in self.cancelled} - self.numbers
-        if self.cancelled:
-            found.append((labels["cancelledRules"], self.count("cancelledLine", len(self.cancelled)), self.cancelled_rules()))
-        number, provenance = self.provenance()
-        if number:
-            found.append((labels["provenance"], self.count("provenanceLine", number), provenance))
-        if self.prd.versions:
-            found.append((labels["history"], self.count("historyLine", len(self.prd.versions)), self.history()))
-        if self.prd.notes:
-            found.append((labels["notes"], labels["notesLine"], self.notes()))
-        found += [(plain(section.title), labels["unknownLine"], self.whole(section.text)) for section in self.prd.unknown]
-        if unplaced:
-            found.append((labels["outside"], labels["outsideLine"], self.outside(sorted(unplaced))))
         parts, listed = [], []
-        for at, (name, line, markup) in enumerate(found):
+        for at, (name, line, markup) in enumerate(annexes.contents(self, unplaced)):
             key = "annex-" + letter(at).lower()
-            full = self.label("annex", letter=letter(at), name=name)
+            full = self.label("annex", letter=letter(at), name=plain(name))
             parts.append(Part(key, full, self.band(letter(at), full, line) + markup, letter(at)))
             listed.append((key, full, line))
         title = "%s · %s" % (labels["annexes"], plain(self.prd.title))
@@ -716,11 +661,15 @@ class Layout:
 
     def booklet(self, title, parts):
         markup = "".join(part.markup for part in parts)
-        targets = {name for name in PAGE_MARK.findall(markup) if not name.startswith("places:")}
+        targets, turns = set(), []
         for name in PAGE_MARK.findall(markup):
-            if name.startswith("places:"):
+            if name.startswith("turn:"):
+                turns.append(name[5:])
+            elif not name.startswith("places:"):
+                targets.add(name)
+            else:
                 targets.update(self.keys[int(number)] for number in name[7:].split(","))
-        targets.update(part.key for part in parts)
+        targets.update(turns + [part.key for part in parts])
         targets.update("end-" + part.key for part in parts)
         targets.update(part.first_page for part in parts if part.first_page)
         version = self.prd.meta.get("version")
@@ -729,13 +678,13 @@ class Layout:
         variables = dict(self.brand.variables if self.brand else {}, code=max(
             [len(rule.code) for rule in self.prd.rules] + [len(item.code) for item in self.prd.criteria + self.prd.questions] + [3]))
 
-        def page(levels, numbers):
+        def page(levels, numbers, turned=()):
             body = "".join('<section id="%s" class="part %s%s">%s<i class="part-end" id="end-%s"></i></section>' % (
                 part.key, "chapter " + part.key if part.tab else part.key + "-part",
                 " tight-%d" % levels[part.key] if levels.get(part.key) else "", part.markup, part.key) for part in parts)
-            whole = engine.page_html(self.resolve(body, numbers), self.prd.lang, title, footer, self.paper, FORMAT, 0, variables, sorted(targets))
+            whole = engine.page_html(self.resolve(body, numbers, turned), self.prd.lang, title, footer, self.paper, FORMAT, 0, variables, sorted(targets))
             return whole.replace("</head>", own, 1)
-        return Booklet(title, footer, parts, sorted(targets), page)
+        return Booklet(title, footer, parts, sorted(targets), turns, page)
 
     def chapter_pages(self, parts):
         """The tab and the foot of each chapter. The tabs go down the edge, nearer to each other when they are many."""
@@ -753,10 +702,12 @@ class Layout:
                              colors["deep"], size, TAB_HEIGHT, TAB_TOP + at * step, part.key, part.key))
         return "\n".join(rules)
 
-    def resolve(self, markup, numbers):
+    def resolve(self, markup, numbers, turned):
         """The markup with its page numbers; “?” while they are not known."""
         def fill(found):
             name = found.group(1)
+            if name.startswith("turn:"):
+                return " page-turn" if name[5:] in turned else ""
             if not name.startswith("places:"):
                 return str(numbers.get(name, "?"))
             by_page = {}

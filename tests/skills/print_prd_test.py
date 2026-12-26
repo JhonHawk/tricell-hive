@@ -484,6 +484,7 @@ class Pages(Program):
             self.assertNotIn(note, shown["main"])
             self.assertIn(note, shown["annexes"].split("Notes of the document")[-1])
         self.assertIn("A sheet.", shown["main"])
+        self.assertNotIn("Markdown", shown["main"] + shown["annexes"])  # its reader does not know the word
 
     def test_the_states_of_a_chapter_have_no_loose_separator(self):
         page = self.print_it(EXAMPLE.read_text(encoding="utf-8"), themes=THEMES).pages["main"]
@@ -535,6 +536,19 @@ class RealBrowser(Program):
             self.assertEqual({json.dumps({"bypass_list": ["<-loopback>"], "single_proxy": ["[127.0.0.1:9]"]})},
                              {json.dumps(proxy) for proxy in proxy_configs(log)})
 
+
+    def test_the_problem_starts_a_page_when_the_contents_fill_most_of_theirs(self):
+        real = program.engine.find_browser(None)
+        if real is None:
+            self.skipTest("no Chromium-family browser on this machine: the pages were not checked")
+        for sections, pages in ((2, 0), (100, 1)):
+            with self.subTest(sections=sections):
+                text = requirements("".join(rule("R%d" % at) for at in range(1, sections + 1)), before="## Problem\n\nIt is slow.\n")
+                themes = {"themes": [{"name": "A", "sections": [{"name": "Section %d" % at, "rules": "R%d" % at} for at in range(1, sections + 1)]}]}
+                result = self.print_it(text, browser=real, themes=themes)
+                self.assertEqual(0, result.returncode, result.stderr)
+                targets = program.engine.read_pdf(result.folder / "doc.pdf").targets
+                self.assertEqual(pages, targets["problem"][0] - targets["opening"][0])
 
     def test_tables_share_their_edges_and_no_text_is_too_small(self):
         real = program.engine.find_browser(None)

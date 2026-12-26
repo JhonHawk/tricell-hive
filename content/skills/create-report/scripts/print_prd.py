@@ -9,7 +9,7 @@ each rule comes from, the version history and every text the format does not nam
 <name>.themes.json, beside the Markdown, unless --themes names another file. Standard library only; installs
 nothing.
 
-prd_reader.py turns the Markdown into data, prd_layout.py the data into markup, and this file prints it. The
+prd_reader.py turns the Markdown into data, prd_layout.py and prd_annexes.py the data into markup, and this file prints it. The
 Markdown is untrusted: every character of it is escaped, and the page carries a content policy that forbids
 scripts and network loads. Before printing, each text of the Markdown is looked for in the two pages, and one
 that is in neither goes whole to the last annex.
@@ -175,14 +175,17 @@ def print_booklet(browser, booklet, stem, pdf):
     A part starts on a page of its own, so what it takes at a level does not depend on the others: one print
     per level tells the level of every part.
     """
+    turned = []
+
     def once(path, levels, numbers):
-        error = engine.print_pdf(browser, booklet.page(levels, numbers), stem, path, (engine.OUTLINE,))
+        error = engine.print_pdf(browser, booklet.page(levels, numbers, turned), stem, path, (engine.OUTLINE,))
         if error:
             raise engine.PrintError(error)
         read = engine.read_pdf(path)
         return read, {name: read.targets[name][0] for name in booklet.targets if name in read.targets}
 
-    _, numbers = once(pdf, {}, {})
+    read, numbers = once(pdf, {}, {})
+    turned += [name for name in booklet.turns if name in read.targets and read.targets[name][1] < read.sizes[0][1] / 2]
     read, found = once(pdf, {}, numbers)
     table = {key: [room] for key, room in rooms(booklet, read).items()}
     if choose_levels(table)[1]:
