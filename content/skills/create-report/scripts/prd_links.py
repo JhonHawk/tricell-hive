@@ -98,8 +98,8 @@ def shape_problems(data):
     return problems
 
 
-def read_links(text, name, rules, themes):
-    """The links of the document. `themes` are those of their file, or None without one. Raise InputError."""
+def read_links(text, name, rules, themes, shown=reader.flat):
+    """The links of the document. `themes` are those of their file, or None without one. Raise InputError, as reader.read_themes does."""
     data = reader.read_json(text, name)
     problems = shape_problems(data)
     if problems:
@@ -119,9 +119,9 @@ def read_links(text, name, rules, themes):
             try:
                 found.append(read(item))
             except reader.InputError as error:
-                problems.append("%s, item %d, “%s”: %s" % (kind, at, item["id"][:60], error))
+                problems.append("%s, item %d, “%s”: %s" % (kind, at, shown(item["id"]), error))
             except ValueError:  # Python reads no number of more than 4,300 digits
-                problems.append("%s, item %d, “%s”: it cites a code that is too long to be one" % (kind, at, item["id"][:60]))
+                problems.append("%s, item %d, “%s”: it cites a code that is too long to be one" % (kind, at, shown(item["id"])))
         return found
 
     reach = {}  # the rules by the name of their theme, which two themes may share
@@ -132,7 +132,7 @@ def read_links(text, name, rules, themes):
         """The rules a ticket cites, and its theme when it cites none, otherwise None."""
         theme = reader.flat(item.get("theme", ""))
         if theme and themes is not None and theme not in reach:
-            raise reader.InputError("“%s” is not a theme of the document" % theme[:60])
+            raise reader.InputError("“%s” is not a theme of the document" % shown(theme))
         line = item.get("covers", "")
         if line and not any(map(coverage.COVERS_LINE_RE.match, line.split("\n"))):
             raise reader.InputError("covers must be the line of the ticket that starts with “Covers:” or “Cubre:”")
@@ -144,7 +144,7 @@ def read_links(text, name, rules, themes):
     def read_design(item):
         numbers, ranges, rest, open_list = coverage.scan_citation(item["rules"])
         if not numbers or rest or open_list:
-            raise reader.InputError("rules holds something that is no code or range: “%s”" % reader.flat(rest or item["rules"])[:60])
+            raise reader.InputError("rules holds something that is no code or range: “%s”" % shown(rest or item["rules"]))
         active = counted(item, numbers, ranges)
         return active if item["approved"] else set()
 
@@ -166,7 +166,7 @@ def read_links(text, name, rules, themes):
 
 
 def rows(themes, links, tested, deciders):
-    """What each theme has and lacks. `tested` are the rules a criterion cites and `deciders` who settles a rule to decide, by its number.
+    """What each theme has and lacks. `tested` are the rules a criterion cites and `deciders` the names of who settles a rule to decide, by its number.
 
     Every count is of rules and not of codes, because a document may repeat a code.
     """
@@ -178,7 +178,7 @@ def rows(themes, links, tested, deciders):
         tickets, designs = links.tickets, links.designs
         found.append(Row(
             name=theme.name, rules=len(rules), to_decide=len(waiting),
-            who=tuple(dict.fromkeys(deciders[number] for number in waiting if deciders.get(number))),
+            who=tuple(dict.fromkeys(name for number in waiting for name in deciders.get(number, ()))),
             screens=among(designs.shown) if designs else None,
             compared=sum(bool(rule.verdict) and rule.verdict_kind != "not-checked" for rule in rules),
             closed=among(tickets.closed) if tickets else None, open=among(tickets.open) if tickets else None,

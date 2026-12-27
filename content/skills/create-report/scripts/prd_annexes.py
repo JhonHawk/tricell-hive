@@ -7,6 +7,9 @@ import html
 import re
 
 
+WEB_LINK = re.compile(r"(?i)\]\(http")
+
+
 def contents(layout, unplaced):
     """The name, the line under it and the markup of each annex. `unplaced` is the text that stands nowhere else."""
     prd, labels, found = layout.prd, layout.labels, []
@@ -25,30 +28,34 @@ def contents(layout, unplaced):
     return found
 
 
+def comparison(layout, rule):
+    """What the verdict of a rule tells of the code; nothing when it only says that nobody compared them."""
+    text = rule.verdict if rule.verdict_kind != "not-checked" else rule.verdict_rest
+    return layout.inline(layout.dated(text[:1].upper() + text[1:]))
+
+
 def cancelled_rules(layout):
     rows, labels = [], layout.labels
     for rule in layout.cancelled:
         beside = [layout.inline(layout.dated(layout.source(rule)))] if rule.source else []
-        if rule.verdict and rule.verdict_kind != "not-checked":
-            beside.append(layout.inline(layout.dated(rule.verdict[0].upper() + rule.verdict[1:])))
+        beside += [comparison(layout, rule)] * bool(comparison(layout, rule))
         if rule.state_rest:
-            beside.append(layout.inline(rule.state_rest))
-        rows.append('<tr id="%s"%s><td><span class="code">%s</span></td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
-            rule.key, layout.at(rule.line), rule.code, layout.rule_text(rule), '<p class="beside">%s</p>' % " · ".join(beside) if beside else "",
+            beside.append(layout.inline(layout.dated(rule.state_rest)))
+        rows.append('<tr id="%s"%s><td><span class="code">%s</span><span class="priority">%s</span></td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
+            rule.key, layout.at(rule.line), rule.code, rule.priority, layout.rule_text(rule), '<p class="beside">%s</p>' % " · ".join(beside) if beside else "",
             html.escape(rule.cancelled_in), layout.codes(rule.replaced_by) if rule.replaced_by else labels["noReplacement"]))
     return '<table class="cancelled-rules"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
         labels["rule"], labels["itSaid"], labels["versionColumn"], labels["replacedBy"], "".join(rows))
 
 
 def provenance(layout):
-    """The rules whose theme does not hold their whole source or their verdict: how many, and their table."""
+    """The rules whose theme does not hold their whole source, with the addresses of its links, or their verdict: how many, and their table."""
     rows, labels = [], layout.labels
     for rule in (rule for theme in layout.themes for section in theme.sections for rule in section.rules):
-        compared = rule.verdict if rule.verdict_kind != "not-checked" else rule.verdict_rest
-        if compared or layout.source(rule) != layout.short_source(rule):
+        compared, source = comparison(layout, rule), layout.source(rule)
+        if compared or WEB_LINK.search(source) or source != layout.short_source(rule):
             rows.append('<tr%s><td><span class="code">%s</span></td><td>%s</td><td>%s</td></tr>' % (
-                layout.at(rule.line), rule.code, layout.inline(layout.dated(layout.source(rule))),
-                layout.inline(layout.dated(compared[:1].upper() + compared[1:]))))
+                layout.at(rule.line), rule.code, layout.inline(layout.dated(source)), compared))
     note = '<p class="note">%s</p>' % labels["provenanceNote"] if len(rows) < len(layout.live) else ""
     return len(rows), '%s<table class="provenance"><thead><tr><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
         note, labels["rule"], labels["source"], labels["comparison"], "".join(rows))

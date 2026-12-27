@@ -35,8 +35,9 @@ LINKS = json.loads(EXAMPLE.with_name("prd.links.json").read_text(encoding="utf-8
 
 # Stands in for the browser: each part of the page takes one page of the PDF, and every id is on that of its part.
 # The part FAKE_LONG names takes a second page, nearly empty, until its spacing is tighter, and the id FAKE_LATER names stands a
-# page after its part. Each heading has its bookmark, and the one FAKE_REPEATS names has two. The run that measures the main page
-# answers with FAKE_MEASURE, by default no finding.
+# page after its part. The part FAKE_STUCK names takes a page more at any spacing, and even one more when it is tighter. Each heading
+# has its bookmark, and the one FAKE_REPEATS names has two. The run that measures the main page answers with FAKE_MEASURE, by default
+# no finding.
 FAKE_BROWSER = textwrap.dedent("""\
     #!/usr/bin/env python3
     import base64, html, os, re, sys, urllib.parse, urllib.request
@@ -54,8 +55,9 @@ FAKE_BROWSER = textwrap.dedent("""\
     parts, dests, pages = re.split('(?=<section id=)', page)[1:], [], 0
     for part in parts:
         keys = re.findall(' id="([^"]+)"', part)
-        long = keys[0] == os.environ.get("FAKE_LONG") and " tight-" not in part.split(">")[0]
-        dests += ["/%s [%d 0 R /XYZ 0 700 0]" % (key, 4 + pages + (long and key.startswith("end-") or key == os.environ.get("FAKE_LATER"))) for key in keys
+        tight = " tight-" in part.split(">")[0]
+        long = (keys[0] == os.environ.get("FAKE_LONG") and not tight) + (keys[0] == os.environ.get("FAKE_STUCK")) * (1 + tight)
+        dests += ["/%s [%d 0 R /XYZ 0 700 0]" % (key, 4 + pages + (long * key.startswith("end-") or key == os.environ.get("FAKE_LATER"))) for key in keys
                   if key != os.environ.get("FAKE_LOSES")]
         pages += 1 + long
     objects = ["<< /Pages 2 0 R /Dests 3 0 R >>",
@@ -403,6 +405,64 @@ class Reader(unittest.TestCase):
         self.assertEqual("First.\n\n- one\n- two\n\nText after the source.", two.text)
         self.assertNotEqual(two.key, again.key)
 
+    def test_the_state_of_a_rule_is_found_among_what_its_owner_adds(self):
+        for heading, code, priority, kind, version, by, rest in (
+                ("R2 · P3 · cancelled in version 2, replaced by R1", "R2", "", "cancelled", "2", (1,), "P3"),
+                ("R2: Refund limit · P1 · cancelled (v2; replaced by R1)", "R2", "P1", "cancelled", "2", (1,), "Refund limit"),
+                ("R2 · P1 · canceled in version 2; R1 replaces it", "R2", "P1", "cancelled", "2", (1,), "in version 2; R1 replaces it"),
+                ("R2: Cancelled orders · P1 · decided", "R2", "P1", "decided", "", (), "Cancelled orders"),
+                ("R2: Cancelled orders · decided", "R2", "", "decided", "", (), "Cancelled orders"),
+                ("R2 · decided · P1 (was P0)", "R2", "P1", "decided", "", (), "(was P0)"),
+                ("r2 · p1 · decided", "R2", "P1", "decided", "", (), ""),
+                ("R2 · P1 · cancelled 2026-09-16, replaced by R1", "R2", "P1", "cancelled", "", (1,), "2026-09-16, replaced by R1"),
+                ("R2 · P1 · cancelled in 2, replaced by R1", "R2", "P1", "cancelled", "", (1,), "in 2, replaced by R1"),
+                ("R2 · P1 · cancelled in version 2 and version 3, by R1", "R2", "P1", "cancelled", "2", (1,), "in version 2 and version 3, by R1")):
+            with self.subTest(heading):
+                two = reader.read_prd(requirements(rule("R1") + "### %s\n\nIt closes.\n" % heading), "t").rules[1]
+                self.assertEqual((code, priority, kind, version, by, rest),
+                                 (two.code, two.priority, two.kind, two.cancelled_in, two.replaced_by, two.state_rest))
+        three = reader.read_prd(requirements("### R3 · High · to decide (Ana answers)\n\nIt closes.\n"), "t").rules[0]
+        self.assertEqual(("to-decide", "Ana", "High"), (three.kind, three.who, three.state_rest))
+
+    def test_the_codes_at_the_start_of_an_item_stay_with_it(self):
+        prd = reader.read_prd(requirements(
+            rule("R1") + rule("R2") + rule("R3"),
+            before="## Goals\n\n- **G1 (R1, R2).** Members book.\n\n## Non-goals\n\n- R2: exports to a sheet.\n\n## User stories\n\n- **S1 (R1).** I book. Rules: R3.\n",
+            after="## Success metrics\n\n- **G1 (R1).** Ten calls.\n\n## Open questions\n\n- **Q1 (R2).** Can a school book? Holds back: R3.\n- R1: at night too?\n"), "t")
+        self.assertEqual([("G1", "(R1, R2) Members book."), ("R2", "exports to a sheet."), ("G1", "(R1) Ten calls.")],
+                         [(item.code, " ".join(part for part in (item.head, item.body) if part)) for item in prd.goals + prd.non_goals + prd.metrics])
+        self.assertEqual([("S1", (1, 3))], [(story.code, story.refs) for story in prd.stories])
+        self.assertEqual([("Q1", "Can a school book?", (2, 3)), ("", "at night too?", (1,))], [(q.code, q.head, q.holds) for q in prd.questions])
+
+    def test_who_answers_and_what_waits_are_read_wherever_the_question_says_them(self):
+        for question, who, holds, nested in (
+                ("- **Q1. Which paper?**\n  - Answers: Ana.\n  - Holds back: R1.\n  - It came from Luis.", "Ana", (1,), "- It came from Luis."),
+                ("- **Q1. Which paper?** Answers: Ana; holds back: R2.", "Ana", (2,), ""),
+                ("- **Q1. Which paper?** Holds back: R1, R2 · Answers: Ana, with her lawyer.", "Ana, with her lawyer", (1, 2), ""),
+                ("- **Q1. Which pen?** Blocks R1 until R2 is settled. Answers: Luis.", "Luis", (1,), ""),
+                ("- **Q1. Which pen?** It blocks the exceptions of R1 and R2. Answers: Luis.", "Luis", (1, 2), "")):
+            with self.subTest(question):
+                found, = reader.read_prd(requirements(rule("R1") + rule("R2"), after="## Open questions\n\n%s\n" % question), "t").questions
+                self.assertEqual((who, holds, nested), (found.who, found.holds, found.nested))
+
+    def test_a_term_keeps_a_name_that_looks_like_a_code(self):
+        prd = reader.read_prd(requirements(rule("R1"), before="## Terms\n\n- **S3.** Where the files stay.\n- **R1 unit:** a box.\n").replace("## Terms", "Terms:"), "t")
+        self.assertEqual([("", (), "S3.", "Where the files stay."), ("", (), "R1 unit:", "a box.")], [(term.code, term.refs, term.head, term.body) for term in prd.terms])
+
+    def test_a_heading_without_text_names_nothing_and_drops_nothing(self):
+        for heading in ("## ", "### ", "#### "):
+            with self.subTest(heading):
+                prd = reader.read_prd(requirements(rule("R1"), after="%s\n\nLoose text.\n" % heading), "t")
+                self.assertEqual((["R1"], [], []), ([one.code for one in prd.rules], prd.unknown, prd.empty))
+                self.assertIn("Loose text.", [block.text for block in prd.unplaced + prd.notes + prd.rules[0].body])
+        self.assertEqual("doc", reader.read_prd("# \n\nLoose text.\n", "doc").title)
+
+    def test_a_number_of_thousands_of_digits_is_no_code(self):
+        long = "R" + "1" * 5000
+        self.assertEqual(([1], None), (reader.cited("R1 and %s." % long, {1}), reader.known_codes("R1, " + long, {1})))
+        prd = reader.read_prd(requirements(rule("R1", text="It cites %s." % long) + rule(long), after="## Open questions\n\n- **Q1 (%s).** Which? Holds back: %s.\n" % (long, long)), "t")
+        self.assertEqual((["R1"], ()), ([one.code for one in prd.rules], prd.questions[0].holds))
+
     def test_an_item_without_text_is_no_data_and_no_loose_marker(self):
         prd = reader.read_prd(requirements(
             rule("R1", text="First:\n\n- one\n- \n- two") + "- \n\n", before="- Owner: Ana\n- \n\n## Goals\n\n- One goal.\n- \n",
@@ -434,8 +494,10 @@ class Reader(unittest.TestCase):
                           "See `a/b.md`.", "It ends."], parts)
 
     def test_codes_and_ranges_are_read_from_a_text(self):
-        self.assertEqual([1, 4, 5, 6, 9], reader.cited("Checks R1 and (R4 to R6); see R9.", {1, 4, 5, 6, 9, 12}))
-
+        for text, codes in (("Checks R1 and (R4 to R6); see R9.", [1, 4, 5, 6, 9]), ("It checks:\n\n- R1\n  - R5\n- R9 at night", [1, 5, 9]),
+                            ("**Refused, as R1/R4.**", [1, 4]), ("R1. R4.", [1, 4]), ("_R1 or R4_", [1, 4]), ("From R6 to R4.", [4, 6])):
+            with self.subTest(text):
+                self.assertEqual(codes, reader.cited(text, {1, 4, 5, 6, 9, 12}))
 
     def test_a_section_with_nothing_under_it_is_named_and_not_kept(self):
         text = requirements(rule("R1"), before="## Goals\n\n", after="## Risks\n\n## Notes\n\nText.\n")
@@ -444,7 +506,12 @@ class Reader(unittest.TestCase):
         self.assertEqual(["Notes"], [section.title for section in prd.unknown])
 
     def test_a_long_text_takes_time_in_proportion_to_its_length(self):
-        for name, read, piece in (("sentences", reader.sentences, "A. "), ("emphasis", reader.markdown.inline, "*a "), ("bold", reader.markdown.inline, "**a "),
+        in_a_heading = lambda text: reader.markdown.HEADING.match("# a%sb" % text)
+        in_a_fence = lambda text: program.checks.CUTS.split(program.checks.LANGUAGE.sub(r"\1", "```\n%sb\n```" % text))
+        in_a_table = lambda text: reader.markdown.TABLE_SEPARATOR.match(text + "b")
+        for name, read, piece in (("spaces of a heading", in_a_heading, " "), ("blank lines of a fence", in_a_fence, "\n"), ("spaces of a table", in_a_table, " "),
+                                  ("one word", lambda text: reader.sentences(text + "? Bb."), "a"),
+                                  ("sentences", reader.sentences, "A. "), ("emphasis", reader.markdown.inline, "*a "), ("bold", reader.markdown.inline, "**a "),
                                   ("underscores", reader.markdown.inline, "_a "), ("brackets", reader.markdown.inline, "["), ("closed brackets", reader.markdown.inline, "[a]")):
             with self.subTest(name):
                 start = time.process_time()
@@ -512,12 +579,20 @@ class Links(unittest.TestCase):
         return linked.read_links(data if isinstance(data, str) else json.dumps(data), "t.links.json", self.prd.rules, self.themes if themes else None)
 
     def rows(self, data, tested=(), themes=True):
-        return linked.rows(self.themes, self.read(data, themes), set(tested), {3: "Ana"})
+        return linked.rows(self.themes, self.read(data, themes), set(tested), {3: ["Ana"]})
 
     def test_what_the_document_says_of_each_theme(self):
         one, two = self.rows({}, tested=(1, 5, 6))
         self.assertEqual(("A", 3, 1, ("Ana",), 3, 1, 0, 1), (one.name, one.rules, one.to_decide, one.who, one.compared, one.tested, one.contradicts, one.urgent))
         self.assertEqual(("B", 3, 0, (), 1, 2, 1, 1), (two.name, two.rules, two.to_decide, two.who, two.compared, two.tested, two.contradicts, two.urgent))
+
+    def test_a_verdict_that_says_nobody_compared_is_not_counted_as_compared(self):
+        for verdict, compared in (("*not checked*", 0), ("Not yet checked", 0), ("pending", 0), ("n/a", 0), ("—", 0), ("sin comparar", 0), ("pendiente de revisar", 0),
+                                  ("**new**", 1), ("exists since May", 1), ("the code confirms it", 1), ("blocked", 1)):
+            with self.subTest(verdict):
+                rules = linked.reader.read_prd(requirements(rule("R1").replace("Verdict: new", "Verdict: " + verdict)), "t").rules
+                theme = linked.reader.Theme("A", [linked.reader.Section("a", rules)])
+                self.assertEqual(compared, linked.rows([theme], linked.Links(None, None, []), set(), {})[0].compared)
 
     def test_a_source_that_was_not_read_is_no_zero(self):
         for data, screens, closed in (({}, None, None), (tickets(), None, 0), (designs(), 0, None)):
@@ -652,8 +727,11 @@ class Delivery(Program):
         self.assertEqual(["doc-annexes.pdf", "doc.md", "doc.pdf", "doc.themes.json"], sorted(path.name for path in folder.iterdir()))
 
     def test_what_cannot_be_used_is_refused(self):
-        text = requirements(rule("R1"))
+        text, big = requirements(rule("R1")), self.new_folder() / "big.json"
+        big.write_text(" " * program.links.SIZE_LIMIT + json.dumps(THEMES), encoding="utf-8")
         for name, args, content, themes, named in (
+                ("a document of megabytes", (), text + "\n" * program.SIZE_LIMIT, None, "has more than 2000000 bytes"),
+                ("themes of megabytes", ("--themes", big), text, None, "has more than 1000000 bytes"),
                 ("themes", (), text, {"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R7"}]}]}, "R7"),
                 ("themes file", ("--themes", "absent.json"), text, None, "absent.json"), ("brand", ("--brand", "absent"), text, None, "absent"),
                 ("a file as destination", ("--out", self.new_folder() / "march.pdf"), text, None, "march.pdf is not a folder"),
@@ -789,6 +867,14 @@ class Delivery(Program):
         page = program.engine.read_pdf(result.folder / "doc.pdf").targets["theme-2"][0]
         self.assertEqual([str(page)], re.findall(r'<a href="#theme-2">.*?<span>(\d+)</span></a>', result.pages["main"]))
 
+    def test_a_part_that_no_spacing_helps_is_delivered_with_the_normal_one(self):
+        result = self.print_it(EXAMPLE.read_text(encoding="utf-8"), themes=THEMES, FAKE_STUCK="theme-1")
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+        self.assertNotIn("tighter spacing", result.stdout)
+        self.assertNotIn(" tight-", result.pages["main"].split("<body", 1)[1])
+        pdf = program.engine.read_pdf(result.folder / "doc.pdf")
+        self.assertEqual([str(pdf.targets["theme-2"][0])], re.findall(r'<a href="#theme-2">.*?<span>(\d+)</span></a>', result.pages["main"]))
+
     def test_a_private_text_stops_the_run_without_a_browser_and_is_never_repeated(self):
         profile = self.top / "config/hive/brands/example/brand.json"
         profile.parent.mkdir(parents=True)
@@ -798,6 +884,8 @@ class Delivery(Program):
         for name, text, themes, args, said in (
                 ("a rule", requirements(rule("R1", text="It calls  Ac**me**\nLabs every day.")), None, forbid, "line 8, R1: --forbid, item 2"),
                 ("the title", plain.replace("# T", "# Acme Labs"), None, forbid, "line 1, “[private]”: --forbid, item 2"),
+                ("a title with a loose mark", plain.replace("# T", "# Orders of Ac**me Labs"), None, forbid, "line 1, “Orders of [private]”: --forbid, item 2"),
+                ("a heading with marks", plain + "## Orders of Ac**me** Labs\n\nText.\n", None, forbid, "“Orders of [private]”: --forbid, item 2"),
                 ("an address", requirements(rule("R1", text="[Site](https://acme-labs.example)")), None, forbid, "line 8, R1: --forbid, item 2"),
                 ("the themes file", plain, named, forbid, "the themes file, theme 1: --forbid, item 2"),
                 ("a term of the brand", plain, named, ("--brand", "example"), "the themes file, theme 1: privateTerms, item 1"),
@@ -810,9 +898,21 @@ class Delivery(Program):
                 self.assertIn("1 finding in 1 check", result.stderr)
                 self.assertNotRegex((result.stderr + result.stdout).lower(), "acme|labs")
                 self.assertEqual([], [path.name for path in result.folder.iterdir() if path.name not in ("doc.md", "doc.themes.json")])
-        refused = self.print_it(plain, *forbid, themes={"themes": [{"name": "Acme Labs", "sections": [{"name": "a", "rules": "R7"}]}]})
-        self.assertEqual(2, refused.returncode)
-        self.assertNotIn("acme", refused.stderr.lower())
+        data, folder, cut = json.loads(profile.read_text(encoding="utf-8")), self.new_folder(), "x" * 52 + " Acme Labs"  # a message cuts a text at 60 characters
+        (folder / "links.json").write_text(json.dumps(designs((cut, True, cut))), encoding="utf-8")
+        (folder / "repeated.json").write_text('{"Acme Ñandú": 1, "Acme Ñandú": 2}', encoding="utf-8")
+        for name, change, themes, args in (
+                ("the themes file", {}, {"themes": [{"name": "Acme Labs", "sections": [{"name": "a", "rules": "R7"}]}]}, forbid),
+                ("a text of the themes file that a message cuts", {}, {"themes": [{"name": "A", "sections": [{"name": "a", "rules": cut}]}]}, forbid),
+                ("a text of the links file that a message cuts", {}, None, forbid + ("--links", folder / "links.json")),
+                ("a repeated key", {}, None, ("--forbid", "acme ñandú", "--themes", folder / "repeated.json")),
+                ("a profile with its terms", {"logos": {"onDark": "acme-labs.png"}}, None, ("--brand", "example")),
+                ("a profile whose terms cannot be read", {"logos": {"onDark": "acme-labs.png"}, "privateTerms": "Acme Labs"}, None, ("--brand", "example"))):
+            with self.subTest(name):
+                profile.write_text(json.dumps(dict(data, **change)), encoding="utf-8")
+                refused = self.print_it(plain, *args, themes=themes)
+                self.assertEqual(2, refused.returncode)
+                self.assertNotRegex(refused.stderr.lower(), "acme|labs")
 
     def test_a_private_term_in_the_name_of_a_folder_never_comes_out(self):
         text = requirements(rule("R1"))
@@ -894,16 +994,15 @@ class Pages(Program):
 
     def test_markup_of_the_document_comes_out_as_text(self):
         hostile = '<script>alert(1)</script> <img src=x onerror=alert(2)> [bad](javascript:alert(3)) [file](../other.md) [site](https://example.com/2026-01-02/a)'
-        cell = '| Name | Page |\n| --- | --- |\n| One | <iframe src="https://example.com"></iframe> [disk](file:///etc/hosts) |'
+        cell = '| Name | Page |\n| --- | --- |\n| One | <iframe src="https://example.com"></iframe> [disk](ftp://example.com/a) |'
         data = "".join("- %s: 2 <img src=x onerror=alert(4)>\n" % name for name in ("Version", "State", "Date", "Owner", "Issuer"))
         result = self.print_it(requirements(rule("R1", text=hostile) + rule("R2", text=cell), before="%s\n## Problem\n\n%s\n" % (data, hostile),
                                             after="## Notes %s\n\n%s\n" % (hostile, hostile)).replace("# T", "# T " + hostile, 1))
         shown = self.shown(result)
         self.assertIn("<script>alert(1)</script>", shown["main"])
         self.assertIn("Owner: 2 <img src=x onerror=alert(4)>", shown["main"])
-        self.assertIn("bad file site", shown["main"])
-        self.assertIn('<iframe src="https://example.com"></iframe> disk', shown["main"])
-        self.assertNotRegex(shown["main"] + shown["annexes"], r"javascript:|other\.md|file:")
+        self.assertIn("bad ( javascript:alert(3) ) file ( ../other.md ) site", shown["main"])
+        self.assertIn('<iframe src="https://example.com"></iframe> disk ( ftp://example.com/a )', shown["main"])
         for page in (result.pages["main"], result.pages["annexes"]):
             self.assertEqual(["default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:"],
                              re.findall('<meta http-equiv="Content-Security-Policy" content="([^"]*)">', page))
@@ -916,6 +1015,24 @@ class Pages(Program):
         address = "https://example.com/policy"
         self.assertIn('<a href="%s">the policy</a>' % address, result.pages["main"])
         self.assertEqual([], [word for word in sorted(set(re.findall(r"[a-z0-9$]{2,}", SAMPLE.replace(address, "").lower()))) if word not in text])
+
+    def test_a_link_the_pdf_cannot_open_prints_its_address(self):
+        source = "[minutes](notes/2026-03-01.md), [notes.md](notes.md), [R2](#r2) and [the law](https://example.com/law)"
+        result = self.print_it(requirements(rule("R1").replace("Ana, 2026-01-02", source) + rule("R2")))
+        self.assertIn('minutes (<code>notes/2026-03-01.md</code>), notes.md, R2 and <a href="https://example.com/law">the law</a>', result.pages["annexes"])
+        self.assertNotIn("without a place in the format", result.stdout)
+
+    def test_an_address_of_the_web_has_a_place_on_paper(self):
+        source = "[the law](https://example.com/law)"
+        pages = self.print_it(requirements(rule("R1").replace("Ana, 2026-01-02", source) + rule("R2")).replace("Verdict: new", "Verdict: not checked")).pages
+        self.assertRegex(pages["annexes"], r"R1</span></td><td><a href=\"https://example\.com/law\">the law</a></td>")
+        self.assertNotRegex(pages["annexes"], r'<span class="code">R2</span>')
+
+    def test_a_rule_outside_the_requirements_is_named(self):
+        result = self.print_it(requirements(rule("R1"), after="## Billing requirements\n\n" + rule("R3") + "## Technical review\n\n### R1 · contradicts\n\nIn `pay.go`.\n"))
+        self.assertIn("1 rule: 1 live", result.stdout)
+        self.assertRegex(result.stdout, r"outside the requirements.*: R3\n")
+        self.assertIn("It does one thing.", self.shown(result)["annexes"].split("Billing requirements")[-1])
 
     def test_a_byte_order_mark_does_not_hide_the_title(self):
         result = self.print_it(b"\xef\xbb\xbf" + requirements(rule("R1")).replace("# T", "# Returns", 1).encode("utf-8"))
@@ -982,6 +1099,15 @@ class Pages(Program):
                          [re.sub(r"</?a[^>]*>", "", item) for item in re.findall(r"<li>(.*?)</li>", changes)])
         self.assertNotRegex(changes, r"<td|…")
 
+    def test_what_changed_is_that_of_the_latest_version_however_the_document_names_it(self):
+        for first, last, said in (("Version 1 · 2026-01-02", "Version 2 · 2026-02-01", "What changed in version 2"), ("1 · 2026-01-02", "2 · 2026-02-01", "What changed in version 2"),
+                                  ("9. 2026-01-02", "10. 2026-02-01", "What changed in version 10"), ("2026-01-02", "2026-02-01", "What changed in the latest version")):
+            for order in ((first, last), (last, first)):
+                with self.subTest(order):
+                    history = "".join("- **%s · draft**\n  - Added: %s.\n" % (title, "the door" if title == last else "the bell") for title in order)
+                    changes = self.shown(self.print_it(requirements(rule("R1"), after="## Version history\n\n" + history)))["main"].split(said + " ")[1]
+                    self.assertTrue(changes.strip().startswith("Added: the door."), changes[:80])
+
     def test_what_changed_keeps_the_level_of_its_bullets(self):
         text = requirements(rule("R1"), after="## Version history\n\n- **v2 · 2026-02-01 · draft**\n  - Added: R1.\n    - the second screen\n      - its title\n    - the third\n"
                                               "  - Moved.\n    - %s\n- **v1 · 2026-01-02 · draft**\n  - Added: R1.\n" % ("long " * 60))
@@ -1023,6 +1149,16 @@ class Pages(Program):
                     self.assertLess(center / 2 + left + 17, page / 2)
                     self.assertTrue(footer.endswith(" · Version 3"), footer)
                     self.assertEqual(title[0] in "WT", "…" in footer)  # the narrow letters fit whole
+
+    def test_two_numbered_lists_make_no_table_of_goals_and_measures(self):
+        page = lambda goals, metrics: self.print_it(requirements(rule("R1"), before="## Goals\n\n%s\n" % goals, after="## Success metrics\n\n%s\n" % metrics)).pages["main"]
+        self.assertNotIn('<table class="goals', page("1. Sell more.\n2. Fewer calls.", "1. Calls: 10.\n2. Sales: 50."))
+        for goals, metrics in (("- **G1.** Sell more.", "- **G1.** Sales: 50."), ("1. Sell more.", "| Goal | Measure |\n| --- | --- |\n| 1 | Sales: 50 |")):
+            self.assertIn('<table class="goals', page(goals, metrics))
+
+    def test_a_cancelled_rule_keeps_its_priority(self):
+        pages = self.print_it(requirements(rule("R1") + rule("R2", "cancelled in version 2, replaced by R1", priority="P0"))).pages
+        self.assertRegex(pages["annexes"], r'<span class="code">R2</span><span class="priority">P0</span>')
 
     def test_the_notes_of_the_document_go_to_an_annex_of_their_own(self):
         text = requirements("Rules 5 and later go last.\n\n" + rule("R1"),
@@ -1163,6 +1299,8 @@ class Crossing(Program):
     def test_a_question_names_who_decides_when_the_rule_does_not(self):
         text = requirements(rule("R1", "to decide"), after="## Open questions\n\n- **Q1. Which?** Holds back: R1. Answers: the lawyer.\n")
         self.assertEqual("The lawyer", self.table(self.page(self.run_it(text, {})))[0][3])
+        both = text + "- **Q2. When?** Holds back: R1.\n- **Q3. How?** Holds back: R1. Answers: Ana.\n"
+        self.assertEqual("The lawyer; Ana", self.table(self.page(self.run_it(both, {})))[0][3])
         self.assertEqual("No owner", self.table(self.page(self.run_it(requirements(rule("R1", "to decide")), {})))[0][3])
 
     def test_a_document_without_criteria_says_so(self):
@@ -1258,6 +1396,19 @@ class RealBrowser(Program):
         # With -layout, a value that breaks in two lines reads apart.
         for value in ("Ana, 2026-11-10", "to decide", "not checked"):
             self.assertIn(value, said("-layout")[1])
+
+    def test_the_address_of_a_link_prints_once_where_its_text_is_whole(self):
+        real = program.engine.find_browser(None)
+        if real is None or not shutil.which("pdftotext"):
+            self.skipTest("no Chromium-family browser or no pdftotext on this machine: the addresses were not looked for")
+        text = "See [the law](https://example.com/law) and [example.com/fee](https://example.com/fee)."
+        result = self.print_it(requirements(rule("R1", text=text).replace("Ana, 2026-01-02", "[the minutes](https://example.com/minutes)")), browser=real)
+        self.assertEqual("", result.stderr)
+        main, annexes = ["".join(subprocess.run(["pdftotext", str(result.folder / name), "-"], capture_output=True, text=True).stdout.split())
+                         for name in ("doc.pdf", "doc-annexes.pdf")]
+        self.assertIn("Seethelaw(https://example.com/law)andexample.com/fee.", main)
+        self.assertNotIn("example.com/minutes", main)
+        self.assertIn("theminutes(https://example.com/minutes)", annexes)
 
     def test_the_page_of_each_area_prints_whatever_its_texts(self):
         real = program.engine.find_browser(None)

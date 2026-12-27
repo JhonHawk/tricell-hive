@@ -61,12 +61,13 @@ TAB_TOP, TAB_HEIGHT, TAB_STEP = 52, 11, 11.4  # millimeters
 PAGE_BOTTOM = 16
 
 ISO_DATE = re.compile(r"(?<![\w/-])([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(?![\w/-])")
-CODE = re.compile(r"\bR([0-9]+)\b")
+CODE = re.compile(r"\bR([0-9]{1,9})\b")
 AS_WRITTEN = re.compile(r"(`[^`]+`|\]\([^)\s]*\)|https?://\S+)")  # code and addresses: a date in them is part of a name
 CHANGE_KIND = re.compile(r"^(?:[-*+]\s+)?\*{0,2}([^:*`]{2,42}?)\*{0,2}:\*{0,2}\s+(.+)$", re.DOTALL)
 PAGE_MARK = re.compile("\x02([^\x02\x03]*)\x03")
 ITEM_MARK = re.compile(r"(<li)>(\x02line:[0-9]+\x03)")
 FIRST_TAG = re.compile(r"<[a-z0-9]+")
+SPELLED_LINK = re.compile(r'<a (href="(?:https?://)?([^"]+?)/?">(?:https?://)?\2/?</a>)')  # its text is its address
 
 
 class Part(NamedTuple):
@@ -95,10 +96,22 @@ class Booklet(NamedTuple):
 
 
 def drop_unsafe_links(text):
-    """A link that points to anything but the web or a mail address becomes its text; code stays as it is."""
-    pieces = re.split(r"(`[^`]+`)", text)
-    pieces[::2] = [markdown.linked(piece, lambda label, target, link: link if markdown.SAFE_LINK.match(target) else label) for piece in pieces[::2]]
-    return "".join(pieces)
+    """A link that points to anything but the web or a mail address becomes its text and its target, which a PDF cannot open.
+
+    The target of a link inside the document, or one its text already says, adds nothing. Code stays as it is.
+    """
+    code = re.findall(r"`[^`]+`", text)
+    with_code = lambda piece: re.sub("\x00([0-9]+)\x00", lambda found: code[int(found.group(1))], piece)
+
+    def spelled(label, target, link):
+        if markdown.SAFE_LINK.match(target):
+            return link
+        if target.startswith("#") or with_code(label).strip("*_`") == target:
+            return label
+        return "%s (%s)" % (label, target if "`" in target else "`%s`" % target)
+
+    marks = map("\x00%d\x00".__mod__, range(len(code)))
+    return with_code(markdown.linked(re.sub(r"`[^`]+`", lambda _: next(marks), text), spelled))
 
 
 def runs(numbers, to):
@@ -114,8 +127,9 @@ def runs(numbers, to):
 
 
 def plain(title):
-    """A title where nothing but text can stand, such as the margin of a page: its links and marks become their text."""
-    return reader.flat(markdown.linked(title, lambda label, target, link: label).replace("**", "").replace("`", ""))
+    """A title where nothing but text can stand, such as the margin of a page: its links and marks become their text, those without a pair too."""
+    markup = markdown.inline(markdown.linked(title, lambda label, target, link: label))
+    return reader.flat(html.unescape(re.sub(r"<[^>]+>", "", markup)).replace("**", "").replace("`", ""))
 
 
 def capital(text):
@@ -174,7 +188,7 @@ class Layout:
                 piece = CODE.sub(lambda found: '<a href="#%s">%s</a>' % (self.keys[int(found.group(1))], found.group())
                                  if int(found.group(1)) in self.linked else found.group(), report.UNIT.sub("\\1\u00a0", piece))
             out.append(piece)
-        return "".join(out)
+        return SPELLED_LINK.sub(r'<a class="spelled" \1', "".join(out))
 
     def inline(self, text):
         return self.link_codes(markdown.inline(drop_unsafe_links(reader.flat(text))))
@@ -347,7 +361,8 @@ class Layout:
         """
         rows, covered = [], set()
         for question in self.prd.questions:
-            held = [rule for rule in self.live if rule.number in question.holds]
+            holds = set(question.holds)
+            held = [rule for rule in self.live if rule.number in holds]
             if held:
                 covered.update(rule.number for rule in held)
                 waits = any(rule.kind == "to-decide" for rule in held)
@@ -374,9 +389,9 @@ class Layout:
                     " ".join("<b>%s:</b> %s" % tuple(pair) for pair in labels["priorities"])))
 
     def latest(self):
-        """The entry of the latest version, or None: with fewer than two versions there is nothing to compare."""
+        """The entry of the latest version, or None: with fewer than two versions there is nothing to compare. Entries without a number go by their date."""
         versions = [version for version in self.prd.versions if version.changes]
-        order = lambda version: [int(part) for part in version.number.split(".") if part] or [0]
+        order = lambda version: ([int(part) for part in version.number.split(".") if part] or [0], version.date)
         return max(versions, key=order) if len(self.prd.versions) > 1 and versions else None
 
     @staticmethod
@@ -455,7 +470,7 @@ class Layout:
         return "question-" + question.code if question.code and not repeated and not question.code.isdigit() else "question-n%d" % (at + 1)
 
     def goals(self):
-        """Goals beside their measures when both carry the same codes; otherwise a list of each."""
+        """Goals beside their measures when both carry the same codes; otherwise a list of each. The place of a measure in a list is no code."""
         prd, labels = self.prd, self.labels
         codes = [goal.code for goal in prd.goals]
         table = prd.metric_table
@@ -463,7 +478,7 @@ class Layout:
         if table:
             measured += [(row[0].strip("*` ."), [self.inline(cell) for cell in row[1:]]) for row in table.rows if row]
         paired = measured and all(codes) and len(set(codes)) == len(codes) and all(code in codes for code, _ in measured) and not (
-            table and prd.metrics)
+            table and prd.metrics) and not any(metric.code.isdigit() for metric in prd.metrics)
         if not paired:
             out = self.plain_list(prd.goals, labels["goalsAlone"], "goals", prd.lines.get("goals", 0))
             metrics = self.plain_list(prd.metrics, labels["metrics"], "metrics", prd.lines.get("success metrics", 0))
@@ -560,7 +575,7 @@ class Layout:
             beside.append("<b>%s</b>" % self.inline(self.label("decides", name=rule.who)) if rule.who
                           else '<span class="state warn">%s</span>' % self.labels["noOwner"])
         if rule.state_rest:
-            beside.append(self.inline(rule.state_rest))
+            beside.append(self.inline(self.dated(rule.state_rest)))
         if rule.verdict_kind == "contradicts":
             beside.append("<b>%s</b> %s" % (self.labels["contradicts"], self.inline(self.dated(rule.verdict_rest))))
         text = self.rule_text(rule, lead=True)
@@ -615,8 +630,11 @@ class Layout:
 
     def crossing(self, listed_annexes):
         """What each area lacks, by theme."""
-        deciders = {number: question.who for question in self.prd.questions for number in question.holds}
-        deciders.update((rule.number, rule.who) for rule in self.live if rule.who)
+        deciders = {}
+        for question in self.prd.questions:
+            for number in question.holds if question.who else ():
+                deciders.setdefault(number, []).append(question.who)
+        deciders.update((rule.number, [rule.who]) for rule in self.live if rule.who)
         rows = links.rows(self.themes, self.links, self.tested(), deciders)
         silent = [(plain(theme), number) for theme, number in self.links.tickets.silent] if self.links.tickets else []
         return crossing.page(self, rows, links.total(rows), silent, [name for name, _ in listed_annexes])

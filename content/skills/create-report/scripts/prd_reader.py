@@ -145,32 +145,45 @@ META = {"version": "version", "versión": "version", "state": "state", "status":
 META_LINE = re.compile(r"^\*{0,2}([^\W\d_]+)\s*\*{0,2}:\*{0,2}\s*(.+)$", re.DOTALL)
 TERMS = re.compile(r"(?i)^\W*(terms|glossary|definitions|términos|glosario|definiciones)\W*$")
 
-STATES = (("decided", ("decided", "decidida", "decidido")), ("assumption", ("assumption", "supuesto")),
-          ("to-decide", ("to decide", "por decidir")), ("cancelled", ("cancelled", "cancelada", "cancelado")))
-RULE = re.compile(r"^[*_`]*(R([0-9]+))[*_`]*\s*(?:[·:.|–—-]\s*(.*))?$")
+STATES = [(kind, re.compile(r"(?i)(?:%s)\b" % words)) for kind, words in (
+    ("decided", "decided|decidid[ao]"), ("assumption", "assumption|supuesto"), ("to-decide", "to decide|por decidir"),
+    ("cancelled", "cancell?ed|cancelad[ao]"))]
+RULE = re.compile(r"^[*_`]*([Rr]([0-9]{1,9}))(?![0-9])[*_`]*\s*(?:[·:.|–—-]\s*(.*))?$")
 PRIORITY = re.compile(r"(?i)^(P[0-2])\b\s*(.*)$")
-VERSION_OF = re.compile(r"(?i)\b(?:versi[oó]n\s*|v)([0-9][0-9.]*)")
+VERSION_OF = re.compile(r"(?i)\b(?:versi[oó]n\s*|v)([0-9]{1,9}(?:\.[0-9]{1,9})*)(?![0-9])")
+VERSION_FIRST = re.compile(r"((?!(?:19|20)[0-9]{2}\b)[0-9]{1,9}(?:\.[0-9]{1,9})*)(?:\s*[·:|(–—]|\s-\s|\.\s|\.?$)")  # 3 · 2026-10-07; a year is none
 # The words of “cancelled in version 2, replaced by R5” besides its version and its codes.
 CANCEL_WORDS = re.compile(r"(?i)\b(?:in|en|versi[oó]n|by|por|is|and|y|e|replaced|replaces?|reemplazad[ao]|reemplazan?|l[ao]s?"
-                          r"|v?[0-9][0-9.]*|R[0-9]+)\b|[\s.,;:()–—-]")
+                          r"|R[0-9]+)\b|[\s.,;:()–—-]")
 ANSWERS = re.compile(r"(?i)^(?:(.+?)\s+(?:answers?|decides?|responden?|deciden?)|(?:answers?|decides?|responden?|deciden?):?\s+(.+))$")
 LABEL = r"(?i)^[*_]*(?:%s)[*_]*\s*:[*_]*\s*"
 SOURCE, VERDICT = re.compile(LABEL % "source|fuente"), re.compile(LABEL % "verdict|veredicto")
-WHO = re.compile(LABEL % "answers?|answered by|responden?")
-HOLDS = re.compile(LABEL % "holds? back|blocks|detienen?|bloquean?")
+WHO_WORDS, HOLD_WORDS = "answers?|answered by|responden?", "holds? back|blocks|detienen?|bloquean?"
+WHO, HOLDS = re.compile(LABEL % WHO_WORDS), re.compile(LABEL % HOLD_WORDS)
+BEFORE_LABEL = re.compile(r"(?i)\s*[;,·|]\s*(?=[*_]*(?:%s|%s)[*_]*\s*:)" % (WHO_WORDS, HOLD_WORDS))
 RULES_OF = re.compile(r"(?i)(?:^|\s)[*_]*(?:rules?|reglas?)[*_]*\s*:[*_]*\s*(.+)$")
-HOLDING = re.compile(r"(?i)\b(?:holds? back|blocks|detienen?|bloquean?)\b(?! no\b| none\b| nothing\b)")
+HOLDING = re.compile(r"(?i)\b(?:%s)\b(?! no\b| none\b| nothing\b)" % HOLD_WORDS)
 NOT_HOLDING = re.compile(r"(?i)\b(?:no|not|never|nunca)\s+(?:longer\s+)?(?:holds? back|blocks?|detienen?|bloquean?)\b")
+# What starts another phrase after the codes that a question holds back, as in “blocks R1 until R7 is settled”.
+OTHER_PHRASE = re.compile(r"(?i)\b(?:until|unless|because|since|when|while|if|hasta que|salvo|porque|cuando|mientras|si)\b")
 VERDICTS = (("contradicts", re.compile(r"(?i)^(?:contradicts|contradice)\b[\s.,;:–—-]*")),
             ("not-checked", re.compile(r"(?i)^(?:not checked|sin revisar)\b[\s.,;:–—-]*")))
+# Other ways to say that nobody compared the rule with the code.
+NOT_COMPARED = re.compile(
+    r"(?i)(?:(?:not|never)(?: yet)?(?: been)? (?:checked|compared|reviewed|verified)|to be (?:checked|compared|reviewed|verified)|unchecked|pending|pendiente"
+    r"|(?:aún |todavía )?(?:sin|por) (?:revisar|comparar|verificar)|(?:aún |todavía )?no (?:se ha )?(?:revisad|comparad|verificad)[oa])\b"
+    r"|(?:n\.?/?a|s/d|tbd|none|ningun[oa]|[?–—-]+)[\s.]*$")
 
-OWN_CODE = re.compile(r"^([A-Z]{1,4}-?[0-9]+[a-z]?)(?:\s*\(([^()]*)\))?\s*(?:[.:·–—]|-\s|$)\s*")
+OWN_CODE = re.compile(r"^([A-Z]{1,4}-?[0-9]{1,9}[a-z]?)(?:\s*\(([^()]*)\))?\s*(?:[.:·–—]|-\s|$)\s*")
+CODE_START = re.compile(r"(?<!\w)_{0,2}[Rr][0-9]")
+LONG_NUMBER = re.compile(r"[0-9]{10,}")  # no code has so many digits, and Python reads no number of more than 4,300
+DASH_ITEM = re.compile(r"(?m)^([ \t]*)-(?=[ \t])")
 LAST_CODES = re.compile(r"\s*\(([^()]*)\)\s*(\.?)\s*$")
 
 SENTENCE_END = re.compile(r"(?<=[.?!…])([\"'”’»)*_]*)\s+(?=[\"'“‘«(*_`\[]*[A-ZÁÉÍÓÚÑÜ¿¡])")
 ABBREVIATIONS = set("art arts no nos núm núms num fig figs vs mr mrs ms dr dra sr sra ing lic etc min max máx mín approx aprox "
                     "ej fr frac pág págs pp inc ltd st".split())
-LAST_WORD = re.compile(r"([^\s(\[«“\"'*]*)\.$")  # of a sentence that ends in a period
+LAST_WORD = re.compile(r"(?<![^\s(\[«“\"'*])([^\s(\[«“\"'*]*)\.$")  # of a sentence that ends in a period
 INITIALS = re.compile(r"[A-Z]|[^\W\d_]{1,2}(?:\.[^\W\d_]{1,2})+")  # C.V., e.g., a.m.
 
 
@@ -238,6 +251,11 @@ def flat(text):
     return " ".join(text.split())
 
 
+def unwrapped(text):
+    """The text without the marks around its first words, as in **decided** (Ana)."""
+    return re.sub(r"^([*_]+)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", text)
+
+
 def open_item(block):
     """The marker of an item, its own text on one line, and what nests under it."""
     lines = block.text.split("\n")
@@ -253,23 +271,20 @@ def open_item(block):
 
 def known_codes(text, known):
     """The rules a text names when it is nothing but codes and ranges, otherwise None."""
-    numbers, ranges, rest, open_list = coverage.scan_citation(text)
-    return within(numbers, ranges, known) if numbers and not rest and not open_list else None
-
-
-def within(numbers, ranges, known):
-    """The numbers named, and those of `known` inside the ranges."""
-    return tuple(sorted(set(numbers) | {number for low, high in ranges for number in known if low < number < high}))
+    numbers, ranges, rest, open_list = coverage.scan_citation(LONG_NUMBER.sub("…", text))
+    return tuple(sorted(set(numbers) | {number for low, high in ranges for number in known if low < number < high})
+                 ) if numbers and not rest and not open_list else None
 
 
 def cited(text, known):
-    """Every rule a text names, by its code or inside a range."""
-    found, at = set(), 0
-    for code in coverage.ANY_CODE_RE.finditer(text):
-        if code.start() >= at:
-            numbers, ranges, rest, _ = coverage.scan_citation(text[code.start():])
-            found.update(within(numbers, ranges, known))
-            at = len(text) - len(rest) if rest else len(text)
+    """Every rule a text names, by its code or inside a range. The dash that opens an item of a list joins no two codes."""
+    text, found, at = DASH_ITEM.sub(r"\1;", LONG_NUMBER.sub("…", text)), set(), 0
+    for start in CODE_START.finditer(text):
+        if start.start() >= at:
+            code = coverage.ITEM_RE.match(text, start.start())
+            low, high = int(code.group(1)), int(code.group(2) or code.group(1))
+            found.update({low, high}, (number for number in known if low < number < high))
+            at = code.end()
     return sorted(found)
 
 
@@ -293,20 +308,32 @@ def sentences(text):
 
 # Items.
 
-def read_item(block, known):
+def bold_start(text):
+    """The bold start of a text, or nothing, and the rest."""
+    bold = re.match(r"\*\*(.+?)\*\*\s*", text)
+    return (bold.group(1), text[bold.end():]) if bold else ("", text)
+
+
+def read_term(block):
+    """A term has no code: what looks like one is its name."""
+    _, own, nested = open_item(block)
+    return Item(block.line, "", (), *bold_start(own), nested)
+
+
+def read_item(block, known=None):
+    """An item and its code. The rules it opens with go to `refs`, or stay in its text without `known`, the rules of the document."""
     marker, own, nested = open_item(block)
-    bold = re.match(r"\*\*(.+?)\*\*\s*", own)
-    head, body = (bold.group(1), own[bold.end():]) if bold else ("", own)
+    head, body = bold_start(own)
     found, code, refs = OWN_CODE.match(head or body), "", ()
     if found:
         lead, code = (head or body)[found.end():], found.group(1)
-        refs = known_codes(found.group(2) or "", known) or ()
+        if known is not None:
+            refs = known_codes(found.group(2) or "", known) or ()
         if found.group(2) and not refs:
             lead = "(%s) %s" % (found.group(2), lead)
-        if re.fullmatch("R[0-9]+", code):  # a criterion that carries the code of its rule has none of its own
+        if known is not None and re.fullmatch("R[0-9]+", code):  # a criterion that carries the code of its rule has none of its own
             refs, code = tuple(sorted(set(refs) | {int(code[1:])})), ""
-        late = None if bold else re.match(r"\*\*(.+?)\*\*\s*", lead)  # Q1. **Which one?**
-        head, body = (lead, body) if bold else (late.group(1), lead[late.end():]) if late else ("", lead)
+        head, body = (lead, body) if head else bold_start(lead)  # Q1. **Which one?**
     elif marker[0].isdigit():
         code = marker[:-1]
     return Item(block.line, code, refs, head.strip(), body, nested)
@@ -316,7 +343,7 @@ def read_story(block, known):
     item = read_item(block, known)
     label = RULES_OF.search(item.body)
     refs = known_codes(label.group(1), known) if label else None
-    return item._replace(refs=refs, body=item.body[:label.start()].strip()) if refs else item
+    return item._replace(refs=tuple(sorted(set(item.refs) | set(refs))), body=item.body[:label.start()].strip()) if refs else item
 
 
 def read_criterion(block, known):
@@ -328,31 +355,57 @@ def read_criterion(block, known):
     return item._replace(refs=tuple(sorted(set(item.refs) | set(refs))), body=item.body[:last.start()] + last.group(2))
 
 
+def held_back(sentence, known):
+    """The rules that a sentence says its question holds back."""
+    verb = HOLDING.search(sentence)
+    first = CODE_START.search(sentence, verb.end()) if verb and not NOT_HOLDING.search(sentence) else None
+    if not first:
+        return []
+    other = OTHER_PHRASE.search(sentence, first.end())
+    return cited(sentence[first.start():other.start() if other else len(sentence)], known)
+
+
 def read_question(block, known):
     item = read_item(block, known)
-    kept, who, holds = [], [], set()
-    for sentence in sentences(item.body):
-        label = HOLDS.match(sentence)
-        codes = known_codes(sentence[label.end():], known) if label else None
-        if WHO.match(sentence):
-            who.append(WHO.sub("", sentence).rstrip(". "))
-        elif codes:
-            holds.update(codes)
-        else:
-            kept.append(sentence)
-            verb = HOLDING.search(sentence)
-            if verb and not NOT_HOLDING.search(sentence):
-                holds.update(cited(sentence[verb.start():], known))
+    who, holds = [], set(item.refs)
+
+    def besides(text):
+        """The sentences of a text, but for the labels that say who answers and what waits, which it reads."""
+        kept = []
+        for piece in (piece for sentence in sentences(text) for piece in BEFORE_LABEL.split(sentence)):
+            label = HOLDS.match(piece)
+            codes = known_codes(piece[label.end():], known) if label else None
+            if WHO.match(piece):
+                who.append(WHO.sub("", piece).rstrip(". "))
+            elif codes:
+                holds.update(codes)
+            else:
+                kept.append(piece)
+                holds.update(held_back(piece, known))
+        return kept
+
+    def holds_more(nested):
+        """Read the labels of a block under the question; whether it says anything else."""
+        own, under = open_item(nested)[1:] if nested.kind == "item" else (flat(nested.text), "")
+        return nested.kind not in ("item", "text") or bool(besides(own) or under)
+
+    kept, under = besides(item.body), blocks(item.nested.split("\n"), 1)
+    left = list(filter(holds_more, under))
     head = item.head or (kept.pop(0) if kept else "")
-    return item._replace(head=head, body=" ".join(kept).strip(), who="; ".join(who), holds=tuple(sorted(holds)))
+    return item._replace(head=head, body=" ".join(kept).strip(), nested=item.nested if len(left) == len(under) else join(left),
+                         who="; ".join(who), holds=tuple(sorted(holds)))
 
 
 # Rules.
 
+def is_state(part):
+    return any(pattern.match(unwrapped(part)) for _, pattern in STATES)
+
+
 def read_state(text, known):
     """The fields of a rule that its state gives."""
-    kind, words = next(((kind, word) for kind, words in STATES for word in words if text.lower().startswith(word)), ("unknown", ""))
-    rest = text[len(words):].strip(" .,;:")
+    kind, found = next(((kind, pattern.match(text)) for kind, pattern in STATES if pattern.match(text)), ("unknown", None))
+    rest = text[found.end():].strip(" .,;:") if found else ""
     fields = {"kind": kind, "who": "", "cancelled_in": "", "replaced_by": (), "state_rest": rest}
     if kind == "to-decide":
         inner = re.fullmatch(r"\((.*)\)", rest)
@@ -361,19 +414,29 @@ def read_state(text, known):
         fields.update(who=(answers.group(1) or answers.group(2)) if answers else who, state_rest="")
     elif kind == "cancelled":
         version = VERSION_OF.search(rest)
-        fields.update(cancelled_in=version.group(1).rstrip(".") if version else "", replaced_by=tuple(cited(rest, known)),
-                      state_rest=rest if CANCEL_WORDS.sub("", rest) else "")
+        fields.update(cancelled_in=version.group(1) if version else "", replaced_by=tuple(cited(rest, known)),
+                      state_rest=rest if CANCEL_WORDS.sub("", VERSION_OF.sub(" ", rest, count=1)) else "")
     return fields
 
 
-def read_rule(heading, found, body, key, group, known):
-    code, number, rest = found.groups()
-    parts = [part.strip() for part in (rest or "").split("·")]
-    at = next((at for at, part in enumerate(parts) if PRIORITY.match(part)), None)
-    priority, beside = PRIORITY.match(parts.pop(at)).groups() if at is not None else ("", "")
-    state = read_state(" · ".join(part for part in parts if part), known)
-    if beside:
-        state["state_rest"] = " ".join(part for part in (beside, state["state_rest"]) if part)
+def read_heading(rest, known):
+    """The priority of a rule and the fields its state gives, from what follows its code. What is neither goes to `state_rest`.
+
+    The state is the first part after the priority that names one, otherwise the last part that does: a title may start as one.
+    """
+    parts = [part.strip() for part in rest.split("·") if part.strip()]
+    first = next((at for at, part in enumerate(parts) if PRIORITY.match(part)), None)
+    priority, beside = PRIORITY.match(parts.pop(first)).groups() if first is not None else ("", "")
+    named = [at for at, part in enumerate(parts) if is_state(part)]
+    at = next((at for at in named if first is not None and at >= first), named[-1] if named else None)
+    fields = read_state(unwrapped(parts.pop(at)) if at is not None else "", known)
+    fields["state_rest"] = " · ".join(part for part in [beside] + parts + [fields["state_rest"]] if part)
+    return priority.upper(), fields
+
+
+def read_rule(line, named, body, key, group, known):
+    code, number, rest = named
+    priority, state = read_heading(rest, known)
     text, own = [], {}
     for block in body:
         words = open_item(block)[1:] if block.kind == "item" else ("", "")
@@ -382,38 +445,43 @@ def read_rule(heading, found, body, key, group, known):
             own[label] = flat({"source": SOURCE, "verdict": VERDICT}[label].sub("", words[0]) + " " + words[1])
         else:
             text.append(block)
-    verdict = own.get("verdict", "")
-    kind, pattern = next(((kind, pattern) for kind, pattern in VERDICTS if pattern.match(verdict)), ("other", None))
-    return Rule(line=heading.line, code=code, number=int(number), key=key, priority=priority.upper(), text=join(text), body=text,
+    verdict = unwrapped(own.get("verdict", ""))
+    kind, pattern = next(((kind, pattern) for kind, pattern in VERDICTS if pattern.match(verdict)),
+                         ("not-checked" if NOT_COMPARED.match(verdict) else "other", None))
+    return Rule(line=line, code=code, number=number, key=key, priority=priority, text=join(text), body=text,
                 source=own.get("source", ""), verdict=verdict, verdict_kind=kind,
                 verdict_rest=pattern.sub("", verdict) if pattern else verdict, group=group, **state)
 
 
 def heading_of(block):
-    level, text = markdown.HEADING.match(block.text).groups()
-    return len(level), text
+    """The level and the text of a heading, which may have none: a block has no space at its end."""
+    level, text = markdown.HEADING.match(block.text + " ").groups()
+    return len(level), flat(text)
 
 
 def rule_heading(block):
-    found = RULE.match(heading_of(block)[1]) if block.kind == "heading" else None
-    return found if found and heading_of(block)[0] > 2 else None
+    """The code of a rule, its number and what follows them in its heading, or None for any other block."""
+    level, text = heading_of(block) if block.kind == "heading" else (0, "")
+    found = RULE.match(text) if level > 2 else None
+    return (found.group(1).upper(), int(found.group(2)), found.group(3) or "") if found else None
 
 
 def read_rules(body):
     """The rules of a section, and the text that stands before the first rule of the section or of a heading."""
-    known = {int(rule_heading(block).group(2)) for block in body if rule_heading(block)}
+    known = {rule_heading(block)[1] for block in body if rule_heading(block)}
     groups = [heading_of(block)[0] for block in groupings(body)]
     top = min(groups, default=0)
     rules, notes, group, keys, at = [], [], ("", ""), {}, 0
     while at < len(body):
-        block, found, at = body[at], rule_heading(body[at]), at + 1
-        if found:
+        block, named, at = body[at], rule_heading(body[at]), at + 1
+        if named:
             start, level = at, heading_of(block)[0]
             while at < len(body) and (body[at].kind != "heading" or heading_of(body[at])[0] > level and not rule_heading(body[at])):
                 at += 1
-            keys[found.group(1)] = keys.get(found.group(1), 0) + 1
-            key = found.group(1) + ("-%d" % keys[found.group(1)] if keys[found.group(1)] > 1 else "")
-            rules.append(read_rule(block, found, body[start:at], key, group, known))
+            code = named[0]
+            keys[code] = keys.get(code, 0) + 1
+            key = code + ("-%d" % keys[code] if keys[code] > 1 else "")
+            rules.append(read_rule(block.line, named, body[start:at], key, group, known))
         elif block.kind == "heading":
             level, name = heading_of(block)
             group = (name, "") if level == top else (group[0], name)
@@ -448,10 +516,10 @@ def read_version(block, known):
     _, own, nested = open_item(block)
     bold = re.match(r"\*\*(.+?)\*\*\s*(.*)$", own)
     title, rest = bold.groups() if bold else (own, "")
-    number, date = VERSION_OF.search(title), re.search(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b", title + " " + rest)
+    number, date = VERSION_OF.search(title) or VERSION_FIRST.match(title), re.search(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b", title + " " + rest)
     changes = [rest] if rest else []
     changes += [piece.text for piece in blocks(nested.split("\n"), 1)]
-    return Version(block.line, title, number.group(1).rstrip(".") if number else "", date.group() if date else "", changes,
+    return Version(block.line, title, number.group(1) if number else "", date.group() if date else "", changes,
                    "\n\n".join(part for part in (rest, nested) if part))
 
 
@@ -467,7 +535,7 @@ def read_preamble(body, meta, notes, terms, places):
         found = META_LINE.match(own)
         name = META.get(found.group(1).lower()) if found else None
         if in_terms:
-            terms.append(read_item(block, ()))
+            terms.append(read_term(block))
         elif name and name not in meta:
             meta[name], places[name] = found.group(2).strip(), block.line
         else:
@@ -494,14 +562,15 @@ def read_prd(text, stem):
     parts = [([block for block in pieces if start.line < block.line < end], start, end) for start, end in
              zip(starts, [block.line for block in starts[1:]] + [len(lines) + 1])]
     known_names = {name: key for key, names in prd_format.EXPECTED_SECTIONS for name in names}
-    known, unknown, places = {}, [], {}
-    empty = [start for body, start, _ in parts if not body]
+    known, unknown, places, unplaced = {}, [], {}, []
+    empty = [start for body, start, _ in parts if not body and heading_of(start)[1]]
     for body, start, end in parts:
-        if not body:
-            continue
-        key = known_names.get(normalized(heading_of(start)[1]))
-        if key is None or key in known:
-            unknown.append((Unknown(start.line, heading_of(start)[1], trimmed(lines[start.line:end - 1]), body), body))
+        title = heading_of(start)[1]
+        key = known_names.get(normalized(title))
+        if not body or not title:
+            unplaced += body
+        elif key is None or key in known:
+            unknown.append((Unknown(start.line, title, trimmed(lines[start.line:end - 1]), body), body))
         else:
             known[key], places[key] = body, start.line
     if "requirements" not in known:  # the rules under another name
@@ -516,24 +585,27 @@ def read_prd(text, stem):
     meta, notes, terms = {}, [], []
     read_preamble([block for block in first if block is not title], meta, notes, terms, places)
     rules, intro, codes = read_rules(known.get("requirements", []))
-    unplaced = []
 
     def items(key, read):
         """The items of a section; its other blocks have no place in the print."""
         unplaced.extend(block for block in known.get(key, []) if block.kind != "item")
         return [read(block, codes) for block in known.get(key, []) if block.kind == "item"]
 
+    def text_item(block, _):
+        """An item of a list that has no place of its own for the rules it names."""
+        return read_item(block)
+
     table = next((block for block in known.get("success metrics", []) if block.kind == "table"), None)
-    metrics = items("success metrics", read_item)
+    metrics = items("success metrics", text_item)
     if table:
         unplaced.remove(table)
         rows = table.text.split("\n")
         table = Table(table.line, markdown.cells(rows[0]), [markdown.cells(row) for row in rows[2:]])
     return Prd(
         lang=language([normalized(heading_of(start)[1]) for start in starts]),
-        title=heading_of(title)[1] if title else stem, meta=meta, notes=notes + intro, terms=terms,
-        problem=known.get("problem", []), goals=items("goals", read_item), metrics=metrics, metric_table=table,
-        non_goals=items("non-goals", read_item), stories=items("user stories", read_story), rules=rules,
+        title=title and heading_of(title)[1] or stem, meta=meta, notes=notes + intro, terms=terms,
+        problem=known.get("problem", []), goals=items("goals", text_item), metrics=metrics, metric_table=table,
+        non_goals=items("non-goals", text_item), stories=items("user stories", read_story), rules=rules,
         criteria=items("acceptance criteria", read_criterion), questions=items("open questions", read_question),
         versions=items("version history", read_version), unknown=[section for section, _ in unknown], empty=empty,
         unplaced=sorted(unplaced), pieces=pieces, lines=places)
@@ -555,7 +627,7 @@ def unique_keys(pairs):
     keys = [key for key, _ in pairs]
     repeated = sorted({key for key in keys if keys.count(key) > 1})
     if repeated:
-        raise InputError("the key %s is repeated in one object; write it once" % ", ".join(map(json.dumps, repeated)))
+        raise InputError("the key %s is repeated in one object; write it once" % ", ".join(json.dumps(key, ensure_ascii=False) for key in repeated))
     return dict(pairs)
 
 
@@ -619,8 +691,8 @@ def cancelled_codes(rules):
     return {rule.number: rule.number not in live for rule in rules}
 
 
-def read_themes(text, name, rules):
-    """The themes of the file, checked against the rules of the document. Raise InputError."""
+def read_themes(text, name, rules, shown=flat):
+    """The themes of the file, checked against the rules of the document. Raise InputError, whose message has texts of the file as `shown` gives them."""
     data = read_json(text, name)
     problems = themes_problems(data)
     if problems:
@@ -631,9 +703,9 @@ def read_themes(text, name, rules):
         sections = []
         for section in theme["sections"]:
             where = "“%s”, “%s”" % (theme["name"], section["name"])
-            numbers, ranges, rest, open_list = coverage.scan_citation(section["rules"])
+            numbers, ranges, rest, open_list = coverage.scan_citation(LONG_NUMBER.sub("…", section["rules"]))
             if rest or open_list or not numbers:
-                problems.append("%s: rules holds something that is no code or range: “%s”" % (where, flat(rest or section["rules"])[:60]))
+                problems.append("%s: rules holds something that is no code or range: “%s”" % (where, shown(rest or section["rules"])))
             active, invalid = coverage.classify(numbers, ranges, cancelled)
             problems += ["%s: R%d is not a rule of the document" % (where, number)
                          for number in sorted(invalid) if number not in cancelled]

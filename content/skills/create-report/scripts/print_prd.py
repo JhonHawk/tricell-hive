@@ -63,6 +63,7 @@ MOST_PASSES = 4  # to settle the page numbers
 STOPPING = {text_checks.PRIVATE_TERM, text_checks.LOCAL_PATH, text_checks.HIDDEN}
 PAST_FIRST_PAGE = {"cover": "what is left to decide goes past the first page", "crossing": "what each area lacks takes more than one page"}
 LISTED_LIMIT = 2500  # bytes of the default output for what is only listed
+SIZE_LIMIT = 2000000  # bytes of the document
 
 
 # Printing.
@@ -129,13 +130,15 @@ def print_booklet(browser, booklet, stem, pdf):
     turned += [name for name in booklet.turns if name in read.targets and read.targets[name][1] < read.sizes[0][1] / 2]
     read, found = once({}, numbers)
     table = {key: [room] for key, room in rooms(booklet, read).items()}
+    printed = {}  # the spacing of the PDF that is in place
     for level in range(1, engine.TIGHTEST + 1):
         if not choose_levels(table)[1]:
             break
-        for key, room in rooms(booklet, once({key: level for key in table}, found)[0]).items():
+        printed = {key: level for key in table}
+        for key, room in rooms(booklet, once(printed, found)[0]).items():
             table.setdefault(key, []).append(room)
     levels, unhelped = choose_levels(table)
-    settled = found == numbers and not any(levels.values())
+    settled = found == numbers and not printed
     for _ in range(MOST_PASSES):
         if settled:
             break
@@ -232,6 +235,9 @@ def summary(prd, layout, loose, cancelled, unplaced, booklets, results, pdfs, pa
             len(loose), "" if len(loose) == 1 else "s", layouts.runs([rule.number for rule in loose], "to")))
     if cancelled:
         lines.append("cancelled rules that the themes name, only in the annexes: %s" % layouts.runs(cancelled, "to"))
+    outside = {named[1] for named in map(reader.rule_heading, prd.pieces) if named} - {rule.number for rule in prd.rules}
+    if outside:
+        lines.append("outside the requirements, so they are text of the annexes and count as no rule: %s" % layouts.runs(outside, "to"))
     if layout.links and not layout.themes:
         lines.append("the links add no page: the document has no live rule")
     lines += ignored_links(layout)
@@ -281,14 +287,20 @@ def main(argv=None):
     if not folder.is_dir() and (folder.exists() or folder.suffix.lower() == ".pdf"):
         fail("--out %s is not a folder, and two PDFs go in it." % folder)
         return 2
+    add_private = lambda private: terms.extend(("privateTerms, item %d" % at, term) for at, term in enumerate(private, 1))
     try:
         brand = brands.read_profile(args.brand) if args.brand is not None else None
-        terms += [("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else [], 1)]
-        prd = reader.read_prd(read_text(source), source.stem)
-        themes, loose, cancelled = (reader.read_themes(read_text(themes_file), str(themes_file), prd.rules) if themes_file
+        add_private(brand.private_terms if brand else [])
+        prd = reader.read_prd(read_text(source, SIZE_LIMIT), source.stem)
+        themes, loose, cancelled = (reader.read_themes(read_text(themes_file, links.SIZE_LIMIT), str(themes_file), prd.rules, report.shown) if themes_file
                                     else reader.Themes(reader.headed_themes(prd), [], []))
-        linked = links.read_links(read_text(Path(args.links), links.SIZE_LIMIT), args.links, prd.rules, themes if themes_file else None) if args.links is not None else None
-    except (ValueError, reader.InputError, brands.ProfileError) as error:
+        linked = links.read_links(read_text(Path(args.links), links.SIZE_LIMIT), args.links, prd.rules, themes if themes_file else None,
+                                  report.shown) if args.links is not None else None
+    except brands.ProfileError as error:
+        add_private(error.private_terms or [])
+        fail(str(error))
+        return 2
+    except (ValueError, reader.InputError) as error:
         fail(str(error))
         return 2
 

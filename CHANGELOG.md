@@ -420,9 +420,9 @@ raise the minor or the patch version.
   copy of its Markdown. The first groups the rules by theme and opens with what
   is left to decide; it can add a page with what each area still owes, by theme.
   The second holds the annexes: the cancelled rules, the source of each rule and
-  the version history. No rule is left out of the two. Pages are Letter, or A4
-  on request. The Markdown does not change; its themes live in a
-  `<name>.themes.json` beside it.
+  the version history. No rule is left out of the two, and the address of a link
+  prints after its text. Pages are Letter, or A4 on request. The Markdown does
+  not change; its themes live in a `<name>.themes.json` beside it.
 - `create-report` limits its rule against HTML status updates and handoffs to
   the chat: asking how the work is going is still answered as text. A status or
   delivery report you ask for as a document, or to give to someone, is now a
@@ -552,9 +552,10 @@ raise the minor or the patch version.
   for its type. It asks in one round for what is missing, and writes no PDF while
   a check of the printed result fails.
   You get the PDF, its content file, a message to send with it and the figures,
-  codes and dates of the sources that it leaves out. It uses a Chromium-family
-  browser already installed (131 or later for the page footer) and installs
-  nothing. Pages are Letter, or A4 on request.
+  codes and dates of the sources that it leaves out. When it cites the rules of a
+  requirement document, you also get the ones that do not exist or were
+  cancelled. It uses a Chromium-family browser already installed (131 or later
+  for the page footer) and installs nothing. Pages are Letter, or A4 on request.
 - Brand profiles for those documents. A profile in `~/.config/hive/brands/`,
   saved only when you accept it, puts your logo and colors on them. Without
   one, a document prints in neutral colors with the issuer's name.

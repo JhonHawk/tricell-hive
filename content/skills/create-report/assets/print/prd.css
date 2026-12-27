@@ -80,7 +80,8 @@ td.waits{ padding-left:4mm; } td.waits > span{ display:block; width:9mm; padding
 
 /* Annexes */
 .cancelled-rules,.provenance{ font-size:8.8pt; line-height:1.36; margin:0; table-layout:fixed; } .cancelled-rules td,.provenance td{ padding-top:calc(2.6pt * var(--gap)); padding-bottom:calc(2.6pt * var(--gap)); overflow-wrap:anywhere; } .cancelled-rules p{ margin:0; } .cancelled-rules ul:not([class]) > li{ font-size:8.8pt; margin-bottom:1pt; }
-.cancelled-rules th:nth-child(1),.provenance th:nth-child(1){ width:calc(var(--code) * 5.1pt + 14pt); } .cancelled-rules th:nth-child(3){ width:16mm; } .cancelled-rules th:nth-child(4){ width:34mm; } .provenance th:nth-child(3){ width:76mm; }
+.cancelled-rules th:nth-child(1),.provenance th:nth-child(1){ width:calc(var(--code) * 5.1pt + 14pt); } .cancelled-rules th:nth-child(3){ width:16mm; } .cancelled-rules th:nth-child(4){ width:29mm; } .provenance th:nth-child(3){ width:76mm; }
+.cancelled-rules th:nth-child(1){ width:calc(var(--code) * 5.1pt + 28pt); } .cancelled-rules td:first-child > .code{ display:inline-block; width:calc(var(--code) * 5.1pt + 5pt); } .cancelled-rules .priority{ font-size:8pt; color:var(--muted); }
 :is(.cancelled-rules,.provenance) .code{ color:var(--ink); line-height:1; } .chapter-band + .note{ margin-top:0; }
 .history{ font-size:8.8pt; line-height:1.42; } .history h3{ color:var(--accent); } .history h3:first-child{ margin-top:0; } .history ul:not([class]) > li{ font-size:8.8pt; line-height:1.42; break-inside:auto; } .history li > ul{ margin-top:2pt; }
 .annex-list td{ padding-top:6pt; padding-bottom:6pt; } .annex-list .number{ width:14mm; }
@@ -89,7 +90,10 @@ td.waits{ padding-left:4mm; } td.waits > span{ display:block; width:9mm; padding
 .short{ white-space:nowrap; } .entry.short{ white-space:normal; } h1,h2,h3,h4,p,li,td{ overflow-wrap:anywhere; } td{ overflow-wrap:break-word; }
 pre{ font:500 8.2pt/1.45 var(--mono); background:var(--tint); border-radius:var(--corner); padding:6pt 8pt; margin:0 0 calc(6pt * var(--gap)); white-space:pre-wrap; overflow-wrap:anywhere; } pre code{ font:inherit; }
 blockquote{ margin:0 0 calc(6pt * var(--gap)); padding-left:9pt; border-left:1.6pt solid var(--line); color:var(--muted); } hr{ border:0; border-top:.6pt solid var(--line); margin:calc(8pt * var(--gap)) 0; }
-a[href^="http"],a[href^="mailto"]{ text-decoration:underline; text-decoration-color:#a9b4c2; }
+a[href^="http" i],a[href^="mailto" i]{ text-decoration:underline; text-decoration-color:#a9b4c2; }
+/* On paper nobody can follow a link, so its address stands beside it, but for the places that only hold the start of a text. */
+a[href^="http" i]:not(.spelled)::after{ content:" (" attr(href) ")"; font-size:max(.85em,8pt); word-break:break-all; } /* it fills its line, and its parenthesis never starts one */
+:is(.cover,.pending,.source,.section-head,#changes + ul) a[href^="http" i]::after{ content:none; }
 /* A table of the document: its type shrinks until its longest words fit, down to 8 points; then its spaces; and then the long words break. */
 .fitted{ container-type:inline-size; margin:calc(8pt * var(--gap)) 0; } .fitted > table{ font-size:clamp(8pt,100cqw / var(--need),9.3pt); margin:0; }
 .fitted :is(th,td){ --space:clamp(.4em,(100cqw - var(--words) * 1em) / var(--gaps),.86em); --own:min(var(--word) * 1em,max(var(--share) * (100cqw - var(--kept) * 1em - var(--gaps) * var(--space)),(1 - min(1,var(--share) * 1000)) * var(--word) * 1em));

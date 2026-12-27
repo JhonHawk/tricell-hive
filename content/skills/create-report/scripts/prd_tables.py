@@ -10,7 +10,7 @@ import re
 
 NARROW = 16  # ems: the words of a table this narrow fit in every column of the document
 SHORT_WORD = 4  # ems: a column this narrow keeps its words whole while the others give up room
-CODE_ROOM, CODE_LETTER = 6, 0.53  # ems: code breaks anywhere, but not in a column narrower than this, and one of its letters
+CODE_ROOM, CODE_LETTER = 6, 0.53  # ems: code and web addresses break anywhere, but not in a column narrower than this; and one of its letters
 PADDING = 0.86  # ems between a column and the next one: 8 of 9.3 points
 SPARE = 1.01  # the pairs of letters that a font brings closer, or apart, are not counted
 
@@ -26,7 +26,7 @@ def words_width(tag, attributes, content, ems):
     weight = 600 if tag == "th" or "<strong>" in content or "<b>" in content else 400
     text = html.unescape(re.sub(r"<[^>]+>", "", CODE_SPAN.sub(" ", content))).strip()
     pieces = [text] if 'class="short"' in attributes else BREAK.split(text)
-    code = [min(CODE_LETTER * len(html.unescape(span)), CODE_ROOM) for span in CODE_SPAN.findall(content)]
+    code = [min(CODE_LETTER * len(html.unescape(span)), CODE_ROOM) for span in CODE_SPAN.findall(content)] + [CODE_ROOM] * ('<a href="http' in content)
     return SPARE * max([ems(piece, weight) for piece in pieces] + code)
 
 

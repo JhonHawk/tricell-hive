@@ -19,10 +19,12 @@ Its exit codes are those of step 4 of [create-report](../../SKILL.md#printed-doc
 
 The sections and the entry of a rule are those of [PRD format](../../../create-prd/references/prd-format.md). The print also takes what follows; write it so when you write the document:
 
+- Only an entry of the requirements section is a rule. One that stands in another section prints as text of the annexes, and the program names it.
 - The first sentence of the problem goes on the cover, under the title: it must stand on its own.
 - A list under a line that says only `Terms`, before the first section, prints as the terms.
 - A goal, a story, a criterion or a question may open with a code of its own, such as `**G1.**`, `**S1.**`, `**C1.**` or `**Q1.**`.
 - A story ends with `Rules: R1, R4.` and a criterion with its codes in parentheses, `(R5)`. A question says `Answers: Ana.` and `Holds back: R13, R14.`, and the cover lists it once with both.
+- Nobody can follow a link on paper, so its address, or the path of its file, prints after its text: a sentence must read well without it.
 
 ## Themes
 

@@ -33,9 +33,9 @@ Passage = text_checks.Passage
 
 WORD = re.compile(r"[^\W_]+")
 # Where the layout may take a text apart: codes, sentences, cells, and the bold start of an item.
-CUTS = re.compile(r"\bR[0-9]+\b|\*\*|[:;|()·,]|[.?!…](?=\W|$)|\n\s*(?:[-*+]|[0-9]{1,9}[.)])\s")
+CUTS = re.compile(r"\bR[0-9]+\b|\*\*|[:;|()·,]|[.?!…](?=\W|$)|\n[ \t]*(?:[-*+]|[0-9]{1,9}[.)])\s")
 # The language of a block of code, which is no text of the document.
-LANGUAGE = re.compile(r"(?m)^([\s>]*(?:(?:[-*+]|[0-9]{1,9}[.)])\s+)?(?:`{3,}|~{3,}))[^`\n]+$")
+LANGUAGE = re.compile(r"(?m)^([ \t>]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)?(?:`{3,}|~{3,}))[^`\n]+$")
 # Words the layout writes in its own way: the labels of the format, the joints of a range and an empty verdict.
 OWN_WORDS = set("a|al|hasta|to|through|thru|and|y|e|v|source|fuente|verdict|veredicto|rules|rule|reglas|regla|answers|answer|"
                 "answered by|responde|responden|holds back|hold back|blocks|detiene|detienen|bloquea|bloquean|"
@@ -112,7 +112,7 @@ def places(prd):
         if at < 0:
             return "before the first title"
         rule = reader.rule_heading(heads[at])
-        return rule.group(1) if rule else "“%s”" % reader.heading_of(heads[at])[1]
+        return rule[0] if rule else "“%s”" % layouts.plain(reader.heading_of(heads[at])[1])
     return place
 
 
@@ -127,8 +127,9 @@ def passages(prd, layout, booklets, stem, themes, linked):
                   for spot, section in enumerate(theme.sections, 1)]
     found += [Passage(0, "the links file, the source of the %s" % kind, one.source, False)
               for kind, one in (("tickets", linked.tickets), ("designs", linked.designs)) if one] if linked else []
-    place = places(prd)
+    place, title = places(prd), prd.lines["title"]
     for booklet in booklets:
+        found.append(Passage(title, place(title) if title else "the title", booklet.title, False))  # of the file and of the foot of its pages
         for part in booklet.parts:
             for line, text, is_block in pieces(layout.resolve(part.markup, with_lines=True)):
                 found.append(Passage(line, place(line) if line else "the pages of “%s”" % part.name, text, is_block))

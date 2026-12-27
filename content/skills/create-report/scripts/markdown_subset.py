@@ -13,7 +13,7 @@ import re
 
 SAFE_LINK = re.compile(r"(?i)^(https?://|mailto:)")
 FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})")
-HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
+HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+((?:[^ \t\n]+(?:[ \t]+[^ \t\n]+)*?)?)(?:[ \t]+#+)?[ \t]*$")
 RULE = re.compile(r"^ {0,3}([-*_])(\s*\1){2,}\s*$")
 QUOTE = re.compile(r"^ {0,3}>\s?")
 ITEM = re.compile(r"^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$")
@@ -21,7 +21,7 @@ DEEPEST = 10  # quotes and lists one inside another; deeper ones, which no page 
 MARKS = re.compile(r"^(?:\s*>)+\s?")
 SHORT_CELL = 20  # characters: a column whose every cell is at most this long holds short values
 SHORT_COLUMNS_TOTAL = 60  # characters: the short columns keep one line only while they fit together
-TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+TABLE_SEPARATOR = re.compile(r"^\s*(?:\|\s*)?:?-+:?(?:\s*\|\s*:?-+:?)*(?:\s*\|)?\s*$")
 
 
 # What opens and what closes each emphasis, in the order they apply.

@@ -819,6 +819,8 @@ class Rules(Program):
         self.assertIn("R99, which it does not have", refused.stderr)
 
     def test_a_document_that_cannot_be_read_is_a_wrong_use(self):
+        strange = self.cited("<p>R1</p>", prd=self.PRD + "### \n\n## \n\nIt cites R%s.\n\n### R%s · P1 · decided\n\nText.\n" % ("1" * 5000, "1" * 5000))
+        self.assertIn("Rules: 1 code read, all in force.", strange.stdout, strange.stderr)
         for prd, said in (("# T\n\nNo rules.\n", "has no rule"), (None, "cannot read")):
             with self.subTest(said):
                 result = self.cited("<p>x</p>", prd=prd) if prd else self.print_it(content("<p>x</p>"), "--rules", self.new_folder() / "absent.md")
@@ -962,7 +964,8 @@ class Brands(Program):
 
     def test_a_profile_whose_private_terms_cannot_be_read_stops_the_run_before_the_content(self):
         home = Path(self.config())
-        for name, profile in {"not a list": '{"name": "x", "privateTerms": "zeta-corp"}', "not a text": '{"name": "x", "privateTerms": [["zeta-corp"]]}',
+        for name, profile in {"not a list": '{"name": "x", "privateTerms": "zeta-corp", "logos": {"mark": "Zeta-Corp.svg"}, "signer": {"zeta-corp": 1}, "zeta-corp": 1}',
+                              "not a text": '{"name": "x", "privateTerms": [["zeta-corp"]]}',
                               "not JSON": '{"privateTerms": ["zeta-corp"],}'}.items():
             with self.subTest(name):
                 (home / "hive/brands/org-a/brand.json").write_text(profile, encoding="utf-8")
@@ -970,7 +973,7 @@ class Brands(Program):
                 self.assertEqual(result.returncode, 2)
                 self.assertRegex(result.stderr, r"(?m)^line 6: .*brand\.json")
                 self.assertIn("The content was not checked", result.stderr)
-                self.assertNotIn("zeta", result.stderr)
+                self.assertNotIn("zeta", result.stderr.lower())
 
     def test_a_private_term_in_the_name_of_a_file_never_comes_out(self):
         env = {"XDG_CONFIG_HOME": self.config(privateTerms=["zeta-corp"])}
