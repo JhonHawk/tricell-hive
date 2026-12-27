@@ -14,7 +14,7 @@ Start from [status-report](../../assets/print/examples/status-report.html), with
 
 ## Ask when missing
 
-Who receives it, the period it covers, and which goal and date to measure against when the plan has several or none.
+Who receives it, the period it covers, and which goal and date to measure against, when the plan has several or none and no previous report measured one.
 
 ## Count the same way everywhere
 
@@ -25,7 +25,7 @@ Who receives it, the period it covers, and which goal and date to measure agains
 
 ## Blocks, in this order
 
-1. **Cover.** The title answers whether the date holds: on time, late and until when, or done. The text says what already works and what is missing. The score counts the tasks of the next goal, with the days left, and one line gives the whole plan.
+1. **Cover.** The title answers whether the date holds: on time, at risk and what it depends on, late and until when, or done. The text says what already works and what is missing. The score counts the tasks of the next goal, with the days left, and one line gives the whole plan.
 2. **What changed since the previous report**, from the second one on: what it promised and what happened.
 3. **Plan against progress.** One row per group of work the reader knows by name, 8 at most, with its dates, its count and its state. A mark for the goal and another for today. Under each name, the reason when it is late or waiting.
 4. **What stops progress**, with who answers and by when. The heading counts the decisions and how many have no date.
