@@ -13,6 +13,8 @@ const LOGO = 2;            // a logo against the cover
 const SYMBOL = 1.2;        // the large symbol of the cover, which can be faint
 const LOST = 10;           // % of the width of a logo that nobody sees
 const SAME_COLOR = 0.025;  // of each channel, between neighbors of one ground, which can fade
+const BEND = 0.015;        // of each channel, between a pixel and the middle of the two BEND_REACH away on opposite sides
+const BEND_REACH = 3;      // pixels
 const FOOTER_GAP = 6;      // mm between the footer and the page number
 const STROKE = 4;          // px, more than half the width of any line of a drawing
 const MILLIMETER = 96 / 25.4;
@@ -276,15 +278,23 @@ function lostOnCover(image, least) {
   const blur = /^data:image\/(jpeg|webp)/.test(image.src) ? Math.max(2, Math.ceil(8 * width / image.naturalWidth)) : 2;
   const edges = [seen];
   while (edges.length <= blur) edges.push(edges.at(-1).flatMap(lostAround).filter((at) => lost.delete(at)));
+  // A ground can fade, at one pace. Where its pace changes, something else is drawn on it, even behind an edge soft enough to walk through.
+  const around = new Set(lost), away = (at, across, down) => (Math.floor((at + across) / width) === Math.floor(at / width) ? at + across + down * width : -1);
+  const bends = (at) => [[BEND_REACH, 0], [0, BEND_REACH]].some(([across, down]) => {
+    const one = away(at, -across, -down), other = away(at, across, down);
+    return around.has(one) && around.has(other)
+      && printed[at].some((value, channel) => Math.abs(value - (printed[one][channel] + printed[other][channel]) / 2) > BEND);
+  });
+  const alike = (one, other) => printed[one].every((value, channel) => Math.abs(value - printed[other][channel]) <= SAME_COLOR);
   const ground = edges.slice(1).flat();
-  while (ground.length) {
-    const at = ground.pop();
-    for (const next of lostAround(at)) {
-      if (printed[next].every((value, channel) => Math.abs(value - printed[at][channel]) <= SAME_COLOR)) {
-        lost.delete(next);
-        ground.push(next);
-      }
-    }
+  for (const at of ground) {  // it grows while it is walked
+    for (const next of lostAround(at)) if (!bends(next) && alike(next, at) && lost.delete(next)) ground.push(next);
+  }
+  // The walk ends BEND_REACH pixels before what is drawn, and what has the color of the ground up to there is ground too.
+  const reach = Array.from({ length: 2 * BEND_REACH + 1 }, (_, step) => step - BEND_REACH);
+  for (const at of ground) for (const down of reach) for (const across of reach) {
+    const near = away(at, across, down);
+    if (lost.has(near) && alike(near, at)) lost.delete(near);
   }
   return drawn.size ? Math.round(100 * columns(lost).size / drawn.size) : 100;
 }
