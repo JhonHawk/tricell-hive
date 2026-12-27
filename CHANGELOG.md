@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Delegate for independent review, specialist work or a task that benefits from
+  splitting. Read and file counts alone no longer require a handoff.
+
 - Let an authorized change proceed after a clarification. Require planning for
   consequential alternatives, order-sensitive changes, coordination and external
   routes. Review access and recovery designs before implementation.
