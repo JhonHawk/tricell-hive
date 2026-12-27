@@ -1086,7 +1086,7 @@ class Crossing(Program):
         result = self.run_it(text, LINKS, themes=THEMES)
         page = self.page(result)
         self.assertEqual(["3", "16", "5", "5", "4"], self.cells(page, "area-figure"))
-        self.assertEqual(["rules to decide", "rules without an approved screen", "rules not compared with the code", "rules without a ticket; another 6 n/d", "rules without a test"],
+        self.assertEqual(["rules to decide", "rules without an approved screen", "rules not compared with the code", "rules without a ticket; another 6 n/d", "rules without a written test"],
                          self.cells(page, "area-lacks"))
         lines = self.cells(page, "area-line")
         self.assertEqual(["Read from This document", "Read from Design file, Oct 2, 2026", "Read from This document", "Read from Tracker, Oct 2, 2026", "Read from This document"], lines[:5])
