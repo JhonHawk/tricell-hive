@@ -4,12 +4,12 @@ Read when the user changes open work, before proposing a ticket, or when the rea
 
 When the user asks for something that would change open work, classify it against the work's request and criteria, and state the class and its destination in one line before acting:
 
-1. **Correction:** it changes how the result does what was already asked; it stays in the current stage.
-2. **Added task:** new behavior for the same outcome; it joins the plan, or, without one, stays in `flow-build` only while it stays a small understood change ([proportionality](proportionality.md)), and otherwise goes to `flow-plan`.
+1. **Correction:** it changes how the result does what was already asked. Keep the current stage unless the new scope requires planning.
+2. **Added task:** new behavior for the same outcome. Include it in the current work.
 3. **New change:** it changes the outcome; ask whether the current work finishes or pauses, and plan the new one apart.
 4. **Separate topic:** the current outcome does not need it; give it a destination as the ticket rule below sets, and continue.
 
-A correction or added task that changes a written plan revises it as [Revise a plan in progress](plan-record.md#revise-a-plan-in-progress) sets.
+Before the affected step, reassess corrections and added tasks under [when to plan](proportionality.md#when-to-plan). Start or revise the plan if required. For a written plan follow [Revise a plan in progress](plan-record.md#revise-a-plan-in-progress).
 
 A ticket records work that must be done but will not be done in this session or with its context: it lies outside the files and modules the current work touches, needs another repository, person, decision or access, or is larger than a small understood change ([proportionality](proportionality.md)). This rule governs every proposal to open one, for a separate topic, a finding or a research result:
 

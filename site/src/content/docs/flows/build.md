@@ -7,7 +7,9 @@ Build is where the work gets done. The agent changes code or configuration, runs
 
 ## When it starts
 
-Build starts when a plan is ready and you type its command, or, with no command to type, when your request asked for the change and named it and the plan has no round left for you to answer, so [Plan](/flows/plan/) ends with its summary and Build begins in the same turn; it also starts when you pick a small fix from the close footer or a findings round, or from [Hive mode](/flows/hive-mode/) in the same turn, with no command to type, when you asked for a change and its how leaves you no decision and can be finished from your request and the `git diff`, unless it brings a new screen that Hive mode first offers to [Create design](/flows/create-design/), which then ends with this command. When the how has a decision for you, the agent goes to [Plan](/flows/plan/) first, unless you chose to skip the plan. The [viewer](/viewer/) session for the work starts at the first UI capture, when the work has one.
+Build starts on your instruction or continues an authorized change from [Hive mode](/flows/hive-mode/) when no [planning condition](/flows/plan/) applies. You can also choose a fix from the close footer or a findings round. Even a direct Build command checks whether planning or a [design offer](/flows/create-design/) must come first. The agent checks dependencies that could invalidate the work before editing.
+
+After [Plan](/flows/plan/), Build can begin in the same turn if you requested implementation and the required decisions, prerequisites and permissions are settled. A plan-only request stops after the summary and next step. The [viewer](/viewer/) session starts at the first UI capture, if any.
 
 ```text wrap
 Implement the agreed change locally and verify it. Do not commit or publish.

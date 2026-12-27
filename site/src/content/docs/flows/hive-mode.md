@@ -9,7 +9,7 @@ Hive mode settles what the work is; [Plan](/flows/plan/) settles how. Every requ
 
 It starts on any request to do work, with no command to type, and when the next step depends on facts you do not have yet.
 
-- When your request is complete, the agent checks for blockers. A deliverable such as a ticket, a pull request review or a promotion keeps its own procedure. An operation that spans sessions, changes stored data or needs a route goes to [Plan](/flows/plan/). For a direct action without repository edits, the agent checks the result and receipt within your authorization. A risky action receives independent verification before the report. Neither path needs Git delivery. Repository edits continue into [Build](/flows/build/) in the same turn when you have no decision left, or go to [Plan](/flows/plan/) otherwise.
+- The agent checks for blockers even when your request is complete. Deliverables, pull request reviews and promotions keep their own procedures. Operations that span sessions, change stored data or require an external route go to [Plan](/flows/plan/). A short record can carry a conversation plan across sessions. A direct action still requires permission, a checked result and a receipt. Risky actions receive independent verification. Operations without repository changes skip Git delivery.
 
 - Something fails and the cause is unknown, or a bug is reported without a request to fix it.
 - You want to compare two ways of solving a problem, or settle two sources that disagree.
@@ -60,9 +60,9 @@ It does not change code, tickets, documents or deployments (a business rule you 
 The answer comes in the conversation: what was concluded, the evidence, and what is still uncertain, with what you said kept apart from what the agent proposes.
 
 - If you asked to analyze, explain or find out why, it ends at the findings with a footer headed by an ID you can cite, such as D5, that asks how to continue and lists the replies you can give, each with a letter and the best one starred, with no command to type and never a flow you did not ask for. When it confirmed a defect in your project, fixing it is one of those replies.
-- If you picked a ticket and the findings confirm work it asks for, it ends with the command to start [Plan](/flows/plan/), or [Build](/flows/build/) when the fix leaves you no decision, unless the screen goes to Create design first, as above, and waits for your reply before starting either.
-- If your request asked for a change and named it, and its how leaves you no decision and can be finished from your request and the `git diff`, it continues into Build in the same turn, except a new screen it offers to Create design first, as above. When you pick a reply that offers to perform a specific action, such as preparing a plan, the agent starts it once its prerequisites are settled. Choosing which items to include settles scope.
-- Otherwise it ends with the command to start [Plan](/flows/plan/) and the reason, unless the screen goes to Create design first, as above, because the how has a decision for you or the work could not be resumed from the request and the diff.
+- If you picked a ticket and the findings confirm work it asks for, it ends with the command to start [Plan](/flows/plan/), or [Build](/flows/build/) when planning is unnecessary, unless the screen goes to Create design first, as above, and waits for your reply before starting either.
+- If you asked for a specific change, Hive mode can continue into Build after a clarification when no planning condition or design offer applies. When you pick a reply that offers to perform a specific action, such as preparing a plan, the agent starts it once its prerequisites are settled. Choosing which items to include settles scope.
+- When planning is required, you see the [Plan](/flows/plan/) command and the reason, unless Create design comes first.
 
 Whenever it ends with the command to start Plan, Create design or Build, or continues into Build, one line estimates the scope: about how many files and which areas the work touches, and which stages and checks it will pass through, such as the plan, per-task verification, a review, CI, and a promotion only when [Plan](/flows/plan/) adds one, which it does for each environment on the way to the place where the result is real. You can narrow it in your reply; the agent then gives the revised estimate and continues if you already asked it to take that action.
 
@@ -86,12 +86,12 @@ It ends at the findings, like any analysis. You can ask for tickets for the find
 - [Status](/flows/status/) reports the backlog; Hive mode takes the one ticket you pick from it.
 - The [audit-issues](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-issues/SKILL.md) skill audits the open tickets, closes the ones that no longer apply and groups the rest under parents, after you approve the whole set.
 - [Create design](/flows/create-design/) is the optional step it recommends before Plan for a new or recomposed screen.
-- [Build](/flows/build/) follows in the same turn when the how is settled, unless a new screen goes to Create design first; [Plan](/flows/plan/) follows when it has a decision for you.
+- [Plan](/flows/plan/) covers tradeoffs, sequencing, coordination and external routes. Other authorized changes can continue into [Build](/flows/build/) in the same turn.
 
 ## FAQ
 
 ### Does Hive mode give the agent permission to implement the fix?
-No for a question, an investigation or a recommendation. A request to do work, once its what is clear and its how leaves you no decision, does continue into Build.
+A question or investigation authorizes analysis only. An implementation request authorizes the change within the agreed scope and applicable permissions.
 
 ### Will it write a report file?
 Only if you ask for one. By default the findings stay in the chat, and nothing goes to the viewer.

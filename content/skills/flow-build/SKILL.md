@@ -1,6 +1,6 @@
 ---
 name: flow-build
-description: Implement or resume authorized code or configuration work; reconcile current state, build the candidate, and hand it to flow-verify. Use for execution rather than research-only or planning-only requests; a formal plan is not a prerequisite for a small understood change.
+description: Implement or resume authorized work with or without a plan. Excludes research and planning alone.
 ---
 
 # Implement authorized work
@@ -13,7 +13,7 @@ For explicit E2E work, read [coordination](references/e2e-coordination.md) befor
 
 When the build captures an interface, the primary producer publishes the captures as [walkthrough](../hive-core/ui/walkthrough.md) sets, except the before captures; for a changed interface read [UI verification](../hive-core/ui/ui-verification.md) for capture scope, and [before captures](../hive-core/ui/before-captures.md) before the first edit.
 
-Enter with a ready plan, in a plan file or kept in the conversation as [flow-plan](../flow-plan/SKILL.md#where-the-plan-lives) sets, or with a small understood change (as [proportionality](../hive-core/plan/proportionality.md) defines it) handed over by `hive-mode` in the same turn, started by the user's typed command, or sent by the close footer or a findings round; other fixes go to `flow-plan`. When the change touches what a spec under `<Specs>/specs/` describes, read [plan record](../hive-core/plan/plan-record.md). Without a plan, ask the delivery and review questions as [delivery questions](../hive-core/git/delivery-ask.md) sets before the first edit.
+Enter with a ready [plan](../flow-plan/SKILL.md#where-the-plan-lives) covering the current scope. Otherwise apply [when to plan](../hive-core/plan/proportionality.md#when-to-plan), even for a direct command. For an unplanned screen, check the [design offer](../hive-core/ui/design-stage.md) first. If planning applies, enter `flow-plan` before acting. Before editing, check dependencies that could invalidate the work. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. When the change touches what a spec under `<Specs>/specs/` describes, read [plan record](../hive-core/plan/plan-record.md). Without a plan, ask the delivery and review questions as [delivery questions](../hive-core/git/delivery-ask.md) sets before the first edit.
 
 1. With a plan file, run `tasks.py <plan-file> status-set "In build"`; a refusal names what to ask first. With a route, read [route](../flow-plan/references/route.md) and [waits](../hive-core/build/background-wait.md). Ask for each unmet prerequisite the user did not accept starting without, and start the tasks that do not need it; mark it done once confirmed, without writing a secret's value. Move the tracked ticket and write its business rules as [ticket state](../hive-core/tracker/ticket-state.md) and [business rules ticket](../hive-core/business/business-ticket.md) set. For a repository change, when delivery makes commits, work on a branch named by the repository's convention.
 2. For each task:

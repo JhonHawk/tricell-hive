@@ -7,7 +7,9 @@ Plan settles the how. [Hive mode](/flows/hive-mode/) has already settled what yo
 
 ## When it starts
 
-Hive mode sends a request here only when its how has a decision that is yours, or when the work cannot be finished from your request and the `git diff` alone, such as work handed to another session or agent. You can also ask for a plan directly. A change whose how leaves you no decision needs no plan; Hive mode continues it into [Build](/flows/build/).
+Ask for a plan directly or let Hive mode check [when to plan](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/proportionality.md#when-to-plan). You see the options when they differ in outcome, cost, access or reversibility. A payment provider switch needs a plan even if you already picked the provider. The order of the switch can affect pending charges. Shared implementation, multiple repositories or deliveries, and work with an external route also need planning.
+
+If you only need to choose a date for a filter, the agent checks the ticket first and asks you once if needed. With no other reason to plan, it can then continue your requested change in [Build](/flows/build/).
 
 Example requests:
 
@@ -37,7 +39,9 @@ The rules for questions are in the [questions leaf](https://github.com/JhonHawk/
 
 Plan publishes nothing to the [viewer](/viewer/); a plan with a file stays on your machine, and you review it there or in the message.
 
-A plan can stay in the message when no condition for a plan file applies. The agent keeps its decisions, criteria, prerequisites and tasks in a checkpoint. When continuity across sessions alone needs durable state, a short local record can carry it. The agent writes a plan file when work waits on something external or delegates implementation, when you ask for one, when delivery spans more than one pull request or repository, or when the plan changes a contract, stored data, security, money, concurrency or a dependency. An independent verifier alone does not require a plan file. An operation can need a plan file without becoming a repository change. Without a ticket, the record uses a short work name. See [resumption](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/checkpoint/resume.md).
+A plan can stay in the conversation with a checkpoint. A [short local record](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/checkpoint/resume.md) suffices for continuity alone. You get a plan file on request, when implementation is delegated, when the work waits on an external dependency, spans repositories or deliveries, or needs more sequencing and recovery detail than a handoff can hold. An operation can have a plan file without Git delivery. Without a ticket, the record uses a short work name.
+
+A risky design gets a file and independent review before implementation. For example, deciding who can read another owner's data or how to recover it gets that review even in one session. The agent resolves protection decisions and findings first. Applying an already agreed local permission can go straight to Build when no other planning condition applies. A separate verifier still checks the result.
 
 The plan file is one local Markdown file, never committed, in the work's own folder under the project's `workspace/`, named with the date and the work. The folder is the one home of the work: the plan, its research and reports, its captures and its evidence. The plan follows the [plan template](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-plan/assets/plan.md) in one file:
 
@@ -79,7 +83,7 @@ The agent summarizes the plan in the message: the objective with the files and a
 
 - Start from [Hive mode](/flows/hive-mode/) when you still need facts before planning.
 - [Create design](/flows/create-design/) comes first when a new screen needs an approved example.
-- Hand the finished plan to [Build](/flows/build/) by pointing it at the plan file.
+- Hand the finished plan to [Build](/flows/build/) with its summary or file.
 - [Close](/flows/close/) leaves the plan file as local support material and carries the work's record in the pull request body.
 - If something new comes up while the plan is open, the agent classifies it first; see [changes and loops](/flows/overview/).
 
@@ -98,7 +102,7 @@ A guide update adds export instructions and explains how reviewers use the expor
 ## FAQ
 
 ### Do I need a plan for a small change?
-No. A change whose how leaves you no decision goes from Hive mode to Build in the same turn.
+It depends on the work. Even a one-line change can need a decision about access. A settled local fix can go straight to Build.
 
 ### Does a ready plan mean the agent may start building?
 No. Your reply starts Build, unless you asked beforehand to build after the plan without stopping, your request asked for the change and the plan has no round left for you to answer, unattended delegation is active, or an explicit [E2E coordination](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-build/references/e2e-coordination.md) grant covers the continuation.

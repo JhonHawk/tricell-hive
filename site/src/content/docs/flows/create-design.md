@@ -16,7 +16,7 @@ The rest of this page describes drawing and correcting. It settles what a screen
 
 [Hive mode](/flows/hive-mode/) recommends this stage in its next-step block, naming your Figma file, when the host has a connection that can write to Figma, that file is known (you named it in the conversation, your app's `DESIGN.md` declares it, or the project's memory records it), and the work brings a new screen, even one whose layout your existing screens already set and even when the change would otherwise go straight to Build, or changes an existing screen by adding, removing or moving a region whose composition nothing fixes. That holds after assessing a ticket too. A change that keeps the screen's layout, such as a button, a copy, a field or a column, gets no recommendation, and neither does work that runs [unattended](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/unattended-delegation/SKILL.md). You can also type the command yourself, or ask for a design as the deliverable, such as replicating a screen in Figma. The [design stage rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/ui/design-stage.md) sets the connection check, the offer, the file and one example per screen.
 
-Without a Figma connection, or without a known Figma file, Hive mode does not offer the stage: the work goes from Hive mode to [Plan](/flows/plan/), which draws its sketches in text. Typing the command yourself still runs it, and it asks you for the file.
+Without a Figma connection, or without a known Figma file, Hive mode does not offer the stage: the agent settles the layout with text sketches and uses [Plan](/flows/plan/) for an unresolved composition. Typing the command yourself still runs it, and it asks you for the file.
 
 Example requests:
 
@@ -44,7 +44,7 @@ Typing the command, or choosing the stage in the next-step block, is your instru
 - Each state drawn by what it changes: a state that rearranges the screen, such as an edit mode or another role's view, as a full frame; one that changes a single region, such as a form in error, an open menu or an empty table, as a crop of that region under a «Details» label; and one that changes a single element, such as a disabled button, not drawn but noted on that element. For a form, one invalid input crop with one or two fields in error and the form's message for a server error that names no field, plus a crop for each field whose value shows or hides other fields; a field's limits get no crop of their own, and the limits reused from the ticket, a spec, the storage or an existing field are left off, since they reach the plan from their source. Prototype interactions are drawn only when you ask for a prototype, and only for the flows you name, with dialogs and menus opening as overlays. Details are in the [draw reference](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-design/references/draw.md).
 - The business rules each screen's frames do not say, in two places. Each rule already settled, your decisions and the specification, is a native Figma annotation on the element it governs, in the frame where it acts on each screen it governs, such as the edit mode for the rule of Save, which you show or hide from the View menu and which an agent reading the frame receives with that element. What someone still has to answer, and cancelled rules, go on a rule card beside the screen: a separate note with a white fill and a dashed border, outside the frame, opening with a line that counts its rows and the screen's annotations, with the rules still to decide numbered so you can point to one, each keeping its number, then assumptions, then cancelled rules with their reason. Each row opens in bold with the part of the screen it governs, preceded by its state or by on mobile when it holds only there. A screen with nothing open gets no card. The agent writes them after it reconciles the reviewer's first pass, and the reviewer's second pass covers them; when you answer a rule, it moves from the card to an annotation in the same turn. When the agent later draws on, corrects or regroups a page, it rewrites the cards the work drew earlier in another format the same way. Viewers whose Figma seat does not show annotations find your decisions in the ticket and the specification in its own source. Details are in the [rule cards reference](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-design/references/rule-cards.md).
 - When you approve an example and the work names a ticket, the business rules the work adopted, which the ticket does not already state, are written to that ticket without asking: a section in its description, which leaves the rest of the text as it was, and a comment saying what was added or cancelled. A rule that a later decision replaces is marked cancelled with its reason, never deleted. The same write happens when the [build](/flows/build/) starts and at the [close](/flows/close/); the [business rules reference](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/business/business-rules.md) holds the record and the write.
-- A record of the approved example, kept with the work's files under `_support/workspace/` and copied into the plan: the file's location, the node of each frame, a local image of it, and its status. The stage publishes nothing to the [viewer](/viewer/).
+- A record of the approved example, kept with the work's files under `_support/workspace/` and referenced from the plan or checkpoint: the file's location, the node of each frame, a local image of it, and its status. The stage publishes nothing to the [viewer](/viewer/).
 - When you say yes to recording the Figma file and the library, a pending entry in the record for the plan to write; a field that already holds another Figma file or library is replaced only after the question showed you both values. The stage edits no repository file. Details are in the [design library reference](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-design/references/design-library.md).
 
 ## How it ends
@@ -64,16 +64,16 @@ Once every screen is approved, together with its mobile frames when the app is s
 ## Related flows
 
 - [Hive mode](/flows/hive-mode/) recommends the stage, and continues into it in the same turn when your request's deliverable is the design.
-- [Plan](/flows/plan/) follows and takes the approved example as the screen's reference.
+- [Plan](/flows/plan/) or [Build](/flows/build/) uses the approved example as the screen's reference.
 - [Build](/flows/build/) and [Verify](/flows/verify/) compare the built screen against that example.
 
 ## FAQ
 
 ### Do I need Figma to use Hive?
-No. Without a connection that can write to Figma the stage does not run, and Plan draws text sketches instead.
+No. Without a connection that can write to Figma, the agent uses text sketches.
 
 ### Can I skip the stage?
-Yes. Reply that you want to go straight to Plan; the recommendation is one reply among others.
+Yes. You can choose Plan or use Build when it is offered.
 
 ### Where is the exact rule?
 Source: [content/skills/create-design/SKILL.md](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-design/SKILL.md)

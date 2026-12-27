@@ -12,6 +12,10 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Let an authorized change proceed after a clarification. Require planning for
+  consequential alternatives, order-sensitive changes, coordination and external
+  routes. Review access and recovery designs before implementation.
+
 - Keep a short local resume record when continuity alone needs durable state,
   and reconcile receipts and current state before repeating an action.
 
