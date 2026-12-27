@@ -1,4 +1,4 @@
-"""Check a document's text before a browser opens, and find what its sources say that it leaves out.
+"""Check a document's text before a browser opens, and compare its figures with those of its sources, both ways.
 
 Standard library only. The programs that print a document turn it into passages, call this module and
 decide which findings stop the delivery.
@@ -17,7 +17,7 @@ import unicodedata
 import urllib.parse
 import zlib
 from pathlib import Path
-from typing import List, NamedTuple, Tuple
+from typing import List, NamedTuple, Set, Tuple
 
 PLACEHOLDER = "placeholder"
 HIDDEN = "character that hides or turns text"
@@ -46,12 +46,13 @@ class Finding(NamedTuple):
 
 
 class Fact(NamedTuple):
-    """A figure, a code or a date of a source."""
+    """A figure, a code or a date of a source or of the document."""
     kind: str  # "figure", "code" or "date"
-    written: str  # as the source writes it
-    source: str  # the name of the file
+    written: str  # as its text writes it
+    source: str  # the name of the file, or the place in the document
     line: int
     context: str  # a few words around it, on one line
+    wants: tuple  # what another text says when it has the fact, as in Reading
 
 
 class SourceError(Exception):
@@ -521,12 +522,27 @@ def figure_at(text, at, prefix):
     if not (is_share or is_money):
         lone = {("digit", value) for value in found if len(value) == 1}
         says = lone if is_lone else says | lone
-    wants = (frozenset(says),)
     if prefix:
         says.add(code_value(prefix + number))
     if "." in number:
         says.add(("code", number))
-    return Reading("figure", at, match.end(), wants, frozenset(says), not is_lone)
+    return Reading("figure", at, match.end(), (frozenset(says),), frozenset(says), not is_lone)
+
+
+def fraction_at(text, at, prefix):
+    """Two numbers that may also be a day, as in 15/10: another text has them with that day or with both numbers."""
+    match = FRACTION.match(text, at)
+    second = match and figure_at(text, match.start(2), "")
+    if not match or second.end > match.end() or date_at(text, match.start(2)):  # 1/10,000, 10/12 h, 12/15 de octubre
+        return None
+    one, other = map(int, match.groups())
+    days = [pair for pair in (day_values(None, other, one), day_values(None, one, other)) if pair]
+    if not days:
+        return None
+    wants, says = (frozenset({("fraction", one, other)}).union(*sets) for sets in zip(*days))
+    parts = [figure_at(match.group(1), 0, prefix), second]
+    return Reading("figure", at, match.end(), tuple(part.wants[0] | wants for part in parts if part.is_fact) or (wants,),
+                   says.union(*(part.says for part in parts)), any(part.is_fact for part in parts))
 
 
 def number_at(text, at, prefix):
@@ -550,7 +566,7 @@ def number_at(text, at, prefix):
     if match and not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{3})+", match.group()):
         value = frozenset({("code", match.group())})
         return Reading("code", at, match.end(), (value,), value, False)
-    return figure_at(text, at, prefix)
+    return fraction_at(text, at, prefix) or figure_at(text, at, prefix)
 
 
 def has_both(text):
@@ -626,8 +642,12 @@ INLINE = frozenset("a abbr b bdi code del em font i ins kbd mark q s span strong
 TAG = re.compile(r"</?([a-zA-Z][a-zA-Z0-9-]*)")
 TAG_END = re.compile(r"=\s*([\"'])|>")
 JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[^\s"\[\]{}:,]+|:')
-# What a reader of the source does not take as a fact: addresses, the target of a link and the number of a list item.
+# The files whose lines a text cites, as in service.ts:46-49. After any other name with a dot, the number is the port of a host.
+FILES = ("[cm]?[jt]sx?|py|go|rs|java|kts?|swift|dart|rb|php|cs|c|h|cpp|hpp|scala|exs?|sql|prisma|graphql|proto|vue|svelte|astro|"
+         "html?|s?css|less|json|ya?ml|toml|ini|xml|tf|sh|ps1|mdx?|txt|csv|log")
+# What a reader does not take as a fact: addresses, the lines of a file, the target of a link and the number of a list item.
 NOT_READ = re.compile(r"(?:https?|ftp|file)://[^\s<>\"'()|\0]+|\bdata:[a-z]+/[^\s<>\"')]+|\]\([^()\s]*\)|(?<=@)[\w.-]+"
+                      r"|(?<=\w)\.(?:" + FILES + r"):[0-9]+(?::[0-9]+)?(?:[-–][0-9]+)?"
                       r"|^[ \t>]*(?:#+[ ]+[0-9]+(?:\.[0-9]+)+|(?:#+[ ]+)?[0-9]{1,3}(?:\.[0-9]+)*[.)])(?=[ \t])", re.MULTILINE)
 
 
@@ -789,48 +809,95 @@ def context_of(text, start, end, before=60, after=30):
     return " ".join("".join(c if c.isprintable() else " " for c in line).split()).strip("| ")
 
 
-def is_said(reading, said):
-    return all(not want.isdisjoint(said) for want in reading.wants)
+def is_said(one, said):
+    """Whether the values hold what a reading or a fact asks for."""
+    return all(not want.isdisjoint(said) for want in one.wants)
 
 
-def covered(text, terms):
-    """The text with a bar over each private term. The bar is as long as the term, so every place and line stays the same."""
+def own_values(reading):
+    """The values that a list holds once it has the reading. A part of it, such as the 40 of 40/60 %, the 24 of 24/7 or the
+    year of a date, is none of them, since it may stand alone further on."""
+    for kinds in (("fraction",), ("share",), ("day", "month")):
+        own = {value for value in reading.says if value[0] in kinds}
+        if own:
+            return own
+    return reading.says
+
+
+def barred(text, spans):
+    """The text with a bar over each span. The bar is as long as the span, so every place and line stays the same."""
     parts, at = [], 0
-    for start, end, _ in private_spans(text, terms) if terms else ():
+    for start, end, _ in spans:
         if end > at:
             parts += [text[at:start], re.sub(".", BAR, text[max(start, at):end])]
             at = end
     return "".join(parts) + text[at:]
 
 
-def read_sources(paths, terms: List[Tuple[str, str]] = ()) -> List[Fact]:
-    """The facts of the sources, each once, in their order. Raise SourceError for one that is not text. Each private term is
+def facts_only(text):
+    """The text with a space over each character that a reader does not take as part of a fact."""
+    return NOT_READ.sub(lambda match: " " * len(match.group()), text)
+
+
+def fact_at(reading, text, source, line):
+    return Fact(reading.kind, " ".join(text[reading.start:reading.end].split()), source, line, context_of(text, reading.start, reading.end), reading.wants)
+
+
+def source_texts(paths, terms):
+    """Each source: the name of its file, its lines and its text. Raise SourceError for one that is not text. Each private term is
     covered before anything is read, so no fact, nor the words around it, holds a part of one."""
-    facts, said = [], set()
     for path in map(Path, paths):
         lines = read_lines(path, terms)
-        text = covered("".join(lines.parts), terms)
-        for reading in scan(NOT_READ.sub(lambda match: " " * len(match.group()), text)):
+        text = "".join(lines.parts)
+        yield masked(path.name, terms), lines, barred(text, private_spans(text, terms))
+
+
+def read_sources(paths, terms: List[Tuple[str, str]] = ()) -> List[Fact]:
+    """The facts of the sources, each once, in their order."""
+    facts, said = [], set()
+    for name, lines, text in source_texts(paths, terms):
+        for reading in scan(facts_only(text)):
             if reading.is_fact and not is_said(reading, said):
-                said |= reading.says
-                facts.append(Fact(reading.kind, " ".join(text[reading.start:reading.end].split()), masked(path.name, terms),
-                                  lines.line_at(reading.start), context_of(text, reading.start, reading.end)))
+                said |= own_values(reading)
+                facts.append(fact_at(reading, text, name, lines.line_at(reading.start)))
     return facts
+
+
+def said_in(texts) -> Set[tuple]:
+    """Every value that a reader finds in the texts."""
+    said = set()
+    for text in texts:
+        for reading in scan(text):
+            said |= reading.says
+    return said
+
+
+def said_by(paths, terms: List[Tuple[str, str]] = ()) -> Set[tuple]:
+    """Every value that a reader finds in the sources."""
+    return said_in(facts_only(text) for _, _, text in source_texts(paths, terms))
+
+
+def without_source(passages: List[Passage], said: Set[tuple], terms: List[Tuple[str, str]] = ()) -> Tuple[int, List[Fact]]:
+    """How many figures and dates the document says, and those that are not in `said`, what its sources say; each value once.
+
+    Its codes do not count, because a document gives codes of its own to what it lists.
+    """
+    read, found, listed, missing = 0, set(), set(), []
+    for passage, (spans, _) in zip(passages, private_by_passage(passages, terms)):
+        text = visible(unicodedata.normalize("NFC", barred(passage.text, spans)))
+        for reading in scan(facts_only(text)):
+            if not reading.is_fact or reading.kind == "code":
+                continue
+            if is_said(reading, said):
+                read += not is_said(reading, found)
+                found |= own_values(reading)
+            elif not is_said(reading, listed):
+                listed |= own_values(reading)
+                missing.append(fact_at(reading, text, passage.place, passage.line))
+    return read + len(missing), missing
 
 
 def left_out(passages: List[Passage], facts: List[Fact]) -> List[Fact]:
     """The facts that stand in no passage, however the document writes them."""
-    said = set()
-    for passage in passages:
-        text = visible(unicodedata.normalize("NFC", passage.text))
-        for reading in scan(text):
-            said |= reading.says
-        for one, other in FRACTION.findall(text):  # 7/10 may be a date, and a document that says it is believed
-            for pair in (day_values(None, int(other), int(one)), day_values(None, int(one), int(other))):
-                said |= pair[1] if pair else set()
-    missing = []
-    for fact in facts:
-        readings = [reading for reading in scan(fact.written) if reading.is_fact]
-        if not (readings and all(is_said(reading, said) for reading in readings)):
-            missing.append(fact)
-    return missing
+    said = said_in(visible(unicodedata.normalize("NFC", passage.text)) for passage in passages)
+    return [fact for fact in facts if not is_said(fact, said)]

@@ -11,7 +11,7 @@ python3 -I <skill-dir>/scripts/print_prd.py <prd.md> [--links <links.json>] [--b
 It writes two PDFs beside the Markdown and no rule stays out of them:
 
 - `<name>.pdf`: a cover with what is left to decide, what changed since the previous version, contents, problem, goals, non-goals, stories and terms, the crossing between areas, the rules by theme, the acceptance criteria, the rules without a test and the open questions.
-- `<name>-annexes.pdf`: the cancelled rules, where each rule comes from, the version history and any section the format does not name, such as a technical review.
+- `<name>-annexes.pdf`: with `--links`, the codes of the rules that wait for each area; the cancelled rules, where each rule comes from, the version history and any section the format does not name, such as a technical review.
 
 Its exit codes are those of step 4 of [create-report](../../SKILL.md#printed-documents). The brand and what stops the print are those of [printed documents](../print-documents.md), except for what only the document's owner can correct: a long paragraph, a placeholder or a character the typefaces lack is reported and does not stop it.
 
@@ -38,7 +38,7 @@ The first time, read every rule and propose the themes to the owner, or to the u
 
 ## Crossing between areas
 
-With `--links`, a page says by theme how many rules are still to decide, without an approved screen, without a comparison with the code, without a ticket and without a test, and what each area receives and hands over.
+With `--links`, a page says by theme how many rules are still to decide, without an approved screen, without a comparison with the code, without a ticket and without a test, and what each area receives and hands over. The first annex gives the codes behind each of those counts, by area and theme, so each area works from its own list.
 
 ```json
 {

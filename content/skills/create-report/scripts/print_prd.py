@@ -7,8 +7,8 @@
 It writes <name>.pdf, with the live rules by theme, and <name>-annexes.pdf, with the cancelled rules, where
 each rule comes from, the version history and every text the format does not name. The themes come from
 <name>.themes.json, beside the Markdown, unless --themes names another file. With --links, the JSON file of the
-tickets and designs that cite the rules, <name>.pdf gains a page of what each area lacks. Standard library only;
-installs nothing.
+tickets and designs that cite the rules, <name>.pdf gains a page that counts what each area lacks, and the
+annexes the codes behind each count. Standard library only; installs nothing.
 
 prd_reader.py turns the Markdown into data and prd_links.py the links; prd_layout.py, prd_annexes.py and
 prd_crossing.py turn the data into markup, and this file prints it. The Markdown and the texts of the links are
@@ -262,7 +262,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Print a requirement document in PRD format as two PDFs with an installed browser.")
     parser.add_argument("markdown", help="the requirement document, in Markdown")
     parser.add_argument("--themes", help="the JSON file that groups the rules (default: <name>.themes.json beside the Markdown, when it exists)")
-    parser.add_argument("--links", help="the JSON file of the tickets and designs that cite the rules; adds the page of what each area lacks")
+    parser.add_argument("--links", help="the JSON file of the tickets and designs that cite the rules; adds the page of what each area lacks and the annex with its codes")
     parser.add_argument("--brand", help="the name of a brand profile")
     parser.add_argument("--out", help="the folder to write both PDFs in (default: beside the Markdown)")
     parser.add_argument("--paper", choices=sorted(engine.PAPERS), default="letter", help="paper size (default: letter)")

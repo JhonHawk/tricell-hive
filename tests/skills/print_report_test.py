@@ -755,6 +755,47 @@ class TextChecks(Program):
         self.assertIn("still there from an earlier run: %s" % (folder / "doc.print.html"), self.print_it(content("<p>x</p>"), folder=folder).stdout)
         self.assertNotIn("earlier run", self.print_it(content("<p>x</p>")).stdout)
 
+    def test_the_figures_no_source_says_inform_and_stop_nothing(self):
+        source = self.new_folder() / "notes.md"
+        source.write_text("It takes 40 hours, until 2026-10-07.\n", encoding="utf-8")
+        body = '<p>It takes 40 h, or 75 h with <a href="mailto:team@example.com?subject=ticket%20120">help</a>.</p>\n<p>81</p>\n<p>Until Oct 9, 2026. Paid 40 h.</p>'
+        said = ("Document: 4 figures and dates read, 3 in no source. This only informs; say where each one comes from, such as a sum, and correct any that has no origin.\n"
+                "date, 1:\n  line %d, <p>: “Oct 9, 2026” in “Until Oct 9, 2026. Paid 40 h.”\nfigure, 2:\n  line %d, <p>: “75 h” in “It takes 40 h, or 75 h with help.”\n"
+                "  line %d, <p>: “81”\nSources: 2 facts read, 1 not" % (BODY_LINE + 2, BODY_LINE, BODY_LINE + 1))
+        for name, result, code in (("a PDF", self.print_it(content(body), "--source", source), 0),
+                                   ("no browser", self.print_it(content(body), "--source", source, browser=self.top / "absent"), 3),
+                                   ("a refusal", self.print_it(content(body + "<p>[Name]</p>"), "--source", source), 5)):
+            with self.subTest(name):
+                self.assertEqual(code, result.returncode)
+                self.assertIn(said, result.stderr if code else result.stdout)
+        for body, said in (("<p>40 hours</p>", "Document: 1 figures and dates read, all of them in the sources.\n"), ("<p>x</p>", "Document: no figure or date was found in it.\n")):
+            with self.subTest(body):
+                self.assertIn(said, self.print_it(content(body), "--source", source).stdout)
+        self.assertNotIn("Document:", self.print_it(content(body)).stdout)
+
+    def test_a_figure_or_a_date_ends_where_the_look_sets_a_text_apart(self):
+        """The column prints 5 over its label, Nov 16, and the mark of the note prints above the line."""
+        source = self.new_folder() / "notes.md"
+        source.write_text("Nov 16: 5 tasks. It takes 45 hours.", encoding="utf-8")
+        result = self.print_it(content('<div class="column-chart"><div data-value="5"><b>5</b>Nov 16</div></div><p>It takes 45<sup>12</sup> hours.</p>'), "--source", source)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Document: 2 figures and dates read, all of them in the sources.\nSources: 2 facts read, 0 not in the document.", result.stdout)
+
+    def test_a_long_list_of_figures_fits_the_output_and_its_file_has_them_all(self):
+        source = self.new_folder() / "notes.md"
+        source.write_text("\n".join("The task ABC-%d is still open, and nobody has said when it ends." % at for at in range(100, 400)), encoding="utf-8")
+        body = "\n".join("<p>In that month the branch received %d visits, more than the year before.</p>" % at for at in range(1000, 1300))
+        for name, more, code in (("delivered", "", 0), ("refused", "<p>[Name]</p>\n" * 200, 5)):
+            with self.subTest(name):
+                result = self.print_it(content(body + more), "--source", source)
+                self.assertEqual(code, result.returncode)
+                said = result.stderr if code else result.stdout
+                self.assertLessEqual(len(said.encode("utf-8")), 8000)
+                self.assertIn("Document: 300 figures and dates read, 300 in no source.", said)
+                self.assertIn("Sources: 300 facts read, 300 not in the document.", said)
+                full = Path(re.search(r"more lines; all of them are in (.*figures.*)", said).group(1)).read_text(encoding="utf-8")
+                self.assertEqual([str(at) for at in range(1000, 1300)], re.findall("“([0-9]{4})” in", full))
+
     def test_sources_inform_and_stop_nothing(self):
         source = self.new_folder() / "notes.md"
         source.write_text("Kept: ABC-61.\n\nThe task ABC-77 is open.\n", encoding="utf-8")

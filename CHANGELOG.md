@@ -419,8 +419,9 @@ raise the minor or the patch version.
 - `create-prd` prints a requirement document as two PDFs instead of one long
   copy of its Markdown. The first groups the rules by theme and opens with what
   is left to decide; it can add a page with what each area still owes, by theme.
-  The second holds the annexes: the cancelled rules, the source of each rule and
-  the version history. No rule is left out of the two, and the address of a link
+  The second holds the annexes: the codes of the rules that wait for each area,
+  when that page is there, the cancelled rules, the source of each rule and the
+  version history. No rule is left out of the two, and the address of a link
   prints after its text. Pages are Letter, or A4 on request. The Markdown does
   not change; its themes live in a `<name>.themes.json` beside it.
 - `create-report` limits its rule against HTML status updates and handoffs to
@@ -551,7 +552,8 @@ raise the minor or the patch version.
   delivery report, an architecture document or an audit report as a PDF laid out
   for its type. It asks in one round for what is missing, and writes no PDF while
   a check of the printed result fails.
-  You get the PDF, its content file, a message to send with it and the figures,
+  You get the PDF, its content file, a message to send with it, the figures and
+  dates in it that no source says, with where they come from, and the figures,
   codes and dates of the sources that it leaves out. When it cites the rules of a
   requirement document, you also get the ones that do not exist or were
   cancelled. It uses a Chromium-family browser already installed (131 or later

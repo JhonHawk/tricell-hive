@@ -22,7 +22,8 @@ machine, private terms, long blocks and characters without a font
 prints with: margins, overlaps, type size, alignment and contrast
 (page_checks.mjs); and the PDF is read: typefaces, bookmarks, page numbers and
 pages. One run reports every finding, and any of them stops the delivery.
---source only informs.
+--source only informs: it compares the figures and dates of the document with
+those of the files it comes from, both ways.
 
 Exit codes: 0 PDF written · 2 usage, unreadable file or content that is not
 allowed · 3 no browser found · 4 the browser failed, while printing or
@@ -769,31 +770,36 @@ def is_spaced(node):
         "key" in node.classes and within(("finding",))) or "evidence" in node.classes
 
 
-def own_text(node):
-    """The text of a block with its inline elements joined, as a reader sees it: only what prints apart gets a space."""
+def own_text(node, cut=" "):
+    """The text of a block with its inline elements joined, as a reader sees it: only what prints apart gets a cut."""
     text = ""
     for child in node.children:
         if isinstance(child, str):
             text += child
-        elif child.tag in ("br", "img", "svg") or is_apart(child):
+        elif child.tag in ("br", "img", "svg"):
             text += " "
+        elif is_apart(child):
+            text += cut
         else:
-            text += " %s " % own_text(child) if is_spaced(child) else own_text(child)
+            own = own_text(child, cut)
+            is_mark = child.tag == "sup" and text[-1:].isdigit() and own[:1].isdigit()  # of a note, or a power
+            text += cut if is_mark and cut != " " else cut + own + cut if is_spaced(child) else own
     return text
 
 
-def passages(document):
-    """Every text the reader gets, in the order of the file."""
-    clean = lambda text: " ".join(PAGE_OF.sub("?", text).split())
+def passages(document, cut=" "):
+    """Every text the reader gets, in the order of the file. Who reads its figures asks for a cut that none of them crosses."""
+    clean = lambda text: " ".join(PAGE_OF.sub("?", text).split()).strip(cut + " ")
     found = [Passage(document.key_lines[name], "the key " + name, clean(document.keys[name]), False)
              for name in ("lang", "title", "issuer", "footer") if name in document.keys]
     if document.brand:
         found.insert(0, Passage(document.key_lines["brand"], "the name in the brand profile", document.brand.name, False))
-    if clean(own_text(document.root)):
-        found.append(Passage(1, "text outside every element", clean(own_text(document.root))))
+    if clean(own_text(document.root, cut)):
+        found.append(Passage(1, "text outside every element", clean(own_text(document.root, cut))))
     for node in document.root.walk():
-        if is_apart(node) and clean(own_text(node)):
-            found.append(Passage(node.line, str(node), clean(own_text(node)), node.tag not in ("title", "desc")))
+        text = clean(own_text(node, cut)) if is_apart(node) else ""
+        if text:
+            found.append(Passage(node.line, str(node), text, node.tag not in ("title", "desc")))
         for name in ("alt", "aria-label", "href", "data-name"):
             in_page = name == "href" and node.attrs.get(name, "").startswith("#")  # it goes to an id, which id_passages gives
             if node.attrs.get(name, "").strip() and not in_page:
@@ -1149,17 +1155,36 @@ def pdf_findings(document, printed, goal):
 
 
 SOURCES_LIMIT = 2500  # bytes of the default output for what the rules and the sources say
+FIGURES_LIMIT = 2000  # and for what the document says and no source does
+
+
+def by_kind(facts, place):
+    """The facts under their kind, each one after its place."""
+    lines = []
+    for kind in sorted({fact.kind for fact in facts}):
+        those = [fact for fact in facts if fact.kind == kind]
+        lines += ["%s, %d:" % (kind, len(those))] + ["  %s “%s”%s" % (
+            place(fact), shown(fact.written), " in “%s”" % shown(fact.context, 160) if fact.context != fact.written else "") for fact in those]
+    return lines
 
 
 def source_lines(facts, missing):
-    """What the sources say that the document leaves out, by kind; it informs and stops nothing."""
+    """What the sources say that the document leaves out; it informs and stops nothing."""
     if not facts:
         return ["Sources: no figure, code or date was found in them."]
-    lines = ["Sources: %d facts read, %d not in the document. This only informs; say why each one is left out." % (len(facts), len(missing))]
-    for kind in sorted({fact.kind for fact in missing}):
-        those = [fact for fact in missing if fact.kind == kind]
-        lines += ["%s, %d:" % (kind, len(those))] + ["  %s:%d “%s” in “%s”" % (fact.source, fact.line, shown(fact.written), shown(fact.context, 160)) for fact in those]
-    return lines
+    return ["Sources: %d facts read, %d not in the document. This only informs; say why each one is left out." % (len(facts), len(missing))] + by_kind(
+        missing, lambda fact: "%s:%d" % (fact.source, fact.line))
+
+
+def figure_lines(read, missing):
+    """What the document says that no source does; it informs and stops nothing."""
+    if not read:
+        return ["Document: no figure or date was found in it."]
+    count = "Document: %d figures and dates read, " % read
+    if not missing:
+        return [count + "all of them in the sources."]
+    return [count + "%d in no source. This only informs; say where each one comes from, such as a sum, and correct any that has no origin." % len(missing)] + by_kind(
+        missing, lambda fact: "line %d, %s:" % (fact.line, fact.source))
 
 
 def say(*lines):
@@ -1211,7 +1236,7 @@ def main(argv=None):
     parser.add_argument("--out", help="the PDF to write, or the folder to write it in (default: beside the content file)")
     parser.add_argument("--paper", choices=sorted(engine.PAPERS), help="paper size; replaces the paper key of the file")
     parser.add_argument("--source", nargs="+", action="append", default=[], metavar="FILE",
-                        help="text files the document comes from; lists their figures, codes and dates that it leaves out")
+                        help="text files the document comes from; lists its figures and dates that they do not say, and their figures, codes and dates that it leaves out")
     parser.add_argument("--rules", metavar="PRD.md",
                         help="a requirement document in PRD format; lists the codes the content cites that it does not have or has cancelled")
     parser.add_argument("--forbid", nargs="+", action="append", default=[], metavar="TERM",
@@ -1250,7 +1275,8 @@ def main(argv=None):
         return 2
     private_terms.extend(("privateTerms, item %d" % at, term) for at, term in enumerate((brand or brand_error).private_terms if brand or brand_error else [], 1))
     try:
-        facts = text_checks.read_sources([path for paths in args.source for path in paths], private_terms) if args.source else []
+        source_files = [path for paths in args.source for path in paths]
+        facts, said = text_checks.read_sources(source_files, private_terms), text_checks.said_by(source_files, private_terms)
         rules = cited_rules.read(Path(args.rules), sibling("prd_reader")) if args.rules is not None else None
     except (text_checks.SourceError, cited_rules.RulesError) as error:
         say(str(error))
@@ -1260,10 +1286,14 @@ def main(argv=None):
         say(*refusal(reading, source))
         return 2
     document = reading.document
-    texts = passages(document)
-    told = [] if rules is None else cited_rules.lines([one for one in texts if not one.place.startswith("href of ")], rules, text_checks.NOT_READ, shown)
+    texts = passages(document, text_checks.CUT)
+    stated = [one for one in texts if not one.place.startswith("href of ")]  # an address states nothing
+    told = [] if rules is None else cited_rules.lines(stated, rules, text_checks.NOT_READ, shown)
     told += source_lines(facts, text_checks.left_out(texts, facts)) if args.source else []
     sources = engine.capped([masked(line) for line in told], "print-report-sources", SOURCES_LIMIT) if told else ""
+    if args.source:
+        figures = figure_lines(*text_checks.without_source(stated, said, private_terms))
+        sources = "\n".join((engine.capped([masked(line) for line in figures], "print-report-figures", FIGURES_LIMIT), sources))
     failed = file_name_findings(source, pdf) + reading.failed
     if failed:
         return refuse(["%s: %s; nothing was printed." % (source, counted(failed))], failed, sources)
