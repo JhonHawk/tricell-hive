@@ -16,6 +16,7 @@ Answer inquiries without acting. Use `flow-plan` on request and respect its stop
 - the order of steps can cause data loss or break compatibility;
 - implementation involves another writer (check [delegation](../delegation/delegation.md)), multiple repositories or multiple deliveries;
 - an operational task spans sessions;
+- the work changes stored data, including direct corrections;
 - the work needs a [route](../../flow-plan/references/route.md). For an [urgent fix](../../flow-deploy/references/urgent-fixes.md) with a known cause, promotion alone does not require Plan.
 
 Check before resolving the design. Keep Plan if it applied before research settled the choice. Reassess a scope change before acting.

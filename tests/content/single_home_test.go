@@ -52,6 +52,7 @@ var homePhrases = []homePhrase{
 	{"A single clarification does not require a plan", "content/skills/hive-core/plan/proportionality.md"},
 	{"the order of steps can cause data loss or break compatibility", "content/skills/hive-core/plan/proportionality.md"},
 	{"an operational task spans sessions", "content/skills/hive-core/plan/proportionality.md"},
+	{"the work changes stored data, including direct corrections", "content/skills/hive-core/plan/proportionality.md"},
 	{"with a known cause, promotion alone does not require Plan", "content/skills/hive-core/plan/proportionality.md"},
 	{"the work must decide how to control access or recover data", "content/skills/hive-core/plan/proportionality.md"},
 	{"a risky design needs review even for one person in one session", "content/skills/flow-plan/SKILL.md"},
