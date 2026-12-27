@@ -415,16 +415,20 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "commit", "--allow-empty", "-qm", "later integrated work")
         later = self.git(self.main_repo, "rev-parse", "HEAD")
         self.git(self.main_repo, "push", "-q", "origin", "development")
-        self.git(self.main_repo, "branch", branch, later)
+        self.git(self.main_repo, "branch", branch, oid)
+        self.git(self.main_repo, "branch", "-f", branch, later)
         self.git(self.origin, "update-ref", ref, later)
-        code, output = self.cleanup(
-            "--apply", "--candidate", branch, "--authorized-oid", oid, "--destination", self.destination(),
-        )
+        retry = ("--apply", "--candidate", branch, "--authorized-oid", oid, "--destination", self.destination())
+        code, output = self.cleanup(*retry)
         self.assertEqual(code, 0, output)
         for kind, repo in (("local_branch", self.main_repo), ("remote_branch", self.origin)):
             self.assertEqual(self.git(repo, "rev-parse", ref), later)
             self.assertEqual(self.resources(output)[kind]["authorized_oid"], oid)
             self.assertEqual(self.resources(output)[kind]["reason"], "head_changed")
+        self.git(self.origin, "update-ref", "-d", ref)
+        _, output = self.cleanup(*retry)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", ref), later)
+        self.assertEqual(self.resources(output)["local_branch"]["reason"], "head_changed")
 
     def test_non_pr_cleanup_keeps_branch_when_base_rewinds_after_plan(self):
         mod = load_module()
@@ -1182,6 +1186,81 @@ else:
         br_item = next(item for item in plan["branches"] if item["branch"] == "feat/moved")
         self.assertEqual(br_item["action"], "keep")
         self.assertIn("headRefOid", br_item["reason"])
+
+    def fast_forwarded_worktree(self, branch):
+        """A merged branch whose worktree moved on to its own merge, as a refresh from the worktree leaves it."""
+        wt = self.tmp / branch.replace("/", "-")
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), "development")
+        self.git(wt, "commit", "--allow-empty", "-qm", f"work of {branch}")
+        pr_head = self.git(wt, "rev-parse", "HEAD")
+        self.git(wt, "push", "-q", "origin", branch)
+        self.git(self.main_repo, "merge", "-q", "--no-ff", "--no-edit", branch)
+        self.git(self.main_repo, "push", "-q", "origin", "development")
+        self.git(wt, "merge", "-q", "--ff-only", "origin/development")
+        return wt, pr_head
+
+    def test_a_merged_branch_fast_forwarded_into_the_base_is_removed_once_nothing_else_holds_it(self):
+        wt, pr_head = self.fast_forwarded_worktree("fix/refreshed")
+        scope = ("--merged-pr", f"fix/refreshed={pr_head}")
+        (wt / "app.txt").write_text("unsaved\n")
+        _, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual({row["reason"] for row in self.resources(output).values()}, {"uncommitted_changes"})
+        _, output = self.cleanup(*scope, "--verify")
+        self.assertEqual(self.resources(output)["worktree"]["reason"], "uncommitted_changes")
+        self.assertEqual(self.resources(output)["local_branch"]["reason"], "remaining")
+        self.git(wt, "restore", "app.txt")
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, output)
+        self.assertEqual({(row["status"], row["authorized_oid"]) for row in self.resources(output).values()},
+                         {("absent", pr_head)})
+        self.assertFalse(wt.exists())
+
+    def test_a_local_head_past_the_merged_pr_is_kept_unless_the_same_branch_moved_into_the_base(self):
+        heads = {}
+        ahead, heads["fix/later-commit"] = self.fast_forwarded_worktree("fix/later-commit")
+        self.git(ahead, "commit", "--allow-empty", "-qm", "not merged")
+        reused, heads["fix/reused-name"] = self.fast_forwarded_worktree("fix/reused-name")
+        self.git(self.main_repo, "worktree", "remove", str(reused))
+        self.git(self.main_repo, "branch", "-qD", "fix/reused-name")
+        self.git(self.main_repo, "branch", "fix/reused-name", "development")
+        self.git(self.main_repo, "switch", "-qc", "fix/squashed")
+        (self.main_repo / "squashed.txt").write_text("done\n")
+        self.git(self.main_repo, "add", "squashed.txt")
+        self.git(self.main_repo, "commit", "-qm", "squashed work")
+        heads["fix/squashed"] = self.git(self.main_repo, "rev-parse", "HEAD")
+        self.git(self.main_repo, "switch", "-q", "development")
+        self.git(self.main_repo, "merge", "-q", "--squash", "fix/squashed")
+        self.git(self.main_repo, "commit", "-qm", "squash merge")
+        self.git(self.main_repo, "push", "-q", "origin", "development")
+        self.git(self.main_repo, "branch", "-f", "fix/squashed", "development")
+        tips = {branch: self.git(self.main_repo, "rev-parse", branch) for branch in heads}
+        scope = [arg for branch, oid in heads.items() for arg in ("--merged-pr", f"{branch}={oid}")]
+        _, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        rows = {(row["branch"], row["kind"]): row for row in output["hygiene"]["resources"]}
+        for branch, tip in tips.items():
+            with self.subTest(branch):
+                self.assertEqual(self.git(self.main_repo, "rev-parse", branch), tip)
+                self.assertEqual(rows[branch, "local_branch"]["reason"], "head_changed")
+
+    def test_a_fast_forwarded_branch_is_kept_when_the_fetched_base_rewinds_at_its_deletion(self):
+        wt, pr_head = self.fast_forwarded_worktree("fix/refreshed")
+        tip = self.git(wt, "rev-parse", "HEAD")
+        self.git(self.main_repo, "worktree", "remove", str(wt))
+        self.git(self.origin, "update-ref", "-d", "refs/heads/fix/refreshed")
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = update-ref ]; then\n'
+            '  "$FIXTURE_GIT" -C "$2" update-ref refs/remotes/origin/development "$FIXTURE_BASE" || exit\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_BASE=pr_head)
+        code, output = self.cleanup(
+            "--merged-pr", f"fix/refreshed={pr_head}", "--destination", self.destination(), "--apply")
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(self.git(self.main_repo, "rev-parse", "refs/heads/fix/refreshed"), tip)
 
     def test_fresh_and_environment_branches_at_base_are_never_scheduled(self):
         mod = load_module()

@@ -505,6 +505,21 @@ def read_agents_env_branches(repo):
     return envs
 
 
+def fast_forwarded_into(repo, base, ref, pr_head, tip):
+    """The fetched base, as ref and commit, when it holds a tip that only moved forward from the merged PR head.
+    The reflog tells that branch from a newer one of the same name, which starts in the base without that head."""
+    base_ref = f"refs/remotes/origin/{base}"
+    code, base_oid, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
+    base_oid = base_oid.strip()
+    if code or not OID.fullmatch(base_oid) or any(
+        run_git(repo, "merge-base", "--is-ancestor", older, newer)[0] != 0
+        for older, newer in ((pr_head, tip), (tip, base_oid))
+    ):
+        return None
+    code, moves, _ = run_git(repo, "rev-list", "--walk-reflogs", ref, "--")
+    return {"base_ref": base_ref, "base_oid": base_oid} if code == 0 and pr_head in moves.split() else None
+
+
 def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, heads=None):
     ref = full_branch(repo, branch)
     code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
@@ -524,8 +539,11 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, h
 
     if expected:
         if local_oid and local_oid != expected:
-            reason = "local branch head differs from merged PR headRefOid" if pr_merged else "head_changed"
-            return {**entry, "reason": reason}
+            integrated = fast_forwarded_into(repo, base, ref, expected, local_oid) if pr_merged else None
+            if not integrated:
+                reason = "local branch head differs from merged PR headRefOid" if pr_merged else "head_changed"
+                return {**entry, "reason": reason}
+            entry.update(integrated)
         if remote_oid and remote_oid != expected:
             reason = "remote branch head differs from merged PR headRefOid" if pr_merged else "head_changed"
             return {**entry, "reason": reason}
@@ -539,8 +557,7 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, h
         base_oid = base_oid.strip()
         if code or not OID.fullmatch(base_oid) or run_git(repo, "merge-base", "--is-ancestor", local_oid, base_oid)[0] != 0:
             return {**entry, "reason": "branch has commits not merged into base"}
-        entry["base_oid"] = base_oid
-        entry["authorized_oid"] = local_oid
+        entry.update(base_ref=base_ref, base_oid=base_oid, authorized_oid=local_oid)
         if origin and remote_status != "absent":
             return {**entry, "reason": reason or "remote_integration_not_atomic"}
     if not local_oid and not remote_oid:
@@ -661,15 +678,11 @@ def apply_cleanup(repo, plan):
             retain(entry, issue or IDENTITY_CHANGED)
             continue
         ref = full_branch(repo, branch)
-        base_ref = full_branch(repo, plan["base"])
-        local_base_oid = entry.get("base_oid")
-        if local_base_oid:
+        base_ref, base_oid = entry.get("base_ref"), entry.get("base_oid")
+        if base_oid:
             code, out, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
-            if code or out.strip() != local_base_oid:
+            if code or out.strip() != base_oid:
                 retain(entry, "integration_unverified")
-                continue
-            if remote_oid:
-                retain(entry, "remote_integration_not_atomic")
                 continue
         code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
         if observed_ref(code, out, ref, None) != (("present", local_oid) if local_oid else ("absent", None)):
@@ -737,10 +750,10 @@ def apply_cleanup(repo, plan):
             if not local_deletion_safe(inventory, branch):
                 retain(entry, "worktree_unverified" if inventory is None else "worktree_ownership_changed")
                 continue
-            if local_base_oid:
+            if base_oid:
                 code, _, _ = run_git(
                     repo, "update-ref", "--no-deref", "--stdin",
-                    input_data=f"verify {base_ref} {local_base_oid}\ndelete {ref} {local_oid}\n",
+                    input_data=f"verify {base_ref} {base_oid}\ndelete {ref} {local_oid}\n",
                 )
             else:
                 code, _, _ = run_git(repo, "update-ref", "--no-deref", "-d", ref, local_oid)
@@ -1319,7 +1332,7 @@ def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, pro
     return row
 
 
-def hygiene_readback(repo, scopes, paths, protected, plan=None):
+def hygiene_readback(repo, base, scopes, paths, protected, plan=None):
     identity = repository_identity(repo)
     if identity is None:
         raise ValueError("repository identity unavailable")
@@ -1363,6 +1376,9 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
                     protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
                     heads=heads,
                 )
+                if (kind != "remote_branch" and row["reason"] == "head_changed"
+                        and fast_forwarded_into(repo, base, ref, expected, row["oid"])):
+                    row["reason"] = blocker or "remaining"
                 if destination and kind == "remote_branch":
                     row["destination"] = destination
                 if kind == "remote_branch" and branch in remote_deleted:
@@ -1710,7 +1726,7 @@ def main(argv=None):
             if not scopes:
                 raise ValueError("select the branches of this work")
             if args.verify:
-                emit({"ok": True, "hygiene": hygiene_readback(args.repo, scopes, paths, protected)}, args)
+                emit({"ok": True, "hygiene": hygiene_readback(args.repo, args.base, scopes, paths, protected)}, args)
                 return 0
             raw = sys.stdin.read(65537)
             if not raw or len(raw) > 65536:
@@ -1768,7 +1784,7 @@ def main(argv=None):
                 if row["branch"] in scopes and row.get("authorized_oid")
             }}
             plan["hygiene"] = hygiene_readback(
-                args.repo, receipt_scopes, paths, protected | read_agents_env_branches(args.repo), plan
+                args.repo, args.base, receipt_scopes, paths, protected | read_agents_env_branches(args.repo), plan
             )
         except (ValueError, RuntimeError, OSError):
             plan["hygiene"] = {"resources": [], "error": "resource_readback_unavailable"}
