@@ -51,6 +51,8 @@ var homePhrases = []homePhrase{
 	{"named it with its target, not whether or how to make one, and no [planning condition](../plan/proportionality.md#when-to-plan) applies", "content/skills/hive-core/messages/report-endings.md"},
 	{"A single clarification does not require a plan", "content/skills/hive-core/plan/proportionality.md"},
 	{"the order of steps can cause data loss or break compatibility", "content/skills/hive-core/plan/proportionality.md"},
+	{"an operational task spans sessions", "content/skills/hive-core/plan/proportionality.md"},
+	{"with a known cause, promotion alone does not require Plan", "content/skills/hive-core/plan/proportionality.md"},
 	{"the work must decide how to control access or recover data", "content/skills/hive-core/plan/proportionality.md"},
 	{"a risky design needs review even for one person in one session", "content/skills/flow-plan/SKILL.md"},
 	{"When the plan has a plan file, have one `hive-review-plan` child review it", "content/skills/flow-plan/SKILL.md"},

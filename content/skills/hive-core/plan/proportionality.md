@@ -10,13 +10,14 @@ An operational task is work that leaves no repository change to deliver, such as
 
 ## When to plan
 
-Answer inquiries without acting. Use `flow-plan` on request and respect its stopping point. For authorized changes and operations, use `flow-plan` when the [applicable procedure](../../hive-mode/SKILL.md#pick-the-playbook) requires it or any of these holds:
+Answer inquiries without acting. Use `flow-plan` on request and respect its stopping point. For authorized work, use it when the [applicable procedure](../../hive-mode/SKILL.md#pick-the-playbook) requires it or any of these holds:
 
 - the choice of approach changes what the user gets or pays, who has access or what can be reversed, or the work must decide how to control access or recover data;
 - the order of steps can cause data loss or break compatibility;
 - implementation involves another writer (check [delegation](../delegation/delegation.md)), multiple repositories or multiple deliveries;
-- the work needs a [route](../../flow-plan/references/route.md).
+- an operational task spans sessions;
+- the work needs a [route](../../flow-plan/references/route.md). For an [urgent fix](../../flow-deploy/references/urgent-fixes.md) with a known cause, promotion alone does not require Plan.
 
-Apply these tests before settling a design. Keep Plan if needed to make that decision, even if settled during research. Reassess scope changes before acting.
+Check before resolving the design. Keep Plan if it applied before research settled the choice. Reassess a scope change before acting.
 
 A single clarification does not require a plan. Check the ticket, code and decisions first. Ask once if a missing answer changes the result. With no condition, continue without Plan, keeping effect permissions, business rules, verification and delivery. Risk alone requires independent verification, even for a permission already specified.

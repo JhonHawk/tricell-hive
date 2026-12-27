@@ -3,7 +3,7 @@
 Read when a route ends in a screen to design, when routing a screen to Figma, or choosing how many examples. Also read at steps 1, 3 and 5 of [create-design](../../create-design/SKILL.md).
 
 - **Connection.** Check yourself that the host has a connection that can write to Figma; never ask which tool to use.
-- **When to offer the stage.** For a change the user asked for or a ticket they picked, when the connection exists, the project's Figma file is known and either of these holds:
+- **When to offer the stage.** Skip the offer for a screen if the user already chose a path for its current scope or an approved example covers it. For a change the user asked for or a ticket they picked, when the connection exists, the project's Figma file is known and either of these holds:
   - what gets built includes a new screen, even when sibling screens fix its composition and the change would otherwise continue into `flow-build`;
   - an existing screen adds, removes or moves a region, the route would end at `flow-plan`, and neither the request nor an existing screen of the project fixes its composition.
 
