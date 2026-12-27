@@ -1461,7 +1461,7 @@ class MeasuredDefects(Program):
             self.assertEqual(result.returncode, 5, result.stderr)
             rejected = Path(re.search(r"The rejected PDF is at (.*)", result.stderr).group(1))
             answers.append((result.stderr.replace(str(rejected.parent), "").replace(str(result.folder), ""),
-                            re.sub(rb"D:[^)]*|node[0-9]+", b"", rejected.read_bytes())))  # without its dates and the numbers of its nodes
+                            re.sub(rb"\(D:[0-9+'Z-]*\)", b"", rejected.read_bytes())))  # without its dates
         self.assertEqual(answers[0][0], answers[1][0])
         self.assertTrue(answers[0][1] == answers[1][1], "the PDFs differ")
 
