@@ -7,6 +7,8 @@ import tempfile
 import time
 import unittest
 
+from signed_commits import sign_commits
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/hive-mode/scripts/stability.py"
@@ -225,6 +227,10 @@ class StabilityTest(unittest.TestCase):
         redirected = run(repo.path, "--base", "main",
                          env=dict(os.environ, GIT_DIR=str(other.path / ".git")))
         self.assertEqual(redirected.stdout, expected)
+        signed = Repo(Path(self.tmp.name) / "signed")
+        sign_commits(self, signed.git)
+        signed.commit("feat: one", ["one.txt"], days_ago=5)
+        self.assertIn("1 integration ·", run(signed.path, "--base", "main").stdout, "a signature that git log prints")
         no_git = run(repo.path, "--base", "main", env=dict(os.environ, PATH=""))
         self.assertEqual(no_git.returncode, 2, no_git.stderr)
         self.assertEqual(no_git.stdout.strip(), "Stability: not measured (git not found)")

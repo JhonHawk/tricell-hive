@@ -163,7 +163,7 @@ def fail(message):
 
 
 def git(root, *args, **kwargs):
-    return cl.git(root, *args, **kwargs)
+    return cl.git(root, "-c", "log.showSignature=false", *args, **kwargs)
 
 
 def leaves_git_home(dest):
@@ -2398,6 +2398,8 @@ def cmd_undo(args):
             depth = len(dest.split(os.sep))
             carried = [k for k, path in enumerate(created_dirs)
                        if fold(path).startswith(fold(dest) + os.sep) and same_path(os.sep.join(path.split(os.sep)[:depth]), dest)]
+            if move.get("undone") == "moving":  # an earlier run stopped here: the files say whether they moved
+                move["undone"] = "moved" if os.path.lexists(source) and not os.path.lexists(dest) else None
             if move.get("undone") is None:
                 inner = next((d for d in stays if fold(d).startswith(fold(dest) + os.sep)), None)
                 if inner is not None:
@@ -2423,21 +2425,24 @@ def cmd_undo(args):
                     conflicts.append(f"move back refused for {move['destination']}: {move['source']} exists")
                     stays.append(dest)
                     continue
+                move["undone"] = "moving"
+                record()  # before the files move: the next run refuses a move the record misses
+                failed = None
                 if move["git"]:
                     result = git(root, "mv", "--", move["destination"], move["source"])
                     if result is None or result.returncode != 0:
-                        conflicts.append(f"git mv back failed for {move['destination']}")
-                        stays.append(dest)
-                        continue
+                        failed = f"git mv back failed for {move['destination']}"
                 else:
                     try:
                         os.replace(dest, source)
                     except OSError as error:
-                        conflicts.append(f"move back failed for {move['destination']}: {error.strerror or error}")
-                        stays.append(dest)
-                        continue
+                        failed = f"move back failed for {move['destination']}: {error.strerror or error}"
+                if failed:
+                    move["undone"] = None
+                    conflicts.append(failed)
+                    stays.append(dest)
+                    continue
                 move["undone"] = "moved"
-                record()
             if move["undone"] == "moved":
                 if move.get("untracked") and not restore_entries(root, move["index"]):
                     conflicts.append(f"restoring the index entries of {move['source']} failed")
@@ -2471,17 +2476,20 @@ def cmd_undo(args):
                 conflicts.append(f"{rel}: unreadable or missing after apply; its rewrites are left as they are")
                 continue
             lines = text.splitlines(True)
-            restored = []
+            restored, rewritten = [], False
             for item in items:
-                if item["line"] <= len(lines) and lines[item["line"] - 1] == item["after"]:
-                    lines[item["line"] - 1] = item["before"]
-                    restored.append(item)
-                else:
+                line = lines[item["line"] - 1] if item["line"] <= len(lines) else None
+                if line == item["after"]:
+                    lines[item["line"] - 1], rewritten = item["before"], True
+                elif line != item["before"]:  # equal when a run put it back and could not record it
                     conflicts.append(f"{rel}:{item['line']} changed after apply; left as is")
+                    continue
+                restored.append(item)
             if not restored:
                 continue
             try:
-                write_lines(path, lines)
+                if rewritten:
+                    write_lines(path, lines)
             except OSError as error:
                 conflicts.append(f"{rel}: writing its rewrites back failed: {error.strerror or error}")
                 continue
@@ -2490,7 +2498,7 @@ def cmd_undo(args):
             undone_rewrites += len(restored)
             record()
     except RecordUnsaved as error:
-        conflicts.append(f"saving the undo record failed: {error}; undo stopped there, and the record may miss its last step")
+        conflicts.append(f"saving the undo record failed: {error}; undo stopped there: run it again once the record can be saved")
     for conflict in conflicts:
         print(conflict, file=sys.stderr)
     if not conflicts:

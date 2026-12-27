@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from signed_commits import sign_commits
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/project-layout/scripts/plan_layout.py"
@@ -936,6 +938,7 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
     def test_an_undated_item_takes_its_first_commit_date(self):
         repo = legacy_repo(self.tmp())
         write(repo, "_support/sessions/notes/plan.md", "# plan\n")
+        sign_commits(self, lambda *args: git(repo, *args))
         dated_commit(repo, "2026-04-05")
         row = self.row(self.plan_json(repo), "_support/sessions/notes")
         self.assertEqual(row["destination"], "_support/workspace/2026-04-05-notes")
@@ -1421,6 +1424,14 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         for folder in gone:
             self.assertFalse((repo / folder).exists(), f"{folder}: a folder apply created stays")
 
+    def assert_undo_finishes(self, repo, plan_file):
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
+        self.assertEqual((git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
+                          (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text()),
+                         self.before_apply)
+
     def test_undo_leaves_a_file_created_at_a_source_and_undoes_the_rest(self):
         source, destination = self.UNDO_MOVES["evidence"]
         repo, plan_file, result = self.undo_after(lambda repo: write(repo, source, "another work\n"))
@@ -1460,12 +1471,7 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         repo, plan_file, result = self.undo_after(lambda repo: write(repo, source, "another work\n"))
         self.assertEqual(result.returncode, 1)
         (repo / source).unlink()
-        again = self.run_cmd("undo", plan_file)
-        self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
-        self.assertEqual((git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
-                          (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text()),
-                         self.before_apply)
+        self.assert_undo_finishes(repo, plan_file)
 
     def test_undo_reports_a_source_staged_after_its_destination_was_removed(self):
         source, destination = self.UNDO_MOVES["sessions"]
@@ -1484,12 +1490,7 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("Traceback", result.stderr)
         (repo / ".git/index.lock").unlink()
-        again = self.run_cmd("undo", plan_file)
-        self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
-        self.assertEqual((git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
-                          (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text()),
-                         self.before_apply)
+        self.assert_undo_finishes(repo, plan_file)
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes a read-only file")
     def test_undo_run_again_leaves_alone_the_lines_an_earlier_run_restored(self):
@@ -1515,15 +1516,29 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes into a read-only folder")
-    def test_undo_reports_a_record_it_cannot_save_without_a_traceback(self):
-        def lock_the_plan_folder(repo):
+    def test_undo_reports_a_record_it_cannot_save_and_finishes_on_the_next_run(self):
+        def before_a_move(repo):
             repo.parent.chmod(0o555)
-            self.addCleanup(repo.parent.chmod, 0o755)
 
-        repo, plan_file, result = self.undo_after(lock_the_plan_folder)
-        self.assertEqual(result.returncode, 1)
-        self.assertNotIn("Traceback", result.stderr)
-        self.assertIn("saving the undo record failed", result.stderr)
+        def after_a_move(repo):  # Git runs this hook once `git mv` wrote the index
+            git(repo, "config", "core.hooksPath", str(repo / ".git/hooks"))
+            write(repo, ".git/hooks/post-index-change", f"#!/bin/sh\n[ ! -e {self.UNDO_MOVES['x.sh'][0]} ] || chmod 555 '{repo.parent}'\n", mode=0o755)
+
+        for change in (before_a_move, after_a_move):
+            with self.subTest(change.__name__):
+                repo, plan_file, result = self.undo_after(change)
+                repo.parent.chmod(0o755)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn("saving the undo record failed", result.stderr)
+                (repo / ".git/hooks/post-index-change").unlink(missing_ok=True)
+                self.assert_undo_finishes(repo, plan_file)
+
+    def test_undo_takes_a_line_already_put_back_as_undone(self):
+        workflow = ".github/workflows/deploy.yml"  # what an earlier run leaves when it cannot save its record after writing the line
+        _, plan_file, result = self.undo_after(lambda repo: (repo / workflow).write_text(self.before_apply[3]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
 
     def test_undo_says_which_source_still_holds_the_files_of_a_row_apply_never_moved(self):
         source, destination = self.UNDO_MOVES["sessions"]

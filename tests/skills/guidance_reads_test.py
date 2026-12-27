@@ -184,7 +184,7 @@ class GuidanceReadsTest(unittest.TestCase):
 
     def test_heredocs_end_where_the_shell_ends_them(self):
         docs = self.skills / "docs"
-        for name in "abcdefgh":
+        for name in "abcdefghijklmnopqr":
             write(docs / f"{name}.md", f"# {name}\n")
         write(docs / "ghost.md", "# ghost\n")
         d = ".agents/skills/docs"
@@ -198,10 +198,17 @@ class GuidanceReadsTest(unittest.TestCase):
             ("bash", f"cat <<\\EOF\ncd /elsewhere\nEOF\ncat {d}/f.md"),
             ("bash", f"cat <<EOF\n  EOF\ncat {d}/ghost.md\nEOF\ncat {d}/g.md"),
             ("bash", f"cat <<EOF > notes.txt && cat {d}/h.md\nbody\nEOF"),
+            ("bash", f"git commit -m \"$(cat <<'EOF'\ncat {d}/ghost.md\ncd /elsewhere\nEOF\n)\"\ncat {d}/i.md"),
+            ("bash", f"grep -n '<<' notes.txt\ncat {d}/j.md"),
+            ("bash", f"git commit -m 'one\ncat {d}/ghost.md\ncd /elsewhere'\ncat {d}/k.md"),
+            ("bash", f"mask=$((1 << bits))\ncat {d}/l.md"),
+            ("bash", f"((cd {d} && cat m.md) || true)\ncat {d}/n.md"),
+            ("bash", f"lines=$((cat {d}/o.md; cat {d}/p.md) | wc -l)\ncat {d}/q.md"),
+            ("bash", f"next=$(( $(cat {d}/r.md | wc -l) + 1 ))"),
         ]))
         _, out = self.run_script(guidance=[docs])
         opened = {row["path"].rsplit("/", 1)[-1] for row in out["opened"]}
-        self.assertEqual(opened, {f"{n}.md" for n in "abcdefgh"})
+        self.assertEqual(opened, {f"{n}.md" for n in "abcdefghijklmnopqr"})
 
     def test_git_listing_runs_no_repository_fsmonitor_command(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)

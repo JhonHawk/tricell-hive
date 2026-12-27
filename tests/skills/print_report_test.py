@@ -36,11 +36,16 @@ PROFILE = {"name": "Example Company", "colors": {"deep": "#1f2a37"}}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 
+def png(rows):
+    """A PNG of some rows, each the bytes of its RGB pixels."""
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", len(rows[0]) // 3, len(rows), 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress(b"".join(b"\0" + row for row in rows), 9)) + part(b"IEND", b""))
+
+
 def flat_png(width, height, color=(96, 128, 160)):
     """A PNG of one color."""
-    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-            + part(b"IDAT", zlib.compress((b"\0" + bytes(color) * width) * height, 9)) + part(b"IEND", b""))
+    return png([bytes(color) * width] * height)
 
 
 def jpeg(*segments, after=b""):
@@ -227,8 +232,8 @@ class Program(unittest.TestCase):
         folder = home / "hive/brands" / brand
         folder.mkdir(parents=True)
         (folder / "brand.json").write_text(json.dumps(dict(PROFILE, **changes)), encoding="utf-8")
-        for name, text in dict(files).items():
-            (folder / name).write_text(text, encoding="utf-8")
+        for name, data in dict(files).items():
+            (folder / name).write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
         return str(home)
 
     def assertRefused(self, text, line, *said, folder=None):
@@ -1597,6 +1602,11 @@ class MeasuredDefects(Program):
             "logo.svg": SVG % ("9 3", fade + "".join("<path fill='%s' d='%s'/>" % shape for shape in shapes))})}
         logo, whole = lambda *shapes: drawn("onDark", *shapes), "M0 0h9v3H0z"
         icon, name, inside = "M0 0h3v3H0z", "M4 0h1v3H4z M6 0h1v3H6z M8 0h1v3H8z", "M1 1h1v1H1z"
+        down = "<linearGradient id='down' gradientTransform='rotate(90)'><stop stop-color='#0a0a1a'/><stop offset='1' stop-color='#1c1c80'/></linearGradient>"
+        back = "<linearGradient id='back' x2='.25' spreadMethod='reflect'><stop/><stop offset='1' stop-color='#404040'/></linearGradient>"
+        # A white square and six strokes in dark gray on a black tile. The browser draws it smaller, which softens the edges.
+        pixels = png([b"".join(bytes(3 * [255 if 40 <= x < 160 else 17 if x >= 240 and x % 88 < 20 else 0] if 50 <= y < 150 else 3 * [0]) for x in range(800)) for y in range(200)])
+        file = lambda name, data: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={"onDark": name}, files={name: data})}
         results = self.side_by_side({
             "neutral": (text, SCRIPT, colors("#1f2a37")), "red": (text, SCRIPT, colors("#8a1f1f")), "amber": (text, SCRIPT, colors("#7a4a00")),
             "areas with one gray": (parts, SCRIPT, colors("#1f2a37", areas=["#5a2d82", "#5a2d82"])),
@@ -1608,6 +1618,9 @@ class MeasuredDefects(Program):
             "white letter on a black tile": (symbol, SCRIPT, logo(("#000000", icon), ("#ffffff", inside))),
             "tile of the color of the cover": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside))),
             "tile that fades": (symbol, SCRIPT, logo(("url(#fade)", whole), ("#ffffff", inside))),
+            "tile that fades down": (symbol, SCRIPT, file("logo.svg", SVG % ("9 3", "%s<path fill='url(#down)' d='%s'/><path fill='#ffffff' d='%s'/>" % (down, whole, inside)))),
+            "tile that fades and back": (symbol, SCRIPT, file("logo.svg", SVG % ("9 3", "%s<path fill='url(#back)' d='%s'/><path fill='#ffffff' d='%s'/>" % (back, whole, inside)))),
+            "soft name on a black tile": (symbol, SCRIPT, file("logo.png", pixels)),
             "black name on a tile": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside), ("#111111", name.replace("0h1v3", "1h1v1")))),
             "violet icon beside a white name": (symbol, SCRIPT, logo(("#6d28d9", icon), ("#ffffff", name))),
             "name of the color of the cover": (symbol, SCRIPT, logo(("#f28c28", icon), ("#1f2a37", name))),
@@ -1615,7 +1628,7 @@ class MeasuredDefects(Program):
             "symbol of the color of the cover": (symbol, SCRIPT, drawn("mark", ("#1f2a37", icon)))})
         pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
         for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "white letter on a black tile", "tile of the color of the cover", "tile that fades",
-                     "violet icon beside a white name"):
+                     "tile that fades down", "tile that fades and back", "violet icon beside a white name"):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 0, results[name].stderr)
                 self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), pages if name in ("neutral", "red", "amber") else 1)
@@ -1623,6 +1636,7 @@ class MeasuredDefects(Program):
                            ("narrow symbol", "text over the drawing of the cover"), ("flat symbol", "text over the drawing of the cover"),
                            ("dark logo", "logo, allowed: every part of it at 2:1 or more against the cover, or on one that is"), ("name of the color of the cover", "50 % of its width cannot be seen on the cover"),
                            ("black name", "50 % of its width cannot be seen on the cover"), ("black name on a tile", "35 % of its width cannot be seen on the cover"),
+                           ("soft name on a black tile", "of its width cannot be seen on the cover"),
                            ("symbol of the color of the cover", "100 % of its width cannot be seen on the cover")):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 5, results[name].stderr)

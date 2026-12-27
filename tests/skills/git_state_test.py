@@ -12,6 +12,8 @@ import threading
 import time
 import unittest
 
+from signed_commits import sign_commits
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/git-workflow/scripts/git_state.py"
@@ -137,6 +139,14 @@ class GitStateTest(unittest.TestCase):
         r.git(r.work, "push", "-q", "origin", "feature")
         code, data, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
         self.assertIs(data["base_in_pushed_head"], True)
+
+    def test_a_signature_that_git_log_prints_is_no_part_of_a_commit(self):
+        r = self.r
+        r.git(r.work, "switch", "-q", "-c", "feature")
+        sign_commits(self, lambda *args: r.git(r.work, *args))
+        sha = r.commit(r.work, "signed")
+        _, data, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
+        self.assertEqual([(c["sha"], c["subject"]) for c in data["commits_ahead"]], [(sha, "signed")])
 
     def test_default_output_caps_commits_and_keeps_the_fields_rules_read(self):
         r = self.r
@@ -626,10 +636,12 @@ class GitStateTest(unittest.TestCase):
 
     def test_commit_preserves_unrelated_staged_files_and_handles_untracked(self):
         r = self.r
-        (r.work / "kept.txt").write_text("staged earlier\n")
-        r.git(r.work, "add", "kept.txt")
+        kept, new, staged = 'señal "1".txt', 'señal "2".txt', 'señal "3".txt'  # names that Git quotes in its lists
+        for name in (kept, staged):
+            (r.work / name).write_text("staged earlier\n")
+        r.git(r.work, "add", kept, staged)
         (r.work / "base.txt").write_text("updated base\n")
-        (r.work / "newfile.txt").write_text("brand new file\n")
+        (r.work / new).write_text("brand new file\n")
 
         code, data, _, stderr = run(
             r.work,
@@ -640,14 +652,15 @@ class GitStateTest(unittest.TestCase):
             "minor lint adjustment",
             "--",
             "base.txt",
-            "newfile.txt",
+            new,
+            staged,
             env=r.env,
         )
         self.assertEqual(code, 0, stderr)
         self.assertTrue(data["ok"])
-        self.assertEqual(sorted(data["paths"]), ["base.txt", "newfile.txt"])
-        self.assertEqual(data["preserved_staged"], ["kept.txt"])
-        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only"), "kept.txt")
+        self.assertEqual(sorted(data["paths"]), ["base.txt", new, staged])
+        self.assertEqual(data["preserved_staged"], [kept])
+        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only", "-z"), kept + "\0")
         msg = r.git(r.work, "log", "-1", "--format=%B")
         self.assertIn("Unreviewed: minor lint adjustment", msg)
 
@@ -680,6 +693,33 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual(code, 1, "a gitleaks error must not count as a clean scan")
         self.assertEqual(data["secret_findings"], [{"path": "plain.txt", "rule": "gitleaks-failed"}])
         self.assertTrue(r.git(r.work, "status", "--porcelain=v1", "--", "plain.txt").startswith("??"))
+
+    def test_commit_scans_what_it_adds_to_a_path_without_a_text_diff(self):
+        r = self.r
+        gitleaks, leak = self.bin / "gitleaks", b"only gitleaks knows this\n"
+        gitleaks.write_text(f"#!{sys.executable}\nimport sys\nread = sys.stdin.buffer.read()\n"
+                            f"sys.exit(not read.startswith(b'PK') and {leak!r} in read)\n")  # it skips an archive
+        gitleaks.chmod(0o755)
+        env = dict(r.env, PATH=str(self.bin))
+        (r.work / ".gitattributes").write_text("*.lock -diff\n")
+        for name, start in (("known.lock", b""), ("known.bin", b"\0")):
+            (r.work / name).write_bytes(start + b"api_token=" + b"Abc1" * 6 + b"\n")
+        r.git(r.work, "add", ".")
+        r.git(r.work, "commit", "-q", "-m", "files without a text diff")
+        filler = b"\1\2" * (5 * 1024 * 1024) + b"\n"
+        for name, content in (("new.lock", leak), ('señal "1".bin', b"\0" + leak), ("small.zip", b"PK\3\4\0" + leak),
+                              ("large.zip", b"PK\3\4\0" + filler + leak)):
+            with self.subTest(name):
+                (r.work / name).write_bytes(content)
+                code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", name, env=env)
+                self.assertEqual((code, data["secret_findings"]), (1, [{"path": name, "rule": "gitleaks"}]))
+        for name in ("known.lock", "known.bin"):
+            for more, expected in ((b"harmless\n", 0), (b"password=" + b"Zx9!" * 3 + b"\n", 1)):
+                with self.subTest(name, more=more):
+                    with (r.work / name).open("ab") as handle:
+                        handle.write(more)
+                    code, data, _, _ = run(r.work, "commit", "-m", "grow", "--", name, env=env)
+                    self.assertEqual(code, expected, data)
 
     def test_commit_rejects_wildcards_directories_and_hook_bypass(self):
         r = self.r
@@ -782,7 +822,7 @@ class GitStateTest(unittest.TestCase):
         git_state = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(git_state)
         for broken in ("@@ -1,2 +1,2 @@\n+x\n", "@@ -1 +1 @@\n?odd\n+API_KEY=hidden\n"):
-            self.assertIn({"path": "<diff>", "rule": "diff-unparsed"}, git_state.scan_diff_secrets(broken))
+            self.assertIn({"path": "a.txt", "rule": "diff-unparsed"}, git_state.scan_diff_secrets("a.txt", broken))
 
         (r.work / "cr.txt").write_text(f"a\rAPI_TOKEN={token}\r", newline="")
         code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "cr.txt", env=r.env)

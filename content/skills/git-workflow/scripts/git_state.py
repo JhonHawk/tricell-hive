@@ -66,7 +66,6 @@ COMMENT_LISTS = ("reviews", "review_comments", "comments")
 GATE_NAMES = 10
 GATE_NAME_LENGTH = 60
 PASSED_CHECKS = ("success", "neutral", "skipped")
-FILE_SCAN_CHUNK = 1024 * 1024
 FILE_SCAN_OVERLAP = 4096
 EMPTY_TREE = {
     "sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
@@ -150,7 +149,8 @@ class State:
 
     def git_run(self, *args, timeout=COMMAND_TIMEOUT):
         env = self.runner.environment(self.git)
-        argv = [self.git, "-C", self.args.repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
+        argv = [self.git, "-C", self.args.repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                "-c", "log.showSignature=false", *args]
         return self.runner.run(argv, timeout, env)
 
     def git_out(self, *args):
@@ -731,36 +731,44 @@ def scan_line_secret(text):
     return None
 
 
+def gitleaks_findings(path, content):
+    """What gitleaks says of some bytes. It skips those that start as an archive, a font or a database does, so a line goes before them."""
+    gitleaks = shutil.which("gitleaks")
+    if not gitleaks:
+        return []
+    try:
+        code = subprocess.run(
+            [gitleaks, "stdin", "--no-banner", "--exit-code", "1", "--redact=100"],
+            input=b"\n" + content, capture_output=True, timeout=COMMAND_TIMEOUT,
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        code = None
+    return [] if code == 0 else [{"path": path, "rule": "gitleaks" if code == 1 else "gitleaks-failed"}]
+
+
 def scan_file_secrets(abs_path, rel_path):
-    findings = []
-    pending = b""
+    """Scan a whole file by parts that overlap: a binary one whose diff is too large."""
+    before = b""
     try:
         with open(abs_path, "rb") as fh:
-            while True:
-                chunk = fh.read(FILE_SCAN_CHUNK)
-                if not chunk:
-                    break
-                lines = (pending + chunk).split(b"\n")
-                pending = lines.pop()
-                if len(pending) > FILE_SCAN_CHUNK:
-                    lines.append(pending)
-                    pending = pending[-FILE_SCAN_OVERLAP:]
-                for line in lines:
+            while part := fh.read(MAX_OUTPUT):
+                content = before + part
+                for line in content.split(b"\n"):
                     rule = scan_line_secret(line.decode("utf-8", "replace"))
                     if rule:
                         return [{"path": rel_path, "rule": rule}]
+                findings = gitleaks_findings(rel_path, content)
+                if findings:
+                    return findings
+                before = content[-FILE_SCAN_OVERLAP:]
     except FileNotFoundError:
-        return findings
-    rule = scan_line_secret(pending.decode("utf-8", "replace"))
-    if rule:
-        findings.append({"path": rel_path, "rule": rule})
-    return findings
+        pass
+    return []
 
 
-def scan_diff_secrets(diff_text):
-    findings = []
-    current_file = "<diff>"
-    added_by_file = {}
+def scan_diff_secrets(path, diff_text):
+    """Scan the lines that the diff of one path adds."""
+    findings, added_lines = [], []
     old_left = new_left = 0
     for line in diff_text.split("\n"):
         if old_left <= 0 and new_left <= 0:
@@ -768,8 +776,6 @@ def scan_diff_secrets(diff_text):
             if hunk:
                 old_left = int(hunk.group(1) or "1")
                 new_left = int(hunk.group(2) or "1")
-            elif line.startswith("+++ b/"):
-                current_file = line[6:]
             continue
         if line.startswith("\\"):
             continue
@@ -783,37 +789,20 @@ def scan_diff_secrets(diff_text):
         else:
             old_left = new_left = -1
         if old_left < 0 or new_left < 0:
-            findings.append({"path": current_file, "rule": "diff-unparsed"})
+            findings.append({"path": path, "rule": "diff-unparsed"})
             old_left = new_left = 0
             continue
         if not line.startswith("+"):
             continue
-        added = line[1:]
-        added_by_file.setdefault(current_file, []).append(added)
-        rule = scan_line_secret(added)
+        added_lines.append(line[1:])
+        rule = scan_line_secret(line[1:])
         if rule:
-            findings.append({"path": current_file, "rule": rule})
+            findings.append({"path": path, "rule": rule})
     if old_left > 0 or new_left > 0:
-        findings.append({"path": current_file, "rule": "diff-unparsed"})
-
-    gitleaks = shutil.which("gitleaks")
-    if gitleaks and not findings and added_by_file:
-        for path, added_lines in added_by_file.items():
-            try:
-                proc = subprocess.run(
-                    [gitleaks, "stdin", "--no-banner", "--exit-code", "1", "--redact=100"],
-                    input="\n".join(added_lines) + "\n",
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
-                if proc.returncode == 1:
-                    findings.append({"path": path, "rule": "gitleaks"})
-                elif proc.returncode != 0:
-                    findings.append({"path": path, "rule": "gitleaks-failed"})
-            except (OSError, subprocess.TimeoutExpired):
-                findings.append({"path": path, "rule": "gitleaks-failed"})
-    return findings
+        findings.append({"path": path, "rule": "diff-unparsed"})
+    if findings or not added_lines:
+        return findings
+    return gitleaks_findings(path, ("\n".join(added_lines) + "\n").encode("utf-8", "replace"))
 
 
 WORK_MATERIAL = re.compile(r"(?:^|/)_support/(?:workspace|evidence)/|^evidence/")
@@ -938,15 +927,15 @@ def run_commit(argv):
         )
         return 2
 
-    staged_before_out, err = state.git_out("diff", "--cached", "--name-only")
+    staged_before_out, err = state.git_out("diff", "--cached", "--name-only", "-z")
     if staged_before_out is None:
         print(f"git_state.py commit: cannot read staged index: {err}", file=sys.stderr)
         return 2
-    staged_before = [line for line in staged_before_out.splitlines() if line]
+    staged_before = [name for name in staged_before_out.split("\0") if name]
     expected_preserved = sorted(set(staged_before) - set(norm_paths))
 
-    untracked_out, _ = state.git_out("ls-files", "--others", "--exclude-standard", "--", *norm_paths)
-    untracked_targets = [line for line in (untracked_out or "").splitlines() if line]
+    untracked_out, _ = state.git_out("ls-files", "-z", "--others", "--exclude-standard", "--", *norm_paths)
+    untracked_targets = [name for name in (untracked_out or "").split("\0") if name]
     committed = False
     try:
         if untracked_targets:
@@ -959,8 +948,7 @@ def run_commit(argv):
         if head is None:
             fmt, _ = state.git_out("rev-parse", "--show-object-format")
             head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
-        diffs = []
-        binary_findings = []
+        findings = []
         for path in norm_paths:
             code, numstat, diff_err = state.git_run(
                 "diff", "--numstat", "--no-ext-diff", "--no-textconv", head, "--", path,
@@ -968,26 +956,30 @@ def run_commit(argv):
             if code != 0:
                 print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
                 return 1
-            if numstat.startswith("-\t-\t"):
-                binary_findings += scan_file_secrets(os.path.join(real_top, path), path)
-                continue
-            code, diff_out, diff_err = state.git_run(
-                "-c", "diff.suppressBlankEmpty=false",
-                "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-                "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
-            )
-            if code != 0:
-                print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
-                return 1
-            if state.runner.truncated:
+            binary = numstat.startswith("-\t-\t")
+            whole = os.path.join(real_top, path)
+            fits = not binary or not os.path.isfile(whole) or os.path.getsize(whole) <= MAX_OUTPUT
+            if fits:
+                code, diff_out, diff_err = state.git_run(
+                    "-c", "diff.suppressBlankEmpty=false",
+                    "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+                    "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
+                )
+                if code != 0:
+                    print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
+                    return 1
+                fits = not state.runner.truncated
+            if fits:
+                findings += scan_diff_secrets(path, diff_out)
+            elif binary:
+                findings += scan_file_secrets(whole, path)
+            else:
                 print(
                     f"git_state.py commit: the diff of {path} exceeds {MAX_OUTPUT} bytes, "
                     "too large to scan for secrets whole; scan and commit it another way",
                     file=sys.stderr,
                 )
                 return 1
-            diffs.append(diff_out)
-        findings = binary_findings + scan_diff_secrets("\n".join(diffs))
         if findings:
             print(
                 json.dumps(
@@ -1017,8 +1009,8 @@ def run_commit(argv):
         if untracked_targets and not committed:
             state.git_run("reset", "-q", "--", *untracked_targets)
 
-    staged_after_out, _ = state.git_out("diff", "--cached", "--name-only")
-    staged_after = sorted(line for line in (staged_after_out or "").splitlines() if line)
+    staged_after_out, _ = state.git_out("diff", "--cached", "--name-only", "-z")
+    staged_after = sorted(name for name in (staged_after_out or "").split("\0") if name)
     sha, _ = state.git_out("rev-parse", "HEAD")
     ok = staged_after == expected_preserved
     result = {
