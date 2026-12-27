@@ -574,6 +574,13 @@ class AcceptedContent(Program):
         result = self.print_it(content('<div class="column-chart"><div data-value="0"><b>0</b>Nov</div></div>'))
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_text_with_a_code_stays_one_part_of_a_flexible_box(self):
+        result = self.print_it(content('<div class="schedule" data-periods="2"><div class="schedule-row"><b>x</b>'
+                                       '<span class="block" data-from="1" data-to="2">Search ABC-61 now</span></div></div>'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        block = re.search('(?s)<span class="block"[^>]*>(.*?)</span>', self.seen.read_text(encoding="utf-8")).group(1)
+        self.assertRegex(block, r"^<(\w+)>Search <[^>]+>ABC-61</\w+> now</\1>$")
+
 
 class Delivery(Program):
     def with_older_pdf(self):
@@ -1688,13 +1695,6 @@ class MeasuredDefects(Program):
         self.assertIn('href="https://example.com/a-1"', page)
         self.assertEqual({code: lines[code] for code in codes}, dict.fromkeys(codes, 1))
         self.assertGreater(lines[path], 1)
-
-    def test_a_text_with_a_code_stays_one_part_of_a_flexible_box(self):
-        result = self.print_it(content('<div class="schedule" data-periods="2"><div class="schedule-row"><b>x</b>'
-                                       '<span class="block" data-from="1" data-to="2">Search ABC-61 now</span></div></div>'))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        block = re.search('(?s)<span class="block"[^>]*>(.*?)</span>', self.seen.read_text(encoding="utf-8")).group(1)
-        self.assertRegex(block, r"^<(\w+)>Search <[^>]+>ABC-61</\w+> now</\1>$")
 
     def test_the_examples_of_each_format_print_within_their_pages(self):
         contract = (SKILL / "references/print-documents.md").read_text(encoding="utf-8")
