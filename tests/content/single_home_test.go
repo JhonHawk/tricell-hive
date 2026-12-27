@@ -53,6 +53,7 @@ var homePhrases = []homePhrase{
 	{"never from an unmeasured guess", "content/skills/hive-core/build/checks.md"},
 	{"belongs to that work: fix it without asking or opening a ticket", "content/skills/hive-core/messages/reasons-and-blockers.md"},
 	{"even as it edits a description the task did not create", "content/guidance/global.md"},
+	{"in any flow when resuming or before an action unsafe to repeat: [checkpoint]", "content/guidance/global.md"},
 	{"gets no second report", "content/skills/hive-core/plan/checkpoint.md"},
 	{"is a failure on every host and in every mode", "content/skills/hive-core/messages/questions.md"},
 	{"The round appears once per turn, in the card or in the text", "content/skills/hive-core/messages/questions.md"},

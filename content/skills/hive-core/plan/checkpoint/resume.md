@@ -4,11 +4,11 @@ Read when resuming work, preparing a handoff without a plan, before an action th
 
 ## One current record
 
-Reuse the existing plan and its checkpoint. Otherwise keep the temporary checkpoint when it suffices. When the work must survive a session and no record accessible to the next session holds what is needed, keep the same information in `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.resume.md`, local and ignored; without a support home, use an authorized private location that survives the session. Give its path in the handoff. Do not create a repository for it. Reference a reliable ticket for its current information without copying it or writing to it for this handoff.
+For a short record, use the main checkout's support home (the workspace home for work across repositories). Keep it at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.resume.md`, local and ignored. Without a support home, use an authorized private location that survives the session. Give its path in the handoff. Do not create a repository for it. Reference a reliable ticket for its current information without copying it or writing to it for this handoff.
 
 The coordinator records `Work`, `Source`, and `Status` (`active` or `completed`) in the short record, and `Successor` when superseded. Status describes the record; a superseded record is completed without claiming the work was delivered. Keep the objective and where to verify it; decisions with their meaning and source; prohibitions with their source; scope, effect authorization and its validity; pending criteria, latest evidence and review, owned resources, next action, and applicable `Playbook`, `Rules` and `Principles`. An authorization needs the original applicable decision; a short record is not permission or a receipt. Never put secrets or exported data in the record.
 
-When a plan file becomes necessary, transfer the current state and point the prior record to its successor. Keep one current source and one writer. An older plan remains the authority for its work. If an older version cannot read the short record, explicitly hand over its state in the older format without executing an action or granting permission.
+When a plan file becomes necessary, keep the original folder and date, transfer the current state and point the prior record to its successor. Keep one current source and one writer. An older plan remains the authority for its work. If an older version cannot read the short record, explicitly hand over its state in the older format without executing an action or granting permission.
 
 ## Attempts and resumption
 

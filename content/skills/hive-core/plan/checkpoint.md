@@ -2,7 +2,7 @@
 
 Read at the start of a build or verify, after a compaction, and when pausing.
 
-Keep a checkpoint in the `## Checkpoint` section of the plan file with `tasks.py <plan-file> checkpoint` (flags in its `--help`), or by hand when it cannot run. It holds:
+Keep a checkpoint in the `## Checkpoint` section of the plan file with `tasks.py <plan-file> checkpoint` (flags in its `--help`), or by hand when it cannot run. On each update, including an attempt or receipt, pass one `--finding` per open finding. Omitting it clears the list. The checkpoint holds:
 
 - the stage and step, the last commit, the open findings with their decision and the next action;
 - each check recorded with its command, result and commit;
@@ -10,7 +10,7 @@ Keep a checkpoint in the `## Checkpoint` section of the plan file with `tasks.py
 
 When pausing, record with `--unwritten "<text>"` what no file holds yet, such as a decision or a next step known only to this session, and `--unwritten none` once it is written. Each time the flow reads a stage packet or a conditional leaf, record it with `--rules "<flow>/<packet>.md · extra: <leaf>"`, and each code principle that changed a decision with `--principles "<name>"`, or `--principles none`.
 
-With a plan kept in the conversation, or without a plan when the work has an approved example of [create-design](../../create-design/SKILL.md) or an [objective](../build/background-wait.md), keep the checkpoint in a file named after the work in the host's temporary location, written at the start and after each task. It adds:
+Without a plan file, update the active short record alone until completion or transfer. If there is none, a conversation plan, an [approved example](../../create-design/SKILL.md) or an [objective](../build/background-wait.md) uses a checkpoint named after the work in the host's temporary location. Write at entry and after each task. Include:
 
 - the objective, decisions, criteria and pending task IDs;
 - the viewer work key, the worktree's path and branch and the approved example's record, each if any;

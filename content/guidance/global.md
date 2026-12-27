@@ -84,7 +84,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - Before planning or taking an external effect: [effects round](skill:hive-core/plan/external-effects.md).
 - Before choosing or creating the name of an infrastructure resource or a repository, or when existing infrastructure code generates it: [infrastructure naming](skill:hive-core/plan/infra-naming.md).
 - When a plan needs a plan file, or a written plan changes: [plan record](skill:hive-core/plan/plan-record.md).
-- At the start of a build or verify, after a compaction, and when pausing: [checkpoint](skill:hive-core/plan/checkpoint.md).
+- At Build or Verify entry, after compaction, on pause and in any flow when resuming or before an action unsafe to repeat: [checkpoint](skill:hive-core/plan/checkpoint.md).
 - Before the first cycle of work that repeats changing and measuring until a condition holds: [loops](skill:hive-core/plan/loops.md).
 
 ### Build
