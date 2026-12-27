@@ -18,6 +18,10 @@ raise the minor or the patch version.
 - `audit-harness` lists the commands of a line that holds `<<` in quotes, which
   it used to drop. Any other quoted operator, such as `'|'`, is now text too,
   where it used to end the command.
+- The close's branch cleanup deletes a merged branch, with its clean worktree,
+  when after the merge the branch was only fast-forwarded to a commit the base
+  holds. It used to keep both until someone moved the branch back by hand. A
+  branch with unmerged commits, or a newer one of the same name, is still kept.
 
 ## [0.11.0] - 2026-12-27
 
