@@ -162,6 +162,13 @@ class BrandProfileTest(unittest.TestCase):
                 self.assertIn(reason, message)
                 self.assertNotIn("internal-name", message)
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "a named pipe needs a POSIX system")
+    def test_a_named_pipe_does_not_hold_the_run(self):
+        (self.brands / "org-a").mkdir(parents=True)
+        os.mkfifo(str(self.brands / "org-a/brand.json"))
+        with self.assertRaisesRegex(self.brand_profile.ProfileError, "is not a file"):
+            self.brand_profile.read_profile("org-a")
+
     def test_each_wrong_value_names_its_key_and_what_is_allowed(self):
         text, color = "text that is not empty", "#rrggbb"
         cases = (
@@ -170,6 +177,7 @@ class BrandProfileTest(unittest.TestCase):
             ("signer.email", [], "signer.email", text), ("currency", False, "currency", text),
             ("validityDays", "30", "validityDays", "whole number"), ("validityDays", 0, "validityDays", "whole number"),
             ("validityDays", True, "validityDays", "whole number"), ("rateTable", {}, "rateTable", text),
+            ("rateTable", "rates.md", "rateTable", "absolute path"),
             ("privateTerms", "internal-name", "privateTerms", "list"),
             ("privateTerms", ["internal-name", ""], "privateTerms, item 2", text),
             ("colors", "#1f2a37", "colors", "deep"), ("colors.deep", "#12345", "colors.deep", color),

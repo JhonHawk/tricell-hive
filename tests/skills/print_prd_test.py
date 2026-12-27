@@ -48,7 +48,7 @@ FAKE_BROWSER = textwrap.dedent("""\
         fence = re.search("const FENCE = '([0-9a-f]{32})'", page).group(1)
         said = os.environ.get("FAKE_MEASURE", '{"findings": []}') if name == "main" else '{"findings": []}'
         open(os.path.join(os.environ["SEEN_PAGES"], name + "-measured.html"), "w", encoding="utf-8").write(page)
-        print(fence + base64.b64encode(said.encode()).decode() + fence)
+        print(fence + base64.b64encode(said.encode()).decode() + fence + "</html>")
         sys.exit()
     open(os.path.join(os.environ["SEEN_PAGES"], name + ".html"), "w", encoding="utf-8").write(page)
     parts, dests, pages = re.split('(?=<section id=)', page)[1:], [], 0
@@ -551,7 +551,8 @@ class Delivery(Program):
                 ("an address", requirements(rule("R1", text="[Site](https://acme-labs.example)")), None, forbid, "line 8, R1: --forbid, item 2"),
                 ("the themes file", plain, named, forbid, "the themes file, theme 1: --forbid, item 2"),
                 ("a term of the brand", plain, named, ("--brand", "example"), "the themes file, theme 1: privateTerms, item 1"),
-                ("a path", requirements(rule("R1", text="See `/Users/me/notes.md`.")), None, (), "line 8, R1: “/Users/me/notes.md")):
+                ("a path", requirements(rule("R1", text="See `/Users/me/notes.md`.")), None, (), "line 8, R1: “/Users/me/notes.md"),
+                ("a text written backwards", requirements(rule("R1", text="It calls \u202esbal emca.")), None, (), "line 8, R1: U+202E RIGHT-TO-LEFT OVERRIDE")):
             with self.subTest(name):
                 result = self.print_it(text, *args, browser=self.top / "absent", themes=themes)
                 self.assertEqual(5, result.returncode, result.stderr)
@@ -562,6 +563,19 @@ class Delivery(Program):
         refused = self.print_it(plain, *forbid, themes={"themes": [{"name": "Acme Labs", "sections": [{"name": "a", "rules": "R7"}]}]})
         self.assertEqual(2, refused.returncode)
         self.assertNotIn("acme", refused.stderr.lower())
+
+    def test_a_private_term_in_the_name_of_a_folder_never_comes_out(self):
+        text = requirements(rule("R1"))
+        for name, code, said, args, env in (
+                ("delivered", 0, "doc.pdf · ", (), {}), ("no browser", 3, "doc.print.html and doc-annexes.print.html", (), {"browser": self.top / "absent"}),
+                ("a failed check", 5, "nothing was delivered", (), {"FAKE_FONT": "Arial"}), ("an absent file", 2, "cannot read ", ("--links", "links.json"), {})):
+            with self.subTest(name):
+                folder = self.new_folder() / "acme-labs"
+                folder.mkdir()
+                result = self.print_it(text, "--forbid", "acme labs", *[folder / one if one == "links.json" else one for one in args], folder=folder, **env)
+                self.assertEqual(code, result.returncode, result.stderr)
+                self.assertIn(said, result.stdout + result.stderr)
+                self.assertNotIn("acme", (result.stdout + result.stderr).lower())
 
     def test_what_the_checks_find_is_not_delivered(self):
         measured = {"check": "type size", "allowed": "8 pt or more", "found": "7 pt", "text": "Small", "line": 7, "tag": "p", "classes": "note"}
@@ -907,12 +921,14 @@ class Crossing(Program):
                 self.assertRegex(result.stderr, named)
         self.assertEqual(2, self.print_it(text, "--links", self.top / "absent.json").returncode)
 
-    def test_a_private_term_in_the_name_of_a_source_stops_the_run(self):
-        links = designs()
-        links["designs"]["source"] = "Acme board"
-        result = self.run_it(requirements(rule("R1")), links, "--forbid", "acme")
-        self.assertEqual((5, {}), (result.returncode, result.pages))
-        self.assertIn("the links file, the source of the designs: --forbid, item 1", result.stderr)
+    def test_a_private_or_hidden_text_in_the_name_of_a_source_stops_the_run(self):
+        for source, said in (("Acme board", "--forbid, item 1"), ("\u202edraob emca", "U+202E RIGHT-TO-LEFT OVERRIDE")):
+            with self.subTest(said):
+                links = designs()
+                links["designs"]["source"] = source
+                result = self.run_it(requirements(rule("R1")), links, "--forbid", "acme")
+                self.assertEqual((5, {}), (result.returncode, result.pages))
+                self.assertIn("the links file, the source of the designs: " + said, result.stderr)
 
     def test_a_long_list_of_codes_that_do_not_count_says_little(self):
         links = tickets(*(("T-%d" % at, True, {"covers": "Covers: R1, R%d" % (900 + at)}) for at in range(800)))

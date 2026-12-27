@@ -27,15 +27,17 @@ Only `name` and `colors.deep` are required.
 | `name` | The issuer. It stands on the cover when there is no logo |
 | `legalName`, `taxId`, `signer` | Tax data and signature. Print only what the document needs |
 | `currency`, `validityDays` | What a quote uses when the request says nothing else |
-| `rateTable` | The file with the rates. The session reads it; the program does not open it |
+| `rateTable` | The absolute path of the file with the rates; it may start with `~`. The session reads it; the program does not open it |
 | `privateTerms` | Words that must never reach a reader, such as an internal name or another client. The program stops when one appears, and names its place instead of the word |
 | `colors.deep` | The background of the cover. It is dark: white text goes on it |
-| `colors.deep2`, `on2`, `hi`, `key`, `accent`, `tint` | Band of the cover, soft text and highlight on it, bars, links and light boxes. One that is missing is derived from `deep`. When `deep` is red or amber, give `hi` and `accent` from the brand's other colors: in these documents red and amber mean a state |
+| `colors.deep2`, `on2`, `hi`, `key`, `accent`, `tint` | Band of the cover, soft text and highlight on it, bars, links and light boxes. One that is missing is derived from `deep`; a black or gray `deep` has no hue to derive from, and takes a neutral blue. When `deep` is red or amber, give `hi` and `accent` from the brand's other colors: in these documents red and amber mean a state |
 | `areas` | Up to 4 colors that tell areas or phases apart, each with white text on it |
-| `logos.onDark` | The logo for the cover, in the version made for dark backgrounds |
-| `logos.mark` | The symbol without letters. It goes large, cropped at the corner of the cover |
+| `logos.onDark` | The logo for the cover, in the version made for dark backgrounds. The program stops when the cover hides a part of it, such as a dark name beside a light symbol |
+| `logos.mark` | The symbol without letters, about as wide as it is high. It goes large, cropped at the corner of the cover, where it may be faint |
 
-A logo is a PNG, JPEG, WebP or SVG file of the same folder, with a transparent background. Store no password, key or bank data in a profile.
+The program checks each color against what goes on it, and proposes the nearest shade that passes.
+
+A logo is a PNG, JPEG, WebP or SVG file of the same folder, with a transparent background. The letters of an SVG are outlines: live text would print in another typeface, and stops the run. Store no password, key or bank data in a profile.
 
 ## Use one
 

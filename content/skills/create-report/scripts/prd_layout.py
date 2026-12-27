@@ -735,11 +735,11 @@ class Layout:
             [len(rule.code) for rule in self.prd.rules] + [len(item.code) for item in self.prd.criteria + self.prd.questions] + [3]))
 
         def page(levels, numbers, turned=(), script=""):
-            body = "".join('<section id="%s" class="part %s%s">%s<i class="part-end" id="end-%s"></i></section>' % (
+            body = "".join('<section id="%s" class="prd-part %s%s">%s<i class="part-end" id="end-%s"></i></section>' % (
                 part.key, "chapter " + part.key if part.is_chapter else part.key + "-part",
                 " tight-%d" % levels[part.key] if levels.get(part.key) else "", part.markup, part.key) for part in parts)
             return engine.page_html(self.resolve(body, numbers, turned, bool(script)), self.prd.lang, title, footer, self.paper, FORMAT, 0,
-                                    variables, sorted(targets), script, styles)
+                                    variables, sorted(targets), script, styles=styles)
         return Booklet(title, footer, parts, sorted(targets), turns, page)
 
     @staticmethod

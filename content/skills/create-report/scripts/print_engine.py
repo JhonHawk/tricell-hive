@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,7 @@ PAPERS = {"letter": ("Letter", "215.9mm"), "a4": ("A4", "210mm")}  # the size `@
 TIGHTEST = 4  # base.css defines tight-1 to tight-4; 0 is the normal spacing
 OUTPUT_LIMIT = 8000  # bytes of a command's default output
 IMAGES = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".svg": "svg+xml"}
+IMAGES_LIMIT = 40  # MB of image files in one document
 OUTLINE = "--generate-pdf-document-outline"
 
 
@@ -63,15 +65,23 @@ def find_browser(override=None):
     return None
 
 
+def clean_up_when_stopped():
+    """A program that is asked to stop, or whose terminal closes, closes its browser and removes its temporary files."""
+    for name in ("SIGTERM", "SIGHUP"):
+        asked = getattr(signal, name, None)  # Windows has no SIGHUP
+        if asked and signal.getsignal(asked) != signal.SIG_IGN:  # nohup ignores it, to keep the program running
+            signal.signal(asked, lambda number, _: sys.exit(128 + number))
+
+
 class PrintError(Exception):
     """The browser failed, or wrote something this module cannot read."""
 
 
-def run_browser(browser, page, stem, work, options):
+def run_browser(browser, page, stem, work, options, awaited=b""):
     """Open the page with a new profile inside `work`; return what the browser wrote and the folder of the run.
 
-    `options(folder)` gives the arguments of a run that writes to that folder. A browser that ends with an error is
-    run once more: a loaded computer can make it end itself after it has done its work. Raise PrintError.
+    `options(folder)` gives the arguments of a run that writes to that folder. A browser that ends with an error, or
+    without the `awaited` bytes in what it wrote, is run once more: on a loaded computer it can end too soon. Raise PrintError.
     """
     for folder in (work / "run-1", work / "run-2"):  # nothing of a failed run reaches the next one
         profile = folder / "profile"
@@ -86,10 +96,14 @@ def run_browser(browser, page, stem, work, options):
                    "--user-data-dir=%s" % profile, *options(folder), source.as_uri()]
         try:
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except OSError as error:
             raise PrintError(str(error)) from error
-        if result.returncode == 0:
+        except subprocess.TimeoutExpired as error:
+            raise PrintError("the browser did not finish in %d seconds; a drawing with too many shapes can take that long" % error.timeout) from error
+        if result.returncode == 0 and awaited in result.stdout:
             return result.stdout, folder
+    if result.returncode == 0:
+        raise PrintError("the browser did not finish measuring the page")
     said = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
     raise PrintError("the browser exited with code %d%s" % (result.returncode, ": " + said[-1] if said else ""))
 
@@ -127,12 +141,10 @@ def measure(browser, render, stem, pages=1):
     work = Path(tempfile.mkdtemp(prefix="print-measure-"))
     try:
         said, _ = run_browser(browser, render(script), stem, work,
-                              lambda _: ("--window-size=1000,1400", "--virtual-time-budget=20000", "--dump-dom"))
+                              lambda _: ("--window-size=1000,1400", "--virtual-time-budget=20000", "--dump-dom"), fence.encode() + b"<")
     finally:
         shutil.rmtree(str(work), ignore_errors=True)
-    found = re.search("%s([A-Za-z0-9+/=]*)%s" % (fence, fence), said.decode("utf-8", errors="replace"))
-    if found is None:
-        raise PrintError("the browser did not finish measuring the page")
+    found = re.search("%s([A-Za-z0-9+/=]*)%s<" % (fence, fence), said.decode("utf-8", errors="replace"))
     result = json.loads(base64.b64decode(found.group(1)).decode("utf-8"))
     if "error" in result:
         raise PrintError("the page could not be measured: %s" % result["error"])
@@ -150,10 +162,11 @@ class Pdf(NamedTuple):
 
 class Printed(NamedTuple):
     pdf: Pdf
-    level: int  # the spacing it was printed with, 0 to TIGHTEST
-    tried: List[int]  # the pages it took at each level, from 0 to `level`
-    unresolved: List[str]  # ids whose page the PDF does not give, or that kept moving
-    numbers: Dict[str, int]  # the page of each id, as printed
+    levels: List[int]  # the spacing of each section
+    starts: List[int]  # the page where each section starts, and one past the last page
+    tried: List[int]  # the pages of the whole document at each level that was printed
+    unresolved: List[str]
+    numbers: Dict[str, int]
 
 
 def pdf_objects(data):
@@ -245,32 +258,117 @@ def read_pdf(path):
     return Pdf(sizes, targets, outline, sorted(fonts), int(version.group(1)) if version else None, scale)
 
 
-def print_fitted(browser, render, stem, pdf, goal=None, targets=()):
-    """Print to `pdf` with the loosest spacing that takes `goal` pages or fewer; the tightest one when none does.
+MOST_PRINTS = 6  # one per spacing level, and the choice
 
-    `render(level, numbers)` returns the page for a spacing level and the page number of each id in `targets`;
-    it is printed again until the numbers it shows are those of the PDF. Raise PrintError when the browser fails.
+
+def section_starts(read, names):
+    """The page where each section starts, and one past the last page; one section when the PDF gives no place."""
+    return [1] + [read.targets[name][0] for name in names if name in read.targets] + [len(read.sizes) + 1]
+
+
+def section_pages(starts):
+    return [after - first for first, after in zip(starts, starts[1:])]
+
+
+def print_fitted(browser, render, stem, pdf, choose, names=(), targets=(), widest=None):
+    """Print to `pdf` with the spacing that `choose` gives to each section, in MOST_PRINTS prints or fewer.
+
+    A section starts a page of its own, at the first page or at an id of `names`, so its pages do not depend on the
+    spacing of the others and one print per level tells those of every section. `choose` receives them by level, a
+    list with a number per section, and returns the level of each one, or None to see the next level.
+    `render(levels, numbers)` returns the page for the level of each section and the page number of each id in
+    `targets`; the first print shows `widest` in their place. Raise PrintError when the browser fails.
     """
-    numbers, tried = {}, []
-    for level in range(TIGHTEST + 1):
-        for _ in range(4):
-            error = print_pdf(browser, render(level, numbers), stem, pdf, (OUTLINE,))
-            if error:
-                raise PrintError(error)
-            read = read_pdf(pdf)
-            found = {name: read.targets[name][0] for name in targets if name in read.targets}
-            unresolved = [name for name in targets if name not in found or found[name] != numbers.get(name)]
-            if found == numbers:
-                break
-            numbers = found
-        tried.append(len(read.sizes))
-        if goal is None or tried[-1] <= goal:
-            break
-    return Printed(read, level, tried, unresolved, numbers)
+    def once(levels, numbers):
+        error = print_pdf(browser, render(levels, numbers), stem, pdf, (OUTLINE,))
+        if error:
+            raise PrintError(error)
+        read = read_pdf(pdf)
+        return read, {name: read.targets[name][0] for name in targets if name in read.targets}
+
+    numbers = dict.fromkeys(targets, widest) if widest else {}
+    tried, chosen = [], None  # by level: where the sections start and the page of each target
+    while chosen is None:
+        levels, used = [len(tried)] * (len(names) + 1), numbers
+        read, numbers = once(levels, used)
+        tried.append((section_starts(read, names), numbers))
+        chosen = choose([section_pages(starts) for starts, _ in tried])
+    if chosen != levels[:len(chosen)]:
+        numbers = pages_at(tried, chosen)
+    prints = len(tried)
+    while prints < MOST_PRINTS and (chosen != levels[:len(chosen)] or numbers != used):
+        levels, used = chosen, numbers
+        read, numbers = once(levels, used)
+        prints += 1
+    unresolved = [name for name in targets if name not in numbers or numbers[name] != used.get(name)]
+    return Printed(read, chosen, section_starts(read, names), [starts[-1] - 1 for starts, _ in tried], unresolved, used)
 
 
-def embedded_image(name, folder):
-    """The data: address of an image file of `folder`. Raise ValueError with the reason when it is not one."""
+def pages_at(tried, levels):
+    """The page each target takes when each section has its level, from the prints where all have the same one."""
+    pages, first = {}, 1
+    for section, level in enumerate(levels):
+        starts, found = tried[level]
+        pages.update({name: first + page - starts[section] for name, page in found.items() if starts[section] <= page < starts[section + 1]})
+        first += starts[section + 1] - starts[section]
+    return pages
+
+
+# What starts a part of a JPEG. Inside the image, that byte is followed by 00 when it is a color and by D0 to D7 in a restart.
+JPEG_MARK = re.compile(rb"\xff([^\x00\xff\xd0-\xd7])")
+
+
+def turn_of(tiff):
+    """How the Exif of a photo says to turn it, 2 to 8, or 1 for one that stays as it is."""
+    number = lambda at, size: int.from_bytes(tiff[at:at + size], "little" if tiff.startswith(b"II") else "big")
+    first = number(4, 4) + 2
+    for at in range(first, first + 12 * number(first - 2, 2), 12):
+        if number(at, 2) == 0x0112:
+            return number(at + 8, 2)
+    return 1
+
+
+def drawing_data(kind, part):
+    """What a browser needs of a part of a JPEG to draw it: of what programs add, only the density, the turn and the colors."""
+    if kind == 0xE0 and part.startswith(b"JFIF\0"):
+        return part[:12] + b"\0\0"  # without its small copy of the image
+    if kind == 0xE1 and part.startswith(b"Exif\0\0"):
+        turn = turn_of(part[6:])
+        return b"Exif\0\0MM\0*\0\0\0\x08\0\1\1\x12\0\3\0\0\0\1\0%c\0\0\0\0\0\0" % turn if 1 < turn < 9 else b""
+    if kind == 0xE2 and part.startswith(b"ICC_PROFILE\0"):
+        return part
+    if kind == 0xEE and part.startswith(b"Adobe"):
+        return part[:12]
+    return b"" if 0xE0 <= kind <= 0xEF or kind == 0xFE else part
+
+
+def bare_jpeg(data):
+    """A JPEG with only what draws it. Raise ValueError when it is cut short.
+
+    The browser copies the file into the PDF, and that of a camera also tells where and when, or holds a video after its end.
+    """
+    kept, at, in_image = [data[:2]], 2, False
+    while True:
+        mark = JPEG_MARK.search(data, at)
+        if mark is None:
+            raise ValueError("is cut short")
+        if in_image:
+            kept.append(data[at:mark.start()])
+        kind, start = mark.group(1)[0], mark.end()
+        if kind == 0xD9:
+            return b"".join(kept) + mark.group()
+        at = start + int.from_bytes(data[start:start + 2], "big")
+        part = drawing_data(kind, data[start + 2:at])
+        if part:
+            kept.append(mark.group() + (len(part) + 2).to_bytes(2, "big") + part)
+        in_image = kind == 0xDA
+
+
+def embedded_image(name, folder, others=0):
+    """The data: address of an image file of `folder`, for a document whose other images take `others` bytes.
+
+    Raise ValueError with the reason when it cannot be one.
+    """
     if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[\\/]", name):
         raise ValueError("is an address or an absolute path")
     try:
@@ -281,6 +379,9 @@ def embedded_image(name, folder):
             raise ValueError("has another extension")
         if not path.is_file():
             raise ValueError("does not exist")
+        total = (others + path.stat().st_size) / 10 ** 6
+        if total > IMAGES_LIMIT:
+            raise ValueError("makes the images add up to %g MB" % round(total, 1))
         data = path.read_bytes()
     except (OSError, RuntimeError) as error:  # RuntimeError: a loop of links, before Python 3.13
         raise ValueError("cannot be read") from error
@@ -289,6 +390,15 @@ def embedded_image(name, folder):
              "webp": data[:4] == b"RIFF" and data[8:12] == b"WEBP", "svg+xml": b"<svg" in data}
     if not known[kind]:
         raise ValueError("is not the kind of image its extension says")
+    if kind == "svg+xml" and b"http://www.w3.org/2000/svg" not in data:
+        raise ValueError('needs xmlns="http://www.w3.org/2000/svg" in its <svg>, or the browser draws nothing')
+    if kind == "svg+xml" and re.search(rb"<(?:[\w.-]+:)?(?:text|foreignObject)[\s/>]|data:image/svg", data):
+        raise ValueError("holds text or another SVG, and no check reads the words of an image: convert them to outlines")
+    if kind == "jpeg":
+        data = bare_jpeg(data)
+    whole = {"png": b"IEND" in data, "webp": int.from_bytes(data[4:8], "little") + 8 <= len(data)}
+    if not whole.get(kind, True):
+        raise ValueError("is cut short")
     return "data:image/%s;base64,%s" % (kind, base64.b64encode(data).decode("ascii"))
 
 
@@ -297,19 +407,23 @@ def css_string(text):
     return '"%s"' % re.sub(r"[\"\\<>&\x00-\x1f\x7f]", lambda found: "\\%x " % ord(found.group()), text)
 
 
-# The arrowheads that `.wire` of base.css names.
+# The arrowheads that `.wire` of base.css names: the size of the drawing, the end of the path in it, the printed size and the color.
+# The point of `arrow-main` goes 3 units past the end of its wire, or the square end of a line that wide would show around it.
 MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>%s</defs></svg>' % "".join(
-    '<marker id="%s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
-    'orient="auto-start-reverse"><path d="M0 .8L9.4 5 0 9.2z" style="fill:%s"/></marker>' % marker
-    for marker in (("arrow", "var(--key)"), ("arrow-warn", "#a66a00")))
+    '<marker id="%s" viewBox="0 0 %s %s" refX="%s" refY="%s" markerWidth="%s" markerHeight="%s" '
+    'orient="auto-start-reverse"><path d="%s" style="fill:%s"/></marker>' % (name, box, box, end, box // 2, size, size, shape, color)
+    for name, box, end, size, shape, color in (
+        ("arrow", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "var(--key)"), ("arrow-warn", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "#a66a00"),
+        ("arrow-main", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
 
 
-def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", styles=()):
+def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", parts=(), styles=()):
     """The whole page around a body that is already safe markup.
 
     `variables` are CSS custom properties without their dashes. Each id in `targets` gets a hidden link,
     because the browser writes to the PDF only the position of an element that something links to.
     `script` is the one the content policy allows, by its hash; only the copy that is measured carries it.
+    Each name in `parts` goes beside the page number on the pages of the element of class part-N, from 1.
     `styles` are the style sheets a program adds after those of every document.
     """
     size, width = PAPERS[paper]
@@ -321,7 +435,12 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
     values = dict({"page-width": width}, **(variables or {}))
     own = "@page{ size:%s; @bottom-left{ content:%s } @bottom-right{ content:%s } } :root{ %s }" % (
         size, css_string(footer), count, " ".join("--%s:%s;" % pair for pair in values.items()))
-    styles = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")] + [own, *styles]
+    own += "".join(" .part-%d{ page:part-%d } @page part-%d{ margin-top:0; @bottom-right{ content:%s %s } }" % (
+        at, at, at, css_string(name + " · "), count) for at, name in enumerate(parts, 1))
+    base = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")]
+    # The same levels for one block; a class would take from a list without one the look that only those have.
+    own += "".join(' [data-tight="%s"]%s' % rule for rule in re.findall(r"\.tight-([0-9]+)(\{[^}]*\})", base[1]))
+    styles = base + [own, *styles]
     policy = "; script-src 'sha256-%s'" % base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") if script else ""
     return ("<!doctype html>\n<html lang=\"%s\"><head><meta charset=\"utf-8\"><title>%s</title>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
@@ -329,7 +448,7 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
             "<span class=\"footer-font\"%s>.</span>%s%s%s%s</body></html>\n") % (
                 html.escape(lang), html.escape(title), policy, "".join("<style>%s</style>" % style for style in styles),
                 format_name, " tight-%d" % level if level else "",
-                ' data-footer="%s" data-number="%s"' % (html.escape(footer), html.escape(label)) if script else "",
+                ' data-footer="%s" data-number="%s" data-parts="%s"' % (html.escape(footer), html.escape(label), html.escape(json.dumps(list(parts)))) if script else "",
                 "".join('<a href="#%s" hidden></a>' % name for name in targets), MARKERS, body,
                 "<script type=\"module\">%s</script>" % script if script else "")
 
@@ -364,8 +483,9 @@ def shown(text, limit=60):
     return flat if len(flat) <= limit else flat[:limit] + "…"
 
 
-def quoted(text, limit=60):
-    return "“%s”" % shown(text, limit)
+def quoted(text):
+    """A value for a message, whole: private terms are masked in the message, and a cut could leave part of one."""
+    return "“%s”" % visible(" ".join(text.split()))
 
 
 def text_size(lines):

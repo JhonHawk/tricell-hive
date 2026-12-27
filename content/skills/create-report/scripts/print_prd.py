@@ -16,10 +16,10 @@ untrusted: every character of them is escaped, and the page carries a content po
 network loads.
 
 prd_checks.py looks for each text of the Markdown in the two pages, and one that is in neither goes whole to the
-last annex. A private term or a path of this machine stops the run before the browser opens. Then both pages are
-measured in the browser (page_checks.mjs) and the PDFs are read: typefaces, bookmarks and page numbers; any of
-these findings stops the delivery. Long blocks, spaces left to fill and characters without a typeface belong to
-the owner of the document: they print, and are only listed.
+last annex. A private term, a path of this machine or a character that hides or turns text stops the run before the
+browser opens. Then both pages are measured in the browser (page_checks.mjs) and the PDFs are read: typefaces,
+bookmarks and page numbers; any of these findings stops the delivery. Long blocks, spaces left to fill and
+characters without a typeface belong to the owner of the document: they print, and are only listed.
 
 Exit codes: 0 both PDFs written · 2 usage, unreadable file, or themes, links or brand that cannot be used · 3 no
 browser found · 4 the browser failed, while printing or measuring, or a file could not be written · 5 a check
@@ -34,7 +34,6 @@ import os
 import shutil
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, NamedTuple
 
@@ -60,7 +59,8 @@ report, engine = layouts.report, layouts.engine
 LEAST_USED = 0.25  # of the height of its last page, for a part that takes more than one
 MARGINS = (15 * 72 / 25.4, 16 * 72 / 25.4)  # points above and below the text, as in base.css
 MOST_PASSES = 4  # to settle the page numbers
-STOPPING = {text_checks.PRIVATE_TERM, text_checks.LOCAL_PATH}  # any other finding of the text depends on its owner and is only listed
+# Any other finding of the text depends on its owner and is only listed.
+STOPPING = {text_checks.PRIVATE_TERM, text_checks.LOCAL_PATH, text_checks.HIDDEN}
 PAST_FIRST_PAGE = {"cover": "what is left to decide goes past the first page", "crossing": "what each area lacks takes more than one page"}
 LISTED_LIMIT = 2500  # bytes of the default output for what is only listed
 
@@ -118,31 +118,29 @@ def print_booklet(browser, booklet, stem, pdf):
     """
     turned = []
 
-    def once(path, levels, numbers):
-        error = engine.print_pdf(browser, booklet.page(levels, numbers, turned), stem, path, (engine.OUTLINE,))
+    def once(levels, numbers):
+        error = engine.print_pdf(browser, booklet.page(levels, numbers, turned), stem, pdf, (engine.OUTLINE,))
         if error:
             raise engine.PrintError(error)
-        read = engine.read_pdf(path)
+        read = engine.read_pdf(pdf)
         return read, {name: read.targets[name][0] for name in booklet.targets if name in read.targets}
 
-    read, numbers = once(pdf, {}, {})
+    read, numbers = once({}, {})
     turned += [name for name in booklet.turns if name in read.targets and read.targets[name][1] < read.sizes[0][1] / 2]
-    read, found = once(pdf, {}, numbers)
+    read, found = once({}, numbers)
     table = {key: [room] for key, room in rooms(booklet, read).items()}
-    if choose_levels(table)[1]:
-        with ThreadPoolExecutor(engine.TIGHTEST) as pool:
-            tried = list(pool.map(lambda level: once(pdf.with_name("%s-%d.pdf" % (pdf.stem, level)), {key: level for key in table}, found)[0],
-                                  range(1, engine.TIGHTEST + 1)))
-        for one in tried:
-            for key, room in rooms(booklet, one).items():
-                table.setdefault(key, []).append(room)
+    for level in range(1, engine.TIGHTEST + 1):
+        if not choose_levels(table)[1]:
+            break
+        for key, room in rooms(booklet, once({key: level for key in table}, found)[0]).items():
+            table.setdefault(key, []).append(room)
     levels, unhelped = choose_levels(table)
     settled = found == numbers and not any(levels.values())
     for _ in range(MOST_PASSES):
         if settled:
             break
         numbers = found
-        read, found = once(pdf, levels, numbers)
+        read, found = once(levels, numbers)
         settled = found == numbers
     return Printed(read, numbers, levels, turned, unhelped,
                    [name for name in booklet.targets if name not in found or found[name] != numbers.get(name)])
@@ -179,7 +177,7 @@ def deliver_all(pairs):
 # The command.
 
 def fail(*lines):
-    print(engine.capped(["print_prd: " + lines[0]] + list(lines[1:]), "print-prd"), file=sys.stderr)
+    print(engine.capped(report.masked("\n".join(("print_prd: " + lines[0],) + lines[1:])).split("\n"), "print-prd"), file=sys.stderr)
 
 
 def refuse(head, findings):
@@ -216,7 +214,7 @@ def summary(prd, layout, loose, cancelled, unplaced, booklets, results, pdfs, pa
     for booklet, result, pdf in zip(booklets, results, pdfs):
         names = {part.key: part.name for part in booklet.parts}
         first_pages = {part.key for part in booklet.parts if part.first_page}
-        lines.append("%s · %d page%s · %s" % (pdf, len(result.pdf.sizes), "" if len(result.pdf.sizes) == 1 else "s", paper))
+        lines.append("%s · %d page%s · %s" % (report.named(pdf), len(result.pdf.sizes), "" if len(result.pdf.sizes) == 1 else "s", paper))
         tight = ["%s %d" % (names[key], level) for key, level in result.levels.items() if level]
         if tight:
             lines.append("  tighter spacing, 1 to %d: %s" % (engine.TIGHTEST, "; ".join(tight)))
@@ -265,6 +263,7 @@ def main(argv=None):
                         help="words that must not be in the document; messages name them by number and never repeat them")
     parser.add_argument("--browser", help="browser executable or command to use; skips the search")
     args = parser.parse_args(argv)
+    engine.clean_up_when_stopped()
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="backslashreplace")
 
@@ -288,11 +287,8 @@ def main(argv=None):
         themes, loose, cancelled = (reader.read_themes(read_text(themes_file), str(themes_file), prd.rules) if themes_file
                                     else reader.Themes(reader.headed_themes(prd), [], []))
         linked = links.read_links(read_text(Path(args.links), links.SIZE_LIMIT), args.links, prd.rules, themes if themes_file else None) if args.links is not None else None
-    except reader.InputError as error:  # it quotes the file
-        fail(*text_checks.masked(str(error), terms).split("\n"))
-        return 2
-    except (ValueError, brands.ProfileError) as error:
-        fail(*str(error).split("\n"))
+    except (ValueError, reader.InputError, brands.ProfileError) as error:
+        fail(str(error))
         return 2
 
     pdfs = [folder / (source.stem + ending) for ending in (".pdf", "-annexes.pdf")]
@@ -314,9 +310,9 @@ def main(argv=None):
     def leave_pages(reason, code):
         for path, booklet in zip(fallbacks, (main_with({}), annexes)):
             engine.put(booklet.page({}, {}).encode("utf-8"), path)
-        old = [str(pdf) for pdf in pdfs if pdf.exists()]
+        old = [str(report.named(pdf)) for pdf in pdfs if pdf.exists()]
         fail("%s. No PDF was written." % reason,
-             "The printable pages are at %s and %s: open each one in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % tuple(fallbacks),
+             "The printable pages are at %s and %s: open each one in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % tuple(map(report.named, fallbacks)),
              "They were not measured, and their page numbers read “?”.",
              *(["From an earlier run: %s." % " and ".join(old)] if old else []))
         return code
@@ -333,15 +329,13 @@ def main(argv=None):
             second = print_booklet(browser, annexes, made[1].stem, made[1])
             book = main_with(second.numbers)
             first = print_booklet(browser, book, made[0].stem, made[0])
-            both = list(zip((book, annexes), (first, second), pdfs))
-            with ThreadPoolExecutor(2) as pool:
-                measures = list(pool.map(lambda one: engine.measure(
-                    browser, lambda script: one[0].page(one[1].levels, one[1].numbers, one[1].turned, script), one[2].stem,
-                    len(one[1].pdf.sizes)), both))
+            failed = []
+            for booklet, printed, pdf in zip((book, annexes), (first, second), pdfs):
+                measures = engine.measure(browser, lambda script: booklet.page(printed.levels, printed.numbers, printed.turned, script), pdf.stem,
+                                          len(printed.pdf.sizes))
+                failed += rejections(layout, booklet, printed, measures, pdf.name)
         except engine.PrintError as error:
-            return leave_pages(str(error), 4)
-        failed = [finding for (booklet, printed, pdf), found in zip(both, measures)
-                  for finding in rejections(layout, booklet, printed, found, pdf.name)]
+            return leave_pages("%s. Run it again, since a loaded computer can stop the browser too soon" % error, 4)
         listed_only = [finding for finding in text_findings if finding.check not in STOPPING]
         if any(finding.check == text_checks.NO_FONT for finding in listed_only):  # the browser takes them from another typeface
             listed_only += [finding for finding in failed if finding.check == engine.TYPEFACE]
@@ -354,7 +348,7 @@ def main(argv=None):
         except OSError as error:
             return leave_pages("cannot write %s: %s" % (error.filename or folder, error.strerror or error), 4)
         note = owners_text(listed_only)
-        old = [str(path) for path in fallbacks if path.exists()]
+        old = [str(report.named(path)) for path in fallbacks if path.exists()]
         print(engine.capped(summary(prd, layout, loose, cancelled, unplaced, (book, annexes), (first, second), pdfs, args.paper) + (
             ["still there from an earlier run: %s" % " and ".join(old)] if old else []), "print-prd",
                             engine.OUTPUT_LIMIT - (engine.text_size([note]) if note else 0)))

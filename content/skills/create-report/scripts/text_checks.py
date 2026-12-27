@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import List, NamedTuple, Tuple
 
 PLACEHOLDER = "placeholder"
+HIDDEN = "character that hides or turns text"
 LOCAL_PATH = "path of this machine"
 PRIVATE_TERM = "private term"
 LONG_BLOCK = "words in a block"
@@ -206,6 +207,8 @@ LABEL_WORDS = frozenset("""
     signature signer supplier telefono title titulo vendor version
     add agregar aqui completar completa describe describir enter escribe escribir fill here inserta insertar insert
     pendiente placeholder poner reemplazar replace sustituir tbc tbd your definir""".split())
+ORDERS = frozenset("""add agregar completa completar definir describe describir enter escribe escribir fill insert inserta insertar poner reemplazar
+    replace sustituir""".split())  # what a label can start with
 NOT_LABELS = ("sic", "ver", "vease", "see", "cf", "nota", "note")  # what an editor's bracket starts with
 PLACEHOLDERS = re.compile(r"""\{\{[^{}]*\}\}
     | (?<!\w)(?i:tbd|lorem\s+ipsum)(?!\w)
@@ -223,7 +226,10 @@ def is_label(text):
     if re.fullmatch(r"[_\s]+|[Xx]{2,}", text):
         return bool(text.strip())
     words = re.findall(r"[^\W_]+", fold(text))
-    return bool(words) and words[0] not in NOT_LABELS and any(word in LABEL_WORDS for word in words)
+    if not words or words[0] in NOT_LABELS:
+        return False
+    # With a number it names something, such as [RFC 9110] or [version 2], unless it says what to write.
+    return words[0] in ORDERS or (not re.search("[0-9]", text) and any(word in LABEL_WORDS for word in words))
 
 
 def placeholders(text):
@@ -236,6 +242,9 @@ def placeholders(text):
             end = span[1]
             yield span
 
+
+# Characters that nobody sees: they print a figure backwards, or carry words that only a program reads.
+UNSEEN = re.compile("[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
 
 # The characters the fonts cover.
 
@@ -329,6 +338,8 @@ def passage_findings(passage, spans, names):
         yield PLACEHOLDER, found, "no space left to fill"
     for found in dict.fromkeys(quoted(*m.span()) for m in PATHS.finditer(text)):
         yield LOCAL_PATH, found, "no path of the machine that prints"
+    for character in dict.fromkeys(UNSEEN.findall(text)):
+        yield HIDDEN, "U+%04X %s" % (ord(character), unicodedata.name(character, "")), "none"
     for name in names:
         yield PRIVATE_TERM, name, "no private term"
     if passage.is_block and word_count(text) > LONGEST_BLOCK:

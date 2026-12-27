@@ -60,7 +60,7 @@ DARKEST_BAND = 0.23  # below this lightness a band looks as black as a black cov
 
 FILLED = "text that is not empty"
 COLOR = "a color as #rrggbb"
-IMAGE = "a PNG, JPEG, WebP or SVG file inside the folder of the profile"
+IMAGE = "a PNG, JPEG, WebP or SVG file inside the folder of the profile, %d MB or less" % engine.IMAGES_LIMIT
 
 
 class Brand(NamedTuple):
@@ -71,11 +71,11 @@ class Brand(NamedTuple):
 
 
 class ProfileError(Exception):
-    """Why a profile cannot be used, as one message for the user, and the private terms that could still be read."""
+    """Why a profile cannot be used, as one message for the user, and its private terms, or None when they could not be read."""
 
-    def __init__(self, message, private_terms=()):
+    def __init__(self, message, private_terms=None):
         super().__init__(message)
-        self.private_terms = list(private_terms)
+        self.private_terms = private_terms
 
 
 # Color: sRGB as #rrggbb, and OKLCH, where the same step of lightness looks the same in every hue.
@@ -232,23 +232,28 @@ def read_group(data, prefix, allowed, problems):
 
 
 def read_facts(data, problems):
-    """Check the keys that hold text and numbers. No message here repeats a value: they are private."""
+    """Check the keys that hold text and numbers; return the private terms, or None when one cannot be read.
+
+    No message here repeats a value: they are private.
+    """
     if not is_filled(data.get("name")):
         problems.append("name: %s; allowed: %s" % ("is not valid" if "name" in data else "is missing", FILLED))
     texts = [(key, data[key]) for key in TEXTS if key in data]
     if "signer" in data:
         texts += [("signer." + key, value) for key, value in read_group(data["signer"], "signer", SIGNER, problems).items()]
     problems += ["%s: is not valid; allowed: %s" % (key, FILLED) for key, value in texts if not is_filled(value)]
+    if is_filled(data.get("rateTable")) and not os.path.isabs(os.path.expanduser(data["rateTable"])):
+        problems.append("rateTable: is not valid; allowed: an absolute path")
     days = data.get("validityDays", 1)
     if type(days) is not int or days < 1:  # `True` is an int for isinstance
         problems.append("validityDays: is not valid; allowed: a whole number, 1 or more")
     terms = data.get("privateTerms", [])
     if not isinstance(terms, list):
         problems.append("privateTerms: is not valid; allowed: a list of texts")
-        return []
+        return None
     problems += ["privateTerms, item %d: is not valid; allowed: %s" % (at, FILLED)
                  for at, term in enumerate(terms, 1) if not is_filled(term)]
-    return [term.strip() for term in terms if is_filled(term)]
+    return [term.strip() for term in terms] if all(map(is_filled, terms)) else None
 
 
 def read_colors(data, problems):
@@ -301,11 +306,13 @@ def existing_profiles(brands):
 def load(path):
     """The object the file holds."""
     try:
+        if path.exists() and not path.is_file():
+            raise ProfileError("%s: is not a file" % path)
         data = json.loads(path.read_bytes().decode("utf-8-sig"))
     except (FileNotFoundError, NotADirectoryError):
         raise ProfileError("there is no brand profile in %s; the profiles in %s: %s. To print without a brand, replace the "
                            "key brand of the document with issuer: and the name of who signs" % (
-                               path.parent, path.parents[1], ", ".join(existing_profiles(path.parents[1])) or "none")) from None
+                               path.parent, path.parents[1], ", ".join(existing_profiles(path.parents[1])) or "none"), []) from None
     except OSError as error:
         raise ProfileError("%s: cannot be read: %s" % (path, error.strerror)) from None
     except json.JSONDecodeError as error:
@@ -321,7 +328,7 @@ def read_profile(name):
     """Return the Brand of a profile, or raise ProfileError with every problem of its file."""
     if not FOLDER_NAME.fullmatch(name):
         raise ProfileError("brand: %s is not the name of a profile; allowed: lowercase letters, digits and hyphens, "
-                           "starting with a letter or a digit" % engine.quoted(name))
+                           "starting with a letter or a digit" % engine.quoted(name), [])
     folder, problems = brands_folder() / name, []
     path = folder / "brand.json"
     data = read_group(load(path), "", KEYS, problems)

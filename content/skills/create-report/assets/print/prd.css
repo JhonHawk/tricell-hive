@@ -4,7 +4,7 @@
 :is(h1,h2,h3,h4){ white-space:pre-wrap; } /* a browser drops the space where a line breaks, and the bookmark would join the two words */
 
 /* Parts and chapters. A chapter page has no top margin, so its band and its tab reach the edge. */
-.part + .part{ break-before:page; } .part > h2:first-child{ margin-top:0; }
+.prd-part + .prd-part{ break-before:page; } .prd-part > h2:first-child{ margin-top:0; }
 .part-end{ display:block; height:0; margin-top:-1px; } .page-turn{ break-after:page; } .page-turn + h2{ margin-top:0; } /* one step back: after columns that fill the page it would fall on a page that does not exist */
 .chapter{ margin:0 calc(-1 * var(--edge)); padding:15mm var(--edge) 0; box-decoration-break:clone; -webkit-box-decoration-break:clone; }
 .chapter-band{ display:grid; grid-template-columns:minmax(21mm,auto) minmax(0,1fr) 62mm; column-gap:4mm; align-items:end; margin:-15mm calc(-1 * var(--edge)) calc(3mm + 5mm * var(--gap)); padding:calc(8mm + 5mm * var(--gap)) var(--edge) calc(4mm + 4mm * var(--gap)); background:var(--deep); color:#fff; break-inside:avoid; break-after:avoid; }

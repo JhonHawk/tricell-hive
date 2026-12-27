@@ -2,15 +2,19 @@ from pathlib import Path
 import base64
 import concurrent.futures
 import html
+import itertools
 import json
 import os
 import re
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import zlib
 
@@ -30,11 +34,31 @@ WIDE = '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBo
 PROFILE = {"name": "Example Company", "colors": {"deep": "#1f2a37"}}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
+
+def flat_png(width, height, color=(96, 128, 160)):
+    """A PNG of one color."""
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress((b"\0" + bytes(color) * width) * height, 9)) + part(b"IEND", b""))
+
+
+def jpeg(*segments, after=b""):
+    """A gray JPEG of 8 px a side with more segments, each (marker, bytes), before its image, and `after` past its end."""
+    part = lambda kind, data: bytes([255, kind]) + struct.pack(">H", len(data) + 2) + data
+    codes = b"\1" + b"\0" * 16  # one code of one bit, for the value 0
+    image = (0xDB, b"\0" + b"\1" * 64), (0xC0, b"\x08\0\x08\0\x08\1\1\x11\0"), (0xC4, b"\x00" + codes), (0xC4, b"\x10" + codes), (0xDA, b"\1\1\0\0\x3f\0")
+    return b"\xff\xd8" + b"".join(part(*segment) for segment in segments + image) + b"\x3f\xff\xd9" + after
+
+
+LARGE_PNG = flat_png(3000, 3000)
+
 # Stands in for the browser: it writes a PDF with as many pages as FAKE_PAGES gives to the spacing of the page,
 # with a bookmark per heading, and answers the run that measures the page with FAKE_MEASURE, by default no finding.
+# FAKE_SECTIONS gives instead the pages of each section at each spacing, 2,2,1,1,1;3,3,3,3,3, and FAKE_LOG names a file
+# that receives, for each run, whether it measures, the spacing of each section and the page numbers of the text.
 FAKE_BROWSER = textwrap.dedent("""\
     #!/usr/bin/env python3
-    import base64, html, os, re, shutil, sys, urllib.parse, urllib.request
+    import base64, html, json, os, re, shutil, sys, urllib.parse, urllib.request
     source = urllib.request.url2pathname(urllib.parse.urlsplit(sys.argv[-1]).path)
     profile = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--user-data-dir=")][0]
     if os.listdir(profile):
@@ -44,11 +68,24 @@ FAKE_BROWSER = textwrap.dedent("""\
         with open(os.environ["FAKE_RUNS"], "a+") as runs:
             runs.write("run\\n")
             runs.seek(0)
-            if len(runs.readlines()) == int(os.environ.get("FAKE_FAILED_RUN", "0")):
+            count = len(runs.readlines())
+            if "--dump-dom" in sys.argv and count == int(os.environ.get("FAKE_SILENT_RUN", "0")):
+                sys.exit(print("<html></html>"))
+            if count == int(os.environ.get("FAKE_FAILED_RUN", "0")):
                 for out in [a.split("=", 1)[1] for a in sys.argv if a.startswith("--print-to-pdf=")]:
                     open(out, "w").write("of the run that failed")
                 print("of the run that failed")
                 sys.exit("Teardown watchdog expired")
+    page = open(source, encoding="utf-8").read()
+    level = re.search(r'<body class="[^"]*tight-([0-9])', page)
+    level = int(level.group(1)) if level else 0
+    links = re.findall('<a href="#([^"]*)" hidden>', page)
+    at = {name: page.index(' id="%s"' % name) for name in links}
+    cuts = [page.index("<body")] + [page.rfind("<", 0, at[name]) for name in links if name.startswith("page-start-")]
+    levels = [int((re.findall('data-tight="([0-9])"', page[cut:after]) or [level])[0]) for cut, after in zip(cuts, cuts[1:] + [len(page)])]
+    if os.environ.get("FAKE_LOG"):
+        with open(os.environ["FAKE_LOG"], "a") as log:
+            log.write(json.dumps(["--dump-dom" in sys.argv, levels, re.findall(r"on page ([0-9?]+)", page)]) + "\\n")
     if "--dump-dom" in sys.argv:
         fence = re.search("const FENCE = '([0-9a-f]{32})'", open(source, encoding="utf-8").read()).group(1)
         said = os.environ.get("FAKE_MEASURE", '{"findings": []}')
@@ -57,17 +94,23 @@ FAKE_BROWSER = textwrap.dedent("""\
     shutil.copyfile(source, os.environ["SEEN_PAGE"])
     if os.environ.get("FAKE_FAILS"):
         sys.exit(int(os.environ["FAKE_FAILS"]))
-    page = open(source, encoding="utf-8").read()
-    level = re.search(r'<body class="[^"]*tight-([0-9])', page)
-    count = int(os.environ.get("FAKE_PAGES", "1").split(",")[int(level.group(1)) if level else 0])
+    firsts = [1]
+    if not os.environ.get("FAKE_SECTIONS"):
+        count = int(os.environ.get("FAKE_PAGES", "1").split(",")[level])
+    else:
+        for own, pages in zip(levels, os.environ["FAKE_SECTIONS"].split(";")):
+            firsts.append(firsts[-1] + int(pages.split(",")[own]))
+        count = firsts.pop() - 1
     kids = " ".join("%d 0 R" % (3 + at) for at in range(count))
     objects = ["<</Type /Catalog /Pages 2 0 R>>", "<</Type /Pages /Count %d /Kids [%s]>>" % (count, kids)]
     objects += ["<</Type /Page /MediaBox [0 0 612 792] /Contents %d 0 R /Parent 2 0 R>>" % (3 + count)] * count
     drawn = ".24 0 0 -.24 0 792 cm\\n3.125 0 0 3.125 0 0 cm\\n%s 0 0 %s 0 0 cm\\n" % ((os.environ.get("FAKE_SCALE", "3.125"),) * 2)
     objects.append("<</Length %d>> stream\\n%s\\nendstream" % (len(drawn), drawn))
     objects.append("<</Producer (Skia/PDF m%s)>>" % os.environ.get("FAKE_VERSION", "140"))
-    ids = re.findall('<a href="#([^"]*)" hidden>', page)
-    objects.append("<<%s>>" % " ".join("/%s [3 0 R /XYZ 0 700 0]" % name for name in ids))
+    on = {name: max(first for first, cut in zip(firsts, cuts) if cut <= at[name]) if len(firsts) > 1 else 1 for name in links}
+    if os.environ.get("FAKE_RESTLESS"):  # each number the text shows moves its element to another page
+        on = dict.fromkeys(links, 1 if "on page 2" in page else 2)
+    objects.append("<<%s>>" % " ".join("/%s [%d 0 R /XYZ 0 700 0]" % (name, 2 + on[name]) for name in links))
     dests = len(objects)
     titles = [html.unescape(re.sub("<[^>]*>", "", text)) for text in re.findall("(?s)<h[1-4][^>]*>(.*?)</h[1-4]>", page)]
     first = len(objects) + 2
@@ -173,8 +216,9 @@ class Program(unittest.TestCase):
     def print_it(cls, text, *args, folder=None, browser=None, script=SCRIPT, **env):
         """Write the content as doc.html in `folder` and run the program on it."""
         folder = folder or cls.new_folder()
-        if "wide.svg" in text:
-            (folder / "wide.svg").write_text(WIDE, encoding="utf-8")
+        for name, drawing in (("wide.svg", WIDE), ("broken.svg", WIDE.replace("/>", ">"))):
+            if name in text:
+                (folder / name).write_text(drawing, encoding="utf-8")
         source = folder / "doc.html"
         source.write_text(text, encoding="utf-8")
         result = subprocess.run(
@@ -237,9 +281,60 @@ class RefusedContent(Program):
             "address in a path": ('<svg viewBox="0 0 9 9"><path d="url(#x)"/></svg>', 'd="url(#x)"', "path commands"),
             "class": ('<div class="colums">x</div>', "“colums”", "did you mean columns?"),
             "class only the program writes": ('<p class="title-1">x</p>', "“title-1” is not allowed"),
-            "id the program uses": ('<p id="arrow">x</p>', 'id="arrow"'),
             "repeated id": ('<p id="one">x</p><p id="one">x</p>', 'id="one" is already on line %d' % (BODY_LINE + 1)),
         })
+
+    def test_the_ids_the_program_uses(self):
+        self.refuse({name: ('<p id="%s">x</p>' % name, 'id="%s" is one the program uses' % name)
+                     for name in ("arrow", "arrow-warn", "arrow-main", "arrow-soft", "page-start-2")})
+
+    def test_a_document_of_parts(self):
+        inner = COVER.replace('<div class="masthead"><p><b>Quote</b></p></div>', "")
+        part = lambda name, cover=inner, body="<p>x</p>": '<section class="part" data-name="%s">\n%s%s\n</section>\n' % (name, cover, body)
+        first, loose = part("Production", COVER), "outside the parts"
+        for name, body, line, said in (
+                ("without a name", first + '<section class="part">\n%s</section>' % inner, 5, ('<section class="part"> needs data-name', "1 to 30 characters")),
+                ("an empty name", first + part("  "), 5, ('data-name="', "1 to 30 characters")),
+                ("a long name", first + part("P" * 31), 5, ('data-name="', "1 to 30 characters")),
+                ("something before", "<p>x</p>\n" + first, 1, ("<p>", loose)),
+                ("something between", first + "<h2>x</h2>\n" + part("Test"), 5, ("<h2>", loose)),
+                ("a text between", first + "loose\n" + part("Test"), 6, ("a text", loose)),
+                ("inside something", "<div>\n%s</div>" % first, 2, ("belongs at the top of the document",)),
+                ("without its cover", first + part("Test", "<p>x</p>\n" + inner), 5, ('<section class="part"> does not start with its cover',)),
+                ("a cover that is not its first element", first + part("Test", "<p>x</p>\n" + inner), 7, ("one first in each part",)),
+                ("another masthead", first + part("Test", COVER), 6, ("only the first cover has a masthead",)),
+                ("the first without masthead", part("Test"), 2, ('needs one <div class="masthead">',)),
+                ("the second without its title", first + part("Test", '<header class="cover"></header>\n'), 6, ("the cover needs its <h1>",)),
+                ("a new page deep in a part", part("Test", COVER, '<div><h2 class="new-page">x</h2></div>'), 3, ("cannot take new-page inside", "directly inside the part"))):
+            with self.subTest(name):
+                self.assertRefused(content(body, cover=""), BODY_LINE - 2 + line, *said)
+        self.assertEqual(self.print_it(content(first + part("Test") + '<h2 class="new-page">x</h2>', cover="")).returncode, 0)
+
+    def test_the_lanes_of_a_change_and_its_phases(self):
+        lanes = '<div class="schedule lanes" data-periods="%d">\n<div class="schedule-row">%s<span class="block" data-from="1" data-to="2">A</span></div>\n</div>\n'
+        phases = '<ol class="phases"%s><li><b>Raise</b>x</li></ol>'
+        self.refuse({"too many": (phases % ' data-cols="7"', 'data-cols="7"', "1 to 6")})
+        for name, body, line, said in (
+                ("periods that are not twice the phases", lanes % (8, "") + phases % ' data-cols="5"', 4, ("data-periods", "is 8", "allowed: 10, twice its 5 phases")),
+                ("the phases the look takes", lanes % (8, "") + phases % "", 4, ("allowed: 10, twice its 5 phases",)),
+                ("a row with a name", lanes % (10, "<b>Web app</b>"), 2, ('<div class="schedule-row">', "holds only blocks")),
+                ("a row with a text", lanes % (10, "Web app"), 2, ("holds only blocks",))):
+            with self.subTest(name):
+                self.assertRefused(content(body), BODY_LINE - 1 + line, *said)
+        for name, body in (("both agree", lanes % (8, "") + phases % ' data-cols="4"'), ("phases on their own", phases % ' data-cols="3"'),
+                           ("another schedule", '<div class="schedule" data-periods="8"><div class="schedule-row"><b>x</b><span class="block" data-from="1" data-to="2">A</span></div></div>' + phases % ' data-cols="3"')):
+            with self.subTest(name):
+                result = self.print_it(content(body))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_facts_of_a_cover(self):
+        facts = lambda count: '<div class="facts">%s</div>' % ('<div><p class="value">1</p></div>' * count)
+        for count, code in ((2, 2), (3, 0), (4, 0), (5, 2)):
+            with self.subTest(count):
+                result = self.print_it(content(facts(2), cover=COVER.replace("</header>", '<div class="strip">%s</div></header>' % facts(count))))
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code:
+                    self.assertIn('<div class="facts">: has %d columns; allowed: 3 to 4' % count, result.stderr)
 
     def test_a_part_of_a_component_whose_data_was_refused(self):
         timeline = '<div class="timeline" %s>\n<p>x</p><div class="timeline-head"><div><span data-on="2026-12-01">x</span></div></div>' \
@@ -300,13 +395,30 @@ class RefusedContent(Program):
         (folder / "linked.png").symlink_to(folder.parent / "outside.png")
         (folder / "renamed.png").write_text("not an image")
         (folder / "notes.txt").write_text("private")
+        whole = {"half.png": LARGE_PNG, "half.jpg": jpeg(), "half.webp": b"RIFF\x5c\0\0\0WEBP" + b"x" * 88}
+        for name, data in whole.items():
+            (folder / name).write_bytes(data[:len(data) // 2])
+        (folder / "bare.svg").write_text("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z'/></svg>")
+        live = {"text.svg": "<g><text\n y='9'>Org</text></g>", "prefix.svg": "<x:text xmlns:x='http://www.w3.org/2000/svg'>Org</x:text>",
+                "page.svg": "<foreignObject><p xmlns='http://www.w3.org/1999/xhtml'>Org</p></foreignObject>", "inner.svg": "<image href='data:image/svg+xml;base64,AAAA'/>"}
+        for name, shape in live.items():
+            (folder / name).write_text(SVG % ("9 9", shape))
         for source, why in {"../outside.png": "outside that folder", "linked.png": "outside that folder",
+                            **dict.fromkeys(whole, "cut short"), "bare.svg": "xmlns", **dict.fromkeys(live, "outlines"),
                             str(folder.parent / "outside.png"): "absolute path", "https://example.com/x.png": "address",
                             "data:image/png;base64,AAAA": "address", "renamed.png": "not the kind of image",
                             "notes.txt": "another extension", "absent.png": "does not exist"}.items():
             with self.subTest(source):
                 self.assertRefused(content('<p><img src="%s" alt=""></p>' % source), BODY_LINE, "<img src=", why,
                                    "allowed: a PNG, JPEG, WebP or SVG file inside the folder", folder=folder)
+
+    def test_images_that_add_up_to_more_than_a_document_can_send(self):
+        folder = self.new_folder()
+        for name, size in (("photo.png", 15), ("scan.png", 41)):
+            (folder / name).write_bytes(PNG[:8] + b"\0" * size * 10 ** 6 + b"IEND")
+        photo = '<img src="photo.png" alt="">'
+        self.assertRefused(content("<p>%s</p>\n<p>%s</p>" % (photo * 2, photo)), BODY_LINE + 1, "photo.png", "add up to 45 MB", "40 MB", folder=folder)
+        self.assertRefused(content('<p><img src="scan.png" alt=""></p>'), BODY_LINE, "scan.png", "41 MB", "40 MB", folder=folder)
 
     def test_values_outside_their_range(self):
         schedule = '<div class="schedule" data-periods="8">%s</div>'
@@ -321,6 +433,12 @@ class RefusedContent(Program):
             "period backwards": (schedule % '<span class="block" data-from="3" data-to="2">x</span>', "is after data-to"),
             "block without its schedule": ('<span class="block" data-from="1" data-to="2">x</span>', "belongs inside", "schedule"),
             "near milestones": (schedule % '<ul class="milestones"><li data-at="4">x</li><li data-at="5">x</li></ul>', "4 and 5", "a quarter"),
+            "fewer labels than periods": (schedule % '<div class="schedule-head"><span>1</span><span>2</span></div>', '<div class="schedule-head">: has 2 labels', "8 periods"),
+            "a label outside its element": (schedule % ('<div class="schedule-head">1%s</div>' % ("<span></span>" * 8)), '<div class="schedule-head">: has 9 labels', "8 periods"),
+            "blocks that share a period": (schedule % '<div class="schedule-row"><span class="block" data-from="3" data-to="6">x</span><span class="block" data-from="1" data-to="3">x</span></div>',
+                                           '<div class="schedule-row">: ', "data-from 3 is inside the block before it, 1 to 3"),
+            "periods over one another": (timeline % '<div class="track"><span class="period" data-from="2026-10-12" data-to="2026-11-20"></span><span class="period open" data-from="2026-11-01" data-to="2026-12-20"></span></div>',
+                                         '<div class="track">: ', "data-from 2026-11-01 is inside the period before it, 2026-10-12 to 2026-11-20"),
             "date that does not exist": (timeline % '<div class="timeline-mark" data-on="2026-11-31"><b>x</b></div>', '"2026-11-31"', "YYYY-MM-DD"),
             "date past the timeline": (timeline % '<div class="timeline-mark" data-on="2027-02-01"><b>x</b></div>', "2027-02-01", "2026-10-12 to 2027-01-08"),
             "narrow drawing": ('<figure><svg viewBox="0 0 300 90" role="img" aria-label="x"></svg></figure>', "300 wide", "700"),
@@ -340,6 +458,21 @@ class RefusedContent(Program):
             "too deep": ("<div>" * 5000, "nest more than"),
         })
 
+    def test_parts_that_the_look_would_leave_without_their_place(self):
+        self.refuse({
+            "units in a paragraph": ('<p class="units"><span data-count="2"><b>2 h</b>x</span></p>', "<span> cannot be a part of units", "<div>"),
+            "shares in a list": ('<ul class="share-bar"><li data-share="1">x</li></ul>', "<li> cannot be a part of share-bar", "<div>"),
+            "payments that are not a list": ('<div class="schedule" data-periods="8"><div class="milestones"><p data-at="1">x</p></div></div>', "<p> cannot be a part of milestones", "<li>"),
+            "a piece that is not a section": ('<div class="requirements"><div><h3>x</h3></div></div>', "<div> cannot be a part of requirements", "<section>"),
+            "cards that are not a list": ('<div class="cards"><p>x</p></div>', "<p> cannot be a part of cards", "<li>"),
+            "content of segments": ('<div class="segments" data-done="1" data-total="2"><i>x</i></div>', '<div class="segments">: ', "draws its pieces"),
+            "dates out of the box of their timeline": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"><span data-on="2026-10-12">Oct 12</span></div></div>',
+                                                       '<div class="timeline-head">: ', "one <div>"),
+            "a timeline whose head says nothing": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"></div></div>', '<div class="timeline-head">: ', "one <div>"),
+            "dates in two boxes": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"><div><span data-on="2026-10-12">x</span></div><div><span data-on="2026-11-12">x</span></div></div></div>',
+                                   '<div class="timeline-head">: ', "one <div>"),
+        })
+
     def test_a_row_without_one_of_its_cells(self):
         row = '<div class="timeline-row"><p class="timeline-name">x</p><div class="track">x</div>%s<span class="state">x</span></div>\n'
         line = '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08">\n%s</div>'
@@ -348,8 +481,6 @@ class RefusedContent(Program):
         for name, wrong, right, at, said in (
                 ("timeline", line % (row % '<p class="figure">1</p>' + row % ""), line % (row % '<p class="figure">1</p>' + row % '<p class="figure"></p>'), 2,
                  '<div class="timeline-row">: has 3 cells and another row of its list has 4'),
-                ("items", '<ul class="items">\n%s</ul>' % (item % "" + item % '<span class="code">ABC-61</span>'),
-                 '<ul class="items">\n%s</ul>' % (item % '<span class="code"></span>' + item % '<span class="code">ABC-61</span>'), 1, '<li class="item">: has 1 cell and another row of its list has 2'),
                 ("table", table % "<tr><td>x</td><td>x</td></tr>\n", table % '<tr><td>x</td><td colspan="2">x</td></tr>\n', 2, "<tr>: fills 2 columns and another row of its table fills 3"),
                 ("table with a cell of two rows", table % '<tr><td rowspan="2">x</td><td>x</td><td>x</td></tr>\n<tr><td>x</td></tr>\n',
                  table % '<tr><td rowspan="2">x</td><td>x</td><td>x</td></tr>\n<tr><td>x</td><td>x</td></tr>\n<tr><td>x</td><td>x</td><td>x</td></tr>\n', 3, "<tr>: fills 2 columns")):
@@ -357,6 +488,11 @@ class RefusedContent(Program):
                 self.assertRefused(content(wrong), BODY_LINE + at, said, "leave the cell empty instead of leaving it out")
                 result = self.print_it(content(right))
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_item_starts_with_its_code(self):
+        wrong = {"no code": "<div>x</div>", "a text first": 'Load <span class="code">ABC-61</span>', "only text": "Two <b>bold</b> words", "nothing": ""}
+        self.refuse({name: ('<ul class="items"><li class="item">%s</li></ul>' % inner, '<li class="item">: does not start with its code', '<span class="code"></span>')
+                     for name, inner in wrong.items()})
 
     def test_keys(self):
         for name, text, line, said in (
@@ -404,16 +540,39 @@ class AcceptedContent(Program):
                 result = self.print_it(content(text, cover="" if text.startswith("<header") else COVER))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_the_label_of_a_milestone_makes_room_for_its_neighbor(self):
-        for places, wanted in (((0, 6, 8), ["at-start", "at-end", "at-end"]), ((0, 2, 8), ["at-start", "at-start", "at-end"]),
-                               ((8, 4, 0), ["at-end", None, "at-start"])):
+    def test_a_part_starts_where_the_one_before_it_ends(self):
+        row = '<div class="schedule" data-periods="8"><div class="schedule-row"><b>x</b><span class="block" data-from="1" data-to="3">x</span><span class="block" data-from="4" data-to="6">x</span></div></div>'
+        track = '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="track"><span class="period" data-from="2026-10-12" data-to="2026-11-20"></span>' \
+                '<span class="period open" data-from="2026-11-20" data-to="2026-12-20"></span></div></div>'
+        titles = '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"><div><span data-on="2026-10-12">x</span></div><p class="label">Closes</p><p class="label">Reviewed</p></div></div>'
+        result = self.print_it(content(row + track + titles))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_photo_keeps_its_turn_and_nothing_else_its_camera_wrote(self):
+        turned = b"MM\0*\0\0\0\x08\0\2" + struct.pack(">HHIHH", 0x112, 3, 1, 6, 0) + struct.pack(">HHII", 0x10E, 2, 7, 38) + b"\0\0\0\0PRIVATE"
+        photo = jpeg((0xE0, b"JFIF\0\1\1\0\0\1\0\1\1\1RGB"), (0xE1, b"Exif\0\0" + turned), (0xE1, b"http://ns.adobe.com/xap/1.0/\0PRIVATE"), (0xE2, b"MPF\0PRIVATE"),
+                     (0xE2, b"ICC_PROFILE\0\1\1kept"), (0xED, b"Photoshop 3.0\0PRIVATE"), (0xFE, b"PRIVATE"), after=jpeg() + b"ftypmp42 PRIVATE" * 99)
+        folder = self.new_folder()
+        (folder / "photo.jpg").write_bytes(photo)
+        result = self.print_it(content('<p><img src="photo.jpg" alt="Room"></p>'), folder=folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        printed = base64.b64decode(re.search("data:image/jpeg;base64,([^\"]*)", self.seen.read_text(encoding="utf-8")).group(1))
+        self.assertNotRegex(printed, b"PRIVATE|RGB")
+        self.assertIn(b"ICC_PROFILE\0\1\1kept", printed)
+        self.assertIn(b"Exif\0\0MM\0*\0\0\0\x08\0\1" + struct.pack(">HHIHH", 0x112, 3, 1, 6, 0), printed)
+        image = jpeg()[2:]
+        self.assertTrue(printed.endswith(image), "the image itself changed")
+        self.assertEqual(printed.count(b"\xff\xd9"), 1)
+
+    def test_a_payment_stands_under_its_dot_and_narrower_ones_stand_alike(self):
+        cases = {(8, 4, 0): ["at-end", None, "at-start"], (0, 4): ["at-start", None], (6,): [None], (): [],
+                 (2, 4, 6): [None] * 3, (0, 2, 4): ["at-start"] * 3, (4, 6, 8): ["at-end"] * 3}
+        for places, sides in cases.items():
             with self.subTest(places):
-                items = "".join('<li data-at="%d">x</li>' % at for at in places)
-                result = self.print_it(content('<div class="schedule" data-periods="8"><ul class="milestones">%s</ul></div>' % items))
+                result = self.print_it(content('<div class="schedule" data-periods="8"><ul class="milestones">%s</ul></div>' % "".join('<li data-at="%d">x</li>' % at for at in places)))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                page = self.seen.read_text(encoding="utf-8")
-                self.assertEqual([re.search('class="([^"]*)"', item).group(1) if "class" in item else None
-                                  for item in re.findall("<li data-at[^>]*>", page)], wanted)
+                items = re.findall("<li data-at[^>]*>", self.seen.read_text(encoding="utf-8"))
+                self.assertEqual([re.search('class="([^"]*)"', item).group(1) if "class" in item else None for item in items], sides)
 
     def test_bars_that_are_all_zero_print(self):
         result = self.print_it(content('<div class="column-chart"><div data-value="0"><b>0</b>Nov</div></div>'))
@@ -438,7 +597,7 @@ class Delivery(Program):
         folder = self.with_older_pdf()
         result = self.print_it(content("<p>x</p>", pages="2"), folder=folder, FAKE_PAGES="6,5,4,4,3")
         self.assertEqual(result.returncode, 5)
-        self.assertRegex(result.stderr, "pages, allowed: 2\n  the document: 3 at the tightest spacing, 6 at the normal one")
+        self.assertRegex(result.stderr, "pages, allowed: 2\n  the document: 3 [(]spacing level 4 of 4[)], 6 with the normal spacing")
         self.assertEqual((folder / "doc.pdf").read_bytes(), b"older")
         rejected = Path(re.search(r"The rejected PDF is at (.*)", result.stderr).group(1))
         self.assertEqual(len(page_sizes(rejected)), 3)
@@ -467,10 +626,10 @@ class Delivery(Program):
                 self.assertIn("Page ?", page.read_text(encoding="utf-8"))
 
     def test_a_browser_that_fails_once_is_run_again(self):
-        for name, failed in (("printing", 1), ("measuring", 2)):
+        for name, failed in (("printing", {"FAKE_FAILED_RUN": "1"}), ("measuring", {"FAKE_FAILED_RUN": "2"}), ("no measure", {"FAKE_SILENT_RUN": "2"})):
             with self.subTest(name):
                 before, runs = set(self.temporary.iterdir()), self.new_folder() / "runs"
-                result = self.print_it(content("<p>x</p>"), FAKE_RUNS=str(runs), FAKE_FAILED_RUN=str(failed))
+                result = self.print_it(content("<p>x</p>"), FAKE_RUNS=str(runs), **failed)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(len(runs.read_text().splitlines()), 3)
                 self.assertEqual(len(page_sizes(result.folder / "doc.pdf")), 1)
@@ -482,6 +641,32 @@ class Delivery(Program):
         self.assertEqual(result.returncode, 4)
         self.assertIn("the browser exited with code 7", result.stderr)
         self.assertEqual(len(runs.read_text().splitlines()), 2)
+
+    def test_a_run_that_is_stopped_leaves_no_browser_and_no_temporary_file(self):
+        markdown, requirements = ROOT / "content/skills/create-prd/scripts/render_pdf.py", SKILL / "scripts/print_prd.py"
+        for name, script, sent, code, ignored in (("stopped", SCRIPT, signal.SIGTERM, 143, False), ("its terminal closed", SCRIPT, signal.SIGHUP, 129, False),
+                                                  ("two PDFs", requirements, signal.SIGTERM, 143, False),
+                                                  ("kept after its terminal", SCRIPT, signal.SIGHUP, 143, True), ("another program", markdown, signal.SIGHUP, 129, False)):
+            with self.subTest(name):
+                folder, before = self.new_folder(), set(self.temporary.iterdir())
+                source, started = folder / "doc.html", folder / "started"
+                source.write_text(content("<p>x</p>"), encoding="utf-8")
+                slow = self.browser_script("slow-browser", "#!/bin/sh\necho $$ > '%s'\nexec sleep 30\n" % started)
+                run = subprocess.Popen([sys.executable, "-I", str(script), str(source), "--browser", str(slow)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       env=dict(os.environ, TMPDIR=str(self.temporary)), preexec_fn=(lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) if ignored else None)
+                for _ in range(600):
+                    if started.exists() and started.read_text().strip():
+                        break
+                    time.sleep(.05)
+                run.send_signal(sent)
+                if ignored:
+                    time.sleep(.5)
+                    self.assertIsNone(run.poll(), "nohup keeps a program running")
+                    run.terminate()
+                self.assertEqual(run.wait(timeout=30), code)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(started.read_text()), 0)
+                self.assertEqual(set(self.temporary.iterdir()), before)
 
     def test_a_destination_that_cannot_be_written_is_reported(self):
         folder = self.new_folder()
@@ -528,7 +713,9 @@ class TextChecks(Program):
     def test_a_private_term_stops_the_run_without_a_browser_and_is_never_repeated(self):
         places = {"a block": content("<p>By <b>Org</b>-A</p>"), "an address": content('<p><a href="https://org-a.example">Site</a></p>'),
                   "an id": content('<p id="org-a">x</p>'), "a key": content("<p>x</p>", footer="Org-A"),
+                  "the id nearest to a wrong one": content('<p id="org-a-plan">x {{p:org-b-plan}}</p>'),
                   "content that is not allowed": content('<p class="org-a">x</p>')}
+        self.assertEqual(self.print_it(content("<p>x</p>", lang="en-secret"), "--forbid", "secret", browser=self.top / "absent").returncode, 5)
         for name, text in places.items():
             with self.subTest(name):
                 result = self.print_it(text, "--forbid", "unused", "org-a", browser=self.top / "absent")
@@ -537,6 +724,13 @@ class TextChecks(Program):
                 self.assertIn("line %d: " % BODY_LINE if refused else "--forbid, item 2", result.stderr)
                 self.assertNotIn("org-a", (result.stdout + result.stderr).lower())
                 self.assertEqual([path.name for path in result.folder.iterdir()], ["doc.html"], "a printable page was left")
+
+    def test_a_private_term_in_the_name_of_a_part_stops_the_run(self):
+        part = '<section class="part" data-name="Org-A">%s</section>' % COVER
+        result = self.print_it(content(part, cover=""), "--forbid", "org-a", browser=self.top / "absent")
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertRegex(result.stderr, r'line %d, data-name of <section class="part">' % (BODY_LINE - 1))
+        self.assertNotIn("org-a", (result.stdout + result.stderr).lower())
 
     def test_two_hundred_findings_fit_the_output_and_the_file_it_names_has_them_all(self):
         body = "\n".join('<p class="note">Example Person wrote line %d of this text.</p>' % at for at in range(200))
@@ -560,6 +754,9 @@ class TextChecks(Program):
         result = self.print_it(content("<p>Task ABC-61</p>"), "--source", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"Sources: 2 facts read, 1 not in the document")
+        without_a_pdf = self.print_it(content("<p>Task ABC-61</p>"), "--source", source, browser=self.top / "absent")
+        self.assertEqual(3, without_a_pdf.returncode)
+        self.assertRegex(without_a_pdf.stderr, r"Sources: 2 facts read, 1 not in the document")
         self.assertRegex(result.stdout, r"notes\.md:3 “ABC-77”")
         self.assertNotIn("“ABC-61”", result.stdout)
         source.write_text("%s 26 de septiembre de 2026 is the date.\n" % ("word " * 24), encoding="utf-8")
@@ -645,6 +842,12 @@ class GluedTexts(Program):
             "table": '<table><tbody><tr><td>Load<small>ABC-28</small></td></tr></tbody></table>',
             "choices": '<div class="choices"><span>ABC-29</span><span>One</span></div>',
             "feet and rows": '<div class="tiles"><div class="tile"><h3>x</h3><div class="tile-foot"><b>ABC-30</b><span>One</span></div></div></div><div class="heading-row"><span>ABC-31</span><b>One</b></div>',
+            "requirements": '<div class="requirements"><section><h3><span class="key">ABC-34</span>Load<small>ABC-35</small></h3></section></div>',
+            "phases": '<ol class="phases"><li><b>ABC-36</b>One</li></ol>',
+            "severity": '<div class="severity"><div><p class="label"><b>ABC-37</b>one</p></div><ul class="cards"><li><span class="key">ABC-38</span><span class="page">1</span></li></ul></div>',
+            "index": '<ul class="index"><li><span class="key">ABC-39</span><span>One</span><span class="page">1</span></li></ul>',
+            "finding": '<section class="finding"><div><span class="key">ABC-40</span>One</div><div><p>One<span class="evidence">ABC-41</span></p></div></section>',
+            "evidence": '<table><tbody><tr><td>One<span class="evidence">ABC-42</span></td></tr></tbody></table>',
             "masthead": "", "one word": "<p>AB<b>C-90</b></p>"}
         source = self.new_folder() / "notes.md"
         cover = COVER.replace("<p><b>Quote</b></p>", "<b>ABC-32</b><span>Quote</span>")
@@ -715,6 +918,8 @@ class Brands(Program):
             "key": (content("<p>x</p>", **{long: "x"}), 2, good),
             "the profile has another problem": (content('<p class="zeta-corp">x</p>'), 2, dict(good, areas=7)),
         }
+        cases.update({"the profile: " + key: (content("<p>x</p>"), 2, dict(good, **{key: value})) for key, value in {
+            "logos": {"mark": long + ".svg"}, "colors": {"deep": long}, "areas": [long], long: "x"}.items()})
         for name, (text, code, changes) in cases.items():
             with self.subTest(name):
                 text = text.replace("issuer: Example Company", "brand: org-a")
@@ -726,6 +931,18 @@ class Brands(Program):
                     self.assertIn("privateTerms, item 2", result.stderr)
                     self.assertRegex(result.stderr, "Sources: 2 facts read(?s:.*)ABC-77")  # a private code is no fact
                 self.assertEqual([path.name for path in result.folder.iterdir()], ["doc.html"])
+
+    def test_a_profile_whose_private_terms_cannot_be_read_stops_the_run_before_the_content(self):
+        home = Path(self.config())
+        for name, profile in {"not a list": '{"name": "x", "privateTerms": "zeta-corp"}', "not a text": '{"name": "x", "privateTerms": [["zeta-corp"]]}',
+                              "not JSON": '{"privateTerms": ["zeta-corp"],}'}.items():
+            with self.subTest(name):
+                (home / "hive/brands/org-a/brand.json").write_text(profile, encoding="utf-8")
+                result = self.print_it(content('<p class="zeta-corp">x</p>', issuer=None, brand="org-a"), "--source", self.top / "zeta-corp.md", XDG_CONFIG_HOME=str(home))
+                self.assertEqual(result.returncode, 2)
+                self.assertRegex(result.stderr, r"(?m)^line 6: .*brand\.json")
+                self.assertIn("The content was not checked", result.stderr)
+                self.assertNotIn("zeta", result.stderr)
 
     def test_a_private_term_in_the_name_of_a_file_never_comes_out(self):
         env = {"XDG_CONFIG_HOME": self.config(privateTerms=["zeta-corp"])}
@@ -739,6 +956,7 @@ class Brands(Program):
         self.assertEqual(missing.returncode, 2)
         delivered = self.print_it(text, "--out", inside, **env)
         self.assertEqual(delivered.returncode, 0, delivered.stderr)
+        self.assertRegex(delivered.stdout, r"(?m)^doc\.pdf · 1 page")
         for result in (named, missing, delivered):
             self.assertNotIn("zeta-corp", (result.stdout + result.stderr).lower())
 
@@ -754,13 +972,147 @@ class Lists(Program):
         self.assertEqual(re.findall('<ul class="items" style="--code:([0-9]+)">', page), ["3", "10", "8", "8"])
         self.assertNotIn("--code", re.search("(?s)<html.*?<header", page).group().split("</style>")[-1])
 
+    def test_an_index_measures_its_longest_key(self):
+        index = lambda *keys: '<ul class="index">%s</ul>' % "".join('<li><span class="key">%s</span><span>x</span><span class="page">1</span></li>' % key for key in keys)
+        result = self.print_it(content(index("F9", "F10") + index("P003", "P12")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(re.findall('<ul class="index" style="--code:([0-9]+)">', self.seen.read_text(encoding="utf-8")), ["3", "4"])
+
+    def test_a_sentence_is_one_cell_where_the_look_gives_a_box_to_each_part(self):
+        sentence = "Two <b>bold</b> words, <code>ABC-1</code>"
+        whole = "Two <b>bold</b> words, <code>[^/]*ABC-1.*?</code>"
+        places = {
+            "item": ('<ul class="items"><li class="item"><span class="code"></span>%s</li></ul>', '<span class="code"></span><(\\w+)>%s</\\1></li>'),
+            "item with a detail": ('<ul class="items"><li class="item"><span class="code"></span>%s<small>x</small></li></ul>', '<span class="code"></span><(\\w+)>%s<small>x</small></\\1></li>'),
+            "track": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-row"><div class="track">%s</div></div></div>', '<div class="track"><(\\w+)>%s</\\1></div>'),
+            "block": ('<div class="schedule" data-periods="4"><div class="schedule-row"><span class="block" data-from="1" data-to="4">%s</span></div></div>', '<span class="block"[^>]*><(\\w+)>%s</\\1></span>'),
+            "tile": ('<div class="tiles"><div class="tile"><h3>x</h3>%s</div></div>', '<h3[^>]*>x</h3><(\\w+)>%s</\\1></div>'),
+            "heading of an area": ('<div class="scope"><section><h3>%s <span>9 h</span></h3></section></div>', '<h3[^>]*><(\\w+)>%s ?</\\1><span>9\\sh</span></h3>'),
+        }
+        for name, (body, wanted) in places.items():
+            with self.subTest(name):
+                result = self.print_it(content(body % sentence))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(self.seen.read_text(encoding="utf-8"), wanted % whole)
+        self.print_it(content("<p>x</p>", cover=COVER.replace("<p><b>Quote</b></p>", "<b>Quote</b> of October<br>Valid")))
+        self.assertRegex(self.seen.read_text(encoding="utf-8"), r"</span><(\w+)><b>Quote</b> of October<br>Valid</\1></div>")
+
+
+class Parts(Program):
+    """A document with a part per environment, and what the program adds to each one."""
+
+    FIRST = '<section class="part" data-name="%s">' + COVER + "<p>x</p></section>"
+    SECOND = '<section class="part" data-name="Test"><header class="cover"><h1>Example</h1></header><p>x</p></section>'
+
+    def test_each_part_has_its_pages_and_its_name_beside_the_page_number(self):
+        name = 'A "b" </style> c'
+        result = self.print_it(content(self.FIRST % name.replace('"', "&quot;").replace("<", "&lt;") + self.SECOND + "<p>End.</p>", cover=""))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = self.seen.read_text(encoding="utf-8")
+        self.assertEqual(re.findall('<section class="(part part-[0-9])"', page), ["part part-1", "part part-2"])
+        for at, said in ((1, r'"A \22 b\22  \3c /style\3e  c · "'), (2, '"Test · "')):
+            self.assertIn('.part-%d{ page:part-%d } @page part-%d{ margin-top:0; @bottom-right{ content:%s "Page "' % (at, at, at, said), page)
+        self.assertEqual(page.count("</style>"), 3)
+
+    def test_only_the_first_cover_has_the_name_and_the_drawing(self):
+        mark = {"XDG_CONFIG_HOME": self.config(logos={"mark": "mark.svg"}, files={"mark.svg": SVG % ("9 9", "<path d='M8 0h1v1z'/>")})}
+        for name, keys, env in (("neutral", {}, {}), ("with a mark", {"issuer": None, "brand": "org-a"}, mark)):
+            with self.subTest(name):
+                result = self.print_it(content(self.FIRST % "Production" + self.SECOND, cover="", format="architecture-document", **keys), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                body = self.seen.read_text(encoding="utf-8").split("<header")
+                self.assertEqual([len(re.findall('class="cover-art', cover)) for cover in body[1:]], [1, 0])
+                self.assertEqual([cover.count('class="wordmark"') for cover in body[1:]], [1, 0])
+
+
+class Sections(Program):
+    """The spacing of each section, from one page start to the next, and how many times the browser prints."""
+
+    BODY = '<p>The end, on page {{p:end}}.</p><h2 class="new-page">Two</h2><p>x</p><h2 class="new-page">Three</h2><p id="end">x</p>'
+
+    def run_it(self, body, sections, pages, cover=COVER, **env):
+        """The result, the runs that print and the ones that measure."""
+        log = self.new_folder() / "log"
+        result = self.print_it(content(body, cover=cover, pages=pages), FAKE_SECTIONS=sections, FAKE_LOG=str(log), **env)
+        runs = [json.loads(line) for line in log.read_text().splitlines()]
+        return result, [run for run in runs if not run[0]], [run for run in runs if run[0]]
+
+    def test_only_the_sections_that_need_it_are_tightened(self):
+        for name, sections, pages, levels, said in (
+                ("the first page", "2,2,2,1,1;3,3,3,3,3;1,1,1,1,1", 5, [3, 0, 0], "5 pages · letter · spacing: page 1 at level 3 of 4, the rest normal"),
+                ("no tighter than one level for all", "2,2,2,1,1;8,8,7,7,6;1,1,1,1,1", 9, [3, 2, 0], "9 pages · letter · spacing: page 1 at level 3 of 4, pages 2 to 8 at level 2 of 4, the rest normal"),
+                ("the tightest, in six prints", "1,1,1,1,1;4,4,4,4,2;1,1,1,1,1", 4, [0, 4, 0], "4 pages · letter · spacing: pages 2 and 3 at level 4 of 4, the rest normal"),
+                ("one section instead of two", "2,2,1,1,1;4,4,2,2,2;2,2,1,1,1", 6, [0, 2, 0], "6 pages · letter · spacing: pages 3 and 4 at level 2 of 4, the rest normal"),
+                ("one section although its level is higher", "3,3,3,1,1;4,3,3,2,2;2,1,1,1,1", 5, [3, 3, 0], "5 pages · letter · spacing: page 1 at level 3 of 4, pages 2 and 3 at level 3 of 4, the rest normal"),
+                ("levels that add up to less", "4,3,2,2,2;4,3,3,2,2;3,3,3,1,1", 6, [2, 1, 3], "6 pages · letter · spacing: pages 1 and 2 at level 2 of 4, pages 3 to 5 at level 1 of 4, page 6 at level 3 of 4"),
+                ("the lowest level", "2,2,2,1,1;2,2,2,2,2;2,1,1,1,1", 5, [0, 0, 1], "5 pages · letter · spacing: page 5 at level 1 of 4, the rest normal"),
+                ("all of them", "2,2,1,1,1;2,2,1,1,1;2,2,1,1,1", 3, [2, 2, 2], "3 pages · letter · spacing level 2 of 4")):
+            with self.subTest(name):
+                result, printed, measured = self.run_it(self.BODY, sections, str(pages))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), ["%s · %s" % (result.folder / "doc.pdf", said)])
+                self.assertEqual([printed[-1][1], measured[0][1]], [levels, levels])
+                self.assertEqual(len(printed), max(levels) + 2)
+                end = sum(int(taken.split(",")[level]) for taken, level in list(zip(sections.split(";"), levels))[:2]) + 1
+                self.assertEqual([printed[-1][2], measured[0][2]], [[str(end)]] * 2)
+
+    def test_a_document_that_fits_prints_until_its_page_numbers_settle(self):
+        result, printed, _ = self.run_it(self.BODY, "1,1,1,1,1;2,2,2,2,2;1,1,1,1,1", "4")
+        self.assertIn("spacing level 0 of 4 (normal)", result.stdout)
+        # The first print holds the widest number the document can have, so the true ones never take more room.
+        self.assertEqual(printed, [[False, [0, 0, 0], ["4"]]])
+        result, printed, _ = self.run_it(self.BODY, "1,1,1,1,1;1,1,1,1,1;1,1,1,1,1", "12")
+        self.assertEqual([run[2] for run in printed], [["12"], ["3"]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_document_of_one_section_stops_at_the_first_level_that_fits(self):
+        result, printed, _ = self.run_it("<p>x</p>", "3,3,2,2,1", "2")
+        self.assertEqual([run[1] for run in printed], [[0], [1], [2]])
+        self.assertIn("spacing level 2 of 4", result.stdout)
+        self.assertNotIn(' data-tight="', self.seen.read_text(encoding="utf-8").split("</style>")[-1])
+
+    def test_a_document_that_never_fits_is_printed_six_times_at_most(self):
+        result, printed, _ = self.run_it(self.BODY, "3,3,3,3,2;2,2,2,2,2;2,2,2,2,2", "5")
+        self.assertEqual(result.returncode, 5)
+        self.assertIn("in 1 check.", result.stderr)
+        self.assertRegex(result.stderr, "the document: 6 [(]spacing level 4 of 4[)], 7 with the normal spacing", result.stderr)
+        self.assertLessEqual(len(printed), 6)
+
+    def test_page_numbers_that_never_settle_stop_the_delivery(self):
+        log = self.new_folder() / "log"
+        result = self.print_it(content('<p id="end">The end, on page {{p:end}}.</p>'), FAKE_PAGES="2", FAKE_RESTLESS="1", FAKE_LOG=str(log))
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertIn("{{p:end}}: the PDF does not say its page", result.stderr)
+        self.assertEqual(len(log.read_text().splitlines()), 7)  # six that print and one that measures
+
+    def test_without_the_places_of_its_sections_one_level_holds_for_all(self):
+        result, printed, _ = self.run_it(self.BODY.replace(", on page {{p:end}}", ""), "2,2,1,1,1;1,1,1,1,1;1,1,1,1,1", "3", FAKE_NO_DESTS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(printed[-1][1], [2, 2, 2])
+
+    def test_where_a_section_starts(self):
+        parts = Parts.FIRST % "Production" + Parts.SECOND
+        for name, cover, body, count in (("parts and what follows them", "", parts + "<p>End.</p><p>x</p>", 3), ("a new page inside a part", "", parts.replace("<p>x</p>", '<p>x</p><h2 class="new-page">x</h2>', 1), 3),
+                                         ("inside a block without a class", COVER, '<div><p>x</p><h2 class="new-page">x</h2><p>x</p></div><p>x</p>', 2)):
+            with self.subTest(name):
+                sections = ";".join(["2,1,1,1,1"] + ["1,1,1,1,1"] * (count - 1))
+                result, printed, _ = self.run_it(body, sections, str(count), cover=cover)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(printed[-1][1], [1] + [0] * (count - 1))
+
+    def test_every_block_of_a_tight_section_and_no_other_carries_its_level(self):
+        self.run_it('<ul><li>x</li></ul><div><p>x</p><h2 class="new-page">x</h2><p>x</p></div><p>x</p>', "2,1,1,1,1;1,1,1,1,1", "2")
+        page = self.seen.read_text(encoding="utf-8")
+        self.assertEqual(re.findall('<([a-z0-9]+)[^>]* data-tight="1"', page.split("</style>")[-1]), ["header", "ul", "p"])
+        self.assertIn('[data-tight="1"]{ --gap:.86; }', page)
+
 
 class Measuring(Program):
     """What the program does with the answer of the browser that measured the page."""
 
     def test_every_failed_check_comes_out_in_one_run(self):
         measured = {"check": "type size", "allowed": "8 pt or more", "found": "7 pt", "text": "Small", "line": BODY_LINE,
-                    "tag": "p", "classes": "note title-1"}
+                    "tag": "p", "classes": "note title-1 part-1"}
         result = self.print_it(content('<p class="note" id="a">Small, page {{p:a}}</p>', pages="1"), FAKE_PAGES="2,2,2,2,2", FAKE_NO_DESTS="1",
                                FAKE_MEASURE=json.dumps({"findings": [measured]}))
         self.assertEqual(result.returncode, 5)
@@ -867,6 +1219,12 @@ EDGE = 251  # letters of a footer that fits beside “Page 1 of 1” and not bes
 NOTE = '<p>Before the note.</p>\n<p class="note">A small text under a block.</p>'
 ROWS = "<table><tbody>\n<tr><td>One</td><td>x</td></tr>\n<tr><td>Two</td><td>x</td></tr>\n<tr><td>Three</td><td>x</td></tr>\n</tbody></table>"
 DRAWING = '<figure><svg viewBox="0 0 %d 100" role="img" aria-label="x">\n<rect class="%s" x="20" y="20" width="%d" height="60"/>\n<text class="name" x="40" y="55">%s</text>\n</svg></figure>'
+# Two boxes at the ends of a drawing and one in the middle, over the wires.
+WIRES = ('<figure><svg viewBox="0 0 700 130" role="img" aria-label="x">\n%s\n<rect class="box" x="20" y="20" width="100" height="60"/><text class="name" x="40" y="55">Web</text>'
+         '<rect class="box" x="250" y="10" width="110" height="80"/><text class="name" x="270" y="55">%s</text><rect class="box" x="600" y="20" width="90" height="60"/><text class="name" x="%d" y="126">Mail</text></svg></figure>')
+SEVERITY = "".join('<div class="severity"><div><p class="value">1</p><p class="label"><b>High</b>x</p></div>\n<ul class="%s">%s</ul></div>\n' % (kind, items) for kind, items in (
+    ("cards", '<li><span class="key">F1</span><span class="page">1</span><p>One</p></li>' * 3), ("cards", '<li><span class="key">F4</span><span class="page">1</span><p>A longer text</p></li>' * 4),
+    ("index", '<li><span class="key">F9</span><span>One of the texts</span><span class="page">2</span></li>' * 3)))
 # Each document with one defect: the body, the rule it needs in a copy of base.css, the line and the element that the
 # message names, its check with the limit, and the measure.
 DEFECTS = {
@@ -888,6 +1246,8 @@ DEFECTS = {
                                       "text over the drawing of the cover, allowed: no overlap", "it reaches the drawing"),
     "small type": (NOTE, ".note{ font-size:7pt; }", 1, '<p class="note">', "type size, allowed: 8 pt or more", "7 pt"),
     "small type in a drawing": (DRAWING.replace("figure>", "div>") % (1400, "box", 600, "Rules"), "", 2, '<text class="name">', "type size, allowed: 8 pt or more", r"[4-6](\.\d)? pt"),
+    "a drawing taller than a page": ('<figure><svg viewBox="0 0 700 1400" role="img" aria-label="x">\n<text class="name" x="40" y="1380">Rules</text>\n</svg></figure>', "", 1, '<text class="name">',
+                                     "type size, allowed: 8 pt or more", r"[4-6](\.\d)? pt"),
     "a crooked column": (ROWS, "tr:nth-child(2) > td:first-child{ padding-left:3pt; }", 2, "<td>", "alignment of a column, allowed: 1.5 px or less",
                          r"4 px apart by the left edge in column 1 of its table"),
     "blocks that start at different heights": ('<div class="columns" data-cols="2">\n<p>One</p>\n<p>Two</p>\n</div>', ".columns > :last-child{ margin-top:3pt; }", 2, "<p>",
@@ -905,8 +1265,10 @@ DEFECTS = {
     "tiles whose texts are uneven": ('<div class="tiles" data-cols="2">\n<div class="tile"><h3>One</h3>\n<p>x</p></div>\n<div class="tile"><h3>Two</h3>\n<p>x</p></div>\n</div>', ".tile:last-child > p{ margin-top:3pt; }", 4, "<p>",
                                      "start of sibling blocks, allowed: 1.5 px or less", "4 px between the tops of the same part of each block"),
     "faint text": (NOTE, ".note{ color:#999; }", 1, '<p class="note">', "contrast, allowed: 4.5:1 or more", r"2\.8\d:1, #999999 on #ffffff"),
+    "a text without color": ('<div class="compare"><div>\n<p class="label">Before <em>signing</em></p></div></div>', ".compare em{ color:transparent; }", 1, "<em>",
+                             "contrast, allowed: 4.5:1 or more", "1:1, #ffffff on #ffffff"),
     "dark text on a dark box": (DRAWING % (700, "box main", 400, "Rules"), "", 2, '<text class="name">', "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
-    "text whose end is on a dark shape": ('<p><svg viewBox="0 0 700 100">\n<circle class="box main" cx="220" cy="50" r="45"/>\n<text class="name" x="40" y="55">Reservations and rules</text>\n</svg></p>', "", 2, '<text class="name">',
+    "text whose end is on a dark shape": ('<p><svg viewBox="0 0 700 100">\n<circle cx="220" cy="50" r="45"/>\n<text class="name" x="40" y="55">Reservations and rules</text>\n</svg></p>', "", 2, '<text class="name">',
                                           "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
     "parts of a bar with one gray": ('<div class="units">\n<div class="area-1" data-count="2"></div>\n<div class="area-1" data-count="1"></div>\n</div>', "", 2, '<div class="area-1">',
                                      "contrast in gray, allowed: 1.2:1 or more, or a label on each", "1:1 between parts 1 and 2 of the bar"),
@@ -919,21 +1281,45 @@ DEFECTS = {
     "a drawing past the margin": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<rect class="box" x="600" y="20" width="300" height="60"/>\n</svg></figure>', "", 1, '<rect class="box">',
                                   "block past the page margin, allowed: inside the margins", r"[\d.]+ px past the margin"),
     "a block over another": ('<div class="schedule" data-periods="6"><div class="schedule-row"><b>x</b>\n<span class="block" data-from="1" data-to="3">Search and booking of rooms</span>\n'
-                             '<span class="block" data-from="2" data-to="6">x</span></div></div>', "", 1, '<span class="block">', "text under something else, allowed: nothing painted over it", '<span class="block"> covers it'),
+                             '<span class="block" data-from="4" data-to="6">x</span></div></div>', ".block + .block{ margin-left:-40mm; }", 1, '<span class="block">', "text under something else, allowed: nothing painted over it", '<span class="block"> covers it'),
     "a figure under a state": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08">\n<div class="timeline-row"><p class="timeline-name">x</p><div class="track"></div>\n'
                                '<p class="figure">1,204 of 3,404</p><span class="state good">Done</span></div></div>', "", 2, '<p class="figure">', "text under something else, allowed: nothing painted over it", '<span class="state good"> covers it'),
     "a shape over a text": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<text class="name" x="40" y="55">Reservations</text>\n<rect class="box" x="20" y="20" width="400" height="60"/>\n</svg></figure>', "", 1, '<text class="name">',
                             "text under something else, allowed: nothing painted over it", '<rect class="box"> covers it'),
-    "a shape over the foot of a text": ('<figure><svg viewBox="0 0 700 120" role="img" aria-label="x">\n<text class="name" x="40" y="55">Reservations</text>\n<circle class="box main" cx="75" cy="80" r="28.5"/>\n</svg></figure>', "", 1, '<text class="name">',
-                                        "text under something else, allowed: nothing painted over it", '<circle class="box main"> covers it'),
+    "a shape over the foot of a text": ('<figure><svg viewBox="0 0 700 120" role="img" aria-label="x">\n<text class="name" x="40" y="55">Reservations</text>\n<circle cx="75" cy="80" r="28.5"/>\n</svg></figure>', "", 1, '<text class="name">',
+                                        "text under something else, allowed: nothing painted over it", "<circle> covers it"),
     "an image over a text, far down the page": ("<p>x</p>" * 150 + '\n<p class="note">Rooms</p>\n<figure><img src="wide.svg" alt=""></figure>', "figure{ margin-top:-20mm; }", 1, '<p class="note">',
                                                  "text under something else, allowed: nothing painted over it", "<img> covers it"),
     "an amount away from its column": ('<table><tbody>\n<tr><td>x</td><td>x</td><td class="number">$10.00</td></tr>\n<tr><td>x</td><td>x</td><td class="number">$20.00</td></tr>\n'
                                        '<tr><td colspan="2">Total</td><td>$30.00</td></tr>\n</tbody></table>', "", 3, "<td>", "alignment of a column, allowed: 1.5 px or less", r"[\d.]+ px apart by the \w+ edge in column 3 of its table"),
+    "a total under the column of the names": ('<table><tbody>\n<tr><td>One</td><td>x</td><td class="number">$10.00</td></tr>\n<tr><td>Two</td><td>x</td><td class="number">$20.00</td></tr>\n'
+                                             '<tr><td>Total</td><td colspan="2">MXN 30.00</td></tr>\n</tbody></table>', "", 3, "<td>", "alignment of a column, allowed: 1.5 px or less", r"[\d.]+ px apart by the \w+ edge in column 3 of its table"),
+    "a text longer than its circle": ('<figure><svg viewBox="0 0 700 200" role="img" aria-label="x">\n<circle class="box" cx="100" cy="100" r="60"/>\n<text class="name middle" x="100" y="105">Reservations and rules</text>\n</svg></figure>', "", 2, '<text class="name middle">',
+                                      "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "a text past the sides of a diamond and not its corners": ('<figure><svg viewBox="0 0 700 200" role="img" aria-label="x">\n<polygon class="box" points="200,20 380,100 200,180 20,100"/>\n<text class="name middle" x="200" y="60">Reservations and rules</text>\n</svg></figure>', "", 2, '<text class="name middle">',
+                                                               "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "an image that draws nothing": ('<figure>\n<img src="broken.svg" alt="x"></figure>', "", 1, "<img>", "image, allowed: one the browser can draw", "it draws nothing"),
     "a text across the edge of a box": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<rect class="box" x="200" y="20" width="200" height="60"/>\n<text class="name" x="220" y="23">Reservations</text>\n</svg></figure>', "", 2, '<text class="name">',
                                  "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
     "a text that leaves an inner box": ('<figure><svg viewBox="0 0 700 200" role="img" aria-label="x">\n<rect class="box zone" x="20" y="20" width="600" height="160"/><rect class="box" x="100" y="50" width="100" height="60"/>\n'
                                         '<text class="name" x="110" y="85">Reservations and rules of use</text>\n</svg></figure>', "", 2, '<text class="name">', "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "a crooked list beside a count": (SEVERITY, ".severity:nth-of-type(3) > .index{ padding-left:3pt; }", None, 'line %d, <ul class="index">' % (BODY_LINE + 5), "alignment of a column, allowed: 1.5 px or less",
+                                       r"4 px apart by the \w+( edge)? in column 2 of its rows"),
+    "a crooked state in a flexible box of one block": ('<ul class="items">\n%s</ul>' % ('<li class="item"><span class="code">ABC-61</span>\n<div><p><b>Load</b> <span class="state">Open</span></p></div></li>\n' * 3),
+                                                       ".item > div{ display:flex; } .item:nth-child(2) .state{ margin-left:9pt; }", 4, "<div>", "alignment of a column, allowed: 1.5 px or less",
+                                                       r"8 px apart by the \w+( edge)? in column 2 of its rows, piece 2 of its cell"),
+    "a wire across a box": (WIRES % ('<path class="wire" d="M120 50H600"/>', "Rules", 200), "", 1, '<path class="wire">', "wire across a box, allowed: around every box but its start and its end", "crosses the box of “Rules”"),
+    "a wire of lines across a round box": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<polyline class="wire plain" points="20,50 600,50"/>\n<circle class="box" cx="300" cy="50" r="30"/></svg></figure>', "", 1, '<polyline class="wire plain">',
+                                            "wire across a box, allowed: around every box but its start and its end", "crosses a box without a name"),
+    "a wire that leaves its box through another": (WIRES % ('<path class="wire" d="M70 50V95H300V20H600V50"/>', "Rules", 200), "", 1, '<path class="wire">', "wire across a box, allowed: around every box but its start and its end", "crosses the box of “Rules”"),
+    "a text on a wire": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<path class="wire" d="M112 10V90"/>\n<text class="detail" x="100" y="54">every hour</text></svg></figure>', "", 2, '<text class="detail">',
+                         "text on a wire, allowed: beside it", "a wire passes through it"),
+    "a wire over its own box and under its text": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<rect class="box" x="20" y="20" width="100" height="60"/><path class="wire" d="M30 46.5H600"/>\n<text class="name" x="40" y="55">Web</text></svg></figure>', "", 2, '<text class="name">',
+                                                   "text on a wire, allowed: beside it", "a wire passes through it"),
+    "a text that a thick wire grazes": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<path class="wire main" d="M20 50H600"/>\n<text class="detail" x="100" y="48.7">HTTPS</text></svg></figure>', "", 2, '<text class="detail">',
+                                        "text on a wire, allowed: beside it", "a wire passes through it"),
+    "a mark outside the margin": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<circle class="mark" cx="712" cy="50" r="10"/></svg></figure>', "", 1, '<circle class="mark">',
+                                  "block past the page margin, allowed: inside the margins", r"[\d.]+ px past the margin"),
     "a typeface of the machine": (NOTE, ".note{ font-family:monospace; }", None, "the PDF", "typeface, allowed: Figtree, IBM Plex Mono, Outfit", r"[A-Z]\w+"),
     "a title that comes out twice": ('<h2 class="new-page">Second part</h2><p>x</p>', "tall headings", 0, '<h2 class="new-page">',
                                      "bookmark, allowed: one per heading, with its text once", "“Second part ?Second part”|“Second part”, one more"),
@@ -1006,6 +1392,14 @@ class MeasuredDefects(Program):
                 '<div class="segments" data-done="3" data-partial="1" data-total="6"></div>'
                 '<div class="share-bar"><div data-share="50"><b>50 %</b>One</div><div data-share="50"><b>50 %</b>Two</div></div>'
                 '<div class="share-bar"><div data-share="50"></div><div class="open" data-share="25"></div><div class="open" data-share="25"></div></div>'),
+            "shares of other sizes one under another": "".join(
+                '<div class="share-bar"><div data-share="%d"><b>One</b>x</div><div data-share="%d"><b>Two</b>x</div></div>' % shares for shares in ((40, 60), (70, 30))),
+            "small letters in small text": "".join(
+                "<%s>120 m<sup>2</sup>, H<sub>2</sub>O and <small>USD</small></%s>" % (tag, tag.split()[0]) for tag in ('p class="note"', 'p class="label"', "figcaption")).replace("<figcaption>", '<figure><img src="wide.svg" alt="x"><figcaption>').replace("</figcaption>", "</figcaption></figure>")
+                + "<table><tbody><tr><td>120 m<sup>2</sup>, H<sub>2</sub>O</td></tr></tbody></table>",
+            "every place of three payments": "".join(
+                '<div class="schedule" data-periods="8"><ul class="milestones">%s</ul></div>' % "".join('<li data-at="%d"><b>$420,200.00 <small>USD</small></b>30 %% when the client accepts the rules</li>' % at for at in places)
+                for places in itertools.combinations(range(9), 3) if places[0] + 1 < places[1] < places[2] - 1),
             "bars of parts one under another": (
                 '<div class="units"><div class="area-1" data-count="2"><b>2 h</b>x</div><div class="area-2" data-count="1"><b>1 h</b>x</div></div>'
                 '<div class="units"><div class="area-1" data-count="1"><b>1 h</b>x</div><div class="area-2" data-count="2"><b>2 h</b>x</div></div>'),
@@ -1018,22 +1412,47 @@ class MeasuredDefects(Program):
             "a drawing that cuts what is outside": '<p><svg viewBox="0 0 700 100"><rect class="box" x="600" y="20" width="300" height="60"/></svg></p>',
             "a table with a cell of two rows": ('<table><tbody><tr><td rowspan="2">Rooms</td><td>x</td><td class="number">$10.00</td></tr><tr><td>x</td><td class="number">$2.00</td></tr>'
                                                  '<tr><td colspan="2">Total</td><td class="number">$12.00</td></tr></tbody></table>'),
+            "cells over several columns": (
+                '<table><thead><tr><th>x</th><th>x</th><th colspan="2">2026</th></tr></thead><tbody><tr><td colspan="4"><b>2025</b></td></tr><tr><td>One</td><td>x</td><td>x</td><td class="number">$10.00</td></tr>'
+                '<tr><td>Note</td><td colspan="3">12 days and 3 visits are agreed with the client</td></tr><tr><td>Note</td><td colspan="2">12 days</td><td class="number">$2.00</td></tr>'
+                '<tr><td colspan="3" class="number">Total</td><td class="number">$12.00</td></tr><tr><td>Total</td><td colspan="3" class="number">$12.00 MXN</td></tr></tbody></table>'),
+            "labels inside round pieces and beside them": (
+                '<figure><svg viewBox="0 0 700 200" role="img" aria-label="x"><circle class="box" cx="100" cy="100" r="60"/><text class="name middle" x="100" y="105">Rooms</text>'
+                '<ellipse class="box" cx="300" cy="100" rx="90" ry="50"/><text class="name middle" x="300" y="105">Reservations</text><text class="detail" x="372" y="62">rules</text>'
+                '<polygon class="box" points="500,20 590,100 500,180 410,100"/><text class="name middle" x="500" y="105">Rooms</text>'
+                '<path class="box" d="M610 60a40 12 0 0 1 80 0v80a40 12 0 0 1 -80 0z"/><text class="name middle" x="650" y="110">Mail</text></svg></figure>'),
             "labels beside a wire and on the edge of a zone": (
                 '<figure><svg viewBox="0 0 700 200" role="img" aria-label="x"><rect class="box zone" x="20" y="60" width="600" height="120"/><rect class="box" x="60" y="45" width="200" height="30"/><text class="name" x="70" y="65">Reservations</text>'
                 '<rect class="box" x="60" y="100" width="100" height="50"/><text class="name" x="70" y="130">Web</text><path class="wire" d="M160 125 H400"/><text class="detail" x="200" y="118">every hour</text>'
                 '<rect class="box" x="400" y="100" width="100" height="50"/><text class="name" x="410" y="130">Mail</text></svg></figure>'),
+            "a list of cards and an index of two columns": SEVERITY,
+            "wires that share a stretch, cross a zone, start inside a box and pass by a circle": (
+                '<figure><svg viewBox="0 0 700 220" role="img" aria-label="x"><rect class="box zone" x="150" y="5" width="300" height="200"/><path class="wire" d="M70 50H597"/><path class="wire" d="M120 50H140V170H597"/>'
+                '<path class="wire plain" d="M382 60V82H410"/><circle class="box" cx="350" cy="110" r="40"/><rect class="box" x="20" y="20" width="100" height="60"/><text class="name" x="40" y="55">Web</text>'
+                '<text class="detail" x="200" y="40">every hour</text><rect class="box" x="600" y="20" width="90" height="60"/><rect class="box" x="600" y="140" width="90" height="60"/>'
+                '<path class="wire" d="M645 80V137"/><circle class="mark" cx="645" cy="80" r="10"/><text class="mark-number" x="645" y="84">1</text></svg></figure>'),
+            "a mark on the corner of a box at the margin": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x"><rect class="box" x="500" y="20" width="200" height="60"/><text class="name" x="520" y="55">Mail</text>'
+                                                             '<circle class="mark" cx="697" cy="23" r="10"/><text class="mark-number" x="697" y="27">1</text></svg></figure>'),
             "two headings with one text": "<h2>Conditions</h2><p>x</p><h2>Conditions</h2><p>x</p>",
             "text that imitates the answer of the meter": "<p>const FENCE = '00000000000000000000000000000000'; eyJmaW5kaW5ncyI6W119 {\"findings\": []}</p>",
         }
         documents = {name: (content(body), SCRIPT) for name, body in bodies.items()}
         # Their typefaces are taller than their letters: the boxes of these two lines meet and the letters do not.
         documents["lines set close"] = (content(NOTE), self.seeded(".note{ margin-top:-11pt; }"))
+        strip = '<div class="strip"><div class="compare"><div><p class="value"><s>4</s><em>to</em>9</p><p class="label">Before <em>signing</em></p></div></div></div>\n</header>'
+        documents["a comparison with an accent in its label"] = (content("<p>x</p>", cover=COVER.replace("</header>", strip)), SCRIPT)
         for name in ("quote", "architecture-document", "audit-report", "prd-document"):
             cover = COVER.replace("Example<", "The opening of the three branches moves to the second week of January<")
             documents["a long title beside the drawing of " + name] = (content("<p>x</p>", cover=cover, format=name), SCRIPT)
         for name, result in self.side_by_side(documents).items():
             with self.subTest(name):
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_large_image_is_measured(self):
+        folder = self.new_folder()
+        (folder / "large.png").write_bytes(LARGE_PNG)
+        result = self.print_it(content('<figure><img src="large.png" alt="x"></figure>'), folder=folder, browser=self.real)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_an_image_past_the_margin_stops_the_delivery(self):
         result = self.print_it(content('<figure><img src="wide.svg" alt="x"></figure>'), script=self.seeded("img{ max-width:none; }"), browser=self.real)
@@ -1044,7 +1463,9 @@ class MeasuredDefects(Program):
         pages = '<p class="new-page">x</p>' * 9
         cases = {"fits": ("Example quote " * 7, "", 0), "too long": ("Example quote " * 100, "", 5), "a long word": ("W" * 160, "", 5),
                  "fits with one page": ("l" * EDGE, "", 0), "too long with ten": ("l" * EDGE, pages, 5)}
-        results = self.side_by_side({name: (content("<p>x</p>" + more, footer=footer.strip()), SCRIPT) for name, (footer, more, _) in cases.items()})
+        cases["too long with the name of its part"] = ("l" * EDGE, "part", 5)
+        results = self.side_by_side({name: (content(Parts.FIRST % "Test", cover="", footer=footer) if more == "part" else content("<p>x</p>" + more, footer=footer.strip()), SCRIPT)
+                                     for name, (footer, more, _) in cases.items()})
         for name, (_, _, code) in cases.items():
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, code, results[name].stderr)
@@ -1055,43 +1476,78 @@ class MeasuredDefects(Program):
         text = re.sub("(?m)^issuer: .*", "brand: org-a", (SKILL / "assets/print/examples/quote-project.html").read_text(encoding="utf-8"))
         parts = content('<div class="units">\n<div class="area-1" data-count="2"></div>\n<div class="area-2" data-count="1"></div>\n</div>', issuer=None, brand="org-a")
         near, symbol = self.seeded(".cover h1{ position:relative; left:100mm; }"), content("<p>x</p>", issuer=None, brand="org-a")
-        mark = lambda shape: {"XDG_CONFIG_HOME": self.config(logos={"mark": "mark.svg"}, files={"mark.svg": SVG % ("9 9", shape)})}
+        corner = self.seeded(".cover h1{ position:absolute; top:14mm; right:3mm; }")
+        mark = lambda shape, size="9 9": {"XDG_CONFIG_HOME": self.config(logos={"mark": "mark.svg"}, files={"mark.svg": SVG % (size, shape)})}
         colors = lambda deep, **more: {"XDG_CONFIG_HOME": self.config(colors={"deep": deep}, **more)}
+        fade = "<linearGradient id='fade'><stop stop-color='#10131c'/><stop offset='1' stop-color='#3b1d5e'/></linearGradient>"
+        drawn = lambda key, *shapes: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={key: "logo.svg"}, files={
+            "logo.svg": SVG % ("9 3", fade + "".join("<path fill='%s' d='%s'/>" % shape for shape in shapes))})}
+        logo, whole = lambda *shapes: drawn("onDark", *shapes), "M0 0h9v3H0z"
+        icon, name, inside = "M0 0h3v3H0z", "M4 0h1v3H4z M6 0h1v3H6z M8 0h1v3H8z", "M1 1h1v1H1z"
         results = self.side_by_side({
             "neutral": (text, SCRIPT, colors("#1f2a37")), "red": (text, SCRIPT, colors("#8a1f1f")), "amber": (text, SCRIPT, colors("#7a4a00")),
             "areas with one gray": (parts, SCRIPT, colors("#1f2a37", areas=["#5a2d82", "#5a2d82"])),
             "symbol under the title": (symbol, near, mark("<path fill='#345' d='M0 0h9v9H0z'/>")),
-            "symbol beside the title": (symbol, near, mark("<path fill='#345' d='M8 0h1v1H8z'/>"))})
+            "symbol beside the title": (symbol, near, mark("<path fill='#345' d='M8 0h1v1H8z'/>")),
+            "narrow symbol": (symbol, corner, mark("<path fill='#345' d='M0 0h1v6H0z'/>", "1 6")),
+            "flat symbol": (symbol, corner, mark("<path fill='#345' d='M0 0h6v1H0z'/>", "6 1")),
+            "light logo": (symbol, SCRIPT, logo(("#dddddd", whole))), "dark logo": (symbol, SCRIPT, logo(("#111111", whole))),
+            "white letter on a black tile": (symbol, SCRIPT, logo(("#000000", icon), ("#ffffff", inside))),
+            "tile of the color of the cover": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside))),
+            "tile that fades": (symbol, SCRIPT, logo(("url(#fade)", whole), ("#ffffff", inside))),
+            "black name on a tile": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside), ("#111111", name.replace("0h1v3", "1h1v1")))),
+            "violet icon beside a white name": (symbol, SCRIPT, logo(("#6d28d9", icon), ("#ffffff", name))),
+            "name of the color of the cover": (symbol, SCRIPT, logo(("#f28c28", icon), ("#1f2a37", name))),
+            "black name": (symbol, SCRIPT, logo(("#f28c28", icon), ("#111111", name))),
+            "symbol of the color of the cover": (symbol, SCRIPT, drawn("mark", ("#1f2a37", icon)))})
         pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
-        for name in ("neutral", "red", "amber", "symbol beside the title"):
+        for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "white letter on a black tile", "tile of the color of the cover", "tile that fades",
+                     "violet icon beside a white name"):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 0, results[name].stderr)
-                self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), 1 if "symbol" in name else pages)
-        for name, said in (("areas with one gray", "contrast in gray"), ("symbol under the title", "text over the drawing of the cover")):
+                self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), pages if name in ("neutral", "red", "amber") else 1)
+        for name, said in (("areas with one gray", "contrast in gray"), ("symbol under the title", "text over the drawing of the cover"),
+                           ("narrow symbol", "text over the drawing of the cover"), ("flat symbol", "text over the drawing of the cover"),
+                           ("dark logo", "logo, allowed: every part of it at 2:1 or more against the cover, or on one that is"), ("name of the color of the cover", "50 % of its width cannot be seen on the cover"),
+                           ("black name", "50 % of its width cannot be seen on the cover"), ("black name on a tile", "35 % of its width cannot be seen on the cover"),
+                           ("symbol of the color of the cover", "100 % of its width cannot be seen on the cover")):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 5, results[name].stderr)
                 self.assertIn(said, results[name].stderr)
+
+    def answer(self, body, value):
+        """What a script answers about the page of a document, laid out by the installed browser."""
+        result = self.print_it(content(body))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page, folder = self.seen.read_text(encoding="utf-8"), self.new_folder()
+        script = "<script>document.documentElement.textContent = 'ANSWER' + JSON.stringify((() => { %s })()) + 'END';</script>" % value
+        (folder / "page.html").write_text(re.sub("<meta http-equiv[^>]*>", "", page) + script, encoding="utf-8")
+        said = subprocess.run([self.real, "--headless", "--disable-gpu", "--no-first-run", "--proxy-server=127.0.0.1:9", "--user-data-dir=%s" % (folder / "profile"),
+                               "--dump-dom", (folder / "page.html").as_uri()], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", timeout=60).stdout
+        return page, json.loads(html.unescape(re.search("ANSWER(.*?)END", said).group(1)))
+
+    def test_a_share_is_as_wide_as_its_part_of_the_whole(self):
+        shares = (30, 30, 39, 1), (0.2, 0.6)
+        body = "".join('<div class="share-bar">%s</div>' % "".join('<div data-share="%s">%s</div>' % (share, "<b>x</b>" if share != 1 else "") for share in bar) for bar in shares)
+        _, bars = self.answer(body, "return [...document.querySelectorAll('.share-bar')].map((bar) => [...bar.children].map((part) => parseFloat(getComputedStyle(part, '::before').width)));")
+        for bar, widths in zip(shares, bars):
+            for share, width in zip(bar, widths):
+                self.assertAlmostEqual(width / sum(widths), share / sum(bar), delta=.002)
+            self.assertGreater(sum(widths), 600)  # of the 688 px of the page
 
     def test_a_code_stays_on_one_line_and_a_path_does_not(self):
         codes, path = ("ABC-61", "L13-34", "2026-12-26"), "src/app-2/components/example/booking-7.ts"
         places = '<p>%s</p><p><b>%s</b></p><ul><li>%s</li></ul><table><tbody><tr><td>%s</td></tr></tbody></table><h3>%s</h3><p>(%s)</p>'
         body = "".join('<div class="columns" data-cols="6">%s</div>' % "".join(
             "<div>%s</div>" % (places % (("%s %s" % ("x" * at, code),) * 6)) for at in range(1, 13)) for code in codes)
-        text = content(body + '<div class="columns" data-cols="6"><p>%s</p><p><a href="https://example.com/a-1">x</a></p></div>' % path)
-        self.assertEqual(self.print_it(text).returncode, 0)
-        page = self.seen.read_text(encoding="utf-8")
-        self.assertEqual(page_text(page).count("ABC-61"), 72, "the characters of a code change")
-        self.assertIn('href="https://example.com/a-1"', page)
-        script = """<script>const lines = {}, walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        body += '<div class="columns" data-cols="6"><p>%s</p><p><a href="https://example.com/a-1">x</a></p></div>' % path
+        page, lines = self.answer(body, """const lines = {}, walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             while (walk.nextNode()) for (const word of walk.currentNode.data.matchAll(/ABC-61|L13-34|2026-12-26|src\\/\\S+/g)) {
               const range = document.createRange(); range.setStart(walk.currentNode, word.index); range.setEnd(walk.currentNode, word.index + word[0].length);
               lines[word[0]] = Math.max(lines[word[0]] || 0, new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size); }
-            document.documentElement.textContent = "LINES" + JSON.stringify(lines) + "END";</script>"""
-        folder = self.new_folder()
-        (folder / "page.html").write_text(re.sub("<meta http-equiv[^>]*>", "", page) + script, encoding="utf-8")
-        said = subprocess.run([self.real, "--headless", "--disable-gpu", "--no-first-run", "--proxy-server=127.0.0.1:9", "--user-data-dir=%s" % (folder / "profile"),
-                               "--dump-dom", (folder / "page.html").as_uri()], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", timeout=60).stdout
-        lines = json.loads(html.unescape(re.search("LINES(.*?)END", said).group(1)))
+            return lines;""")
+        self.assertEqual(page_text(page).count("ABC-61"), 72, "the characters of a code change")
+        self.assertIn('href="https://example.com/a-1"', page)
         self.assertEqual({code: lines[code] for code in codes}, dict.fromkeys(codes, 1))
         self.assertGreater(lines[path], 1)
 
@@ -1107,7 +1563,7 @@ class MeasuredDefects(Program):
         blocks = "".join(re.search(r"(?s)\*\*%s.*?```html\n(.*?)```" % name, contract).group(1) for name in ("What changed", "What is missing"))
         documents, most = {}, {}
         examples = sorted((SKILL / "assets/print/examples").glob("*.html"))
-        self.assertEqual(len(examples), 4)
+        self.assertEqual(len(examples), 6)
         for path in examples:
             text = path.read_text(encoding="utf-8")
             pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
@@ -1115,6 +1571,13 @@ class MeasuredDefects(Program):
             documents.update({path.stem: (text, SCRIPT), path.stem + " with both blocks": (longer, SCRIPT)})
             most.update({path.stem: pages, path.stem + " with both blocks": pages + 1})
             self.assertIn(blocks, longer)
+        # A finding without its state and effort, and a system without the sections that follow its environments.
+        audit, system = documents["audit-report"][0], documents["architecture-document"][0]
+        bare = re.sub('<p class="label">[0-9]+ hours</p>', "", re.sub('<div class="heading-row">(<h3>.*?</h3>)<span.*?</span></div>', r"\1", audit))
+        self.assertGreater(audit.count("heading-row"), bare.count("heading-row") + 7)
+        documents["findings without state and effort"] = (bare, SCRIPT)
+        documents["one system without its last sections"] = (re.sub('(?s)<h2 class="new-page">What it is built with.*?(?=<p class="sources">)', "", system), SCRIPT)
+        most.update({"findings without state and effort": most["audit-report"], "one system without its last sections": most["architecture-document"]})
         for name, result in self.side_by_side(documents).items():
             with self.subTest(name):
                 self.assertEqual(result.returncode, 0, result.stderr)
