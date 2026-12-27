@@ -343,12 +343,13 @@ def css_string(text):
 
 
 # The arrowheads that `.wire` of base.css names: the size of the drawing, the end of the path in it, the printed size and the color.
+# The point of `arrow-main` goes 3 units past the end of its wire, or the square end of a line that wide would show around it.
 MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>%s</defs></svg>' % "".join(
     '<marker id="%s" viewBox="0 0 %s %s" refX="%s" refY="%s" markerWidth="%s" markerHeight="%s" '
     'orient="auto-start-reverse"><path d="%s" style="fill:%s"/></marker>' % (name, box, box, end, box // 2, size, size, shape, color)
     for name, box, end, size, shape, color in (
         ("arrow", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "var(--key)"), ("arrow-warn", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "#a66a00"),
-        ("arrow-main", 8, 8, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
+        ("arrow-main", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
 
 
 def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", parts=()):
