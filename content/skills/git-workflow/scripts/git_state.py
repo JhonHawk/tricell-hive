@@ -150,7 +150,8 @@ class State:
 
     def git_run(self, *args, timeout=COMMAND_TIMEOUT):
         env = self.runner.environment(self.git)
-        argv = [self.git, "-C", self.args.repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
+        argv = [self.git, "-C", self.args.repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                "-c", "log.showSignature=false", *args]
         return self.runner.run(argv, timeout, env)
 
     def git_out(self, *args):

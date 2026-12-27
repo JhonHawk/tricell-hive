@@ -12,6 +12,8 @@ import threading
 import time
 import unittest
 
+from signed_commits import sign_commits
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/git-workflow/scripts/git_state.py"
@@ -137,6 +139,14 @@ class GitStateTest(unittest.TestCase):
         r.git(r.work, "push", "-q", "origin", "feature")
         code, data, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
         self.assertIs(data["base_in_pushed_head"], True)
+
+    def test_a_signature_that_git_log_prints_is_no_part_of_a_commit(self):
+        r = self.r
+        r.git(r.work, "switch", "-q", "-c", "feature")
+        sign_commits(self, lambda *args: r.git(r.work, *args))
+        sha = r.commit(r.work, "signed")
+        _, data, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
+        self.assertEqual([(c["sha"], c["subject"]) for c in data["commits_ahead"]], [(sha, "signed")])
 
     def test_default_output_caps_commits_and_keeps_the_fields_rules_read(self):
         r = self.r

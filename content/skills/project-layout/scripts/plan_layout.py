@@ -163,7 +163,7 @@ def fail(message):
 
 
 def git(root, *args, **kwargs):
-    return cl.git(root, *args, **kwargs)
+    return cl.git(root, "-c", "log.showSignature=false", *args, **kwargs)
 
 
 def leaves_git_home(dest):

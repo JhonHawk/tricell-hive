@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from signed_commits import sign_commits
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/project-layout/scripts/plan_layout.py"
@@ -936,6 +938,7 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
     def test_an_undated_item_takes_its_first_commit_date(self):
         repo = legacy_repo(self.tmp())
         write(repo, "_support/sessions/notes/plan.md", "# plan\n")
+        sign_commits(self, lambda *args: git(repo, *args))
         dated_commit(repo, "2026-04-05")
         row = self.row(self.plan_json(repo), "_support/sessions/notes")
         self.assertEqual(row["destination"], "_support/workspace/2026-04-05-notes")
