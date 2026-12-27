@@ -14,7 +14,7 @@ import time
 import unittest
 
 from net_log import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
-from shared_browser import open_browser
+from shared_browser import installed_browser, open_browser
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1420,9 +1420,7 @@ class RealBrowser(Program):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.installed = program.engine.find_browser(None)
-        if cls.installed is None:
-            raise unittest.SkipTest("no Chromium-family browser on this machine: the printed PDFs were not checked")
+        cls.installed = installed_browser()
         cls.real, close = open_browser(cls.installed, cls.top)
         cls.addClassCleanup(close)
 

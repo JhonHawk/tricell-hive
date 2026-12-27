@@ -1,4 +1,4 @@
-"""One open browser for all the documents of a test class. Shared by the tests that print.
+"""The browser of the tests that print, and one open browser for all the documents of a class of them.
 
 The skill starts a browser for each print and each measurement, and starting it costs more than the page. `open_browser`
 starts one and returns a command to use in place of the installed browser: run with the arguments of one print or one dump,
@@ -8,11 +8,13 @@ it has the open browser make the calls Chrome makes for them (its headless_comma
 import argparse
 import base64
 import json
+import os
 import shlex
 import socket
 import subprocess
 import sys
 import time
+import unittest
 from pathlib import Path
 
 
@@ -21,6 +23,18 @@ FLAGS = ("--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-
          "--disable-background-networking", "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update")
 # The input of this shell ends when the tests close it or die, and the browser with it.
 KEEPER = '"$@" & read -r _; kill $!; wait'
+
+
+def installed_browser():
+    """Return the browser of this machine. Printing loads the computer, so its tests are skipped unless someone asks for them."""
+    if os.environ.get("HIVE_CHECKS_PDF") != "1":
+        raise unittest.SkipTest("it opens a browser: go run ./tooling/checks pdf")
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import print_engine; print(print_engine.find_browser() or '')"
+    scripts = Path(__file__).resolve().parents[2] / "content/skills/create-report/scripts"
+    found = subprocess.run([sys.executable, "-B", "-I", "-c", code, str(scripts)], stdout=subprocess.PIPE, encoding="utf-8", check=True).stdout.strip()
+    if not found:
+        raise RuntimeError("no Chromium-family browser on this machine")
+    return found
 
 
 def open_browser(browser, folder):
