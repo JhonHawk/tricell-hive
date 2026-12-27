@@ -81,19 +81,41 @@ class CheckTextTest(unittest.TestCase):
 
     def test_a_private_term_is_found_however_it_is_written(self):
         for text in ("Órg-Alfa", "org alfa", "ORG\u00a0ALFA", "o\u0301rg\u2011alfa", "org\nalfa", "org_alfa_prod", "2org-alfa3",
-                     "el org   -  alfa.", "or\u00adg-al\u200bfa", "https://org-alfa.example.com", "ｏｒｇ alfa"):
+                     "el org   -  alfa.", "or\u00adg-al\u200bfa", "https://org-alfa.example.com", "ｏｒｇ alfa",
+                     "https://orgalfa.example.com", "org+alfa", "org.alfa", "org/alfa", "org (alfa)", "https://example.com/org%20alfa",
+                     "https://example.com/%6Frg%2Dalfa", "https://example.com/%C3%B3rg-alf%61", "https://example.com/%F3rg%20alfa",
+                     "OrgAlfaReport.pdf", "PDFOrgAlfa"):
             with self.subTest(text=text):
                 self.assertEqual(found_in(text, checks.PRIVATE_TERM, TERMS), ["privateTerms, item 1"])
 
     def test_a_private_term_inside_a_longer_word_passes(self):
-        for text in ("morg-alfa", "org-alfabeto", "orgalfa", "org beta alfa"):
+        for text in ("morg-alfa", "org-alfabeto", "orgalfas", "org beta alfa", "org%zz alfa", "org%20beta%20alfa"):
             with self.subTest(text=text):
                 self.assertEqual(found_in(text, checks.PRIVATE_TERM, TERMS), [])
+
+    def test_only_the_parts_a_term_shows_may_stand_apart(self):
+        for term, text, expected in (("OrgAlfa", "Org Alfa", 1), ("Delfín", "antes del fin de mes", 0), ("ABC61", "ABC-61", 1),
+                                     ("55 1234 5678", "+525512345678", 1), ("55 1234 5678", "5512345678", 1),
+                                     ("5512345678", "+52 55 1234 5678", 1), ("4471", "44 71", 0), ("12.5 %", "125 horas", 0),
+                                     ("12.5 %", "un margen de 12.5%", 1), ("C++", "opción C", 0), ("C++", "en C++", 1)):
+            with self.subTest(term=term, text=text):
+                self.assertEqual(len(found_in(text, checks.PRIVATE_TERM, [("--forbid, item 1", term)])), expected)
 
     def test_a_term_of_digits_is_not_found_inside_a_longer_number(self):
         terms = [("--forbid, item 1", "4471")]
         self.assertEqual(found_in("folio 94471 y 44710", checks.PRIVATE_TERM, terms), [])
         self.assertEqual(found_in("folio A4471", checks.PRIVATE_TERM, terms), ["--forbid, item 1"])
+        self.assertEqual(found_in("folio 1,447.1 y 14,471 y 4,471,200", checks.PRIVATE_TERM, terms), [])
+
+    def test_an_amount_is_found_with_any_separator_of_thousands(self):
+        for term in ("12500", "12,500", "$12 500"):
+            for text in ("$12,500.00 MXN", "12.500", "12 500", "12\u00a0500", "12’500", "12500", "costo:12500"):
+                with self.subTest(term=term, text=text):
+                    self.assertEqual(found_in(text, checks.PRIVATE_TERM, [("--forbid, item 1", term)]), ["--forbid, item 1"])
+        self.assertEqual(found_in("Son $12,500.00 MXN", checks.PRIVATE_TERM, [("--forbid, item 1", "12500 MXN")]), ["--forbid, item 1"])
+        for text in ("125.00", "112,500", "12,500,000", "1,250", "12,5001"):
+            with self.subTest(text=text):
+                self.assertEqual(found_in(text, checks.PRIVATE_TERM, [("--forbid, item 1", "12500"), ("--forbid, item 2", "250")]), [])
 
     def test_a_term_split_between_two_blocks_is_found_where_it_starts(self):
         passages = [block("Proyecto", 3, "<td>"), checks.Passage(3, "attribute alt", "x", False), block("azul, fase 1", 4, "<td>")]
@@ -138,6 +160,7 @@ class PrivacyTest(unittest.TestCase):
         self.assertEqual(checks.masked("El Proyecto  Azul de O\u0301RG_ALFA\u0301, no orgalfas.", TERMS),
                          "El [private] de [private], no orgalfas.")
         self.assertEqual(checks.masked("Nada", TERMS), "Nada")
+        self.assertEqual(checks.masked("De https://a.example/org%20alfa%21 a x", TERMS), "De https://a.example/[private]%21 a x")
         self.assertEqual(checks.masked("uno dos tres", [("a", "uno dos"), ("b", "dos tres")]), "[private]")
 
     def test_no_finding_holds_a_private_term(self):
@@ -158,9 +181,17 @@ class PrivacyTest(unittest.TestCase):
         lines = ["Horas de Órg-Alfa: 120 en ORG_ALFA-2026"]
         lines += ["proyecto azul %s 340.%02d proyecto azul" % ("x" * size, size) for size in range(1, 80)]  # the cut falls everywhere
         with tempfile.TemporaryDirectory() as folder:
-            source = Path(folder, "a.md")
+            source, cells = Path(folder, "a.md"), Path(folder, "b.csv")
             source.write_text("\n".join(lines), encoding="utf-8")
-            facts = checks.read_sources([source], TERMS)
+            cells.write_text("Órg,Alfa,515\nproyecto,azul,516\n", encoding="utf-8")
+            facts = checks.read_sources([source, cells], TERMS)
+            named = Path(folder, "horas org alfa.md")
+            named.write_text("Son 517 horas", encoding="utf-8")
+            self.assertEqual(checks.read_sources([named], TERMS)[0].source, "horas [private].md")
+            with self.assertRaises(checks.SourceError) as refused:
+                checks.read_sources([Path(folder, "Proyecto-Azul.pdf")], TERMS)
+        self.assert_private(str(refused.exception))
+        self.assertEqual([fact.written for fact in facts if fact.source == "b.csv"], ["515", "516"])
         self.assertEqual([fact.line for fact in facts if fact.written.startswith("340")], list(range(2, 81)))
         texts = " ".join(fact.written + " " + fact.context for fact in facts).lower()
         self.assertEqual([word for word in ("alfa", "proyecto", "azul") if word in texts], [])
