@@ -27,6 +27,7 @@ PAPERS = {"letter": ("Letter", "215.9mm"), "a4": ("A4", "210mm")}  # the size `@
 TIGHTEST = 4  # base.css defines tight-1 to tight-4; 0 is the normal spacing
 OUTPUT_LIMIT = 8000  # bytes of a command's default output
 IMAGES = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".svg": "svg+xml"}
+IMAGES_LIMIT = 40  # MB of image files in one document
 OUTLINE = "--generate-pdf-document-outline"
 
 
@@ -62,8 +63,11 @@ def find_browser(override=None):
 
 
 def clean_up_when_stopped():
-    """A program that is asked to stop closes its browser and removes its temporary files, as when it ends by itself."""
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    """A program that is asked to stop, or whose terminal closes, closes its browser and removes its temporary files."""
+    for name in ("SIGTERM", "SIGHUP"):
+        asked = getattr(signal, name, None)  # Windows has no SIGHUP
+        if asked and signal.getsignal(asked) != signal.SIG_IGN:  # nohup ignores it, to keep the program running
+            signal.signal(asked, lambda number, _: sys.exit(128 + number))
 
 
 class PrintError(Exception):
@@ -274,8 +278,61 @@ def print_fitted(browser, render, stem, pdf, goal=None, targets=()):
     return Printed(read, level, tried, unresolved, numbers)
 
 
-def embedded_image(name, folder):
-    """The data: address of an image file of `folder`. Raise ValueError with the reason when it is not one."""
+# What starts a part of a JPEG. Inside the image, that byte is followed by 00 when it is a color and by D0 to D7 in a restart.
+JPEG_MARK = re.compile(rb"\xff([^\x00\xff\xd0-\xd7])")
+
+
+def turn_of(tiff):
+    """How the Exif of a photo says to turn it, 2 to 8, or 1 for one that stays as it is."""
+    number = lambda at, size: int.from_bytes(tiff[at:at + size], "little" if tiff.startswith(b"II") else "big")
+    first = number(4, 4) + 2
+    for at in range(first, first + 12 * number(first - 2, 2), 12):
+        if number(at, 2) == 0x0112:
+            return number(at + 8, 2)
+    return 1
+
+
+def drawing_data(kind, part):
+    """What a browser needs of a part of a JPEG to draw it: of what programs add, only the density, the turn and the colors."""
+    if kind == 0xE0 and part.startswith(b"JFIF\0"):
+        return part[:12] + b"\0\0"  # without its small copy of the image
+    if kind == 0xE1 and part.startswith(b"Exif\0\0"):
+        turn = turn_of(part[6:])
+        return b"Exif\0\0MM\0*\0\0\0\x08\0\1\1\x12\0\3\0\0\0\1\0%c\0\0\0\0\0\0" % turn if 1 < turn < 9 else b""
+    if kind == 0xE2 and part.startswith(b"ICC_PROFILE\0"):
+        return part
+    if kind == 0xEE and part.startswith(b"Adobe"):
+        return part[:12]
+    return b"" if 0xE0 <= kind <= 0xEF or kind == 0xFE else part
+
+
+def bare_jpeg(data):
+    """A JPEG with only what draws it. Raise ValueError when it is cut short.
+
+    The browser copies the file into the PDF, and that of a camera also tells where and when, or holds a video after its end.
+    """
+    kept, at, in_image = [data[:2]], 2, False
+    while True:
+        mark = JPEG_MARK.search(data, at)
+        if mark is None:
+            raise ValueError("is cut short")
+        if in_image:
+            kept.append(data[at:mark.start()])
+        kind, start = mark.group(1)[0], mark.end()
+        if kind == 0xD9:
+            return b"".join(kept) + mark.group()
+        at = start + int.from_bytes(data[start:start + 2], "big")
+        part = drawing_data(kind, data[start + 2:at])
+        if part:
+            kept.append(mark.group() + (len(part) + 2).to_bytes(2, "big") + part)
+        in_image = kind == 0xDA
+
+
+def embedded_image(name, folder, others=0):
+    """The data: address of an image file of `folder`, for a document whose other images take `others` bytes.
+
+    Raise ValueError with the reason when it cannot be one.
+    """
     if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[\\/]", name):
         raise ValueError("is an address or an absolute path")
     try:
@@ -286,6 +343,9 @@ def embedded_image(name, folder):
             raise ValueError("has another extension")
         if not path.is_file():
             raise ValueError("does not exist")
+        total = (others + path.stat().st_size) / 10 ** 6
+        if total > IMAGES_LIMIT:
+            raise ValueError("makes the images add up to %g MB" % round(total, 1))
         data = path.read_bytes()
     except (OSError, RuntimeError) as error:  # RuntimeError: a loop of links, before Python 3.13
         raise ValueError("cannot be read") from error
@@ -296,10 +356,12 @@ def embedded_image(name, folder):
         raise ValueError("is not the kind of image its extension says")
     if kind == "svg+xml" and b"http://www.w3.org/2000/svg" not in data:
         raise ValueError('needs xmlns="http://www.w3.org/2000/svg" in its <svg>, or the browser draws nothing')
-    # What closes each file; that of a JPEG is looked for past the small copy its head can hold.
-    whole = {"png": b"IEND" in data, "jpeg": b"\xff\xd9" in data[len(data) // 2:],
-             "webp": int.from_bytes(data[4:8], "little") + 8 <= len(data), "svg+xml": True}
-    if not whole[kind]:
+    if kind == "svg+xml" and re.search(rb"<(?:[\w.-]+:)?(?:text|foreignObject)[\s/>]|data:image/svg", data):
+        raise ValueError("holds text or another SVG, and no check reads the words of an image: convert them to outlines")
+    if kind == "jpeg":
+        data = bare_jpeg(data)
+    whole = {"png": b"IEND" in data, "webp": int.from_bytes(data[4:8], "little") + 8 <= len(data)}
+    if not whole.get(kind, True):
         raise ValueError("is cut short")
     return "data:image/%s;base64,%s" % (kind, base64.b64encode(data).decode("ascii"))
 
@@ -375,8 +437,9 @@ def shown(text, limit=60):
     return flat if len(flat) <= limit else flat[:limit] + "…"
 
 
-def quoted(text, limit=60):
-    return "“%s”" % shown(text, limit)
+def quoted(text):
+    """A value for a message, whole: private terms are masked in the message, and a cut could leave part of one."""
+    return "“%s”" % visible(" ".join(text.split()))
 
 
 def text_size(lines):

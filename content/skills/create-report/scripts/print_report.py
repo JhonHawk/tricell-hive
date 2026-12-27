@@ -391,7 +391,7 @@ def content_classes():
 
 def closest(name, names):
     found = difflib.get_close_matches(name, sorted(names), 1)
-    return "; did you mean %s?" % found[0] if found else ""
+    return "; did you mean %s?" % shown(found[0]) if found else ""
 
 
 def read_keys(raw):
@@ -424,8 +424,11 @@ def read_keys(raw):
     return keys, lines, problems
 
 
-def read_attributes(node, classes, folder):
-    """Check the attributes of an allowed element; leave its data read and its image embedded. Return the problems."""
+def read_attributes(node, classes, folder, images):
+    """Check the attributes of an allowed element; leave its data read and its image embedded. Return the problems.
+
+    `images` is how many bytes of images the elements before it embedded.
+    """
     problems, kinds, taken = [], attribute_kinds(node), {"img": ["src"]}.get(node.tag, [])
     for name, value in list(node.attrs.items()):
         if "{{p:" in value:
@@ -436,10 +439,10 @@ def read_attributes(node, classes, folder):
                     problems.append("%s: the class “%s” is not allowed%s" % (node, shown(word), closest(word, classes)))
         elif name == "src" and node.tag == "img":
             try:
-                node.attrs["src"] = engine.embedded_image(value, folder)
+                node.attrs["src"] = engine.embedded_image(value, folder, images)
             except ValueError as error:
                 problems.append("<img src=\"%s\"> %s; allowed: a PNG, JPEG, WebP or SVG file inside the folder of the "
-                                "content file" % (shown(value), error))
+                                "content file, %d MB or less in all" % (shown(value), error, engine.IMAGES_LIMIT))
         elif name not in kinds:
             problems.append("%s: the attribute %s is not allowed here; allowed: %s" % (
                 node, shown(name), ", ".join(["class"] + taken + sorted(kinds)).replace("viewbox", "viewBox")))
@@ -632,7 +635,7 @@ def read_document(raw, folder, brand=None, brand_error=None):
     keys, key_lines, problems = read_keys(raw)
     problems += [(key_lines["brand"], text) for text in str(brand_error or "").splitlines()]
     markup = Markup(raw)
-    classes = content_classes()
+    classes, images = content_classes(), 0
     problems += markup.problems
     for node in markup.root.walk():
         svg, parent = node.inside_tag("svg"), node.parent.tag
@@ -641,7 +644,8 @@ def read_document(raw, folder, brand=None, brand_error=None):
             where = " inside <svg>" if svg else " outside <svg>" if node.tag in DRAWING_TAGS else ""
             problems.append((node.line, "<%s> is not allowed%s; allowed: %s" % (shown(node.tag), where, " ".join(sorted(allowed)))))
             continue
-        problems += [(node.line, text) for text in read_attributes(node, classes, folder)]
+        problems += [(node.line, text) for text in read_attributes(node, classes, folder, images)]
+        images += 3 * len(node.attrs.get("src", "")) // 4  # three bytes of a file take four letters of its address
         misplaced = place_problem(node) if parent is None or parent in TAGS | DRAWING_TAGS else None
         if misplaced:
             problems.append((node.line, "%s %s" % (node, misplaced)))
@@ -992,7 +996,7 @@ def pdf_findings(document, printed, goal):
     css = (engine.ASSETS / "fonts.css").read_text(encoding="utf-8")
     families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
     bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
-    found = [Finding(TYPEFACE, "the PDF", "%s, for a character those lack or for live text in an SVG image" % shown(font), ", ".join(families)) for font in printed.pdf.fonts
+    found = [Finding(TYPEFACE, "the PDF", "%s, for a character those lack" % shown(font), ", ".join(families)) for font in printed.pdf.fonts
              if not bare(font).startswith(tuple(map(bare, families)))]
     found += bookmark_findings(heading_texts(document, printed.numbers), printed.pdf.outline)
     found += [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, name), "the PDF does not say its page", "an id on a heading or a block")
@@ -1076,6 +1080,7 @@ def main(argv=None):
         say("--out %s is neither a .pdf file nor a folder that exists." % pdf)
         return 2
     if pdf.resolve() == source.resolve():
+    findings = [finding._replace(place=masked(finding.place), found=masked(finding.found)) for finding in findings]
         say("%s is the content file; name another PDF with --out." % pdf)
         return 2
     forbidden = [term for terms in args.forbid for term in terms]

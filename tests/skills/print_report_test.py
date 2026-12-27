@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import signal
 import struct
 import subprocess
 import sys
@@ -41,6 +42,14 @@ def flat_png(width, height, color=(96, 128, 160)):
 
 
 LARGE_PNG = flat_png(3000, 3000)
+def jpeg(*segments, after=b""):
+    """A gray JPEG of 8 px a side with more segments, each (marker, bytes), before its image, and `after` past its end."""
+    part = lambda kind, data: bytes([255, kind]) + struct.pack(">H", len(data) + 2) + data
+    codes = b"\1" + b"\0" * 16  # one code of one bit, for the value 0
+    image = (0xDB, b"\0" + b"\1" * 64), (0xC0, b"\x08\0\x08\0\x08\1\1\x11\0"), (0xC4, b"\x00" + codes), (0xC4, b"\x10" + codes), (0xDA, b"\1\1\0\0\x3f\0")
+    return b"\xff\xd8" + b"".join(part(*segment) for segment in segments + image) + b"\x3f\xff\xd9" + after
+
+
 
 # Stands in for the browser: it writes a PDF with as many pages as FAKE_PAGES gives to the spacing of the page,
 # with a bookmark per heading, and answers the run that measures the page with FAKE_MEASURE, by default no finding.
@@ -316,12 +325,16 @@ class RefusedContent(Program):
         (folder / "linked.png").symlink_to(folder.parent / "outside.png")
         (folder / "renamed.png").write_text("not an image")
         (folder / "notes.txt").write_text("private")
-        whole = {"half.png": LARGE_PNG, "half.jpg": b"\xff\xd8\xff" + b"x" * 90 + b"\xff\xd9", "half.webp": b"RIFF\x5c\0\0\0WEBP" + b"x" * 88}
+        whole = {"half.png": LARGE_PNG, "half.jpg": jpeg(), "half.webp": b"RIFF\x5c\0\0\0WEBP" + b"x" * 88}
         for name, data in whole.items():
             (folder / name).write_bytes(data[:len(data) // 2])
         (folder / "bare.svg").write_text("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z'/></svg>")
         for source, why in {"../outside.png": "outside that folder", "linked.png": "outside that folder",
-                            **dict.fromkeys(whole, "cut short"), "bare.svg": "xmlns",
+        live = {"text.svg": "<g><text\n y='9'>Org</text></g>", "prefix.svg": "<x:text xmlns:x='http://www.w3.org/2000/svg'>Org</x:text>",
+                "page.svg": "<foreignObject><p xmlns='http://www.w3.org/1999/xhtml'>Org</p></foreignObject>", "inner.svg": "<image href='data:image/svg+xml;base64,AAAA'/>"}
+        for name, shape in live.items():
+            (folder / name).write_text(SVG % ("9 9", shape))
+                            **dict.fromkeys(whole, "cut short"), "bare.svg": "xmlns", **dict.fromkeys(live, "outlines"),
                             str(folder.parent / "outside.png"): "absolute path", "https://example.com/x.png": "address",
                             "data:image/png;base64,AAAA": "address", "renamed.png": "not the kind of image",
                             "notes.txt": "another extension", "absent.png": "does not exist"}.items():
@@ -330,6 +343,14 @@ class RefusedContent(Program):
                                    "allowed: a PNG, JPEG, WebP or SVG file inside the folder", folder=folder)
 
     def test_values_outside_their_range(self):
+    def test_images_that_add_up_to_more_than_a_document_can_send(self):
+        folder = self.new_folder()
+        for name, size in (("photo.png", 15), ("scan.png", 41)):
+            (folder / name).write_bytes(PNG[:8] + b"\0" * size * 10 ** 6 + b"IEND")
+        photo = '<img src="photo.png" alt="">'
+        self.assertRefused(content("<p>%s</p>\n<p>%s</p>" % (photo * 2, photo)), BODY_LINE + 1, "photo.png", "add up to 45 MB", "40 MB", folder=folder)
+        self.assertRefused(content('<p><img src="scan.png" alt=""></p>'), BODY_LINE, "scan.png", "41 MB", "40 MB", folder=folder)
+
         schedule = '<div class="schedule" data-periods="8">%s</div>'
         timeline = '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08">%s</div>'
         self.refuse({
@@ -428,6 +449,22 @@ class AcceptedContent(Program):
                 result = self.print_it(content(text, cover="" if text.startswith("<header") else COVER))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_photo_keeps_its_turn_and_nothing_else_its_camera_wrote(self):
+        turned = b"MM\0*\0\0\0\x08\0\2" + struct.pack(">HHIHH", 0x112, 3, 1, 6, 0) + struct.pack(">HHII", 0x10E, 2, 7, 38) + b"\0\0\0\0PRIVATE"
+        photo = jpeg((0xE0, b"JFIF\0\1\1\0\0\1\0\1\1\1RGB"), (0xE1, b"Exif\0\0" + turned), (0xE1, b"http://ns.adobe.com/xap/1.0/\0PRIVATE"), (0xE2, b"MPF\0PRIVATE"),
+                     (0xE2, b"ICC_PROFILE\0\1\1kept"), (0xED, b"Photoshop 3.0\0PRIVATE"), (0xFE, b"PRIVATE"), after=jpeg() + b"ftypmp42 PRIVATE" * 99)
+        folder = self.new_folder()
+        (folder / "photo.jpg").write_bytes(photo)
+        result = self.print_it(content('<p><img src="photo.jpg" alt="Room"></p>'), folder=folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        printed = base64.b64decode(re.search("data:image/jpeg;base64,([^\"]*)", self.seen.read_text(encoding="utf-8")).group(1))
+        self.assertNotRegex(printed, b"PRIVATE|RGB")
+        self.assertIn(b"ICC_PROFILE\0\1\1kept", printed)
+        self.assertIn(b"Exif\0\0MM\0*\0\0\0\x08\0\1" + struct.pack(">HHIHH", 0x112, 3, 1, 6, 0), printed)
+        image = jpeg()[2:]
+        self.assertTrue(printed.endswith(image), "the image itself changed")
+        self.assertEqual(printed.count(b"\xff\xd9"), 1)
+
     def test_the_label_of_a_milestone_makes_room_for_its_neighbor(self):
         for places, wanted in (((0, 6, 8), ["at-start", "at-end", "at-end"]), ((0, 2, 8), ["at-start", "at-start", "at-end"]),
                                ((8, 4, 0), ["at-end", None, "at-start"])):
@@ -508,21 +545,29 @@ class Delivery(Program):
         self.assertEqual(len(runs.read_text().splitlines()), 2)
 
     def test_a_run_that_is_stopped_leaves_no_browser_and_no_temporary_file(self):
-        folder, before = self.new_folder(), set(self.temporary.iterdir())
-        source, started = folder / "doc.html", folder / "started"
-        source.write_text(content("<p>x</p>"), encoding="utf-8")
-        slow = self.browser_script("slow-browser", "#!/bin/sh\necho $$ > '%s'\nexec sleep 30\n" % started)
-        run = subprocess.Popen([sys.executable, "-I", str(SCRIPT), str(source), "--browser", str(slow)],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=str(self.temporary)))
-        for _ in range(600):
-            if started.exists() and started.read_text().strip():
-                break
-            time.sleep(.05)
-        run.terminate()
-        self.assertEqual(run.wait(timeout=30), 143)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(int(started.read_text()), 0)
-        self.assertEqual(set(self.temporary.iterdir()), before)
+        markdown = ROOT / "content/skills/create-prd/scripts/render_pdf.py"
+        for name, script, sent, code, ignored in (("stopped", SCRIPT, signal.SIGTERM, 143, False), ("its terminal closed", SCRIPT, signal.SIGHUP, 129, False),
+                                                  ("kept after its terminal", SCRIPT, signal.SIGHUP, 143, True), ("another program", markdown, signal.SIGHUP, 129, False)):
+            with self.subTest(name):
+                folder, before = self.new_folder(), set(self.temporary.iterdir())
+                source, started = folder / "doc.html", folder / "started"
+                source.write_text(content("<p>x</p>"), encoding="utf-8")
+                slow = self.browser_script("slow-browser", "#!/bin/sh\necho $$ > '%s'\nexec sleep 30\n" % started)
+                run = subprocess.Popen([sys.executable, "-I", str(script), str(source), "--browser", str(slow)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       env=dict(os.environ, TMPDIR=str(self.temporary)), preexec_fn=(lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) if ignored else None)
+                for _ in range(600):
+                    if started.exists() and started.read_text().strip():
+                        break
+                    time.sleep(.05)
+                run.send_signal(sent)
+                if ignored:
+                    time.sleep(.5)
+                    self.assertIsNone(run.poll(), "nohup keeps a program running")
+                    run.terminate()
+                self.assertEqual(run.wait(timeout=30), code)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(started.read_text()), 0)
+                self.assertEqual(set(self.temporary.iterdir()), before)
 
     def test_a_destination_that_cannot_be_written_is_reported(self):
         folder = self.new_folder()
@@ -612,6 +657,7 @@ class GluedTexts(Program):
             "item": '<ul class="items"><li class="item"><span class="code">ABC-10</span>Two tutors</li><li class="item"><span class="code">x</span><div>Load<small>ABC-11</small></div></li></ul>',
             "timeline": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-row"><p class="timeline-name">Design<small>ABC-12</small></p>'
                          '<div class="track"><b>ABC-13</b><b>ABC-14</b></div><b>ABC-33</b><span>ABC-15</span></div></div>'),
+                  "the id nearest to a wrong one": content('<p id="org-a-plan">x {{p:org-b-plan}}</p>'),
             "column chart": '<div class="column-chart"><div data-value="9"><b>ABC-16</b>Nov 16</div></div>',
             "parts": '<div class="share-bar"><div data-share="9"><b>ABC-17</b>One</div></div><div class="units"><div data-count="2"><b>ABC-18</b>One</div></div>',
             "steps of a cycle": '<ul class="flow-steps">%s</ul>' % ("<li><b>ABC-19</b>One</li>" * 3),
@@ -736,6 +782,8 @@ class Brands(Program):
 
 class Lists(Program):
     def test_each_list_measures_its_own_codes_and_those_of_one_group_of_columns_share(self):
+        cases.update({"the profile: " + key: (content("<p>x</p>"), 2, dict(good, **{key: value})) for key, value in {
+            "logos": {"mark": long + ".svg"}, "colors": {"deep": long}, "areas": [long], long: "x"}.items()})
         items = lambda code: '<ul class="items"><li class="item"><span class="code">%s</span><div>x</div></li></ul>' % code
         body = items("A-1") + items("ABCDEF-123") + '<p><span class="code">ABCDEFGHIJ-12345</span></p>'
         body += '<div class="columns"><div>%s</div><div>%s</div></div>' % (items("AB-12"), items("ABC-1234"))

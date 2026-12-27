@@ -89,6 +89,7 @@ def main(argv=None):
     parser.add_argument("--out", help="the PDF to write, or the folder to write it in (default: beside the Markdown file)")
     parser.add_argument("--browser", help="browser executable or command to use; skips the search")
     args = parser.parse_args(argv)
+    print_engine.clean_up_when_stopped()
 
     source = Path(args.markdown)
     try:

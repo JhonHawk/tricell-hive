@@ -60,7 +60,7 @@ DARKEST_BAND = 0.23  # below this lightness a band looks as black as a black cov
 
 FILLED = "text that is not empty"
 COLOR = "a color as #rrggbb"
-IMAGE = "a PNG, JPEG, WebP or SVG file inside the folder of the profile"
+IMAGE = "a PNG, JPEG, WebP or SVG file inside the folder of the profile, %d MB or less" % engine.IMAGES_LIMIT
 
 
 class Brand(NamedTuple):
