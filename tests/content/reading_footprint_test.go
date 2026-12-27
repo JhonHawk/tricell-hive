@@ -189,7 +189,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 	}
 	t.Run("plan-build-packets", func(t *testing.T) {
 		t.Logf("predicate: the plan-build-required route when each flow it enters reads its stage packet whole at entry; a source a packet holds is not read again")
-		packetReads := planBuildPacketReads(t, root, cycle)
+		packetReads := routePacketReads(t, root, cycle, planBuildRouteFlows)
 		if len(packetReads.reads) > planBuildPacketReadLimit {
 			t.Errorf("plan/build with packets declares %d file reads, over %d: %v", len(packetReads.reads), planBuildPacketReadLimit, packetReads.reads)
 		}
@@ -197,6 +197,18 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		t.Logf("bytes without repetitions: %d B", packetReads.unique)
 		t.Logf("leaves the packets bring that the route did not read: %d B %v", packetReads.newBytes, packetReads.newLeaves)
 		t.Logf("bytes with repetitions (each packet counts its members again): %d B", packetReads.repeated)
+	})
+	t.Run("direct-build-entry", func(t *testing.T) {
+		t.Log("predicate: specified local backend feature through Build entry and its first delivery round, before editing, without a ticket, plan, external effect, security boundary, UI or additional playbook file")
+		entry := []string{
+			"content/guidance/global.md", skills + "unslop/SKILL.md",
+			skills + "hive-core/plan/proportionality.md", skills + "flow-build/SKILL.md",
+			skills + "hive-core/plan/project-settings.md", skills + "hive-core/git/delivery-ask.md",
+			skills + "hive-core/messages/questions.md", skills + "hive-core/messages/questions/gate.md",
+			skills + "hive-core/messages/reasons-and-blockers.md", skills + "hive-core/build/background-wait.md",
+		}
+		packets := routePacketReads(t, root, entry, []string{"flow-build"})
+		t.Logf("%d reads, %d unique bytes: %v, packet members: %v", len(packets.reads), packets.unique, packets.reads, packets.newLeaves)
 	})
 	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
 }
@@ -245,13 +257,13 @@ type packetRoute struct {
 	newLeaves        []string
 }
 
-// planBuildPacketReads replaces each source of the route that a packet of the
+// routePacketReads replaces each source of the route that a packet of the
 // route's flows holds by that packet, read once. The packet's size is the sum
 // of its members plus one heading per member and its end line, before the
 // manager rewrites links. The comparison with the baseline stays on the route's
 // own sources: the leaves a packet adds and the repeated members are reported
 // apart and do not count against it.
-func planBuildPacketReads(t *testing.T, root string, route []string) packetRoute {
+func routePacketReads(t *testing.T, root string, route, flows []string) packetRoute {
 	t.Helper()
 	skills := "content/skills/"
 	size := func(path string) int {
@@ -263,7 +275,7 @@ func planBuildPacketReads(t *testing.T, root string, route []string) packetRoute
 	}
 	held := map[string]bool{}
 	var result packetRoute
-	for _, flow := range planBuildRouteFlows {
+	for _, flow := range flows {
 		manifest := readStageManifest(t, flow)
 		keys := make([]string, 0, len(manifest))
 		for key := range manifest {

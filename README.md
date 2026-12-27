@@ -28,9 +28,10 @@ answers need no reference read. Questions, delegation, artifact details and proj
 settings have explicit read conditions. Installing a reference makes it available, not necessarily read
 or followed. This organization does not establish reliability for any model family.
 
-**Entry router, playbooks and rule leaves.** Every request to do work enters
-[hive-mode](content/skills/hive-mode/SKILL.md), which classifies it by kind of work and
-opens the [playbook](content/skills/hive-mode/playbooks/) of the kinds that have steps of their own. The
+**Entry, playbooks and rule leaves.** A fully specified local change can start in
+[Build](content/skills/flow-build/SKILL.md) under the [entry criteria](content/skills/hive-core/plan/proportionality.md#entry).
+[Hive mode](content/skills/hive-mode/SKILL.md) investigates unresolved requests.
+Both use the applicable [playbook](content/skills/hive-mode/playbooks/). The
 rules that apply at one moment, such as staging a commit, moving a ticket or asking a
 round of questions, live in small files called rule leaves, stored as `content/skills/hive-core/<domain>/<name>.md`, one folder per domain. The
 [«Rule leaves» index](content/guidance/global.md) of the global guidance names the
@@ -387,16 +388,16 @@ sequence for every task. Authorization and preservation apply throughout.
 Start each flow by typing its command, such as `/hive-mode status` or `/flow-plan ABC-123`
 (`$flow-plan` in Codex, `/skill:flow-plan` in Pi, `@flow-plan` in OpenCode). A typed
 command loads the skill whole for that flow, which the host's automatic selection does
-not guarantee. A request to do work does not need a command: it enters Hive mode, which
-continues into Build in the same turn when the request is complete, unless it brings a
-new screen and the host can write to Figma, when it offers Create design first. Where a flow needs
+not guarantee. You can also describe the change and target directly. A new screen
+may need a Create design offer first. Where a flow needs
 your go-ahead for the next one, it ends by naming that command.
 
 ```mermaid
 flowchart TD
     Entry{"What is needed?"}
     Entry -->|Status or what's next| Status["hive-mode (status)"]
-    Entry -->|Any request to do work, a question or a ticket| HiveMode["hive-mode"]
+    Entry -->|Unresolved scope, investigation or ticket assessment| HiveMode["hive-mode"]
+    Entry -->|Specified local edit without planning or design prerequisites| Build
     Entry -.->|You ask for a plan| Plan["flow-plan"]
 
     Status -->|User picks a ticket| HiveMode
@@ -412,6 +413,7 @@ flowchart TD
     Delivery -.->|User requests close| Close["flow-close"]
     Verify -->|Promotion requested or in the approved plan| Deploy["flow-deploy"]
 
+    Build -.->|Scope expands beyond the direct request| HiveMode
     Build -.->|Scope now requires planning| Plan
     Deploy -.->|defect| Build
 
@@ -431,15 +433,14 @@ lists where each flow loops.
 
 - Status, a playbook of Hive mode ([reference](content/skills/hive-mode/playbooks/ticket-status.md)), reports the backlog grouped by
   module and the unfinished local work, and recommends what to take next. It is read-only.
-- [Hive mode](https://hive.tricell.tech/flows/hive-mode/) ([skill](content/skills/hive-mode/SKILL.md)) is the entry for every
-  request to do work: it settles what you need, reading before it asks and asking one
+- [Hive mode](https://hive.tricell.tech/flows/hive-mode/) ([skill](content/skills/hive-mode/SKILL.md)) settles open questions, reading before it asks and asking one
   open question at a time. A date filter can proceed to Build once you clarify
   which date to use. Designing access controls requires a reviewed plan. See
   [when to plan](content/skills/hive-core/plan/proportionality.md#when-to-plan). Hive mode also turns uncertainty into
   a supported answer, assesses a ticket you pick, and audits the codebase for what to
   improve when you ask. It also classifies the work by kind: the kinds with steps of their own have a playbook
-  (`content/skills/hive-mode/playbooks/`), the rest carry what is specific to them in the router's
-  table, and work that fits no kind follows the general route. An analysis ends at its findings
+  (`content/skills/hive-mode/playbooks/`), the rest use the [shared criteria](content/skills/hive-core/plan/proportionality.md#playbook)
+  or Hive mode’s specialized entries, and work that fits no kind follows the general route. An analysis ends at its findings
   with no flow recommended. It does not publish to the viewer.
 - [Create design](https://hive.tricell.tech/flows/create-design/) ([skill](content/skills/create-design/SKILL.md)) is an optional
   stage between Hive mode and Plan for a new or recomposed screen: it draws one example

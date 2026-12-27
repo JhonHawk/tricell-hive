@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Start fully specified local edits in Build when planning and specialized
+  procedures do not take precedence. Estimate any expansion before acting on it.
+
 - Delegate for independent review, specialist work or a task that benefits from
   splitting. Read and file counts alone no longer require a handoff.
 
