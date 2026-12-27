@@ -1,4 +1,5 @@
-"""Write the page of the main PDF that says what each area lacks, from the counts of prd_links.py.
+"""Write what each area lacks, from the counts and the lists of prd_links.py: the page of the main PDF with how many
+rules, and the annex with which ones.
 
 It takes the layout of prd_layout.py for its labels and pieces, as prd_annexes.py does; every text of the links file
 goes through html.escape.
@@ -10,15 +11,22 @@ import html
 def page(layout, rows, whole, silent, annexes):
     """The band with the five areas, the table by theme and the notes. `whole` are the counts of every theme
     together, `silent` the tickets that cite no rule by theme, and `annexes` the names of the annexes."""
-    labels = layout.labels
+    labels, annex = layout.labels, annex_named(layout, annexes, "gaps")
+    line = layout.count("crossingLine", whole.rules) + (" " + layout.label("codesIn", annex=annex) if annex else "")
     return '<header class="chapter-band crossing-band"><h1>%s</h1><p>%s</p>%s</header>%s%s%s%s' % (
-        html.escape(labels["crossing"]), layout.count("crossingLine", whole.rules), areas(layout, whole, annexes),
+        html.escape(labels["crossing"]), line, areas(layout, whole, annexes),
         layout.heading(labels["byTheme"]), table(layout, rows), legend(layout, whole), notes(layout, rows, silent))
 
 
 def in_line(text):
     """A text that follows another one in its sentence."""
     return text[0].lower() + text[1:]
+
+
+def annex_named(layout, annexes, key):
+    """How a sentence names an annex, such as “annex B”, or an empty text when the document has none of that kind."""
+    name = next((name.split(".")[0] for name in annexes if name.endswith(layout.labels[key])), "")
+    return html.escape(in_line(name)).replace(" ", "\u00a0") if name else ""
 
 
 def source(layout, one):
@@ -36,8 +44,7 @@ def areas(layout, whole, annexes):
     waits = at("readsPending", "pending", "end-pending") if whole.to_decide else themes
     stories = at("readsStories", "stories", "end-stories") + "; " if layout.prd.stories else ""
     criteria = at("readsCriteria", "criteria", "end-criteria") if layout.prd.criteria else labels["noCriteria"]
-    annex = next((name.split(".")[0] for name in annexes if name.endswith(labels["provenance"])), "")
-    annex = "; " + html.escape(in_line(annex)).replace(" ", "\u00a0") if annex else ""
+    annex = annex_named(layout, annexes, "provenance")
     screens = None if whole.screens is None else whole.rules - whole.screens
     tickets = None if whole.closed is None else whole.rules - whole.closed - whole.open - whole.unknown
     if whole.unknown and not tickets:
@@ -47,7 +54,7 @@ def areas(layout, whole, annexes):
               "Testing": layout.count("alsoUrgent", whole.urgent) if whole.urgent else ""}
     columns = list(zip(("Product", "Design", "Architecture", "Development", "Testing"), figures,
                        (document, source(layout, layout.links.designs), document, source(layout, layout.links.tickets), document),
-                       (waits, stories + in_line(themes) if stories else themes, themes + annex, themes, criteria)))
+                       (waits, stories + in_line(themes) if stories else themes, "; ".join(filter(None, (themes, annex))), themes, criteria)))
     lacks = lambda area, figure: "; ".join(filter(None, (labels["lacks" + area]["one" if figure == 1 else "other"], beside.get(area))))
     line = lambda name, text: '<div class="area-line"><b>%s</b>%s</div>' % (labels[name], text)
     return '<div class="areas">%s</div>' % "".join(
@@ -109,3 +116,34 @@ def notes(layout, rows, silent):
         html.escape("; ".join(each(*one) for one in themes) if len(themes) > 1 else themes[0][1] or layout.labels["wholeDocument"]))
         for name, themes in found if themes]
     return '<div class="crossing-notes">%s</div>' % "".join(found) if found else ""
+
+
+def gaps(layout, rows, whole):
+    """For each area, the rules that still need its work: a row per theme with how many they are and their codes."""
+    labels, links = layout.labels, layout.links
+
+    def listed(area, kind, lacks, read="", note=""):
+        found = [row.gaps[kind] for row in rows]
+        count = labels["noData"] if None in found else sum(map(len, found))
+        lines = "".join('<tr><td>%d</td><td class="theme-name">%s</td><td class="number">%d</td><td>%s</td><td>%s</td></tr>' % (
+            at, html.escape(row.name), len(row.gaps[kind]), layout.label("ofTotal", n=row.rules),
+            ", ".join(run.replace(" ", "\u00a0") for run in layout.codes(row.gaps[kind]).split(", "))) for at, row in enumerate(rows, 1) if row.gaps[kind])
+        note = note if lines else labels["notRead"] + "." if None in found else labels["gapNone"]
+        return layout.section_head("%s: %s" % (labels["area" + area], lacks), side=read, count=count) + ('<p class="note">%s</p>' % note if note else "") + (
+            '<table class="gaps"><colgroup><col class="at"><col class="theme"><col class="count"><col class="total"><col></colgroup><thead><tr>'
+            '<th colspan="2">%s</th><th colspan="2">%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
+                labels["theme"], labels["rules"], labels["codesColumn"], lines) if lines else "")
+
+    lacks = lambda area: labels["lacks" + area]["other"]
+    urgent = [number for row in rows for number in row.gaps["Urgent"]]
+    out = [listed("Product", "Product", lacks("Product")),
+           listed("Design", "Design", lacks("Design"), source(layout, links.designs) if links.designs else ""),
+           listed("Architecture", "Architecture", lacks("Architecture"))]
+    if whole.contradicts:
+        out.append(listed("Architecture", "Contradicts", labels["gapContradicts"]))
+    read = source(layout, links.tickets) if links.tickets else ""
+    if not whole.unknown or any(row.gaps["Development"] for row in rows):  # when no ticket cites a rule, all of them are unknown
+        out.append(listed("Development", "Development", lacks("Development"), read))
+    if whole.unknown:
+        out.append(listed("Development", "Unknown", labels["gapUnknown"], read, labels["gapUnknownNote"]))
+    return "".join(out) + listed("Testing", "Testing", lacks("Testing"), note=layout.label("gapUrgent", codes=layout.codes(urgent)) if urgent else "")

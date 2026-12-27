@@ -1,7 +1,7 @@
 """Turn a requirement document read by prd_reader.py into the markup of its two PDFs.
 
-prd_annexes.py writes what each annex holds and prd_crossing.py the page of what each area lacks, with the pieces of
-the layout here.
+prd_annexes.py writes what each annex holds and prd_crossing.py what each area lacks, the page of its counts and the
+annex of its codes, with the pieces of the layout here.
 
 Standard library only; it reads the assets of the skill and prints nothing. Every text of the document goes
 through `inline` or `whole`, which escape it. A page number is not known until the browser prints, so the
@@ -628,16 +628,25 @@ class Layout:
         """The rules a criterion cites, in its parenthesis or in its text."""
         return {number for item in self.prd.criteria for number in list(item.refs) + reader.cited(self.item_text(item), self.numbers)}
 
-    def crossing(self, listed_annexes):
-        """What each area lacks, by theme."""
+    def by_theme(self):
+        """What each area has and lacks of each theme."""
         deciders = {}
         for question in self.prd.questions:
             for number in question.holds if question.who else ():
                 deciders.setdefault(number, []).append(question.who)
         deciders.update((rule.number, [rule.who]) for rule in self.live if rule.who)
-        rows = links.rows(self.themes, self.links, self.tested(), deciders)
+        return links.rows(self.themes, self.links, self.tested(), deciders)
+
+    def crossing(self, listed_annexes):
+        """What each area lacks, by theme."""
+        rows = self.by_theme()
         silent = [(plain(theme), number) for theme, number in self.links.tickets.silent] if self.links.tickets else []
         return crossing.page(self, rows, links.total(rows), silent, [name for name, _ in listed_annexes])
+
+    def gaps(self):
+        """The codes behind each count of what the areas lack."""
+        rows = self.by_theme()
+        return crossing.gaps(self, rows, links.total(rows))
 
     def untested(self):
         missing = sorted(self.numbers - self.tested())

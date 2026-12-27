@@ -1,4 +1,4 @@
-"""Read the file of the tickets and designs that cite the rules of a requirement document, and count what each area lacks.
+"""Read the file of the tickets and designs that cite the rules of a requirement document, and find what each area lacks.
 
 Standard library only; it reads text and prints nothing. The file is written for the program, so an error of its
 shape raises InputError. What a ticket or a design cites was written by someone else in another tool: a code that
@@ -13,7 +13,7 @@ import importlib.util
 import re
 import sys
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 
 def sibling(name):
@@ -70,6 +70,7 @@ class Row(NamedTuple):
     tested: int
     contradicts: int
     urgent: int  # P0 and P1 rules without a test
+    gaps: Dict[str, Optional[List[int]]]  # what `gaps` finds, the rules behind the counts
 
 
 def is_day(value):
@@ -165,6 +166,22 @@ def read_links(text, name, rules, themes, shown=reader.flat):
     return Links(tickets, designs, ignored)
 
 
+def gaps(rules, links, tested):
+    """The numbers of the rules each area still has to work on, one for each rule. None when nobody read their source."""
+    tickets, designs = links.tickets, links.designs
+    known = tickets.closed | tickets.open | tickets.unknown if tickets else set()
+    which = lambda is_missing: [rule.number for rule in rules if is_missing(rule)]
+    return {
+        "Product": which(lambda rule: rule.kind == "to-decide"),
+        "Design": which(lambda rule: rule.number not in designs.shown) if designs else None,
+        "Architecture": which(lambda rule: not rule.verdict or rule.verdict_kind == "not-checked"),
+        "Contradicts": which(lambda rule: rule.verdict_kind == "contradicts"),
+        "Development": which(lambda rule: rule.number not in known) if tickets else None,
+        "Unknown": which(lambda rule: rule.number in tickets.unknown) if tickets else [],
+        "Testing": which(lambda rule: rule.number not in tested),
+        "Urgent": which(lambda rule: rule.number not in tested and rule.priority in ("P0", "P1"))}
+
+
 def rows(themes, links, tested, deciders):
     """What each theme has and lacks. `tested` are the rules a criterion cites and `deciders` the names of who settles a rule to decide, by its number.
 
@@ -174,21 +191,19 @@ def rows(themes, links, tested, deciders):
     for theme in themes:
         rules = [rule for section in theme.sections for rule in section.rules]
         among = lambda numbers: sum(rule.number in numbers for rule in rules)
-        waiting = [rule.number for rule in rules if rule.kind == "to-decide"]
-        tickets, designs = links.tickets, links.designs
+        lacks, tickets = gaps(rules, links, tested), links.tickets
         found.append(Row(
-            name=theme.name, rules=len(rules), to_decide=len(waiting),
-            who=tuple(dict.fromkeys(name for number in waiting for name in deciders.get(number, ()))),
-            screens=among(designs.shown) if designs else None,
-            compared=sum(bool(rule.verdict) and rule.verdict_kind != "not-checked" for rule in rules),
+            name=theme.name, rules=len(rules), to_decide=len(lacks["Product"]),
+            who=tuple(dict.fromkeys(name for number in lacks["Product"] for name in deciders.get(number, ()))),
+            screens=len(rules) - len(lacks["Design"]) if links.designs else None,
+            compared=len(rules) - len(lacks["Architecture"]),
             closed=among(tickets.closed) if tickets else None, open=among(tickets.open) if tickets else None,
-            unknown=among(tickets.unknown) if tickets else 0,
-            tested=among(tested), contradicts=sum(rule.verdict_kind == "contradicts" for rule in rules),
-            urgent=sum(rule.priority in ("P0", "P1") and rule.number not in tested for rule in rules)))
+            unknown=len(lacks["Unknown"]), tested=len(rules) - len(lacks["Testing"]), contradicts=len(lacks["Contradicts"]),
+            urgent=len(lacks["Urgent"]), gaps=lacks))
     return found
 
 
 def total(rows):
     """The same counts for the whole document."""
     add = lambda name: None if any(getattr(row, name) is None for row in rows) else sum(getattr(row, name) for row in rows)
-    return Row(**dict({name: add(name) for name in Row._fields if name not in ("name", "who")}, name="", who=()))
+    return Row(**dict({name: add(name) for name in Row._fields if name not in ("name", "who", "gaps")}, name="", who=(), gaps={}))

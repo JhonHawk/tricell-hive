@@ -1207,7 +1207,7 @@ class Pages(Program):
 
 
 class Crossing(Program):
-    """The page of what each area lacks."""
+    """The page of what each area lacks, and the annex with the codes behind its figures."""
 
     def run_it(self, text, links, *args, **more):
         folder = self.new_folder()
@@ -1232,6 +1232,17 @@ class Crossing(Program):
     def notes(self, page):
         return [" ".join(re.sub("<[^>]*>", "", note).split()) for note in re.findall("<div><b>.*?</div>", page.split('class="crossing-notes"')[1])]
 
+    def lists(self, result):
+        """The lists of the annex, each as its name, its count, what stands beside them, its note, and a row per theme."""
+        text = lambda markup: " ".join(html.unescape(re.sub("<[^>]*>", " ", markup)).split())
+        annex = re.search(r'(?s)<section id="annex-a".*?</section>', result.pages["annexes"]).group()
+        found = []
+        for one in annex.split('<div class="section-head">')[1:]:
+            name, count, side = re.match('<h2>(.*?) <span class="count">(.*?)</span></h2>(.*?)</div>', one).groups()
+            note = re.search('<p class="note">(.*?)</p>', one)
+            found.append((text(name), count, text(side), text(note.group(1)) if note else "", self.table(one) if "<tbody>" in one else []))
+        return found
+
     def test_the_example_with_its_links(self):
         text = EXAMPLE.read_text(encoding="utf-8")
         result = self.run_it(text, LINKS, themes=THEMES)
@@ -1241,13 +1252,33 @@ class Crossing(Program):
                          self.cells(page, "area-lacks"))
         lines = self.cells(page, "area-line")
         self.assertEqual(["Read from This document", "Read from Design file, Oct 2, 2026", "Read from This document", "Read from Tracker, Oct 2, 2026", "Read from This document"], lines[:5])
-        self.assertEqual(["Reads To decide, p. 1", "Reads Stories, p. 2; themes, p. 4 to 6", "Reads Themes, p. 4 to 6; annex B", "Reads Themes, p. 4 to 6", "Reads Criteria, p. 7"], lines[5:10])
+        self.assertEqual(["Reads To decide, p. 1", "Reads Stories, p. 2; themes, p. 4 to 6", "Reads Themes, p. 4 to 6; annex C", "Reads Themes, p. 4 to 6", "Reads Criteria, p. 7"], lines[5:10])
         self.assertEqual([["Booking a room", "8", "1", "Ana", "7", "", "7", "", "7", "", "7"], ["At the door", "9", "1", "Luis", "0", "", "7", "", "5", "", "8"],
                           ["Notices and reports", "6", "1", "Ana", "0", "", "4", "", "n/d", "", "4"]], self.table(page))
         self.assertIn('<i class="covered" style="flex-grow:4"></i><i class="open" style="flex-grow:3"></i><i class="missing" style="flex-grow:1"></i>', page)
         self.assertEqual(["cover", "opening", "crossing", "theme-1"], re.findall('<section id="([^"]+)"', result.pages["main"])[:4])
         self.assertRegex(result.pages["main"], '<a href="#crossing"><span>What each area lacks</span><span>3</span></a>')
         self.assertIn("What each area lacks", program.engine.read_pdf(result.folder / "doc.pdf").outline)
+        self.assertIn("The codes of the missing ones are in annex\u00a0A.", page)
+
+    def test_the_annex_has_the_codes_behind_each_figure(self):
+        result = self.run_it(EXAMPLE.read_text(encoding="utf-8"), LINKS, themes=THEMES)
+        self.assertRegex(result.pages["annexes"], '<section id="annex-a"[^>]*>.*Annex A. Pending rules by area')
+        booking, door, notices = ("1", "Booking a room"), ("2", "At the door"), ("3", "Notices and reports")
+        row = lambda theme, count, rules, codes: [*theme, str(count), "of %d" % rules, codes]
+        tracker = "Tracker, Oct 2, 2026"
+        self.assertEqual([
+            ("Product: rules to decide", "3", "", "", [row(booking, 1, 8, "R9"), row(door, 1, 9, "R18"), row(notices, 1, 6, "R22")]),
+            ("Design: rules without an approved screen", "16", "Design file, Oct 2, 2026", "",
+             [row(booking, 1, 8, "R9"), row(door, 9, 9, "R10 to R18"), row(notices, 6, 6, "R19 to R24")]),
+            ("Architecture: rules not compared with the code", "5", "", "",
+             [row(booking, 1, 8, "R9"), row(door, 2, 9, "R14, R18"), row(notices, 2, 6, "R21, R22")]),
+            ("Architecture: rules that contradict the code", "2", "", "", [row(booking, 1, 8, "R4"), row(door, 1, 9, "R17")]),
+            ("Development: rules without a ticket", "5", tracker, "", [row(booking, 1, 8, "R9"), row(door, 4, 9, "R14, R15, R17, R18")]),
+            ("Development: rules with no data", "6", tracker, "Some tickets cite no rule, and they may hold these.", [row(notices, 6, 6, "R19 to R24")]),
+            ("Testing: rules without a written test", "4", "", "", [row(booking, 1, 8, "R9"), row(door, 1, 9, "R18"), row(notices, 2, 6, "R23, R24")]),
+        ], self.lists(result))
+        self.assertIn("R10\u00a0to\u00a0R18", result.pages["annexes"])  # a range stays on one line
 
     def test_the_stories_say_their_last_page_too(self):
         page = self.page(self.run_it(EXAMPLE.read_text(encoding="utf-8"), LINKS, themes=THEMES, FAKE_LATER="end-stories"))
@@ -1257,11 +1288,13 @@ class Crossing(Program):
         result = self.run_it(requirements(rule("R1", "cancelled in version 2")), tickets())
         self.assertEqual((0, ""), (result.returncode, result.stderr))
         self.assertNotIn('id="crossing"', result.pages["main"])
+        self.assertNotIn("Pending rules by area", result.pages["annexes"])
         self.assertIn("the links add no page: the document has no live rule", result.stdout)
 
     def test_without_links_nothing_of_the_page_prints(self):
-        page = self.print_it(EXAMPLE.read_text(encoding="utf-8"), themes=THEMES).pages["main"].split("<body", 1)[1]
-        self.assertNotRegex(page, "crossing|What each area lacks|n/d")
+        pages = self.print_it(EXAMPLE.read_text(encoding="utf-8"), themes=THEMES).pages
+        self.assertNotRegex(pages["main"].split("<body", 1)[1], "crossing|What each area lacks|n/d")
+        self.assertNotIn("Pending rules by area", pages["annexes"])
 
     def test_the_band_is_written_row_by_row(self):
         page = self.page(self.run_it(EXAMPLE.read_text(encoding="utf-8"), LINKS, themes=THEMES))
@@ -1270,17 +1303,26 @@ class Crossing(Program):
 
     def test_no_data_is_no_zero(self):
         text = requirements(rule("R1") + rule("R2"))
-        for name, links, figures, row in (
-                ("no source", {}, ["0", "n/d", "0", "n/d", "2"], ["n/d", "", "2", "", "n/d", "", "0"]),
-                ("no designs", tickets(("T-1", True, {"covers": "Covers: R1"})), ["0", "n/d", "0", "1", "2"], ["n/d", "", "2", "", "1", "", "0"]),
-                ("no tickets", designs(("one", True, "R1")), ["0", "1", "0", "n/d", "2"], ["1", "", "2", "", "n/d", "", "0"]),
-                ("a source with nothing in it", dict(tickets(), **designs()), ["0", "2", "0", "2", "2"], ["0", "", "2", "", "0", "", "0"]),
-                ("all of its tickets cite no rule", tickets(("T-1", True, {})), ["0", "n/d", "0", "n/d", "2"], ["n/d", "", "2", "", "n/d", "", "0"])):
+        design, development, unread = "Design: rules without an approved screen", "Development: rules without a ticket", ("n/d", "No source was read.", "")
+        for name, links, figures, row, listed in (
+                ("no source", {}, ["0", "n/d", "0", "n/d", "2"], ["n/d", "", "2", "", "n/d", "", "0"], {design: unread, development: unread}),
+                ("no designs", tickets(("T-1", True, {"covers": "Covers: R1"})), ["0", "n/d", "0", "1", "2"], ["n/d", "", "2", "", "1", "", "0"],
+                 {design: unread, development: ("1", "", "R2")}),
+                ("no tickets", designs(("one", True, "R1")), ["0", "1", "0", "n/d", "2"], ["1", "", "2", "", "n/d", "", "0"],
+                 {design: ("1", "", "R2"), development: unread}),
+                ("a source with nothing in it", dict(tickets(), **designs()), ["0", "2", "0", "2", "2"], ["0", "", "2", "", "0", "", "0"],
+                 {design: ("2", "", "R1, R2"), development: ("2", "", "R1, R2")}),
+                ("all of its tickets cite no rule", tickets(("T-1", True, {})), ["0", "n/d", "0", "n/d", "2"], ["n/d", "", "2", "", "n/d", "", "0"],
+                 {design: unread, "Development: rules with no data": ("2", "Some tickets cite no rule, and they may hold these.", "R1, R2")})):
             with self.subTest(name):
-                page = self.page(self.run_it(text, links))
+                result = self.run_it(text, links)
+                page = self.page(result)
                 self.assertEqual(figures, self.cells(page, "area-figure"))
                 self.assertEqual(row, self.table(page)[0][4:])
                 self.assertNotIn("another", page)
+                always = {"Product: rules to decide": ("0", "None.", ""), "Architecture: rules not compared with the code": ("0", "None.", ""),
+                          "Testing: rules without a written test": ("2", "Of these, P0 or P1: R1, R2.", "R1, R2")}
+                self.assertEqual(dict(always, **listed), {name: (count, note, "; ".join(codes for *_, codes in rows)) for name, count, _, note, rows in self.lists(result)})
 
     def test_a_theme_partly_without_data_shows_both_counts(self):
         page = self.page(self.run_it(requirements(rule("R1") + rule("R2") + rule("R3")), tickets(("T-1", True, {"covers": "Covers: R1"}), ("T-2", True, {}))))
@@ -1292,10 +1334,11 @@ class Crossing(Program):
         self.assertNotIn("crossing-notes", self.page(self.run_it(covered, {})))
         text = requirements(rule("R1", priority="P0").replace("Verdict: new", "Verdict: contradicts; it does another") + rule("R2", priority="P2")
                             + rule("R3").replace("Verdict: new", "Verdict: contradicts") + rule("R4", priority="P2").replace("Verdict: new", "Verdict: contradicts"))
-        page = self.page(self.run_it(text, tickets(("T-1", True, {"theme": "A"}), ("T-2", False, {"theme": "A"}), ("T-3", True, {"covers": "Covers: R2"})),
-                                     themes={"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R1-R2"}]}, {"name": "B", "sections": [{"name": "b", "rules": "R3-R4"}]}]}))
+        result = self.run_it(text, tickets(("T-1", True, {"theme": "A"}), ("T-2", False, {"theme": "A"}), ("T-3", True, {"covers": "Covers: R2"})),
+                             themes={"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R1-R2"}]}, {"name": "B", "sections": [{"name": "b", "rules": "R3-R4"}]}]})
         self.assertEqual(["2 tickets cite no rule: A.", "3 rules contradict the code: 1 in A; 2 in B.", "2 rules P0 or P1 have no test: 1 in A; 1 in B."],
-                         self.notes(page))
+                         self.notes(self.page(result)))
+        self.assertEqual("Of these, P0 or P1: R1, R3.", self.lists(result)[-1][3])
 
     def test_a_note_says_how_many_tickets_name_no_theme(self):
         text, themes = requirements(rule("R1", priority="P2")), {"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R1"}]}]}

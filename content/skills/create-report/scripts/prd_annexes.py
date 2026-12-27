@@ -13,6 +13,8 @@ WEB_LINK = re.compile(r"(?i)\]\(http")
 def contents(layout, unplaced):
     """The name, the line under it and the markup of each annex. `unplaced` is the text that stands nowhere else."""
     prd, labels, found = layout.prd, layout.labels, []
+    if layout.links and layout.themes:
+        found.append((labels["gaps"], labels["gapsLine"], layout.gaps()))
     if layout.cancelled:
         found.append((labels["cancelledRules"], layout.count("cancelledLine", len(layout.cancelled)), cancelled_rules(layout)))
     number, table = provenance(layout)

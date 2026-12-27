@@ -100,6 +100,7 @@
       "outsideLine": "Whole, with its line in the document",
       "crossing": "What each area lacks",
       "crossingLine": {"one": "The live rule, area by area and theme by theme.", "other": "The {n} live rules, area by area and theme by theme."},
+      "codesIn": "The codes of the missing ones are in {annex}.",
       "noData": "n/d",
       "areaProduct": "Product",
       "areaDesign": "Design",
@@ -146,6 +147,15 @@
       "noteSilent": {"one": "1 ticket cites no rule:", "other": "{n} tickets cite no rule:"},
       "noteContradicts": {"one": "1 rule contradicts the code:", "other": "{n} rules contradict the code:"},
       "noteUrgent": {"one": "1 rule P0 or P1 has no test:", "other": "{n} rules P0 or P1 have no test:"},
+      "gaps": "Pending rules by area",
+      "gapsLine": "The codes behind each figure of the page “What each area lacks”",
+      "gapContradicts": "rules that contradict the code",
+      "gapUnknown": "rules with no data",
+      "gapUnknownNote": "Some tickets cite no rule, and they may hold these.",
+      "gapUrgent": "Of these, P0 or P1: {codes}.",
+      "gapNone": "None.",
+      "ofTotal": "of {n}",
+      "codesColumn": "Codes",
       "line": "Line {line}"
     }
   },
@@ -250,6 +260,7 @@
       "outsideLine": "Completo, con su renglón en el documento",
       "crossing": "Qué le falta a cada área",
       "crossingLine": {"one": "La regla vigente, por área y por tema.", "other": "Las {n} reglas vigentes, por área y por tema."},
+      "codesIn": "Los códigos de las que faltan están en el {annex}.",
       "noData": "s/d",
       "areaProduct": "Producto",
       "areaDesign": "Diseño",
@@ -296,6 +307,15 @@
       "noteSilent": {"one": "1 ticket no cita reglas:", "other": "{n} tickets no citan reglas:"},
       "noteContradicts": {"one": "1 regla contradice el código:", "other": "{n} reglas contradicen el código:"},
       "noteUrgent": {"one": "1 regla P0 o P1 no tiene prueba:", "other": "{n} reglas P0 o P1 no tienen prueba:"},
+      "gaps": "Reglas pendientes por área",
+      "gapsLine": "Los códigos detrás de cada cifra de la página «Qué le falta a cada área»",
+      "gapContradicts": "reglas que contradicen el código",
+      "gapUnknown": "reglas sin datos",
+      "gapUnknownNote": "Hay tickets que no citan ninguna regla y pueden incluir estas.",
+      "gapUrgent": "De estas, son P0 o P1: {codes}.",
+      "gapNone": "Ninguna.",
+      "ofTotal": "de {n}",
+      "codesColumn": "Códigos",
       "line": "Renglón {line}"
     }
   }
