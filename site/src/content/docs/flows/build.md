@@ -7,7 +7,9 @@ Build is where the work gets done. The agent changes code or configuration, runs
 
 ## When it starts
 
-Build starts on your instruction or continues an authorized change from [Hive mode](/flows/hive-mode/) when no [planning condition](/flows/plan/) applies. You can also choose a fix from the close footer or a findings round. Even a direct Build command checks whether planning or a [design offer](/flows/create-design/) must come first. The agent checks dependencies that could invalidate the work before editing.
+For a local edit, specify the change and its target. If the agent can rule out planning, a design offer and a specialized entry, it goes straight to Build. It records the applicable playbook or `none` and asks any outstanding delivery and review questions before editing. If the work expands, you see the revised scope and route before it proceeds.
+
+Build also starts on your instruction or continues an authorized change from [Hive mode](/flows/hive-mode/) when no [planning condition](/flows/plan/) applies. You can also choose a fix from the close footer or a findings round. Even a direct Build command checks whether planning or a [design offer](/flows/create-design/) must come first. The agent checks dependencies that could invalidate the work before editing.
 
 After [Plan](/flows/plan/), Build can begin in the same turn if you requested implementation and the required decisions, prerequisites and permissions are settled. A plan-only request stops after the summary and next step. The [viewer](/viewer/) session starts at the first UI capture, if any.
 

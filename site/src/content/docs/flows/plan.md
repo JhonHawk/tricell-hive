@@ -3,11 +3,11 @@ title: Plan
 description: Turn a larger change into settled decisions and small tasks that each come with a way to check them.
 ---
 
-Plan settles the how. [Hive mode](/flows/hive-mode/) has already settled what you need; Plan sorts out the remaining choices with you first, so whoever builds it does not have to guess.
+You can ask for a plan without requesting implementation. Plan works through the choices that affect the result before anyone builds it.
 
 ## When it starts
 
-Ask for a plan directly or let Hive mode check [when to plan](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/proportionality.md#when-to-plan). You see the options when they differ in outcome, cost, access or reversibility. A payment provider switch needs a plan even if you already picked the provider. The order of the switch can affect pending charges. Shared implementation, multiple repositories or deliveries, and work with an external route also need planning.
+Ask for a plan directly or let the agent check [when to plan](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/proportionality.md#when-to-plan). You see the options when they differ in outcome, cost, access or reversibility. A payment provider switch needs a plan even if you already picked the provider. The order of the switch can affect pending charges. Shared implementation, multiple repositories or deliveries, and work with an external route also need planning.
 
 If you only need to choose a date for a filter, the agent checks the ticket first and asks you once if needed. With no other reason to plan, it can then continue your requested change in [Build](/flows/build/).
 

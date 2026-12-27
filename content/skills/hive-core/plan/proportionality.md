@@ -10,7 +10,7 @@ An operational task is work that leaves no repository change to deliver, such as
 
 ## When to plan
 
-Answer inquiries without acting. Use `flow-plan` on request and respect its stopping point. For authorized work, use it when the [applicable procedure](../../hive-mode/SKILL.md#pick-the-playbook) requires it or any of these holds:
+Answer inquiries without acting. Use `flow-plan` on request and respect its stopping point. For authorized work, use it when the [applicable procedure](#playbook) requires it or any of these holds:
 
 - the choice of approach changes what the user gets or pays, who has access or what can be reversed, or the work must decide how to control access or recover data;
 - the order of steps can cause data loss or break compatibility;
@@ -22,3 +22,23 @@ Answer inquiries without acting. Use `flow-plan` on request and respect its stop
 Check before resolving the design. Keep Plan if it applied before research settled the choice. Reassess a scope change before acting.
 
 A single clarification does not require a plan. Check the ticket, code and decisions first. Ask once if a missing answer changes the result. With no condition, continue without Plan, keeping effect permissions, business rules, verification and delivery. Risk alone requires independent verification, even for a permission already specified.
+
+## Entry
+
+Honor the user's command or ready plan within its authority. For work without either, choose the entry as follows.
+
+- For an authorized local repository edit with a specified target and result, check callers, code, configuration, ticket comments and decisions. Only when scope is settled and you can exclude [specialized entries](#playbook), [Plan](#when-to-plan) and a screen's [design offer](../ui/design-stage.md), read [Build](../../flow-build/SKILL.md) whole and start directly. Leave delivery and review questions to Build.
+- In every other case, including uncertainty, use [hive-mode](../../hive-mode/SKILL.md) once per investigation. If direct work uncovers another area, unresolved decision or effect, investigate in `hive-mode` and give step 5's estimate and route before expanding beyond the request.
+
+## Playbook
+
+Apply the matching row and linked playbook before choosing a route. For stored data, urgent production fixes, exposure to an advisory, CVE or package compromise, inquiries, status, ticket assessments, multiple tickets, deliverables, PR reviews and promotions use [specialized entries](../../hive-mode/SKILL.md#pick-the-playbook). Pick one kind covering most changes or `none` if none does. State a switch as a [scope change](scope-changes.md) and update the record.
+
+| Kind | Local work |
+| --- | --- |
+| `feature` | new behavior, no screen (a screen is `ui-change`). Use `flow-deploy` when the user asks to promote or the plan's route reaches an environment |
+| `ui-change` | a screen added or changed: [playbook](../../hive-mode/playbooks/ui-change.md) |
+| `bugfix` | a defect to fix. If stored data changes or caused it, use `data-change`. A required restructuring is a separate `refactor` |
+| `infra-ci` | infrastructure, CI or tooling: use `flow-deploy` for deployment. Name the run of the changed pipeline as the place a criterion is observed, and read [infrastructure naming](infra-naming.md) before choosing or creating a resource or repository name, or when infrastructure code generates it |
+| `refactor` | restructuring that keeps behavior: [playbook](../../hive-mode/playbooks/refactor.md) |
+| `perf` | a measured speed or size goal: [playbook](../../hive-mode/playbooks/perf.md) |

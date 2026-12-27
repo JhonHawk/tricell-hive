@@ -11,7 +11,7 @@ For explicit E2E work, read [coordination](../flow-build/references/e2e-coordina
 
 Enter with a built candidate: commits, or the working tree under `hold`. Without one, say what is missing and return the work to `flow-build`. A walkthrough or demo the user asks for, with or without a candidate, follows only [walkthrough](../hive-core/ui/walkthrough.md), on what is already built, and none of the steps below.
 
-At entry, read the work's `Playbook` record in its checkpoint; a kind with no file in `hive-mode/playbooks/` is read from its row in [Pick the playbook](../hive-mode/SKILL.md#pick-the-playbook).
+Read the [playbook](../hive-core/plan/proportionality.md#playbook) from the plan header or current checkpoint. If absent, identify it from the candidate and request. Apply its row and file if any.
 
 1. At entry:
    1. Read the [verification floor](../hive-core/build/verification-floor.md), which sets the checks this candidate's kind always gets and what its final report carries.

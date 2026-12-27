@@ -46,7 +46,7 @@ Command syntax by host, for the next-step block: `/flow-x` in Claude Code, Grok,
 
 Offer a flow's command only when the next step needs that flow's procedure: an investigation, a design in Figma, a plan, a planned operation, a requested close, or a repository change with its delivery. No flow needs a ticket: when the work has none, the command's argument is a short description of the work or its plan file, never a placeholder, and a ticket is proposed only as [scope changes](../plan/scope-changes.md) sets.
 
-A reply to this block or a typed command starts the named flow. Exceptions: [same-turn continuations](#same-turn-continuations) and fixes sent by a findings round or the close footer.
+A reply to this block or a typed command starts the named flow. No command is needed for [direct Build](../plan/proportionality.md#entry), [same-turn continuations](#same-turn-continuations) or fixes sent by a findings round or the close footer.
 
 Add compacting first as one of the block's replies in two cases:
 

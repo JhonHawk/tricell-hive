@@ -50,7 +50,7 @@ These rules hold in every mode, including unattended delegation.
 
 ## Proportionality
 
-- A simple question needs no flow. Unless the user invokes a flow, read [hive-mode](skill:hive-mode/SKILL.md) once before work without a ready plan. Follow [when to plan](skill:hive-core/plan/proportionality.md#when-to-plan) even on direct Build entry.
+- A simple question needs no flow. For work follow [entry](skill:hive-core/plan/proportionality.md#entry), including direct Build.
 - For an investigation one bounded lookup cannot answer (a bounded lookup is one search plus at most 3 file or source reads), a failure the user reports without asking for the fix, or assessing a ticket before working on it, read and use `hive-mode`; for the project's status or backlog, its status report.
 - Read the endpoint, parameters, response, price and limits. Read terms, privacy or a licence clause only when that turn asks; else `not measured`, no round ([external facts](skill:hive-core/plan/external-facts.md#technical-contract)).
 - A large read returns a whole document or more than 100 lines, such as a source file, a web page or a log; a filtered read, such as a search with few matches or a section of a file, is not. A risky change is one to a contract, stored data or a migration, security or permissions, money, concurrency or a dependency.
@@ -172,7 +172,7 @@ Application code, scripts and configuration stay in their source locations, even
 ## Questions and routes
 
 - When you ask a decision, ask it as a round, once: through the host's question tool or written whole in the text. A round in the text has the title line `❓ **D<n>** - **<the question?>**`, or, for a gate question, its `G<n>` ID and header, such as `❓ **G1 · Delivery mode** - **How is this change delivered?**`; then a `Situation:` line, one line per option `A - (★) **<two to five words>**: <its effect>`, the recommended option first, and `➡️ <letter>: <the reason>`. A choice offered as a prose question, a bulleted list of options or a reply to type, such as "reply «automatic»", is not a round, whatever the host or its mode. [questions](skill:hive-core/messages/questions.md) sets the rest.
-- The user's reply to a next-step block, a typed flow command, or an explicit request to close the identified work starts the corresponding flow, except the continuations and fixes [report endings](skill:hive-core/messages/report-endings.md) lists.
+- The user's reply to a next-step block, a typed flow command, or an explicit request to close the identified work starts the corresponding flow. [Report endings](skill:hive-core/messages/report-endings.md) covers starts without a command.
 
 ## Delivery
 

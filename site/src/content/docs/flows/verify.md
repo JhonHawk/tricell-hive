@@ -3,6 +3,8 @@ title: Verify
 description: Check a built candidate at a level you can see and change, then integrate it as your delivery answer allows.
 ---
 
+Verify reads the playbook from the plan or checkpoint, including after direct Build entry. For a candidate without that record, it uses the request and candidate to identify the applicable procedure.
+
 Verify is the step between a built change and a finished one. [Build](/flows/build/) hands over a candidate; Verify gathers the evidence that it meets what you asked for, and says what was not checked. The [Verify skill](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-verify/SKILL.md) owns the steps and their order.
 
 ## When it starts

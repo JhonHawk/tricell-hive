@@ -1,6 +1,6 @@
 ---
 name: hive-mode
-description: Settle what the user needs before any work and pick the playbook for its kind, then send it to flow-build or flow-plan, or answer a question, a reported failure or a ticket assessment. Use for every request to do work with no ready plan, an investigation one bounded lookup cannot answer, a failure reported without a fix request, a question whether or how to do work, assessing a ticket, auditing a codebase for what to improve, the project's status, backlog or what to work on next, and whether a published security advisory affects your repositories; not for a simple lookup.
+description: Investigate unresolved work, scope expansion, questions beyond a bounded lookup, reported failures, tickets, code audits, backlog, status and security advisories. Route specialized requests and changes outside direct Build entry.
 ---
 
 # Settle what the user needs and pick the playbook
@@ -52,23 +52,14 @@ Settle a not-ready ticket's scope here: the plan settles how, never what enters.
 
 ## Pick the playbook
 
-Pick at most one and read its file in `playbooks/`, when it has one, before step 5's route, since a playbook can change the route; when none fits, or the work crosses two or more kinds of the table and no single kind covers most of the changes the request names, follow steps 0 to 5 and pick none.
+Before step 5 use the [shared selection and local rows](../hive-core/plan/proportionality.md#playbook). Use the rows below for specialized work.
 
 | Playbook | Work and what is specific to it |
 | --- | --- |
-| `feature` | new behavior, no screen (a screen is `ui-change`). Use `flow-deploy` when the user asks to promote or the plan's route reaches an environment |
-| `ui-change` | a screen added or changed: [playbook](playbooks/ui-change.md) |
-| `bugfix` | a defect to fix. If stored data changes or caused it, use `data-change`. A required restructuring is a separate `refactor` |
 | `hotfix` | a production defect that cannot wait: `flow-build` for the fix, `flow-verify`, then `flow-deploy` through [urgent fixes](../flow-deploy/references/urgent-fixes.md), which owns the definition, the mitigation rules, the hotfix branch and the postmortem. Each environment no approved scope covers asks its own authorization, and before each one the other commits it would carry are listed and asked about |
 | `data-change` | stored data or a migration: [playbook](playbooks/data-change.md) |
-| `dependency-security` | a dependency or a published advisory: [playbook](playbooks/dependency-security.md) |
-| `infra-ci` | infrastructure, CI or tooling: use `flow-deploy` for deployment. Name the run of the changed pipeline as the place a criterion is observed, and read [infrastructure naming](../hive-core/plan/infra-naming.md) before choosing or creating a resource or repository name, or when infrastructure code generates it |
+| `dependency-security` | exposure to an advisory or package compromise: [playbook](playbooks/dependency-security.md). For package edits apply the global package check and the kind of change requested |
 | `investigate` | a question, diagnosis, comparison, ticket assessment or audit: this skill alone, whose steps 1 to 5 are the procedure; it ends at its findings |
 | `ticket-status` | status, backlog or what to take next: [playbook](playbooks/ticket-status.md) |
 | `deliverable` | a document, report or design as the product, no code change: continue in the same turn into the skill for its kind (step 0 for a Figma design, a design review or a requirement document; [create-report](../create-report/SKILL.md) for a quote, a status, delivery or audit report, an architecture document, an HTML report, printable paper, comparison, explainer, deck or documentation site; [create-issue](../create-issue/SKILL.md) for a ticket or a breakdown). No flow runs unless the user also asks for a repository change, and an approved requirement document that should become work goes to `flow-plan`. Findings stay in the conversation unless the user asks for a saved file, placed where [layout and retention](../project-layout/references/layout.md) sets |
 | `pr-review-deploy` | a pull request review or a promotion: review the diff against its request and criteria as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, judge the findings as [review findings](../hive-core/review/review-findings.md) sets, answer the pull request's comments and wait on its checks as [PR reviews](../hive-core/git/pr-reviews.md) and [merge gate](../hive-core/git/merge-gate.md) set; `flow-build` only for the blocking defects the work fixes; a promotion with no review needs only `flow-deploy` |
-| `refactor` | restructuring that keeps behavior: [playbook](playbooks/refactor.md) |
-| `perf` | a measured speed or size goal: [playbook](playbooks/perf.md) |
-
-- **Changing playbook.** A switch, such as `investigate` to `bugfix` once the user asks for the fix of a confirmed defect, is a scope change stated with its class and destination in one line, as [scope changes](../hive-core/plan/scope-changes.md) sets; record the new playbook.
-- **Record.** With a plan file, the flow that writes it records the name in the `Playbook` field of its header table. Without one, `flow-build` writes a `- Playbook: <kind>` line by hand in the work's checkpoint file ([checkpoint](../hive-core/plan/checkpoint.md)). Each later stage reads it from there, and reads a kind with a file in `playbooks/` from that file and any other from its row.

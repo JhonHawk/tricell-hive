@@ -12,10 +12,10 @@ hold the canonical rules.
 For where each flow loops and where a requested change returns the work, see the [changes and loops overview](/flows/overview/).
 
 - [Status](/flows/status/), a playbook of Hive mode: report the backlog and unfinished work, read-only, and recommend what to take next.
-- [Hive mode](/flows/hive-mode/): the entry for every request to do work. It settles what you need, classifies the work by kind and opens its playbook when the kind has one, and also investigates a question with evidence or audits the codebase for what to improve.
+- [Hive mode](/flows/hive-mode/): resolves uncertain scope, classifies the work by kind and opens its playbook when the kind has one, and also investigates a question with evidence or audits the codebase for what to improve.
 - [Create design](/flows/create-design/): draw a new screen in Figma, correct frames you name, review a design someone else drew, or create or refresh `DESIGN.md`.
 - [Plan](/flows/plan/): settle consequential decisions and define verifiable work.
-- [Build](/flows/build/): implement authorized changes and hand over a built candidate.
+- [Build](/flows/build/): start a fully specified local change directly when no plan, design offer or specialized step comes first, or implement an approved plan.
 - [Verify](/flows/verify/): check the candidate at the level you set, then integrate it.
 - [Security review](/flows/security/): review a change's security boundaries, recommended when a change touches one.
 - [Close](/flows/close/): record the outcome and clean up the work session.

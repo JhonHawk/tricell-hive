@@ -1,6 +1,6 @@
 # Playbook: ui-change
 
-Read from [hive-mode](../SKILL.md#pick-the-playbook) when the work adds a screen or changes what one shows, how it is composed or how it behaves. A change that keeps the layout, such as a copy or a field, is a `feature`.
+Read from [playbook selection](../../hive-core/plan/proportionality.md#playbook) when the work adds a screen or changes what one shows, how it is composed or how it behaves. A change that keeps the layout, such as a copy or a field, is a `feature`.
 
 **Stages.** Apply [when to plan](../../hive-core/plan/proportionality.md#when-to-plan). Before Plan or Build, offer [create-design](../../create-design/SKILL.md) as [design stage](../../hive-core/ui/design-stage.md) sets. Use Plan for unresolved composition or pending design records. Follow `flow-build` and `flow-verify`.
 
