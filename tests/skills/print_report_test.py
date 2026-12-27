@@ -1179,8 +1179,9 @@ class MeasuredDefects(Program):
         corner = self.seeded(".cover h1{ position:absolute; top:14mm; right:3mm; }")
         mark = lambda shape, size="9 9": {"XDG_CONFIG_HOME": self.config(logos={"mark": "mark.svg"}, files={"mark.svg": SVG % (size, shape)})}
         colors = lambda deep, **more: {"XDG_CONFIG_HOME": self.config(colors={"deep": deep}, **more)}
+        fade = "<linearGradient id='fade'><stop stop-color='#10131c'/><stop offset='1' stop-color='#3b1d5e'/></linearGradient>"
         drawn = lambda key, *shapes: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={key: "logo.svg"}, files={
-            "logo.svg": SVG % ("9 3", "".join("<path fill='%s' d='%s'/>" % shape for shape in shapes))})}
+            "logo.svg": SVG % ("9 3", fade + "".join("<path fill='%s' d='%s'/>" % shape for shape in shapes))})}
         logo, whole = lambda *shapes: drawn("onDark", *shapes), "M0 0h9v3H0z"
         icon, name, inside = "M0 0h3v3H0z", "M4 0h1v3H4z M6 0h1v3H6z M8 0h1v3H8z", "M1 1h1v1H1z"
         results = self.side_by_side({
@@ -1193,19 +1194,23 @@ class MeasuredDefects(Program):
             "light logo": (symbol, SCRIPT, logo(("#dddddd", whole))), "dark logo": (symbol, SCRIPT, logo(("#111111", whole))),
             "white letter on a black tile": (symbol, SCRIPT, logo(("#000000", icon), ("#ffffff", inside))),
             "tile of the color of the cover": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside))),
+            "tile that fades": (symbol, SCRIPT, logo(("url(#fade)", whole), ("#ffffff", inside))),
+            "black name on a tile": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside), ("#111111", name.replace("0h1v3", "1h1v1")))),
             "violet icon beside a white name": (symbol, SCRIPT, logo(("#6d28d9", icon), ("#ffffff", name))),
             "name of the color of the cover": (symbol, SCRIPT, logo(("#f28c28", icon), ("#1f2a37", name))),
             "black name": (symbol, SCRIPT, logo(("#f28c28", icon), ("#111111", name))),
             "symbol of the color of the cover": (symbol, SCRIPT, drawn("mark", ("#1f2a37", icon)))})
         pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
-        for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "white letter on a black tile", "tile of the color of the cover", "violet icon beside a white name"):
+        for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "white letter on a black tile", "tile of the color of the cover", "tile that fades",
+                     "violet icon beside a white name"):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 0, results[name].stderr)
                 self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), pages if name in ("neutral", "red", "amber") else 1)
         for name, said in (("areas with one gray", "contrast in gray"), ("symbol under the title", "text over the drawing of the cover"),
                            ("narrow symbol", "text over the drawing of the cover"), ("flat symbol", "text over the drawing of the cover"),
                            ("dark logo", "logo, allowed: every part of it at 2:1 or more against the cover, or on one that is"), ("name of the color of the cover", "50 % of its width cannot be seen on the cover"),
-                           ("black name", "50 % of its width cannot be seen on the cover"), ("symbol of the color of the cover", "100 % of its width cannot be seen on the cover")):
+                           ("black name", "50 % of its width cannot be seen on the cover"), ("black name on a tile", "35 % of its width cannot be seen on the cover"),
+                           ("symbol of the color of the cover", "100 % of its width cannot be seen on the cover")):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 5, results[name].stderr)
                 self.assertIn(said, results[name].stderr)

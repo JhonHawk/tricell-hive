@@ -12,6 +12,7 @@ const GRAY = 1.2;          // two adjacent pieces of a bar without labels, print
 const LOGO = 2;            // a logo against the cover
 const SYMBOL = 1.2;        // the large symbol of the cover, which can be faint
 const LOST = 10;           // % of the width of a logo that nobody sees
+const SAME_COLOR = 0.025;  // of each channel, between neighbors of one ground, which can fade
 const FOOTER_GAP = 6;      // mm between the footer and the page number
 const STROKE = 4;          // px, more than half the width of any line of a drawing
 const MILLIMETER = 96 / 25.4;
@@ -245,28 +246,36 @@ function imageMeets(image, box) {
 }
 
 /**
- * How much of the width of an image nobody sees on the cover, in %: what is under `least`:1 against it. A part like that
- * which touches one that is seen is its ground, such as the black tile of a white letter, and does not count.
+ * How much of the width of an image nobody sees on the cover, in %: what is under `least`:1 against it. The ground of a
+ * part that is seen, such as the black tile of a white letter, does not count, but what has another color on it does.
  */
 function lostOnCover(image, least) {
   const box = image.getBoundingClientRect(), canvas = document.createElement('canvas');
   const width = canvas.width = Math.ceil(box.width), height = canvas.height = Math.ceil(box.height);
   const paint = canvas.getContext('2d'), cover = readColor(style(image.closest('.cover')).backgroundColor).slice(0, 3);
   paint.drawImage(image, 0, 0, width, height);
-  const { data } = paint.getImageData(0, 0, width, height), lost = new Set(), seen = [];
+  const { data } = paint.getImageData(0, 0, width, height), lost = new Set(), seen = [], printed = [];
   for (let at = 0; at < width * height; at++) {
     const color = [...data.slice(4 * at, 4 * at + 4)].map((value) => value / 255);
     if (color[3] < 0.5) continue;
-    if (contrast(over(color, cover), cover) < least) lost.add(at);
+    printed[at] = over(color, cover);
+    if (contrast(printed[at], cover) < least) lost.add(at);
     else seen.push(at);
   }
   const columns = (places) => new Set([...places].map((at) => at % width)), drawn = columns([...lost, ...seen]);
-  while (seen.length) {
-    const at = seen.pop();
-    for (const next of [at - 1, at + 1, at - width, at + width]) {
-      if (lost.has(next) && (Math.abs(next - at) > 1 || Math.floor(next / width) === Math.floor(at / width))) {
+  const lostAround = (at) => [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1].map((by) => at + by)
+    .filter((next) => lost.has(next) && Math.abs(next % width - at % width) < 2);
+  // An edge mixes its two colors over a pixel or two, and a JPEG or a WebP leaves noise up to 8 of its own pixels away.
+  const blur = /^data:image\/(jpeg|webp)/.test(image.src) ? Math.max(2, Math.ceil(8 * width / image.naturalWidth)) : 2;
+  const edges = [seen];
+  while (edges.length <= blur) edges.push(edges.at(-1).flatMap(lostAround).filter((at) => lost.delete(at)));
+  const ground = edges.slice(1).flat();
+  while (ground.length) {
+    const at = ground.pop();
+    for (const next of lostAround(at)) {
+      if (printed[next].every((value, channel) => Math.abs(value - printed[at][channel]) <= SAME_COLOR)) {
         lost.delete(next);
-        seen.push(next);
+        ground.push(next);
       }
     }
   }
