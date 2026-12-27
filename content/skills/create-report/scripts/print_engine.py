@@ -7,15 +7,17 @@ remote host unless a managed browser policy sets its proxy.
 """
 
 import base64
+import hashlib
 import html
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "print"
 PAPERS = {"letter": ("Letter", "215.9mm"), "a4": ("A4", "210mm")}  # the size `@page` takes and its width
@@ -56,28 +58,41 @@ def find_browser(override=None):
     return None
 
 
+class PrintError(Exception):
+    """The browser failed, or wrote something this module cannot read."""
+
+
+def run_browser(browser, page, stem, work, options):
+    """Open the page with a temporary profile inside `work` and return what the browser wrote. Raise PrintError."""
+    source = work / (stem + ".html")
+    source.write_text(page, encoding="utf-8")
+    profile = work / "profile"
+    profile.mkdir()
+    command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+               "--disable-extensions", "--disable-background-networking",
+               # The browser's own requests go to a closed local port and fail at once, so no
+               # remote host is reached and shutdown has no network work left to wait on.
+               "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update",
+               "--user-data-dir=%s" % profile, *options, source.as_uri()]
+    try:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise PrintError(str(error)) from error
+    if result.returncode != 0:
+        said = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
+        raise PrintError("the browser exited with code %d%s" % (result.returncode, ": " + said[-1] if said else ""))
+    return result.stdout
+
+
 def print_pdf(browser, page, stem, pdf, flags=()):
     """Print the page to `pdf` with a temporary browser profile and any extra browser `flags`. Return an error text or None."""
     work = Path(tempfile.mkdtemp(prefix="print-pdf-"))
     try:
-        source = work / (stem + ".html")
-        source.write_text(page, encoding="utf-8")
-        profile = work / "profile"
-        profile.mkdir()
         printed = work / "printed.pdf"  # never the destination: an older PDF there must not pass for this run's
-        command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                   "--disable-extensions", "--disable-background-networking", "--no-pdf-header-footer",
-                   # The browser's own requests go to a closed local port and fail at once, so no
-                   # remote host is reached and shutdown has no network work left to wait on.
-                   "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update",
-                   "--user-data-dir=%s" % profile, "--print-to-pdf=%s" % printed, *flags, source.as_uri()]
         try:
-            result = subprocess.run(command, capture_output=True, timeout=120)
-        except (OSError, subprocess.TimeoutExpired) as error:
+            run_browser(browser, page, stem, work, ("--no-pdf-header-footer", "--print-to-pdf=%s" % printed, *flags))
+        except PrintError as error:
             return str(error)
-        if result.returncode != 0:
-            said = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
-            return "the browser exited with code %d%s" % (result.returncode, ": " + said[-1] if said else "")
         if not printed.is_file() or printed.stat().st_size == 0:
             return "the browser wrote no PDF"
         try:
@@ -89,13 +104,35 @@ def print_pdf(browser, page, stem, pdf, flags=()):
         shutil.rmtree(work, ignore_errors=True)
 
 
-class PrintError(Exception):
-    """The browser failed, or wrote a PDF this module cannot read."""
+def measure(browser, render, stem):
+    """Measure a page in the browser with page_checks.mjs and return its findings, a dictionary each.
+
+    `render(script)` returns the page with that script allowed. The result comes back between two copies of a
+    fence no document can know. Raise PrintError when the browser or the script fails.
+    """
+    fence = secrets.token_hex(16)
+    script = Path(__file__).resolve().with_name("page_checks.mjs").read_text(encoding="utf-8").replace("@FENCE@", fence)
+    work = Path(tempfile.mkdtemp(prefix="print-measure-"))
+    try:
+        said = run_browser(browser, render(script), stem, work,
+                           ("--window-size=1000,1400", "--virtual-time-budget=20000", "--dump-dom"))
+    finally:
+        shutil.rmtree(str(work), ignore_errors=True)
+    found = re.search("%s([A-Za-z0-9+/=]*)%s" % (fence, fence), said.decode("utf-8", errors="replace"))
+    if found is None:
+        raise PrintError("the browser did not finish measuring the page")
+    result = json.loads(base64.b64decode(found.group(1)).decode("utf-8"))
+    if "error" in result:
+        raise PrintError("the page could not be measured: %s" % result["error"])
+    return result["findings"]
 
 
 class Pdf(NamedTuple):
     sizes: List[Tuple[float, float]]  # width and height of each page, in points
     targets: Dict[str, Tuple[int, float]]  # id of a linked element: its page, from 1, and its height from the bottom
+    outline: List[str]  # the titles of the bookmarks, in their order
+    fonts: List[str]  # the names of the typefaces, without the prefix of a subset
+    browser: Optional[int]  # the version of the browser that wrote it, when it says so
 
 
 class Printed(NamedTuple):
@@ -103,6 +140,7 @@ class Printed(NamedTuple):
     level: int  # the spacing it was printed with, 0 to TIGHTEST
     tried: List[int]  # the pages it took at each level, from 0 to `level`
     unresolved: List[str]  # ids whose page the PDF does not give, or that kept moving
+    numbers: Dict[str, int]  # the page of each id, as printed
 
 
 def pdf_objects(data):
@@ -114,18 +152,48 @@ def pdf_objects(data):
         starts = {number: int(entries[20 * number:20 * number + 10])
                   for number in range(1, int(head.group(1))) if entries[20 * number + 17:20 * number + 18] == b"n"}
         ends = dict(zip(sorted(starts.values()), sorted(starts.values())[1:] + [table]))
-        objects = {number: data[start:ends[start]].split(b"stream", 1)[0] for number, start in starts.items()}
+        objects = {number: re.split(rb">>\s*stream\r?\n", data[start:ends[start]], 1)[0] for number, start in starts.items()}
         return objects, int(re.search(rb"/Root ([0-9]+) 0 R", data[table:]).group(1))
     except (AttributeError, IndexError, ValueError) as error:
         raise PrintError("the browser wrote a PDF that cannot be read") from error
 
 
+def pdf_text(written):
+    """A string of a PDF as text: <FEFF…> in UTF-16, or (…) with its escapes."""
+    if written.startswith(b"<"):
+        data = bytes.fromhex(written[1:-1].decode("ascii"))
+        return data[2:].decode("utf-16-be", "replace") if data.startswith(b"\xfe\xff") else data.decode("latin-1")
+    escapes = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
+    return re.sub(rb"\\([0-7]{1,3}|.)", lambda found: bytes([int(found.group(1), 8) & 255]) if found.group(1).isdigit()
+                  else escapes.get(found.group(1), found.group(1)), written[1:-1], flags=re.S).decode("latin-1")
+
+
+def without_strings(item):
+    """An object of a PDF without its (…) strings, whose text can look like any other part of it."""
+    return re.sub(rb"\((?:\\.|[^\\)])*\)", b"()", item, flags=re.S)
+
+
+def bookmarks(objects, catalog):
+    """The titles of the outline from first to last, each before the ones under it."""
+    first = lambda key, text: re.search(rb"/" + key + rb" ([0-9]+) 0 R", without_strings(text))
+    start = first(b"Outlines", catalog)
+    start = first(b"First", objects[int(start.group(1))]) if start else None
+    titles, waiting = [], [int(start.group(1))] if start else []
+    while waiting and len(titles) < len(objects):
+        item = objects[waiting.pop()]
+        title = re.search(rb"/Title\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f]*>)", item, re.S)
+        titles.append(pdf_text(title.group(1)) if title else "")
+        waiting += [int(found.group(1)) for found in (first(b"Next", item), first(b"First", item)) if found]
+    return titles
+
+
 def read_pdf(path):
-    """Read the pages and the link targets of a PDF that a Chromium-family browser wrote."""
-    objects, root = pdf_objects(Path(path).read_bytes())
+    """Read what the checks need of a PDF that a Chromium-family browser wrote."""
+    data = Path(path).read_bytes()
+    objects, root = pdf_objects(data)
     number = rb"(-?[0-9.]+)"
     try:
-        catalog = objects[root]
+        catalog = without_strings(objects[root])
         waiting, pages = [int(re.search(rb"/Pages ([0-9]+) 0 R", catalog).group(1))], []
         while waiting:
             at = waiting.pop(0)
@@ -140,9 +208,13 @@ def read_pdf(path):
         found = re.findall(rb"/([\w-]+)\s*\[([0-9]+) 0 R\s*/XYZ\s+" + number + rb"\s+" + number,
                            objects[int(named.group(1))] if named else b"")
         targets = {name.decode("ascii"): (pages.index(int(page)) + 1, float(top)) for name, page, _, top in found}
+        outline = bookmarks(objects, catalog)
     except (AttributeError, KeyError, ValueError) as error:
         raise PrintError("the browser wrote a PDF that cannot be read") from error
-    return Pdf(sizes, targets)
+    fonts = {name.decode("latin-1") for item in objects.values()
+             for name in re.findall(rb"/BaseFont\s*/(?:[A-Z]{6}\+)?([^\s/<>\[\]()]+)", without_strings(item))}
+    version = re.search(rb"/Producer \(Skia/PDF m([0-9]+)", data)
+    return Pdf(sizes, targets, outline, sorted(fonts), int(version.group(1)) if version else None)
 
 
 def print_fitted(browser, render, stem, pdf, goal=None, targets=()):
@@ -166,7 +238,7 @@ def print_fitted(browser, render, stem, pdf, goal=None, targets=()):
         tried.append(len(read.sizes))
         if goal is None or tried[-1] <= goal:
             break
-    return Printed(read, level, tried, unresolved)
+    return Printed(read, level, tried, unresolved, numbers)
 
 
 def embedded_image(name, folder):
@@ -204,11 +276,12 @@ MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true
     for marker in (("arrow", "var(--key)"), ("arrow-warn", "#a66a00")))
 
 
-def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=()):
+def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script=""):
     """The whole page around a body that is already safe markup.
 
     `variables` are CSS custom properties without their dashes. Each id in `targets` gets a hidden link,
     because the browser writes to the PDF only the position of an element that something links to.
+    `script` is the one the content policy allows, by its hash; only the copy that is measured carries it.
     """
     size, width = PAPERS[paper]
     labels = json.loads((ASSETS / "labels.json").read_text(encoding="utf-8"))
@@ -219,39 +292,89 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
     own = "@page{ size:%s; @bottom-left{ content:%s } @bottom-right{ content:%s } } :root{ %s }" % (
         size, css_string(footer), count, " ".join("--%s:%s;" % pair for pair in values.items()))
     styles = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")] + [own]
+    policy = "; script-src 'sha256-%s'" % base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") if script else ""
     return ("<!doctype html>\n<html lang=\"%s\"><head><meta charset=\"utf-8\"><title>%s</title>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
-            "font-src data:; img-src data:\">%s</head>\n<body class=\"format-%s%s\">"
-            "<span class=\"footer-font\">.</span>%s%s%s</body></html>\n") % (
-                html.escape(lang), html.escape(title), "".join("<style>%s</style>" % style for style in styles),
+            "font-src data:; img-src data:%s\">%s</head>\n<body class=\"format-%s%s\">"
+            "<span class=\"footer-font\">.</span>%s%s%s%s</body></html>\n") % (
+                html.escape(lang), html.escape(title), policy, "".join("<style>%s</style>" % style for style in styles),
                 format_name, " tight-%d" % level if level else "",
-                "".join('<a href="#%s" hidden></a>' % name for name in targets), MARKERS, body)
+                "".join('<a href="#%s" hidden></a>' % name for name in targets), MARKERS, body,
+                "<script type=\"module\">%s</script>" % script if script else "")
 
 
-def deliver(printed, pdf):
-    """Put a finished PDF at `pdf` in one step, so nobody finds half of it there."""
-    pdf.parent.mkdir(parents=True, exist_ok=True)
-    part = pdf.with_name(".%s.%d.part" % (pdf.name, os.getpid()))
+def put(data, path):
+    """Write a file in one step, so nobody finds half of it there. A link at `path` is replaced, never followed."""
     try:
-        shutil.copyfile(str(printed), str(part))
-        os.replace(str(part), str(pdf))
-    finally:
-        if part.exists():
-            part.unlink()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, part = tempfile.mkstemp(prefix=".%s-" % path.name[:40], suffix=".part", dir=str(path.parent))
+        try:
+            with os.fdopen(handle, "wb") as whole:
+                whole.write(data)
+            mask = os.umask(0)  # the only way to read it
+            os.umask(mask)
+            os.chmod(part, 0o666 & ~mask)  # a temporary file is private; this one is a file like any other
+            os.replace(part, str(path))
+        except BaseException:
+            os.unlink(part)
+            raise
+    except OSError as error:
+        raise OSError(error.errno, error.strerror, str(path)) from error
+
+
+def visible(text):
+    """The text on one line, with its control and invisible characters written as escapes."""
+    return "".join(c if c.isprintable() else ("\\x%02x" if ord(c) < 256 else "\\u%04x") % ord(c) for c in text)
+
+
+def text_size(lines):
+    """The bytes the lines take when printed."""
+    return sum(len(line.encode("utf-8", "backslashreplace")) + 1 for line in lines)
+
+
+def full_list(lines, name):
+    """Write the lines to a temporary file and return its path."""
+    handle, path = tempfile.mkstemp(prefix=name + "-", suffix=".txt")
+    with os.fdopen(handle, "w", encoding="utf-8", errors="backslashreplace") as full:
+        full.write("\n".join(lines) + "\n")
+    return path
 
 
 def capped(lines, name, limit=OUTPUT_LIMIT):
     """The lines as one text of `limit` bytes or fewer; when they do not fit, a temporary file holds them all."""
-    size = lambda text: len(text.encode("utf-8", "backslashreplace")) + 1
-    if sum(map(size, lines)) <= limit:
+    lines = [visible(line) for line in lines]
+    if text_size(lines) <= limit:
         return "\n".join(lines)
-    handle, path = tempfile.mkstemp(prefix=name + "-", suffix=".txt")
-    with os.fdopen(handle, "w", encoding="utf-8", errors="backslashreplace") as full:
-        full.write("\n".join(lines) + "\n")
-    kept, room = [], limit - size(path) - 60
+    path = full_list(lines, name)
+    kept, room = [], limit - text_size([path]) - 60
     for line in lines:
-        room -= size(line)
+        room -= text_size([line])
         if room < 0:
             break
         kept.append(line)
     return "\n".join(kept + ["%d more lines; all of them are in %s" % (len(lines) - len(kept), path)])
+
+
+def findings_text(head, findings, name, limit=OUTPUT_LIMIT):
+    """The findings by check under the lines of `head`, in `limit` bytes or fewer.
+
+    When they do not fit, every check keeps its first ones and a temporary file holds the whole list.
+    """
+    head, groups = [visible(line) for line in head], {}
+    for finding in findings:
+        groups.setdefault((finding.check, finding.allowed), []).append(visible("  %s: %s" % (finding.place, finding.found)))
+
+    def written(most):
+        lines = []
+        for (check, allowed), places in groups.items():
+            lines += ["%s, allowed: %s" % (check, allowed)] + places[:most]
+            if len(places) > most:
+                lines.append("  and %d more" % (len(places) - most))
+        return lines
+
+    longest = max(map(len, groups.values()))
+    if text_size(head + written(longest)) <= limit:
+        return "\n".join(head + written(longest))
+    head = head + ["The whole list is in %s" % full_list(head + written(longest), name)]
+    most = next((most for most in range(min(longest, 100), 0, -1) if text_size(head + written(most)) <= limit), 1)
+    return capped(head + written(most), name, limit)

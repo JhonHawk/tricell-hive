@@ -38,12 +38,12 @@ pages: 3
 
 - **The cover answers.** Its `h1` says the result or names the subject in 60 characters or fewer, and `cover-text` adds up to 45 words. The cover is the only strong gesture: the pages after it stay white and calm.
 - **Show it before you write it.** Amounts to compare go in bars, parts of a total in a share bar, dates in a schedule or a timeline, a sequence in steps, attributes of several things in a table. A paragraph is for reasoning.
-- **One kind of data, one column.** A state, an amount, a date, an owner and a code each get their own column, in the same place in every row, never inside the sentence of another column. A row without the datum leaves its cell empty. Figures go to the right with `number`.
+- **One kind of data, one column.** A state, an amount, a date, an owner and a code each get their own column, in the same place in every row, never inside the sentence of another column. A cell stays empty only when the datum does not apply to its row. Figures go to the right with `number`.
 - **Short blocks.** At most 75 words in a paragraph, a cell or a list item; 25 in a list item is a good length. Split what is longer into rows with a bold start.
 - **State is a word and a color.** `good` done or met, `warn` missing, waiting or to confirm, `bad` late, failed or blocking, and no color for a neutral word such as “No date”. A solid bar is agreed or done; an outline is estimated, optional or open.
 - **Say what is missing.** A datum the source lacks prints as “No date”, “No owner” or the like, with `warn`. Never fill it with a guess.
 - **One language.** Everything the reader sees is in the document's language, the headings and labels of the examples included.
-- **Keep the codes.** Cite the rule, ticket and task codes the source has, with `code`, so every area finds the same thing in its own tool.
+- **Keep the codes.** Cite the rule, ticket and task codes the source has, as it writes them, so every area finds the same thing in its own tool. In a sentence or a cell they go in a `<code>` tag; the class `code` is the first column of `items`.
 - **It is paper.** Name the page or the section instead of “click here”; a link that matters prints its address.
 
 ## Catalog
@@ -63,7 +63,7 @@ pages: 3
 The program adds the logo or the issuer's name, the drawing of the format and the size of the title. The optional `strip` holds one of these:
 
 ```html
-<ol class="flow-steps"><li><b>Search</b>by date and size</li><li><b>Book</b>in two steps</li></ol>
+<ol class="flow-steps"><li><b>Search</b>by date and size</li><li><b>Book</b>in two steps</li><li><b>Check in</b>at the door</li></ol>
 <div class="compare"><div><p class="value"><s>40</s> <em>→</em> 80</p><p class="label">hours a month</p></div></div>
 ```
 
@@ -187,7 +187,7 @@ Each one appears only when the source has its data; without data, leave out the 
 ```html
 <div class="heading-row"><h2>What is missing</h2><span class="state warn">2 items, 1 with no date</span></div>
 <table><thead><tr><th>What is missing</th><th>What it stops</th><th>Who answers</th><th>By</th></tr></thead><tbody>
-<tr><td><b>Mail account</b></td><td>Notices, ABC-58</td><td>Ana, Example Library</td><td>October 15</td></tr>
+<tr><td><b>Mail account</b></td><td>Notices, <code>ABC-58</code></td><td>Ana, Example Library</td><td>October 15</td></tr>
 <tr><td><b>Stands of the tablets</b></td><td>Installation in two branches</td><td><span class="state warn">No owner</span></td><td><span class="state warn">No date</span></td></tr>
 </tbody></table>
 ```

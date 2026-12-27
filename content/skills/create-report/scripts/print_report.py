@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Print a content file as a PDF with the look of assets/print.
 
-    print_report.py <content.html> [--out FILE.pdf] [--paper letter|a4] [--browser PATH]
+    print_report.py <content.html> [--out FILE.pdf] [--paper letter|a4] [--source FILE...]
+                    [--forbid TERM...] [--browser PATH]
 
 `references/print-documents.md` documents the content file: its keys, its
 markup and its catalog. Standard library only; installs nothing.
@@ -12,14 +13,25 @@ accepted, and the printed page is written again from the parsed tree, so
 nothing the check did not see reaches the browser. The page also carries a
 content policy that forbids scripts and network loads.
 
+Before the browser opens, the text is searched for placeholders, paths of this
+machine, private terms, long blocks and characters without a font
+(text_checks.py). Then the page is measured in the browser at the spacing it
+prints with: margins, overlaps, type size, alignment and contrast
+(page_checks.mjs); and the PDF is read: typefaces, bookmarks, page numbers and
+pages. One run reports every finding, and any of them stops the delivery.
+--source only informs.
+
 Exit codes: 0 PDF written · 2 usage, unreadable file or content that is not
-allowed · 3 no browser found · 4 the browser failed or a file could not be
-written · 5 a check failed. After 3 and 4 the printable page is left beside
-the content file, as <name>.print.html. Except after 0, a PDF that was
-already at the destination stays as it was.
+allowed · 3 no browser found · 4 the browser failed, while printing or
+measuring, or a file could not be written · 5 a check failed. After 3 and 4
+the printable page, which already passed the checks of its text, is left
+beside the content file, as <name>.print.html. After 5 a PDF that was printed
+stays in the temporary folder the message names. Except after 0, a PDF that
+was already at the destination stays as it was.
 """
 
 import argparse
+import collections
 import datetime
 import difflib
 import html
@@ -28,6 +40,7 @@ import re
 import shutil
 import sys
 import tempfile
+import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable, NamedTuple
@@ -47,6 +60,8 @@ def sibling(name):
 
 
 engine = sibling("print_engine")
+text_checks = sibling("text_checks")
+Finding, Passage = text_checks.Finding, text_checks.Passage
 
 FORMATS = ("quote", "status-report", "delivery-report", "audit-report", "architecture-document", "prd-document")
 REQUIRED_KEYS = ("format", "lang", "title", "footer")
@@ -73,6 +88,7 @@ NEW_PAGE = "new-page"
 NEW_PAGE_TAGS = HEADINGS | {"main", "section", "div", "p", "ul", "ol", "table", "figure"}
 PROGRAM_IDS = {"arrow", "arrow-warn"}
 
+PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES = "page number", "bookmark", "typeface", "pages"  # the checks of this file
 PAGE_OF = re.compile(r"\{\{p:([^{}]*)\}\}")
 
 
@@ -121,7 +137,7 @@ DATE = Kind("a date, YYYY-MM-DD", read_date)
 ID = matching("[A-Za-z][A-Za-z0-9_-]*", "a letter, then letters, digits, - or _, without accents")
 LINK = matching(r"#[A-Za-z][A-Za-z0-9_-]*|(?i:https?)://[^\s\x00-\x1f\x7f/?#\\][^\s\x00-\x1f\x7f]*|(?i:mailto):[^\s\x00-\x1f\x7f]+",
                 "#id of an element, or an address with http://, https:// or mailto:")
-ONE_NUMBER = r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+ONE_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 COORDINATE = matching(ONE_NUMBER, "a number without unit")
 SHAPE = {"d": matching(r"[MmLlHhVvCcSsQqTtAaZzeE0-9\s,.+-]+", "path commands and numbers"),
          "points": matching(r"[0-9eE\s,.+-]+", "numbers"),
@@ -136,10 +152,20 @@ DRAWING = {"transform": SHAPE["transform"], "role": one_of("img", "presentation"
 MILLIMETERS = ", millimeters"
 
 
+private_terms = []  # (name, term) pairs no message may repeat; main sets them before it reads the content
+
+
 def shown(text, limit=60):
-    """A value from the file on one line, short and without control characters, for a message."""
-    flat = "".join(c if c.isprintable() else "\\x%02x" % ord(c) for c in " ".join(text.split()))
+    """A value from the file on one line, short, without control characters or private terms, for a message."""
+    flat = text_checks.masked(" ".join(text.split()), private_terms)  # before the cut, which could leave part of a term
+    flat = engine.visible(flat)
     return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
+def element_name(tag, classes):
+    """An element as its writer knows it, without the classes the program adds."""
+    name = shown(" ".join(word for word in classes if not PROGRAM_CLASS.fullmatch(word)), 40)
+    return "<%s%s>" % (shown(tag), ' class="%s"' % name if name else "")
 
 
 class Node:
@@ -190,8 +216,7 @@ class Node:
         return next((node for node in self.ancestors() if node.tag in tags), None)
 
     def __str__(self):
-        name = shown(self.attrs.get("class", ""), 40)
-        return "<%s%s>" % (self.tag, ' class="%s"' % name if name else "")
+        return element_name(self.tag, self.classes)
 
 
 class TooDeep(Exception):
@@ -208,10 +233,10 @@ class Markup(HTMLParser):
         opened = text.rfind("<!--")
         if opened > text.rfind("-->"):
             self.problems.append((text.count("\n", 0, opened) + 1, "a comment that starts with <!-- never closes with -->"))
-        # The parser drops declarations and instructions as if they were comments.
-        bare = re.sub(r"(?s)<!--.*?(?:-->|\Z)", lambda comment: "\n" * comment.group().count("\n"), text)
-        self.problems += [(bare.count("\n", 0, found.start()) + 1, "%s is not allowed; write < as &lt; in text" % shown(found.group()))
-                          for found in re.finditer(r"<(?:[!?]|/(?![A-Za-z]))[^>]*>?", bare)]
+        # The parser drops declarations and instructions: it hands over the ones it meets, and </> without a word.
+        self.lines, self.declared = text.split("\n"), set()
+        for found in re.finditer("</>", re.sub(r"(?s)<!--.*?(?:-->|\Z)", lambda comment: re.sub("[^\n]", " ", comment.group()), text)):
+            self.declared.add((text.count("\n", 0, found.start()) + 1, "</>"))
         try:
             self.feed(text)
             if re.match("<[A-Za-z/]", self.rawdata):
@@ -223,9 +248,18 @@ class Markup(HTMLParser):
             while self.at.tag is not None:
                 self.problems.append((self.at.line, "%s is never closed" % self.at))
                 self.at = self.at.parent
+        self.problems += [(line, "%s is not allowed; write < as &lt; in text" % shown(written)) for line, written in sorted(self.declared)]
 
     def problem(self, text):
         self.problems.append((self.getpos()[0], text))
+
+    def handle_comment(self, data):
+        line, column = self.getpos()
+        written = self.lines[line - 1][column:]
+        if not written.startswith("<!--"):  # the parser takes what it does not know for a comment
+            self.declared.add((line, re.match("[^>]*>?", written).group()))
+
+    handle_decl = unknown_decl = handle_pi = handle_comment
 
     def handle_starttag(self, tag, attrs):
         if tag == "p" and self.at.tag == "p":
@@ -239,7 +273,7 @@ class Markup(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         attrs = [(name, value or "") for name, value in attrs]
-        for name in sorted({name for name, _ in attrs if [other for other, _ in attrs].count(name) > 1}):
+        for name in sorted(name for name, times in collections.Counter(name for name, _ in attrs).items() if times > 1):
             self.problem("<%s> repeats the attribute %s; write it once" % (shown(tag), shown(name)))
         return self.at.add(Node(tag, attrs, self.getpos()[0]))
 
@@ -251,7 +285,7 @@ class Markup(HTMLParser):
         if match is None:
             return self.problem("</%s> closes nothing that is open" % shown(tag))
         for node in waiting[:waiting.index(match)]:
-            self.problems.append((node.line, "%s is not closed before the </%s> of line %d" % (node, tag, self.getpos()[0])))
+            self.problems.append((node.line, "%s is not closed before the </%s> of line %d" % (node, shown(tag), self.getpos()[0])))
         self.at = match.parent
 
     def handle_data(self, data):
@@ -267,13 +301,18 @@ class Markup(HTMLParser):
 class Document(NamedTuple):
     keys: dict
     root: Node
-    targets: list  # the ids whose page the text prints
+    pages: list  # (line, id): each page number the text asks for
+    key_lines: dict  # the line of each key
+
+    @property
+    def targets(self):
+        return sorted({name for _, name in self.pages})
 
 
 class Reading(NamedTuple):
     document: Document
     problems: list  # (line, text): what the contract does not allow, code 2
-    failed: list  # (line, text): the checks of the finished document that need no browser, code 5
+    failed: list  # findings: the checks of the text that need no browser, code 5
 
 
 def data_rules(node):
@@ -343,11 +382,11 @@ def closest(name, names):
 
 
 def read_keys(raw):
-    """The keys of the comment at the start of the file, and their problems."""
-    keys, problems = {}, []
+    """The keys of the comment at the start of the file, their lines and their problems."""
+    keys, lines, problems = {}, {}, []
     head = re.match(r"(?s)\s*<!--(.*?)-->", raw)
     if head is None:
-        return keys, [(1, "the file does not start with its comment of keys, <!-- and one “key: value” per line; "
+        return keys, lines, [(1, "the file does not start with its comment of keys, <!-- and one “key: value” per line; "
                           "required: %s" % ", ".join(REQUIRED_KEYS))]
     first = raw.count("\n", 0, head.start(1)) + 1
     for line, text in enumerate(head.group(1).split("\n"), first):
@@ -359,7 +398,7 @@ def read_keys(raw):
         elif name in keys:
             problems.append((line, "the key %s is repeated; write it once" % name))
         else:
-            keys[name] = value
+            keys[name], lines[name] = value, line
             kind = {"format": one_of(*FORMATS), "paper": one_of(*engine.PAPERS), "pages": whole(1),
                     "lang": matching("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*", "a language code, such as en, es or es-MX")}.get(name, FILLED)
             if kind.read(value) is None:
@@ -371,7 +410,7 @@ def read_keys(raw):
     problems += [(first, "the key %s is missing" % name) for name in REQUIRED_KEYS if name not in keys]
     if "issuer" not in keys and "brand" not in keys:
         problems.append((first, "the key issuer is missing: the name of who signs the document"))
-    return keys, problems
+    return keys, lines, problems
 
 
 def read_attributes(node, classes, folder):
@@ -449,14 +488,14 @@ def data_problems(node):
     schedule, timeline = node.inside("schedule"), node.inside("timeline")
     periods = schedule.data.get("periods") if schedule else None
     if "block" in names:
-        yield from order_problems(data, 1, periods, "the periods of its schedule, 1 to %s" % periods)
+        yield from order_problems(data, (1, periods) if periods else None, "the periods of its schedule, %s to %s")
     if "at" in data and periods and data["at"] > periods:
         yield "data-at is %s; allowed: 0 to %d, the periods of its schedule" % (plain(data["at"]), periods)
     if "timeline" in names and {"start", "end"} <= set(data) and data["start"] >= data["end"]:
         yield "data-end, %s, must be after data-start, %s" % (data["end"], data["start"])
     if timeline:
-        start, end = timeline.data.get("start"), timeline.data.get("end")
-        yield from order_problems(data, start, end, "the dates of its timeline, %s to %s" % (start, end))
+        dates = (timeline.data["start"], timeline.data["end"]) if {"start", "end"} <= set(timeline.data) else None
+        yield from order_problems(data, dates, "the dates of its timeline, %s to %s")
     counts = {"flow-steps": (3, 5, "steps"), "milestones": (0, 3, "milestones"), "panel-columns": (1, 3, "columns"),
               "track": (0, 2, "periods"), "tile": (1, 4, "blocks besides its tile-foot")}
     pieces = [child for child in node.nodes() if "tile-foot" not in child.classes]
@@ -477,10 +516,11 @@ def data_problems(node):
             yield 'needs role="img" and an aria-label that says what connects with what'
 
 
-def order_problems(data, low, high, allowed):
+def order_problems(data, limits, allowed):
+    """What is wrong with the start and the end of a part; `limits` is None when those of its component were refused."""
     for name in ("from", "to", "on"):
-        if isinstance(data.get(name), type(low)) and high is not None and not low <= data[name] <= high:
-            yield "data-%s is %s; allowed: %s" % (name, data[name], allowed)
+        if limits and isinstance(data.get(name), type(limits[0])) and not limits[0] <= data[name] <= limits[1]:
+            yield "data-%s is %s; allowed: %s" % (name, data[name], allowed % limits)
     if "from" in data and "to" in data and data["from"] > data["to"]:
         yield "data-from, %s, is after data-to, %s" % (data["from"], data["to"])
 
@@ -519,7 +559,7 @@ def document_problems(root):
 
 def read_document(raw, folder):
     """Read a content file whole: its document and everything wrong with it, by line."""
-    keys, problems = read_keys(raw)
+    keys, key_lines, problems = read_keys(raw)
     markup = Markup(raw)
     classes = content_classes()
     problems += markup.problems
@@ -537,11 +577,59 @@ def read_document(raw, folder):
     for node in markup.root.walk():
         problems += [(node.line, "%s: %s" % (node, text)) for text in data_problems(node)]
     found, ids = document_problems(markup.root)
-    failed = [(line, "{{p:%s}} names no element: no id is “%s”%s" % (shown(name), shown(name), closest(name, ids)))
-              for line, name in markup.pages if name not in ids]
-    targets = sorted({name for _, name in markup.pages})
-    by_line = lambda problem: problem[0]
-    return Reading(Document(keys, markup.root, targets), sorted(problems + found, key=by_line), sorted(failed, key=by_line))
+    failed = [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, shown(name)), "no element has that id" + closest(name, ids), "the id of an element")
+              for line, name in sorted(markup.pages) if name not in ids]
+    document = Document(keys, markup.root, markup.pages, key_lines)
+    failed += text_checks.check_text(passages(document) + id_passages(document), private_terms)
+    return Reading(document, sorted(problems + found, key=lambda problem: problem[0]), failed)
+
+
+# Inline elements that base.css prints as blocks of their own, by the class of their parent.
+OWN_LINE = {"choices", "schedule-head", "schedule-row"}
+FIRST_LINE = {"flow-steps", "share-bar", "units", "column-chart", "milestones"}
+
+
+def is_apart(node):
+    """Whether an element holds text of its own, instead of being part of the block around it."""
+    return (node.tag not in INLINE and node.tag != "tspan") or bool({"state", "block"} & set(node.classes)) or (
+        bool(OWN_LINE & set(node.parent.classes)) or (node.tag == "span" and node.inside("timeline-head") is not None))
+
+
+def own_text(node):
+    """The text of a block with its inline elements joined, as a reader sees it: only what prints apart gets a space."""
+    text = ""
+    for child in node.children:
+        if isinstance(child, str):
+            text += child
+        elif child.tag in ("br", "img", "svg") or is_apart(child):
+            text += " "
+        else:
+            holder = child.parent.parent
+            alone = (child.tag == "small" and (node.tag == "td" or {"item", "timeline-name"} & set(node.classes) or node.parent.tag == "li")) or (
+                child.tag == "b" and holder is not None and FIRST_LINE & set(holder.classes))
+            text += " %s " % own_text(child) if alone else own_text(child)
+    return text
+
+
+def passages(document):
+    """Every text the reader gets, in the order of the file."""
+    clean = lambda text: " ".join(PAGE_OF.sub("?", text).split())
+    found = [Passage(document.key_lines[name], "the key " + name, clean(document.keys[name]), False)
+             for name in ("title", "issuer", "footer") if name in document.keys]
+    if clean(own_text(document.root)):
+        found.append(Passage(1, "text outside every element", clean(own_text(document.root))))
+    for node in document.root.walk():
+        if is_apart(node) and clean(own_text(node)):
+            found.append(Passage(node.line, str(node), clean(own_text(node)), node.tag not in ("title", "desc")))
+        for name in ("alt", "aria-label", "href"):
+            if node.attrs.get(name, "").strip() and not node.attrs[name].startswith("#"):
+                found.append(Passage(node.line, "%s of %s" % (name, node), clean(node.attrs[name]), False))
+    return found
+
+
+def id_passages(document):
+    """The ids, which a PDF keeps as the names of its targets: a private term cannot hide there."""
+    return [Passage(node.line, "id of %s" % node, node.attrs["id"], False) for node in document.root.walk() if node.attrs.get("id")]
 
 
 def plain(value):
@@ -578,6 +666,8 @@ def lay_out(document):
         for name in AS_WRITTEN:
             if name in data:
                 node.set(name, plain(data[name]))
+        if node.tag in HEADINGS:
+            settle_spaces(node)
         if "cover" in names and not any("cover-split" in inner.classes for inner in node.walk()):
             art = cover_art(keys["format"])
             if art:
@@ -614,6 +704,27 @@ def lay_out(document):
             part_labels(node)
         node.children = [UNIT.sub("\\1\u00a0", child) if isinstance(child, str) else child for child in node.children]
     return {"code": max(codes or [7])}
+
+
+def settle_spaces(heading):
+    """Keep one space between the parts of a heading, painted even where a line or a part ends.
+
+    A browser drops those spaces, and a bookmark would join the words around them.
+    """
+    def settle(node, after_space):
+        for at, child in enumerate(node.children):
+            if isinstance(child, str):
+                text = re.sub(r"[ \t\n\r\f]+", " ", child)
+                node.children[at] = text[1:] if after_space and text.startswith(" ") else text
+                after_space = node.children[at].endswith(" ") if node.children[at] else after_space
+            elif child.tag == "br":
+                after_space = True
+            else:
+                after_space = settle(child, after_space)
+        return after_space
+
+    settle(heading, True)
+    heading.attrs["style"] = ";".join(filter(None, [heading.attrs.get("style", ""), "white-space:pre-wrap"]))
 
 
 def percent(value, top):
@@ -664,30 +775,111 @@ def part_labels(line):
             right.mark("label-right")
 
 
-def markup_of(node, numbers):
-    """Write the tree as HTML, every character of its text escaped and each {{p:ID}} replaced; “?” while unknown."""
+def markup_of(node, numbers, with_lines=False):
+    """Write the tree as HTML, every character of its text escaped and each {{p:ID}} replaced; “?” while unknown.
+
+    `with_lines` adds the source line of each element, for the copy that is measured.
+    """
     if isinstance(node, str):
         return html.escape(PAGE_OF.sub(lambda found: str(numbers.get(found.group(1), "?")), node), quote=False)
-    inner = "".join(markup_of(child, numbers) for child in node.children)
+    inner = "".join(markup_of(child, numbers, with_lines) for child in node.children)
     if node.tag is None:
         return inner
-    head = "<%s%s>" % (node.tag, "".join(' %s="%s"' % (name, html.escape(value)) for name, value in node.attrs.items()))
+    line = ' data-line="%d"' % node.line if with_lines and node.line else ""
+    head = "<%s%s%s>" % (node.tag, line, "".join(' %s="%s"' % (name, html.escape(value)) for name, value in node.attrs.items()))
     return head if node.tag in VOID else "%s%s</%s>" % (head, inner, node.tag)
 
 
 def renderer(document, paper):
-    """The function that writes the document's page for a spacing level and the page number of each target."""
+    """The function that writes the document's page for a spacing level and the page number of each target.
+
+    With a script it writes the copy that is measured.
+    """
     variables = lay_out(document)
     keys = document.keys
 
-    def render(level, numbers):
-        return engine.page_html(markup_of(document.root, numbers), keys["lang"], keys["title"], keys["footer"], paper,
-                                keys["format"], level, variables, document.targets)
+    def render(level, numbers, script=""):
+        return engine.page_html(markup_of(document.root, numbers, bool(script)), keys["lang"], keys["title"], keys["footer"], paper,
+                                keys["format"], level, variables, document.targets, script)
     return render
+
+
+def measured_findings(measures):
+    """What page_checks.mjs measured, as findings."""
+    found = []
+    for item in measures:
+        name = element_name(item["tag"], item["classes"].split())
+        quoted = ", “%s”" % shown(item["text"], 40) if item["text"] else ""
+        # The measure of an overlap quotes the other text between these marks.
+        measure = re.sub("“(.*)”", lambda other: "“%s”" % shown(other.group(1), 40), item["found"])
+        found.append(Finding(item["check"], "line %d, %s" % (item["line"], name) if item["line"] else name, measure + quoted, item["allowed"]))
+    return found
+
+
+def heading_texts(document, numbers):
+    """Each heading that prints a text: its place and the text."""
+    return [("line %d, %s" % (node.line, node), " ".join(PAGE_OF.sub(lambda found: str(numbers.get(found.group(1), "?")), node.text()).split()))
+            for node in document.root.walk() if node.tag in HEADINGS and node.text().strip()]
+
+
+def bookmark_findings(headings, outline):
+    """Where the bookmarks stop following the headings one by one, such as a title that comes out twice."""
+    bare = lambda text: "".join(unicodedata.normalize("NFKC", text).split())
+    titles, found = [bare(text) for _, text in headings], []
+    steps = difflib.SequenceMatcher(None, titles, [bare(title) for title in outline], False).get_opcodes()
+    for step, first, last, start, end in steps:
+        if step == "equal":
+            continue
+        for at in range(max(last - first, end - start)):
+            place, text = headings[min(first + at, len(headings) - 1)] if headings else ("the document", "")
+            title = "“%s”" % shown(outline[start + at]) if start + at < end else "no bookmark"
+            wanted = " for “%s”" % shown(text) if first + at < last else ", one more than the headings"
+            found.append(Finding(BOOKMARK, place, title + wanted, "one per heading, with its text once"))
+    return found
+
+
+def pdf_findings(document, printed, goal):
+    """What the PDF itself shows: its typefaces, bookmarks, page numbers and pages."""
+    css = (engine.ASSETS / "fonts.css").read_text(encoding="utf-8")
+    families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
+    bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
+    found = [Finding(TYPEFACE, "the PDF", shown(font), ", ".join(families)) for font in printed.pdf.fonts
+             if not bare(font).startswith(tuple(map(bare, families)))]
+    found += bookmark_findings(heading_texts(document, printed.numbers), printed.pdf.outline)
+    found += [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, name), "the PDF does not say its page", "an id on a heading or a block")
+              for line, name in sorted(document.pages) if name in printed.unresolved]
+    if goal is not None and printed.tried[-1] > goal:
+        found.append(Finding(PAGES, "the document", "%d at the tightest spacing, %d at the normal one; shorten the text or raise the key pages" % (
+            printed.tried[-1], printed.tried[0]), "%d" % goal))
+    return found
+
+
+FOOTER_SINCE = 131  # the first Chromium that prints the text of the page margins
+SOURCES_LIMIT = 2500  # bytes of the default output for what the sources say
+
+
+def source_text(facts, missing):
+    """What the sources say that the document leaves out, by kind; it informs and stops nothing."""
+    if not facts:
+        return "Sources: no figure, code or date was found in them."
+    lines = ["Sources: %d facts read, %d not in the document. This only informs; say why each one is left out." % (len(facts), len(missing))]
+    for kind in sorted({fact.kind for fact in missing}):
+        those = [fact for fact in missing if fact.kind == kind]
+        lines += ["%s, %d:" % (kind, len(those))] + ["  %s:%d “%s” in “%s”" % (fact.source, fact.line, shown(fact.written), shown(fact.context, 80)) for fact in those]
+    return engine.capped(lines, "print-report-sources", SOURCES_LIMIT)
 
 
 def say(*lines):
     print(engine.capped(["print_report: " + lines[0]] + list(lines[1:]), "print-report"), file=sys.stderr)
+
+
+def refuse(head, findings, extra):
+    """Say what the checks found, by check, and then what the sources say."""
+    room = engine.OUTPUT_LIMIT - (engine.text_size([extra]) if extra else 0)
+    print(engine.findings_text(["print_report: " + head[0]] + head[1:], findings, "print-report", room), file=sys.stderr)
+    if extra:
+        print(extra, file=sys.stderr)
+    return 5
 
 
 def spacing(level):
@@ -696,19 +888,26 @@ def spacing(level):
 
 def refusal(reading, source):
     """The lines that name everything to correct in a content file."""
-    found = sorted(reading.problems + reading.failed, key=lambda problem: problem[0])
-    lines = ["%d problem%s in %s; nothing was printed. Correct them all and run it again." % (
-        len(found), "" if len(found) == 1 else "s", source)]
+    total = len(reading.problems) + len(reading.failed)
+    lines = ["%d problem%s in %s; nothing was printed. Correct them all and run it again." % (total, "" if total == 1 else "s", source)]
     if any("the class “" in text for _, text in reading.problems):
         lines.append("Classes allowed: %s" % " ".join(sorted(content_classes())))
-    return lines + ["line %d: %s" % problem for problem in found]
+    return lines + ["line %d: %s" % problem for problem in reading.problems] + [
+        "%s: %s, %s; allowed: %s" % (finding.place, finding.check, finding.found, finding.allowed) for finding in reading.failed]
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Print a content file as a PDF with an installed browser.")
+    parser = argparse.ArgumentParser(
+        description="Print a content file as a PDF with an installed browser, and deliver it only when every check passes.",
+        epilog="Exit codes: 0 delivered, 2 usage or content that is not allowed, 3 no browser, 4 the browser failed or a "
+               "file could not be written, 5 a check failed.")
     parser.add_argument("content", help="the content file, as references/print-documents.md describes it")
     parser.add_argument("--out", help="the PDF to write, or the folder to write it in (default: beside the content file)")
     parser.add_argument("--paper", choices=sorted(engine.PAPERS), help="paper size; replaces the paper key of the file")
+    parser.add_argument("--source", nargs="+", action="append", default=[], metavar="FILE",
+                        help="text files the document comes from; lists their figures, codes and dates that it leaves out")
+    parser.add_argument("--forbid", nargs="+", action="append", default=[], metavar="TERM",
+                        help="words that must not be in the document; messages name them by number and never repeat them")
     parser.add_argument("--browser", help="browser executable or command to use; skips the search")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -716,7 +915,7 @@ def main(argv=None):
 
     source = Path(args.content)
     pdf = Path(args.out) if args.out else source.with_suffix(".pdf")
-    if pdf.is_dir():
+    if args.out and pdf.is_dir():
         pdf = pdf / (source.stem + ".pdf")
     if pdf.suffix.lower() != ".pdf":
         say("--out %s is neither a .pdf file nor a folder that exists." % pdf)
@@ -724,16 +923,29 @@ def main(argv=None):
     if pdf.resolve() == source.resolve():
         say("%s is the content file; name another PDF with --out." % pdf)
         return 2
+    forbidden = [term for terms in args.forbid for term in terms]
+    if not all(term.strip() for term in forbidden):
+        say("--forbid has an empty term.")
+        return 2
+    private_terms[:] = [("--forbid, item %d" % at, term) for at, term in enumerate(forbidden, 1)]
     try:
         raw = source.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
     except (OSError, UnicodeDecodeError) as error:
         say("cannot read %s: %s" % (source, getattr(error, "strerror", None) or "it is not UTF-8 text"))
         return 2
+    try:
+        facts = text_checks.read_sources([path for paths in args.source for path in paths]) if args.source else []
+    except text_checks.SourceError as error:
+        say(str(error))
+        return 2
     reading = read_document(raw, source.parent)
-    if reading.problems or reading.failed:
+    if reading.problems:
         say(*refusal(reading, source))
-        return 2 if reading.problems else 5
+        return 2
     document = reading.document
+    sources = source_text(facts, text_checks.left_out(passages(document), facts)) if args.source else ""
+    if reading.failed:
+        return refuse(["%s: %s; nothing was printed." % (source, counted(reading.failed))], reading.failed, sources)
     paper = args.paper or document.keys.get("paper", "letter")
     goal = int(document.keys["pages"]) if "pages" in document.keys else None
     render = renderer(document, paper)
@@ -742,7 +954,7 @@ def main(argv=None):
     fallback = source.with_name(source.stem + ".print.html")
 
     def leave_page(reason, code):
-        fallback.write_text(render(0, {}), encoding="utf-8")
+        engine.put(render(0, {}).encode("utf-8"), fallback)
         say("%s. No PDF was written." % reason,
             "The printable page is at %s: open it in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % fallback,
             "It was not measured: check its pages%s%s." % (
@@ -760,23 +972,24 @@ def main(argv=None):
         made = work / (source.stem + ".pdf")
         try:
             printed = engine.print_fitted(browser, render, source.stem, made, goal, document.targets)
+            measures = engine.measure(browser, lambda script: render(printed.level, printed.numbers, script), source.stem)
         except engine.PrintError as error:
             return leave_page(str(error), 4)
-        failed = ["the page of id “%s” cannot be read from the PDF, so its {{p:%s}} has no number; put the id on a "
-                  "heading or a block" % (name, name) for name in printed.unresolved]
-        if goal is not None and printed.tried[-1] > goal:
-            failed.append("pages: it takes %d at the tightest spacing and %d at the normal one; allowed: %d. Shorten the "
-                          "text, or raise the pages key" % (printed.tried[-1], printed.tried[0], goal))
+        failed = measured_findings(measures) + pdf_findings(document, printed, goal)
         if failed:
             rejected = True
-            say("%s was not delivered." % pdf, *failed + ["The rejected PDF is at %s." % made])
-            return 5
+            return refuse(["%s was not delivered: %s." % (pdf, counted(failed)), "The rejected PDF is at %s" % made], failed, sources)
         try:
-            engine.deliver(made, pdf.resolve())
+            engine.put(made.read_bytes(), pdf)
         except OSError as error:
             return leave_page("cannot write %s: %s" % (pdf, error.strerror or error), 4)
         count = len(printed.pdf.sizes)
-        print("%s · %d page%s · %s · %s" % (pdf, count, "" if count == 1 else "s", paper, spacing(printed.level)))
+        lines = ["%s · %d page%s · %s · %s" % (pdf, count, "" if count == 1 else "s", paper, spacing(printed.level))]
+        if printed.pdf.browser is not None and printed.pdf.browser < FOOTER_SINCE:
+            lines.append("Warning: this browser is version %d and prints no footer; %d or later does." % (printed.pdf.browser, FOOTER_SINCE))
+        print(engine.capped(lines, "print-report"))
+        if sources:
+            print(sources)
         return 0
     except OSError as error:
         say("cannot write %s: %s" % (error.filename or fallback, error.strerror or error))
@@ -784,6 +997,11 @@ def main(argv=None):
     finally:
         if not rejected:
             shutil.rmtree(str(work), ignore_errors=True)
+
+
+def counted(findings):
+    checks = len({finding.check for finding in findings})
+    return "%d finding%s in %d check%s" % (len(findings), "" if len(findings) == 1 else "s", checks, "" if checks == 1 else "s")
 
 
 if __name__ == "__main__":

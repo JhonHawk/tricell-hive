@@ -29,6 +29,7 @@ html{ font:10pt/1.45 var(--sans); color:var(--ink); -webkit-print-color-adjust:e
 body{ margin:0; padding:0 var(--edge); }
 @media screen{ body{ width:var(--page-width); margin:0 auto; } }
 .new-page{ break-before:page; margin-top:0 !important; }
+.new-page > :first-child{ margin-top:0; }
 .keep{ break-inside:avoid; }
 .footer-font{ position:absolute; visibility:hidden; font:500 8pt Figtree; } /* Chrome loads a font of the page margins only when the body uses it */
 
