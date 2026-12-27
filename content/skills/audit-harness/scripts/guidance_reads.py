@@ -32,7 +32,10 @@ READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "awk"}
 PREFIXES = {"sudo", "env", "command", "builtin", "exec", "time", "nohup"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"}
-DELIMITER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+REDIRECT = re.compile(r"&>>?|<<<|<<-?|<>|>>|>\||[<>]&?")
+ARITHMETIC = re.compile(r"\$?\(\(.*?(?:\)\)|\Z)", re.DOTALL)
+LITERAL, ESCAPED = re.compile(r"[^']*"), re.compile(r"[^'\\]*(?:\\.[^'\\]*)*", re.DOTALL)  # '…' and $'…'
+LINE = re.compile(r"[^\n]*")
 TYPED = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 BASE_DIR = "Base directory for this skill: "
 SKIP_DIRS = {"node_modules", "vendor", "dist", "build", "target", "venv", "__pycache__"}
@@ -91,76 +94,89 @@ class Guidance:
 def shell_reads(command, cwd):
     """The Markdown paths a shell command reads with a reading program, resolved against the directory it ran in.
 
-    Continued lines are joined, heredoc bodies are skipped up to their delimiter line, control keywords
-    before a program are dropped, and a cd inside parentheses ends with them.
+    Quotes are followed over the whole command, so a quoted operator is text and what "$(…)" runs is a command.
+    Comments, arithmetic and heredoc bodies are skipped, control keywords before a program are dropped, and a cd
+    inside parentheses ends with them.
     """
-    found = []
-    here, stack, pending, carried = cwd or None, [], [], ""
+    found, outer, heredocs = [], [], []
+    here, words, word, quoted, redirect = cwd or None, [], None, False, ""
 
-    def run(words):
-        nonlocal here
-        rest = list(words)
+    def end_word():
+        nonlocal word, redirect
+        if word is None:
+            return
+        if redirect in ("<<", "<<-"):
+            heredocs.append((word, redirect == "<<-"))
+        elif not redirect:
+            words.append(word)
+        word, redirect = None, ""
+
+    def end_command():
+        nonlocal here, words, redirect
+        end_word()
+        rest, words, redirect = words, [], ""
         while rest and (rest[0] in PREFIXES or rest[0] in KEYWORDS or ASSIGN.match(rest[0])):
             rest.pop(0)
         if rest and rest[0] in ("cd", "pushd"):
             here = EXTRACT.cd_target(rest[1:], here)
         elif rest and os.path.basename(rest[0]) in READERS:
-            for word in rest[1:]:
-                if word.endswith(".md") and not word.startswith("-") and "$" not in word:
-                    word = os.path.expanduser(word)
-                    if os.path.isabs(word):
-                        found.append(word)
+            for name in rest[1:]:
+                if name.endswith(".md") and not name.startswith("-") and "$" not in name:
+                    name = os.path.expanduser(name)
+                    if os.path.isabs(name):
+                        found.append(name)
                     elif here:
-                        found.append(os.path.join(here, word))
+                        found.append(os.path.join(here, name))
 
-    for raw in command.split("\n"):
-        if pending:
-            delimiter, tabs = pending[0]
-            if (raw.lstrip("\t") if tabs else raw) == delimiter:
-                pending.pop(0)
-            continue
-        if raw.endswith("\\") and not raw.endswith("\\\\"):
-            carried += raw[:-1]
-            continue
-        line, carried = carried + raw, ""
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        try:
-            tokens = list(lexer)
-        except ValueError:
-            continue
-        words, skip, heredoc = [], False, None
-        for token in tokens + [";"]:
-            if heredoc is not None:
-                tabs = heredoc or token.startswith("-")
-                word = token[1:] if token.startswith("-") else token
-                if token == "-":
-                    heredoc = True
-                    continue
-                heredoc = None
-                if DELIMITER.fullmatch(word):
-                    pending.append((word, tabs))
-                continue
-            if skip:
-                skip = False
-                continue
-            redirect = "<" in token or ">" in token
-            operator = bool(token) and set(token) <= set("&|;()<>")
-            if not operator:
-                words.append(token)
-                continue
-            if any(c in token for c in ";()") or (not redirect and ("|" in token or "&" in token)):
-                run(words)
-                words = []
-                for char in token:
-                    if char == "(":
-                        stack.append(here)
-                    elif char == ")" and stack:
-                        here = stack.pop()
-            if token.startswith("<<") and not token.startswith("<<<"):
-                heredoc = False
-            elif redirect:
-                skip = True
+    at, end = 0, len(command)
+    while at < end:
+        char, at = command[at], at + 1
+        if char == "\\":
+            if command[at:at + 1] != "\n":
+                word = (word or "") + command[at:at + 1]
+            at += 1
+        elif char == '"':
+            word, quoted = word or "", not quoted
+        elif (char == "$" or not quoted) and ARITHMETIC.match(command, at - 1):
+            word, at = (word or "") + "$", ARITHMETIC.match(command, at - 1).end()
+        elif command.startswith("(", at) and (char == "$" or char in "<>" and not quoted):
+            outer.append((here, words, (word or "") + "$", quoted, redirect))
+            words, word, quoted, redirect, at = [], None, False, "", at + 1
+        elif quoted:
+            word += char
+        elif char == "'":
+            text = (ESCAPED if word and word.endswith("$") else LITERAL).match(command, at).group()
+            word, at = (word or "") + text, at + len(text) + 1
+            quoted = at > end
+        elif char == "\n":
+            end_command()
+            for delimiter, tabs in heredocs:
+                line = None
+                while at < end and line != delimiter:
+                    line = LINE.match(command, at).group()
+                    at += len(line) + 1
+                    line = line.lstrip("\t") if tabs else line
+            heredocs.clear()
+        elif char.isspace():
+            end_word()
+        elif char == "#" and word is None:
+            at = LINE.match(command, at).end()
+        elif REDIRECT.match(command, at - 1):
+            end_word()
+            redirect = REDIRECT.match(command, at - 1).group()
+            at += len(redirect) - 1
+        elif char in ";&|(":
+            end_command()
+            if char == "(":
+                outer.append((here, [], None, False, ""))
+        elif char == ")":
+            end_command()
+            if outer:
+                here, words, word, quoted, redirect = outer.pop()
+        else:
+            word = (word or "") + char
+    if not quoted:
+        end_command()
     return found
 
 
