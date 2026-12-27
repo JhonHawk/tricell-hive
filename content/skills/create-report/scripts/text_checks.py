@@ -532,14 +532,15 @@ def figure_at(text, at, prefix):
 def fraction_at(text, at, prefix):
     """Two numbers that may also be a day, as in 15/10: another text has them with that day or with both numbers."""
     match = FRACTION.match(text, at)
-    if not match or date_at(text, match.start(2)):  # 12/15 de octubre
+    second = match and figure_at(text, match.start(2), "")
+    if not match or second.end > match.end() or date_at(text, match.start(2)):  # 1/10,000, 10/12 h, 12/15 de octubre
         return None
     one, other = map(int, match.groups())
     days = [pair for pair in (day_values(None, other, one), day_values(None, one, other)) if pair]
     if not days:
         return None
-    wants, says = (frozenset().union(*sets) for sets in zip(*days))
-    parts = [figure_at(match.group(1), 0, prefix), figure_at(match.group(2), 0, "")]
+    wants, says = (frozenset({("fraction", one, other)}).union(*sets) for sets in zip(*days))
+    parts = [figure_at(match.group(1), 0, prefix), second]
     return Reading("figure", at, match.end(), tuple(part.wants[0] | wants for part in parts if part.is_fact) or (wants,),
                    says.union(*(part.says for part in parts)), any(part.is_fact for part in parts))
 
@@ -814,9 +815,13 @@ def is_said(one, said):
 
 
 def own_values(reading):
-    """The values that a list holds once it has the reading: not the numbers inside a split such as 40/60 %, nor the year of a date."""
-    is_number = reading.kind == "figure" and len(reading.wants) == 1
-    return {value for value in reading.says if is_number or value[0] != "number"}
+    """The values that a list holds once it has the reading. A part of it, such as the 40 of 40/60 %, the 24 of 24/7 or the
+    year of a date, is none of them, since it may stand alone further on."""
+    for kinds in (("fraction",), ("share",), ("day", "month")):
+        own = {value for value in reading.says if value[0] in kinds}
+        if own:
+            return own
+    return reading.says
 
 
 def barred(text, spans):

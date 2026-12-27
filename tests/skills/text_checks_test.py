@@ -258,6 +258,7 @@ class SourcesTest(unittest.TestCase):
             ("7 de\noctubre", [("date", "7 de octubre")]),
             ("24/7 y 45/45/2026", [("figure", "24/7"), ("figure", "45"), ("figure", "2026")]),
             ("10/12, 1/2 y 12/15 de octubre", [("figure", "10/12"), ("figure", "12"), ("date", "15 de octubre")]),
+            ("1/10,000, 5/10.5, 1/20k y 5/12 h", [("figure", "10,000"), ("figure", "10.5"), ("figure", "20k"), ("figure", "12 h")]),
             ("db.internal:5432 y api.example.com:8443", [("figure", "5432"), ("figure", "8443")]),
         ]
         for text, expected in cases:
@@ -280,6 +281,8 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(facts[0].context, "Diseño | 28 h | $15,400.00")
         self.assertEqual(self.written("Reparto 40/60 %, 40 h al 7 de octubre de 2026\nPlan 2026"),
                          [("figure", "40/60 %"), ("figure", "40 h"), ("date", "7 de octubre de 2026"), ("figure", "2026")])
+        self.assertEqual(self.written("Soporte 24/7, 24/7 para 24 sedes. Van 10/12, otra vez 10/12.\n24 de julio y 12 de octubre"),
+                         [("figure", "24/7"), ("figure", "24"), ("figure", "10/12"), ("date", "24 de julio"), ("date", "12 de octubre")])
 
     def test_a_context_is_short_and_keeps_whole_words(self):
         context = self.read("palabra " * 40 + "120 " + "palabra " * 40)[0].context
@@ -304,6 +307,7 @@ class SourcesTest(unittest.TestCase):
         self.assert_same("ABC-123", "abc-123", "ABC\u2011123", "ABC 123")
         self.assert_same("v2.3", "versión 2.3", "Version 2.3")
         self.assertEqual(self.missing("ABC-123 y v2.3.1", "ABC 123, versión 2.3.1"), [])
+        self.assertEqual((self.missing("Van 10/12", "10 de 12"), self.unsaid("10 de 12", "Van 10/12")), ([], []))
         self.assertEqual(self.missing("40 %", "se paga 40/30/30 %"), [])
 
     def test_the_same_day_is_present_in_any_spelling(self):
@@ -325,7 +329,7 @@ class SourcesTest(unittest.TestCase):
                 ("$1,234.50", "1,234.05"), ("1234", "12345"), ("16 %", "16 días"), ("$5", "5 días"), ("12", "12 de octubre"),
                 ("123", "ABC-123"), ("ABC-123", "ABC-1234"), ("v2.3.1", "v2.3.2"), ("7 de octubre de 2026", "7 de octubre de 2025"),
                 ("7 de octubre", "8 de octubre de 2026"), ("12 al 15 de octubre", "12 de octubre"), ("40/30/30 %", "40 %"),
-                ("7 de octubre de 2026", "octubre de 2026"), ("20", "20 mil"), ("15/10", "15 de noviembre")]:
+                ("7 de octubre de 2026", "octubre de 2026"), ("20", "20 mil"), ("15/10", "15 de noviembre"), ("10/12", "10 de 14")]:
             with self.subTest(source=source, document=document):
                 self.assertEqual(self.missing(source, document), [source])
         self.assertEqual(self.missing("ABC 123", "ABD-123"), ["123"])
@@ -344,6 +348,8 @@ class SourcesTest(unittest.TestCase):
                          [(1, "440 h"), (1, "$15,400"), (2, "20 de mayo de 2026"), (3, "12")])
         self.assertEqual(self.unsaid("", "40/60 % al 20 de mayo de 2026", "40 horas, el 60 % y el 20 de mayo", "Plan 2026 y 40 h"),
                          [(1, "40/60 %"), (1, "20 de mayo de 2026"), (2, "40"), (3, "2026")])
+        self.assertEqual(self.unsaid("", "Soporte 24/7 y 10/12", "24/7 en 24 sedes", "24 de julio y 12 de octubre"),
+                         [(1, "24/7"), (1, "10/12"), (2, "24"), (3, "24 de julio"), (3, "12 de octubre")])
 
     def test_only_the_figure_taken_out_is_left_out(self):
         source = "| Diseño | 28 h | $15,400.00 |\n| Total | 440 h | $242,000.00 |\nVence el 6 de noviembre de 2026. Regla R12."
