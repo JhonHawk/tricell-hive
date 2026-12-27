@@ -1101,7 +1101,8 @@ class RealBrowser(Program):
             '<div class="requirements"><section><h3><span class="key">P03</span>Load balancer<small>T3, T6</small></h3><p>x</p></section></div>\n<h2 class="new-page" id="terms">Terms</h2><p>x &lt;script&gt;</p>',
             footer='A "footer" </style><script>document.title = 1</script> \\'), folder=folder, **recorded)
         cls.starts = cls.print_it(content(
-            '<p>{{p:own}} {{p:inside}}</p><h2 class="new-page" id="own">One</h2><p>x</p><section class="new-page"><h2 id="inside">Two</h2><p>x</p></section>'), browser=real)
+            Parts.FIRST % "Test" + '<h2 id="after">One</h2><p>{{p:after}} {{p:own}} {{p:inside}}</p><h2 class="new-page" id="own">Two</h2><p>x</p>'
+            '<section class="new-page"><h2 id="inside">Three</h2><p>x</p></section>', cover=""), browser=real)
         cls.letter_page = cls.seen.read_text(encoding="utf-8")
         cls.a4 = cls.print_it(content("<p>A line of text.</p>\n" * 34, pages="1", paper="a4"), **recorded)
 
@@ -1130,9 +1131,10 @@ class RealBrowser(Program):
     def test_a_page_starts_at_one_height_whatever_opens_it(self):
         self.assertEqual(self.starts.returncode, 0, self.starts.stderr)
         tops = {name: float(top) for name, top in re.findall(
-            rb"/(own|inside)\s*\[[0-9]+ 0 R\s*/XYZ\s+\S+\s+([0-9.]+)", (self.starts.folder / "doc.pdf").read_bytes())}
-        self.assertEqual(set(tops), {b"own", b"inside"})
+            rb"/(own|inside|after)\s*\[[0-9]+ 0 R\s*/XYZ\s+\S+\s+([0-9.]+)", (self.starts.folder / "doc.pdf").read_bytes())}
+        self.assertEqual(set(tops), {b"own", b"inside", b"after"})
         self.assertAlmostEqual(tops[b"own"], tops[b"inside"], delta=.5)
+        self.assertAlmostEqual(tops[b"own"], tops[b"after"], delta=.5)
 
     def test_the_image_travels_inside_the_page(self):
         self.assertIn('src="data:image/png;base64,', self.letter_page)
