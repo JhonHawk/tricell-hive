@@ -770,31 +770,36 @@ def is_spaced(node):
         "key" in node.classes and within(("finding",))) or "evidence" in node.classes
 
 
-def own_text(node):
-    """The text of a block with its inline elements joined, as a reader sees it: only what prints apart gets a space."""
+def own_text(node, cut=" "):
+    """The text of a block with its inline elements joined, as a reader sees it: only what prints apart gets a cut."""
     text = ""
     for child in node.children:
         if isinstance(child, str):
             text += child
-        elif child.tag in ("br", "img", "svg") or is_apart(child):
+        elif child.tag in ("br", "img", "svg"):
             text += " "
+        elif is_apart(child):
+            text += cut
         else:
-            text += " %s " % own_text(child) if is_spaced(child) else own_text(child)
+            own = own_text(child, cut)
+            is_mark = child.tag == "sup" and text[-1:].isdigit() and own[:1].isdigit()  # of a note, or a power
+            text += cut if is_mark and cut != " " else cut + own + cut if is_spaced(child) else own
     return text
 
 
-def passages(document):
-    """Every text the reader gets, in the order of the file."""
-    clean = lambda text: " ".join(PAGE_OF.sub("?", text).split())
+def passages(document, cut=" "):
+    """Every text the reader gets, in the order of the file. Who reads its figures asks for a cut that none of them crosses."""
+    clean = lambda text: " ".join(PAGE_OF.sub("?", text).split()).strip(cut + " ")
     found = [Passage(document.key_lines[name], "the key " + name, clean(document.keys[name]), False)
              for name in ("lang", "title", "issuer", "footer") if name in document.keys]
     if document.brand:
         found.insert(0, Passage(document.key_lines["brand"], "the name in the brand profile", document.brand.name, False))
-    if clean(own_text(document.root)):
-        found.append(Passage(1, "text outside every element", clean(own_text(document.root))))
+    if clean(own_text(document.root, cut)):
+        found.append(Passage(1, "text outside every element", clean(own_text(document.root, cut))))
     for node in document.root.walk():
-        if is_apart(node) and clean(own_text(node)):
-            found.append(Passage(node.line, str(node), clean(own_text(node)), node.tag not in ("title", "desc")))
+        text = clean(own_text(node, cut)) if is_apart(node) else ""
+        if text:
+            found.append(Passage(node.line, str(node), text, node.tag not in ("title", "desc")))
         for name in ("alt", "aria-label", "href", "data-name"):
             in_page = name == "href" and node.attrs.get(name, "").startswith("#")  # it goes to an id, which id_passages gives
             if node.attrs.get(name, "").strip() and not in_page:
@@ -1281,7 +1286,7 @@ def main(argv=None):
         say(*refusal(reading, source))
         return 2
     document = reading.document
-    texts = passages(document)
+    texts = passages(document, text_checks.CUT)
     stated = [one for one in texts if not one.place.startswith("href of ")]  # an address states nothing
     told = [] if rules is None else cited_rules.lines(stated, rules, text_checks.NOT_READ, shown)
     told += source_lines(facts, text_checks.left_out(texts, facts)) if args.source else []

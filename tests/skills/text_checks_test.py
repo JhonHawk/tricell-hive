@@ -200,6 +200,9 @@ class PrivacyTest(unittest.TestCase):
             with self.assertRaises(checks.SourceError) as refused:
                 checks.read_sources([Path(folder, "Proyecto-Azul.pdf")], TERMS)
             facts += checks.without_source([block(line, at) for at, line in enumerate(lines, 1)], set(), TERMS)[1]
+        cells = checks.without_source([block(text) for text in ("Órg", "Alfa 2026", "5512", "345678 y 519")], set(), TERMS + [("--forbid, item 2", "5512345678")])[1]
+        self.assertEqual([fact.written for fact in cells], ["2026", "519"])
+        facts += cells
         self.assert_private(str(refused.exception))
         self.assertEqual([fact.written for fact in facts if fact.source == "b.csv"], ["515", "516"])
         self.assertEqual([fact.line for fact in facts if fact.written.startswith("340")], 2 * list(range(2, 81)))
@@ -253,7 +256,9 @@ class SourcesTest(unittest.TestCase):
              [("date", "7 de octubre de 2026"), ("date", "2026-11-06T10:30:00Z")]),
             ("del 12 al 15 de octubre", [("date", "12 al 15 de octubre")]),
             ("7 de\noctubre", [("date", "7 de octubre")]),
-            ("24/7 y 45/45/2026", [("figure", "24"), ("figure", "45"), ("figure", "2026")]),
+            ("24/7 y 45/45/2026", [("figure", "24/7"), ("figure", "45"), ("figure", "2026")]),
+            ("10/12, 1/2 y 12/15 de octubre", [("figure", "10/12"), ("figure", "12"), ("date", "15 de octubre")]),
+            ("db.internal:5432 y api.example.com:8443", [("figure", "5432"), ("figure", "8443")]),
         ]
         for text, expected in cases:
             with self.subTest(text=text):
@@ -273,6 +278,8 @@ class SourcesTest(unittest.TestCase):
             ("figure", "28 h", "source.md", 3), ("figure", "$15,400.00", "source.md", 3),
             ("date", "7 de octubre de 2026", "source.md", 6)])
         self.assertEqual(facts[0].context, "Diseño | 28 h | $15,400.00")
+        self.assertEqual(self.written("Reparto 40/60 %, 40 h al 7 de octubre de 2026\nPlan 2026"),
+                         [("figure", "40/60 %"), ("figure", "40 h"), ("date", "7 de octubre de 2026"), ("figure", "2026")])
 
     def test_a_context_is_short_and_keeps_whole_words(self):
         context = self.read("palabra " * 40 + "120 " + "palabra " * 40)[0].context
@@ -294,7 +301,8 @@ class SourcesTest(unittest.TestCase):
         self.assert_same("16 %", "16%", "16.0 por ciento", "16 percent")
         self.assert_same("+52 55 1234 5678", "(55) 1234-5678")
         self.assert_same("28 h", "28h", "28 horas")
-        self.assert_same("ABC-123", "abc-123", "ABC\u2011123")
+        self.assert_same("ABC-123", "abc-123", "ABC\u2011123", "ABC 123")
+        self.assert_same("v2.3", "versión 2.3", "Version 2.3")
         self.assertEqual(self.missing("ABC-123 y v2.3.1", "ABC 123, versión 2.3.1"), [])
         self.assertEqual(self.missing("40 %", "se paga 40/30/30 %"), [])
 
@@ -302,6 +310,7 @@ class SourcesTest(unittest.TestCase):
         self.assert_same("2026-10-07", "7 de octubre de 2026", "October 7, 2026", "07/10/2026", "7 October 2026", "7-oct-26",
                          "Oct. 7th, 2026", "7 de octubre del 2026", "10/07/2026", "07.10.2026", "7 DE OCTUBRE")
         self.assert_same("7 de octubre", "October 7", "7 oct", "07/10")
+        self.assert_same("15 de octubre", "October 15", "15/10", "10/15")
         self.assert_same("octubre de 2026", "October 2026", "2026-10")
         self.assertEqual(self.missing("octubre de 2026", "7 de octubre de 2026"), [])
         self.assertEqual(self.missing("12 al 15 de octubre", "October 12 and October 15"), [])
@@ -316,21 +325,25 @@ class SourcesTest(unittest.TestCase):
                 ("$1,234.50", "1,234.05"), ("1234", "12345"), ("16 %", "16 días"), ("$5", "5 días"), ("12", "12 de octubre"),
                 ("123", "ABC-123"), ("ABC-123", "ABC-1234"), ("v2.3.1", "v2.3.2"), ("7 de octubre de 2026", "7 de octubre de 2025"),
                 ("7 de octubre", "8 de octubre de 2026"), ("12 al 15 de octubre", "12 de octubre"), ("40/30/30 %", "40 %"),
-                ("7 de octubre de 2026", "octubre de 2026"), ("20", "20 mil")]:
+                ("7 de octubre de 2026", "octubre de 2026"), ("20", "20 mil"), ("15/10", "15 de noviembre")]:
             with self.subTest(source=source, document=document):
                 self.assertEqual(self.missing(source, document), [source])
+        self.assertEqual(self.missing("ABC 123", "ABD-123"), ["123"])
 
     def test_a_value_no_source_says_is_found_in_the_document(self):
         for source, document, expected in [
                 ("$1,234.50", "1,234.05", "1,234.05"), ("16 días", "16 %", "16 %"), ("20 mil", "20", "20"), ("7 de octubre", "8 de octubre", "8 de octubre"),
                 ("octubre de 2026", "7 de octubre de 2026", "7 de octubre de 2026"), ("40 %", "40/30/30 %", "40/30/30 %"), ("10. Alcance", "10 h", "10 h"),
-                ("https://example.com/555", "555 h", "555 h"), ("", "5 %", "5 %")]:
+                ("https://example.com/555", "555 h", "555 h"), ("", "5 %", "5 %"),
+                ("15 de noviembre", "15/10", "15/10"), ("ABD-123", "ABC 123", "123")]:
             with self.subTest(source=source, document=document):
                 self.assertEqual(self.unsaid(source, document), [(1, expected)])
 
     def test_each_value_without_a_source_comes_once_and_a_code_never(self):
         self.assertEqual(self.unsaid("Son 28 h.", "K01: 28 h, 440 h y $15,400", "440 horas al 20 de mayo de 2026 (ABC-9)", "20 de mayo: 15,400 y 12"),
                          [(1, "440 h"), (1, "$15,400"), (2, "20 de mayo de 2026"), (3, "12")])
+        self.assertEqual(self.unsaid("", "40/60 % al 20 de mayo de 2026", "40 horas, el 60 % y el 20 de mayo", "Plan 2026 y 40 h"),
+                         [(1, "40/60 %"), (1, "20 de mayo de 2026"), (2, "40"), (3, "2026")])
 
     def test_only_the_figure_taken_out_is_left_out(self):
         source = "| Diseño | 28 h | $15,400.00 |\n| Total | 440 h | $242,000.00 |\nVence el 6 de noviembre de 2026. Regla R12."
