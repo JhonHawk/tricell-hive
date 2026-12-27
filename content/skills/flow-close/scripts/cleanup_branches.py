@@ -80,6 +80,7 @@ def run_git(repo, *args, timeout=None, input_data=None):
 
 
 DOCKER_DESKTOP_CONTEXT = "desktop-linux"
+DOCKER_ERRORS = (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError)
 
 
 def docker_output(docker, context, *args):
@@ -91,7 +92,21 @@ def docker_output(docker, context, *args):
 
 
 def context_mounts(docker, context):
-    ids = docker_output(docker, context, "ps", "-aq").split()
+    """What a context's containers mount. None when it lists some and does not describe them, tried twice since
+    one can go away after the list; a context that does not answer raises."""
+    listed = False
+    for _ in range(2):
+        try:
+            ids = docker_output(docker, context, "ps", "-aq").split()
+            listed = listed or bool(ids)
+            return container_mounts(docker, context, ids)
+        except DOCKER_ERRORS:
+            if not listed:
+                raise
+    return None
+
+
+def container_mounts(docker, context, ids):
     containers = json.loads(docker_output(docker, context, "inspect", *ids)) if ids else []
     mounts, volumes = [], {}
     for container in containers:
@@ -110,16 +125,21 @@ def context_mounts(docker, context):
 
 def default_container_mounts():
     """Returns 0 only when Docker Desktop's containers were read, since only its VM is exempted; the
-    mounts also hold those of the current context, which keep a worktree whatever the engine."""
+    mounts also hold those of the current context, which keep a worktree whatever the engine. They are
+    None when a context has containers whose mounts it does not say."""
     docker = shutil.which("docker")
     if not docker:
         return 1, []
     code, mounts = 0, []
     for context in (None, DOCKER_DESKTOP_CONTEXT):
         try:
-            mounts += context_mounts(docker, context)
-        except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError):
+            found = context_mounts(docker, context)
+        except DOCKER_ERRORS:
             code = 1 if context else code
+            continue
+        if found is None:
+            return 1, None
+        mounts += found
     return code, sorted(set(mounts))
 
 
@@ -336,10 +356,9 @@ def inspect_worktree_cleanliness(main_path, wt_path):
         for rel in secret_files_in(wt_path):
             if is_disposable_ignored_path(rel) and rel not in rescue:
                 sort_ignored_file(main_path, wt_path, rel, rescue, unique)
-        if rescue:
-            linked = main_secret_link_into(main_path, wt_path)
-            if linked:
-                unique.append(f"{linked} (main checkout link into the worktree)")
+        linked = main_secret_link_into(main_path, wt_path)
+        if linked:
+            unique.append(f"{linked} (main checkout link into the worktree)")
     except OSError:
         return False, "git status failed: cannot verify ignored material", []
     unique = list(dict.fromkeys(unique))
@@ -405,6 +424,8 @@ def rescue_files(main, wt_path, branch, rels):
     """Copies only: `git worktree remove` deletes the originals, so a refused removal keeps both copies."""
     if not rels:
         return None, []
+    if not main:  # a bare repository has no checkout to keep them in
+        return "rescue_failed", []
     try:
         target = ensure_secret_dir(main, [rescue_name(branch, rel) for rel in rels])
     except OSError:
@@ -442,6 +463,8 @@ def worktree_has_active_path(wt_path, lsof_code, lsof_out, container_mounts=None
         return path == real_wt or path.startswith(prefix)
 
     mounts_code, mounts = container_mounts or (1, [])
+    if mounts is None:
+        return True, "container check could not run (docker lists containers and does not say what they mount)"
     mounting = sorted({name for name, source in mounts if inside(source)})
     if mounting:
         return True, f"container mounts worktree: {', '.join(mounting)}"
@@ -548,7 +571,7 @@ def plan_cleanup(
     lsof_runner = lsof_runner or default_process_state
 
     worktrees = parse_worktrees(repo)
-    main_checkout = worktrees[0]["path"] if worktrees and not worktrees[0].get("bare") else None
+    main_checkout = first_checkout(worktrees)
     protected = {base, "master", "main"} | env_branches
     origin, origin_issue = single_origin(repo) if scopes or read_origin else (None, None)
     current_destination = fingerprint(origin) if origin else None
@@ -669,7 +692,7 @@ def apply_cleanup(repo, plan):
             continue
         for path, wt in planned.items():
             item = inventory[path]
-            main = next(iter(inventory), None)
+            main = first_checkout(inventory.values())
             current, head, _ = run_git(path, "symbolic-ref", "--quiet", "HEAD")
             located, root, _ = run_git(path, "rev-parse", "--show-toplevel")
             if (
@@ -749,10 +772,13 @@ def apply_cleanup(repo, plan):
 
 
 def main_checkout_of(repo):
-    worktrees = parse_worktrees(repo)
-    if worktrees and not worktrees[0].get("bare"):
-        return worktrees[0]["path"]
-    return None
+    return first_checkout(parse_worktrees(repo))
+
+
+def first_checkout(worktrees):
+    """The main checkout, which Git lists before the other worktrees, or None in a bare repository."""
+    main = next(iter(worktrees), None)
+    return main["path"] if main and not main.get("bare") else None
 
 
 STRAY_CLONE_DIRS = (".worktrees", ".claude/worktrees", ".grok/worktrees")
@@ -1186,6 +1212,7 @@ def safe_blocker(reason):
         ("running process", "worktree_in_use"),
         ("container mounts", "worktree_in_use"),
         ("process check", "worktree_unverified"),
+        ("container check", "worktree_unverified"),
         ("git status failed", "worktree_unverified"),
         ("protected branch", "protected_branch"),
         ("used as base", "protected_branch"),
@@ -1319,7 +1346,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
         for path, item in inventory.items():
             if item.get("branch") in scopes:
                 paths.setdefault(item["branch"], set()).add(path)
-    main = next(iter(inventory), None) if inventory else None
+    main = first_checkout((inventory or {}).values())
     processes = default_process_state() if any(paths.values()) else (0, "")
     heads = remote_heads(repo, origin) if origin and not issue and scopes else None
     rows = []
@@ -1418,7 +1445,7 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
         return unverified(issue or IDENTITY_CHANGED)
 
     inventory = worktree_inventory(repo)
-    main = next(iter(inventory), None) if inventory else None
+    main = first_checkout((inventory or {}).values())
 
     def observe():
         blocker = None
@@ -1451,7 +1478,7 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
     if current_inventory is None or detached_operation_present(current_inventory):
         row["reason"] = "worktree_unverified"
         return finish(row)
-    current_main = next(iter(current_inventory), None)
+    current_main = first_checkout(current_inventory.values())
     attached = [item for item in current_inventory.values() if item.get("branch") == branch]
     processes = default_process_state() if attached else (0, "")
     for item in attached:

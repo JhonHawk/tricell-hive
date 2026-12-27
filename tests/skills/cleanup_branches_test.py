@@ -892,6 +892,22 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "push", "-q", "origin", "development")
         return wt, self.git(wt, "rev-parse", "HEAD")
 
+    def test_a_bare_repository_lets_its_clean_worktrees_go(self):
+        mod, bare = load_module(), self.tmp / "bare.git"
+        self.git(self.tmp, "clone", "-q", "--bare", str(self.origin), str(bare))
+        heads = {}
+        for name in ("clean", "secret"):
+            self.git(bare, "worktree", "add", "-q", "-b", f"feat/{name}", str(self.tmp / name), "development")
+            self.git(self.tmp / name, "commit", "-q", "--allow-empty", "-m", name)
+            heads[f"feat/{name}"] = self.git(self.tmp / name, "rev-parse", "HEAD")
+            self.git(bare, "update-ref", "refs/heads/development", heads[f"feat/{name}"])
+            self.git(bare, "push", "-q", "origin", "development", f"feat/{name}")
+        (self.tmp / "secret" / ".env").write_text("PORT=1\n")
+        plan = mod.plan_cleanup(str(bare), base="development", merged_prs=heads, lsof_runner=lambda: (0, ""))
+        result = mod.apply_cleanup(str(bare), plan)
+        self.assertFalse((self.tmp / "clean").exists(), result)
+        self.assertTrue((self.tmp / "secret" / ".env").exists(), "no main checkout can keep its copy")
+
     def plan_for(self, mod, branch, head):
         plan = mod.plan_cleanup(str(self.main_repo), base="development", merged_prs={branch: head},
                                 lsof_runner=lambda: (0, ""))
@@ -998,6 +1014,11 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertEqual(item["action"], "keep")
             self.assertIn(".env (main checkout link into the worktree)", item["reason"])
             self.assertNotIn("node_modules", item["reason"])
+            (self.main_repo / "api").mkdir()
+            (self.main_repo / "api" / ".env").write_text("API=1\n")
+            _, item = self.plan_for(mod, "feat/links", head)
+            self.assertIn(".env (main checkout link into the worktree)", item["reason"], "also with nothing to rescue")
+            shutil.rmtree(self.main_repo / "api")
             (self.main_repo / ".env").unlink()
             (self.main_repo / ".env").write_text("PORT=3000\n")
             (wt / "api" / ".env").unlink()
@@ -1088,6 +1109,8 @@ class CleanupBranchesTests(unittest.TestCase):
                 if reason:
                     self.assertIn(reason, item["reason"])
                     self.assertEqual(mod.safe_blocker(item["reason"]), "worktree_in_use")
+        busy, reason = mod.worktree_has_active_path(str(wt), 0, "", (1, None))
+        self.assertEqual((busy, mod.safe_blocker(reason)), (True, "worktree_unverified"), "mounts that docker does not say")
 
     def test_container_mounts_read_docker_desktop_and_bind_volumes(self):
         mod = load_module()
@@ -1101,8 +1124,11 @@ desktop = args[:2] == ["--context", "desktop-linux"]
 args = args[2:] if desktop else args
 if mode == "fail" or (desktop and mode == "no-desktop"):
     sys.exit(1)
-if desktop and mode == "garbage" and args[0] == "inspect":
+if args[0] == "inspect" and mode == ("garbage" if desktop else "unread"):
     print("not json"); sys.exit(0)
+if mode == "gone" and not desktop and args[0] == "ps" and not os.path.exists(sys.argv[0] + ".listed"):
+    open(sys.argv[0] + ".listed", "w").close()
+    print("c2 gone"); sys.exit(0)
 if args == ["ps", "-aq"]:
     print("c1" if desktop else "c2")
 elif args == ["inspect", "c1"]:
@@ -1121,7 +1147,9 @@ else:
         cases = {
             "": (0, sorted([("db", "/w/a\tb/initdb"), ("db", "/w/data"), engine])),
             "no-desktop": (1, [engine]),
-            "garbage": (1, [engine]),
+            "garbage": (1, None),
+            "unread": (1, None),
+            "gone": (0, sorted([("db", "/w/a\tb/initdb"), ("db", "/w/data"), engine])),
             "fail": (1, []),
         }
         for mode, expected in cases.items():

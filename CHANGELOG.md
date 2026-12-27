@@ -629,6 +629,14 @@ raise the minor or the patch version.
 - `git_state.py commit` reads an added line that starts with `++` as content
   instead of a file header, and refuses the commit when gitleaks times out or
   exits with an error, which it used to count as a clean scan.
+- `git_state.py commit` scans for secrets what it adds to a file without a text
+  diff, such as an image, a PDF or a path marked `-diff` in `.gitattributes`. It
+  used to commit such a file without scanning it.
+- `git_state.py commit` commits a new file with an accent or a quote in its name,
+  which used to fail with `pathspec … did not match any files`.
+- `git_state.py` and the `project-layout` planner read the history right when
+  `log.showSignature` is on. They used to take what gpg prints for part of a
+  commit or for the date of a folder.
 - The guidance no longer mentions sbx sandboxes: the plan copy for a sandbox
   is gone from the plan record, the child brief and git-workflow.
 - The close's branch cleanup no longer keeps a worktree only because Docker

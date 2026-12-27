@@ -65,7 +65,7 @@ def git(repo, *args, check=True, stdin=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
-        proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", repo, *args],
+        proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", repo, *args],
                               capture_output=True, encoding="utf-8", errors="replace", env=env,
                               timeout=120, input=stdin)
     except FileNotFoundError:

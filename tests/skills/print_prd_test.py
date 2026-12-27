@@ -424,11 +424,12 @@ class Reader(unittest.TestCase):
                 two = reader.read_prd(requirements(rule("R1") + "### %s\n\nIt closes.\n" % heading), "t").rules[1]
                 self.assertEqual((code, priority, kind, version, by, rest),
                                  (two.code, two.priority, two.kind, two.cancelled_in, two.replaced_by, two.state_rest))
-        for heading, rest in (("High · to decide (Ana answers)", "High"), ("P1 · to decide · (Ana)", ""), ("P1 · To decide · Ana answers · Refund limit", "Refund limit"),
-                              ("P1 · to decide (Ana answers) · Refund limit", "Refund limit")):
+        for heading, who, rest in (("High · to decide (Ana answers)", "Ana", "High"), ("P1 · to decide · (Ana)", "Ana", ""),
+                                   ("P1 · To decide · Ana answers · Refund limit", "Ana", "Refund limit"), ("P1 · to decide (Ana answers) · Refund limit", "Ana", "Refund limit"),
+                                   ("P1 · to decide · Export of invoices", "", "Export of invoices"), ("P1 · to decide · version 2", "", "version 2")):
             with self.subTest(heading):
                 three = reader.read_prd(requirements("### R3 · %s\n\nIt closes.\n" % heading), "t").rules[0]
-                self.assertEqual(("to-decide", "Ana", rest), (three.kind, three.who, three.state_rest))
+                self.assertEqual(("to-decide", who, rest), (three.kind, three.who, three.state_rest))
 
     def test_the_codes_at_the_start_of_an_item_stay_with_it(self):
         prd = reader.read_prd(requirements(
@@ -596,6 +597,8 @@ class Links(unittest.TestCase):
         for verdict, compared in (("*not checked*", 0), ("Not yet checked", 0), ("pending", 0), ("n/a", 0), ("—", 0), ("sin comparar", 0), ("pendiente de revisar", 0),
                                   ("not yet compared with the code", 0), ("pending: Luis does it", 0), ("pending orders are checked by the service", 1),
                                   ("unchecked boxes are saved as false", 1), ("not verified accounts cannot enter", 1),
+                                  ("unchecked: the repository is private", 0), ("not verified in the code", 0), ("not verified because the code is private", 0),
+                                  ("sin verificar en el código", 0), ("unchecked by default", 1), ("pending in the queue", 1),
                                   ("**new**", 1), ("exists since May", 1), ("the code confirms it", 1), ("blocked", 1)):
             with self.subTest(verdict):
                 rules = linked.reader.read_prd(requirements(rule("R1").replace("Verdict: new", "Verdict: " + verdict)), "t").rules

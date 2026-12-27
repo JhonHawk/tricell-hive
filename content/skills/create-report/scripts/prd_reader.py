@@ -169,12 +169,12 @@ OTHER_PHRASE = re.compile(r"(?i)\b(?:until|unless|because|since|when|while|if|ha
 VERDICTS = (("contradicts", re.compile(r"(?i)^(?:contradicts|contradice)\b[\s.,;:–—-]*")),
             ("not-checked", re.compile(r"(?i)^(?:not checked|sin revisar)\b[\s.,;:–—-]*")))
 # Other ways to say that nobody compared the rule with the code. A name after them says something else, as in “pending orders are kept”.
+AFTER = (r"(?=\s*(?:$|[.,;:(–—-])|\s(?:%syet|with|against|by|for|until|because|since|as|due|aún|todavía|con|contra|por|hasta|porque|ya que|debido)\b)")
 NOT_COMPARED = re.compile(
     r"(?i)(?:(?:not|never)(?: yet)?(?: been)? (?:checked|compared|reviewed|verified)|to be (?:checked|compared|reviewed|verified)"
-    r"|(?:pending|pendiente)(?: (?:review|de (?:revisar|revisión|comparar|verificar)))?"
-    r"|(?:aún |todavía )?(?:sin|por) (?:revisar|comparar|verificar)|(?:aún |todavía )?no (?:se ha )?(?:revisad|comparad|verificad)[oa])"
-    r"(?=\s*(?:$|[.,;:(–—-])|\s(?:yet|with|against|by|for|until|aún|todavía|con|contra|por|hasta)\b)"
-    r"|(?:n\.?/?a|s/d|tbd|unchecked|none|ningun[oa]|[?–—-]+)[\s.]*$")
+    r"|(?:aún |todavía )?(?:sin|por) (?:revisar|comparar|verificar)|(?:aún |todavía )?no (?:se ha )?(?:revisad|comparad|verificad)[oa])" + AFTER % "in|en|"
+    + r"|(?:(?:pending|pendiente)(?: (?:review|de (?:revisar|revisión|comparar|verificar)))?|unchecked(?! (?:by|for)\b))" + AFTER % ""
+    + r"|(?:n\.?/?a|s/d|tbd|none|ningun[oa]|[?–—-]+)[\s.]*$")
 
 OWN_CODE = re.compile(r"^([A-Z]{1,4}-?[0-9]{1,9}[a-z]?)(?:\s*\(([^()]*)\))?\s*(?:[.:·–—]|-\s|$)\s*")
 CODE_START = re.compile(r"(?<!\w)_{0,2}[Rr][0-9]")
@@ -408,14 +408,16 @@ def read_state(parts, known):
     """The fields of a rule that its state gives, from the part of its heading that names it and those after it."""
     text = unwrapped(parts[0]) if parts else ""
     kind, found = next(((kind, pattern.match(text)) for kind, pattern in STATES if pattern.match(text)), ("unknown", None))
-    said = [part for part in [text[found.end():].strip(" .,;:")] + parts[1:] if part] if found else []
+    own = text[found.end():].strip(" .,;:") if found else ""
+    said = [part for part in [own] + parts[1:] if part] if found else []
     rest = " · ".join(said)
     fields = {"kind": kind, "who": "", "cancelled_in": "", "replaced_by": (), "state_rest": rest}
     if kind == "to-decide" and said:
         inner = re.fullmatch(r"\((.*)\)", said[0])
         who = inner.group(1) if inner else said[0]
         answers = ANSWERS.match(who)
-        fields.update(who=(answers.group(1) or answers.group(2)) if answers else who, state_rest=" · ".join(said[1:]))
+        if own or inner or answers:  # a later part that names nobody is the title of the rule, or a version
+            fields.update(who=(answers.group(1) or answers.group(2)) if answers else who, state_rest=" · ".join(said[1:]))
     elif kind == "cancelled":
         version = VERSION_OF.search(rest)
         fields.update(cancelled_in=version.group(1) if version else "", replaced_by=tuple(cited(rest, known)),
