@@ -152,6 +152,9 @@ class ExtractCandidatesTest(unittest.TestCase):
             ("{ cd bracesub; make in-braces; }", False, ""),
             ("cd -P tools && make after-cd-p", False, ""),
             ("(cd sub && make in-subshell) && make after-subshell", False, ""),
+            ("rg 'a << b' docs && make after-quoted-text", False, ""),
+            ("docker exec db rg '<<' && make after-quoted-operator", False, ""),
+            ("psql shop <<'SQL' && make after-heredoc\nmake in-heredoc\nSQL", False, ""),
         ]))
         # A session started in the parent folder that works inside shop counts for shop.
         parent = projects / "-work"
@@ -266,6 +269,13 @@ class ExtractCandidatesTest(unittest.TestCase):
         self.assertEqual(commands["make after-command-cd"]["where"], ["cmdsub"])
         self.assertEqual(commands["make after-pushd"]["where"], ["pushsub"])
         self.assertEqual(commands["make in-braces"]["where"], ["bracesub"])
+
+    def test_a_heredoc_or_a_quoted_operator_ends_no_command_line(self):
+        raw, out = self.run_script()
+        commands = {c["command"] for c in out["commands"]}
+        self.assertLessEqual({"make after-quoted-text", "docker exec db rg <<", "make after-quoted-operator",
+                              "psql shop", "make after-heredoc"}, commands)
+        self.assertNotIn("in-heredoc", raw)
 
     def test_workspace_root_adds_sibling_repositories_and_says_where(self):
         _, out = self.run_script("/work")
