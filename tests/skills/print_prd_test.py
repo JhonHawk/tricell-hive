@@ -13,7 +13,7 @@ import textwrap
 import time
 import unittest
 
-from render_pdf_test import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
+from net_log import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +41,7 @@ FAKE_BROWSER = textwrap.dedent("""\
     #!/usr/bin/env python3
     import base64, html, os, re, sys, urllib.parse, urllib.request
     if os.environ.get("FAKE_FAILS"):
-        sys.exit(7)
+        sys.exit(int(os.environ["FAKE_FAILS"]))
     page = open(urllib.request.url2pathname(urllib.parse.urlsplit(sys.argv[-1]).path), encoding="utf-8").read()
     name = "annexes" if "-annexes" in sys.argv[-1] else "main"
     if "--dump-dom" in sys.argv:
@@ -168,12 +168,185 @@ SPANISH = textwrap.dedent("""\
     """)
 
 
+# One of each construct of Markdown that the converter knows, and two it does not.
+SAMPLE = textwrap.dedent("""\
+    # PRD: Returns
+
+    Version 2 · iterating
+
+    ## Problem
+
+    Customers **cannot** return an order from the *app*; they call `support`.
+    See [the policy](https://example.com/policy).
+
+    ## Requirements
+
+    ### R3 · P0 · decided
+
+    A returned order cannot be returned again.
+
+    - Source: Ana, 2026-11-10
+    - Verdict: exists
+
+    ## Summary
+
+    | Code | Priority | Rule | State | Source | Verdict |
+    | --- | --- | --- | --- | --- | --- |
+    | R1 | P0 | A customer returns an order within 30 days | decided | Ana, 2026-11-10 | not checked |
+    | R2 | P1 | A refund over $500 needs a supervisor | to decide | Ana, 2026-11-12 | not checked |
+
+    ## User stories
+
+    - As a customer I return an order
+      - from the order list
+    - As a supervisor I approve a refund
+
+    1. Open the order
+    2. Tap return
+
+    > Quoted note from the author.
+
+    ```
+    status = "returned"
+    ```
+
+    ---
+
+    ## Version history
+
+    - **Version 1** · 2026-11-10 · iterating
+      - Added: R1 to R3.
+
+    Closing paragraph with a footnote[^1] and an image ![logo](http://tracker.example/logo.png).
+""")
+
+
 def requirements(rules, before="", after=""):
     return "# T\n\n%s\n## Requirements\n\n%s\n%s" % (before, rules, after)
 
 
 def rule(code, state="decided", text="It does one thing.", priority="P1"):
     return "### %s · %s · %s\n\n%s\n\n- Source: Ana, 2026-01-02\n- Verdict: new\n\n" % (code, priority, state, text)
+
+
+class Conversion(unittest.TestCase):
+    """The Markdown of a document, as markup."""
+
+    def body(self, markdown):
+        return reader.markdown.convert(textwrap.dedent(markdown))
+
+    def test_each_construct_of_the_prd_format_becomes_its_element(self):
+        page = reader.markdown.convert(SAMPLE)
+        self.assertIn("<h1>PRD: Returns</h1>", page)
+        self.assertIn("<h2>Requirements</h2>", page)
+        self.assertRegex(page, r"(?s)<h3>R3 · P0 · decided</h3>\s*<p>A returned order cannot be returned again\.</p>"
+                               r"\s*<ul>\s*<li>Source: Ana, 2026-11-10</li>\s*<li>Verdict: exists</li>")
+        self.assertRegex(page, r"(?s)<li><strong>Version 1</strong> · 2026-11-10 · iterating\s*<ul>\s*<li>Added: R1 to R3\.</li>")
+        self.assertIn("<strong>cannot</strong>", page)
+        self.assertIn("<em>app</em>", page)
+        self.assertIn("<code>support</code>", page)
+        self.assertIn('<a href="https://example.com/policy">the policy</a>', page)
+        self.assertRegex(page, r"<th[^>]*>Priority</th>")
+        self.assertIn("<td>A refund over $500 needs a supervisor</td>", page)
+        self.assertRegex(page, r"(?s)<ul>\s*<li>As a customer I return an order\s*<ul>\s*<li>from the order list</li>")
+        self.assertRegex(page, r"(?s)<ol>\s*<li>Open the order</li>\s*<li>Tap return</li>\s*</ol>")
+        self.assertRegex(page, r"(?s)<blockquote>\s*<p>Quoted note from the author\.</p>")
+        self.assertIn("<pre><code>status = &quot;returned&quot;\n</code></pre>", page)
+        self.assertIn("<hr>", page)
+
+    def test_a_construct_outside_the_subset_stays_as_literal_text(self):
+        markup = reader.markdown.convert(SAMPLE)
+        self.assertIn("footnote[^1]", markup)
+        self.assertIn("![logo](http://tracker.example/logo.png)", markup)
+
+    def test_a_heading_keeps_a_trailing_hash_that_belongs_to_its_text(self):
+        self.assertIn("<h2>Support for C#</h2>", self.body("## Support for C#\n"))
+        self.assertIn("<h2>Title</h2>", self.body("## Title ##\n"))
+
+    def test_a_paragraph_line_that_starts_with_a_number_stays_in_the_paragraph(self):
+        self.assertIn("<p>Released in 2026. It was good.</p>", self.body("Released in\n2026. It was good.\n"))
+
+    def test_an_ordered_list_keeps_the_number_it_starts_at(self):
+        body = self.body("""\
+            Before.
+
+            3. third
+            4. fourth
+        """)
+        self.assertRegex(body, r'(?s)<ol start="3">\s*<li>third</li>\s*<li>fourth</li>')
+
+    def test_a_line_with_a_pipe_above_a_rule_is_not_a_table(self):
+        body = self.body("a | b\n---\nnext\n")
+        self.assertNotIn("<table>", body)
+        self.assertIn("a | b", body)
+        self.assertIn("<hr>", body)
+
+    def test_a_longer_fence_holds_a_shorter_one(self):
+        body = self.body("````\n```\ninner\n```\n````\n")
+        self.assertEqual(body.count("<pre>"), 1)
+        self.assertIn("```\ninner\n```\n</code></pre>", body)
+
+    def test_a_fenced_block_under_a_list_item_keeps_its_lines(self):
+        body = self.body("""\
+            - step
+
+              ```
+              a | b
+              # not a heading
+              ```
+            - next
+        """)
+        self.assertIn("<pre><code>a | b\n# not a heading\n</code></pre>", body)
+        self.assertEqual(body.count("<ul>"), 1)
+        self.assertNotIn("<h1>", body)
+
+    def test_an_unindented_continuation_line_stays_in_its_item(self):
+        body = self.body("- item one that wraps\nonto the next line\n- item two\n")
+        self.assertEqual(body.count("<ul>"), 1)
+        self.assertIn("<li>item one that wraps onto the next line</li>", body)
+
+    def test_a_table_with_a_short_separator_row_is_a_table(self):
+        body = self.body("| a | b |\n|--|:-:|\n| 1 | 2 |\n")
+        self.assertRegex(body, r"<th[^>]*>a</th>")
+        self.assertRegex(body, r"<td[^>]*>2</td>")
+
+    def test_code_in_three_backticks_inside_a_line_does_not_open_a_fence(self):
+        body = self.body("```inline``` is code\n\nNext paragraph.\n\n## Heading\n")
+        self.assertNotIn("<pre>", body)
+        self.assertIn("is code", body)
+        self.assertIn("<p>Next paragraph.</p>", body)
+        self.assertIn("<h2>Heading</h2>", body)
+
+    def test_a_wrapped_item_line_that_starts_with_a_number_stays_in_the_item(self):
+        body = self.body("- released in\n  2024. Then more\n- next\n")
+        self.assertIn("<li>released in 2024. Then more</li>", body)
+        self.assertNotIn("<ol", body)
+
+    def test_a_table_under_a_list_item_is_a_table(self):
+        body = self.body("""\
+            - item
+
+              | a | b |
+              | --- | --- |
+              | 1 | 2 |
+        """)
+        self.assertRegex(body, r"(?s)<li>item\s*<table>")
+
+    def test_a_link_target_keeps_its_parentheses_and_never_holds_a_code_span(self):
+        body = self.body("[a](http://a.b/c_(d)) and [b](https://x/`y`)\n")
+        self.assertIn('<a href="http://a.b/c_(d)">a</a>', body)
+        self.assertNotIn("\x00", body)
+        self.assertIn("<code>y</code>", body)
+
+    def test_short_columns_are_marked_and_the_long_one_is_not(self):
+        markup = reader.markdown.convert(SAMPLE)
+        for short in ("R1", "P0", "to decide", "Ana, 2026-11-10", "not checked"):
+            self.assertIn('<td class="short">%s</td>' % short, markup)
+        self.assertIn("<td>A customer returns an order within 30 days</td>", markup)
+
+    def test_a_table_of_many_short_columns_is_left_free_to_wrap(self):
+        row = "| " + " | ".join(["eighteen chars txt"] * 8) + " |"
+        self.assertNotIn('class="short"', reader.markdown.convert("\n".join([row, "|" + " --- |" * 8, row])))
 
 
 class Reader(unittest.TestCase):
@@ -474,6 +647,7 @@ class Delivery(Program):
         for name, args, content, themes, named in (
                 ("themes", (), text, {"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R7"}]}]}, "R7"),
                 ("themes file", ("--themes", "absent.json"), text, None, "absent.json"), ("brand", ("--brand", "absent"), text, None, "absent"),
+                ("a file as destination", ("--out", self.new_folder() / "march.pdf"), text, None, "march.pdf is not a folder"),
                 ("encoding", (), b"# \xff\xfe", None, "UTF-8")):
             with self.subTest(name):
                 result = self.print_it(content, *args, folder=self.older(), themes=themes)
@@ -483,15 +657,69 @@ class Delivery(Program):
                 self.assertEqual(b"older", (result.folder / "doc.pdf").read_bytes())
 
     def test_without_a_pdf_it_leaves_both_pages_and_names_the_older_pdfs(self):
-        for name, code, browser, env in (("no browser", 3, self.top / "absent", {}), ("it fails", 4, None, {"FAKE_FAILS": "1"})):
+        for name, code, browser, env in (("no browser", 3, self.top / "absent", {}), ("it fails", 4, None, {"FAKE_FAILS": "7"}),
+                                         ("it writes nothing", 4, None, {"FAKE_FAILS": "0"})):
             with self.subTest(name):
-                result = self.print_it(requirements(rule("R1")), folder=self.older(), browser=browser, **env)
+                folder = self.older()
+                (folder / "doc.html").write_bytes(b"of the user")
+                result = self.print_it(requirements(rule("R1")), folder=folder, browser=browser, **env)
                 self.assertEqual(code, result.returncode, result.stderr)
                 self.assertIn("From an earlier run", result.stderr)
                 self.assertEqual("", result.stdout)
-                self.assertEqual(b"older", (result.folder / "doc.pdf").read_bytes())
+                self.assertEqual((b"older", b"of the user"), tuple((folder / name).read_bytes() for name in ("doc.pdf", "doc.html")))
                 for page in ("doc.print.html", "doc-annexes.print.html"):
                     self.assertIn("It does one thing." if page == "doc.print.html" else "Ana", (result.folder / page).read_text(encoding="utf-8"))
+                    self.assertIn(str(folder / page), result.stderr)
+                self.assertIn("print it to PDF", result.stderr)
+
+    def test_the_browser_runs_without_a_window_and_with_a_profile_of_its_own(self):
+        log = self.new_folder() / "runs"
+        recorded = self.browser_script("logged-browser", textwrap.dedent("""\
+            #!/usr/bin/env python3
+            import json, os, sys
+            profile = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--user-data-dir=")]
+            with open(os.environ["RUNS"], "a") as log:
+                log.write(json.dumps([sys.argv[1:], profile, [os.listdir(one) for one in profile]]) + "\\n")
+            os.execv(os.environ["FAKE"], [os.environ["FAKE"], *sys.argv[1:]])
+            """))
+        before = set(self.temporary.iterdir())
+        result = self.print_it(requirements(rule("R1")), browser=recorded, RUNS=str(log), FAKE=str(self.fake))
+        self.assertEqual(0, result.returncode, result.stderr)
+        runs = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertGreater(len(runs), 3)
+        for args, profile, held in runs:
+            self.assertIn("--headless", args)
+            self.assertEqual([[]], held, "the profile is new")
+            self.assertIn(self.temporary, Path(profile[0]).resolve().parents)
+            self.assertTrue(args[-1].startswith("file://"))
+        self.assertEqual(before, set(self.temporary.iterdir()), "a delivered run leaves a temporary file")
+
+    def test_the_browser_may_be_a_command_on_the_path(self):
+        result = self.print_it(requirements(rule("R1")), browser=self.fake.name, PATH=str(self.top) + os.pathsep + os.environ["PATH"])
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_out_names_the_folder_of_both_pdfs(self):
+        there = self.new_folder()
+        for name, out in (("one that exists", there), ("a new one", there / "shared/march")):
+            with self.subTest(name):
+                result = self.print_it(requirements(rule("R1")), "--out", out)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(["doc-annexes.pdf", "doc.pdf"], self.pdfs(out))
+                self.assertEqual([], self.pdfs(result.folder))
+                self.assertIn(str(out / "doc.pdf"), result.stdout)
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "this user writes in any folder")
+    def test_a_folder_that_cannot_be_written_is_reported_without_a_traceback(self):
+        for name, browser in (("no browser", self.top / "absent"), ("printed", None)):
+            with self.subTest(name):
+                folder = self.new_folder()
+                (folder / "doc.md").write_text("")
+                self.addCleanup(folder.chmod, 0o700)
+                folder.chmod(0o500)
+                result = self.print_it(requirements(rule("R1")), folder=folder, browser=browser)
+                self.assertEqual(4, result.returncode, result.stderr)
+                self.assertRegex(result.stderr, r"\Aprint_prd: cannot write .*doc")
+                self.assertNotIn("Traceback", result.stderr)
 
     def test_a_success_names_the_pages_an_earlier_run_left(self):
         text, folder = requirements(rule("R1")), self.new_folder()
@@ -636,15 +864,31 @@ class Pages(Program):
 
     def test_markup_of_the_document_comes_out_as_text(self):
         hostile = '<script>alert(1)</script> <img src=x onerror=alert(2)> [bad](javascript:alert(3)) [file](../other.md) [site](https://example.com/2026-01-02/a)'
-        result = self.print_it(requirements(rule("R1", text=hostile), before="## Problem\n\n%s\n" % hostile,
+        cell = '| Name | Page |\n| --- | --- |\n| One | <iframe src="https://example.com"></iframe> [disk](file:///etc/hosts) |'
+        result = self.print_it(requirements(rule("R1", text=hostile) + rule("R2", text=cell), before="## Problem\n\n%s\n" % hostile,
                                             after="## Notes %s\n\n%s\n" % (hostile, hostile)).replace("# T", "# T " + hostile, 1))
         shown = self.shown(result)
         self.assertIn("<script>alert(1)</script>", shown["main"])
         self.assertIn("bad file site", shown["main"])
-        self.assertNotRegex(shown["main"] + shown["annexes"], r"javascript:|other\.md")
+        self.assertIn('<iframe src="https://example.com"></iframe> disk', shown["main"])
+        self.assertNotRegex(shown["main"] + shown["annexes"], r"javascript:|other\.md|file:")
         for page in (result.pages["main"], result.pages["annexes"]):
-            self.assertNotRegex(page, r"<script|<img src=x|href=\"(?!#|https://example\.com/2026-01-02/a)")
+            self.assertEqual(["default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:"],
+                             re.findall('<meta http-equiv="Content-Security-Policy" content="([^"]*)">', page))
+            self.assertNotRegex(page, r"<script|<iframe|<img src=x|href=\"(?!#|https://example\.com/2026-01-02/a)")
         self.assertIn('href="https://example.com/2026-01-02/a"', result.pages["main"])
+
+    def test_every_word_of_the_document_is_in_one_of_the_two_pages(self):
+        result = self.print_it(SAMPLE)
+        text = " ".join(self.shown(result)[name] for name in ("main", "annexes")).lower()
+        address = "https://example.com/policy"
+        self.assertIn('<a href="%s">the policy</a>' % address, result.pages["main"])
+        self.assertEqual([], [word for word in sorted(set(re.findall(r"[a-z0-9$]{2,}", SAMPLE.replace(address, "").lower()))) if word not in text])
+
+    def test_a_byte_order_mark_does_not_hide_the_title(self):
+        result = self.print_it(b"\xef\xbb\xbf" + requirements(rule("R1")).replace("# T", "# Returns", 1).encode("utf-8"))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("<title>Returns", result.pages["main"])
 
     def test_text_without_a_place_goes_to_the_last_annex_and_is_named(self):
         text = requirements(rule("R1"), before="## Non-goals\n\nA loose paragraph.\n\n- One thing.\n", after="## Risks\n\nIt may rain.\n")
@@ -963,6 +1207,23 @@ class RealBrowser(Program):
             self.assertEqual({json.dumps({"bypass_list": ["<-loopback>"], "single_proxy": ["[127.0.0.1:9]"]})},
                              {json.dumps(proxy) for proxy in proxy_configs(log)})
 
+    def test_the_pdfs_carry_the_whole_text_and_keep_a_short_cell_on_one_line(self):
+        real = program.engine.find_browser(None)
+        if real is None or not shutil.which("pdftotext"):
+            self.skipTest("no Chromium-family browser or no pdftotext on this machine: the text of the PDFs was not checked")
+        days = "returns an order within 30 days"
+        long = SAMPLE.replace(days, days + ", with its receipt and in the box it came in" * 6)  # it takes room from the short cells
+        result = self.print_it(long, browser=real)
+        self.assertEqual(0, result.returncode, result.stderr)
+        said = lambda *options: [subprocess.run(["pdftotext", *options, str(result.folder / name), "-"], capture_output=True, text=True).stdout
+                                 for name in ("doc.pdf", "doc-annexes.pdf")]
+        text = " ".join(" ".join(said()).split())
+        for words in ("A returned order cannot be returned again.", "A customer returns an order within 30 days", "A refund over $500 needs a supervisor",
+                      "Added: R1 to R3.", "Quoted note from the author."):
+            self.assertIn(words, text)
+        # With -layout, a value that breaks in two lines reads apart.
+        for value in ("Ana, 2026-11-10", "to decide", "not checked"):
+            self.assertIn(value, said("-layout")[1])
 
     def test_the_page_of_each_area_prints_whatever_its_texts(self):
         real = program.engine.find_browser(None)

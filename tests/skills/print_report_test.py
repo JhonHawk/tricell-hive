@@ -18,7 +18,7 @@ import time
 import unittest
 import zlib
 
-from render_pdf_test import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
+from net_log import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -643,10 +643,10 @@ class Delivery(Program):
         self.assertEqual(len(runs.read_text().splitlines()), 2)
 
     def test_a_run_that_is_stopped_leaves_no_browser_and_no_temporary_file(self):
-        markdown, requirements = ROOT / "content/skills/create-prd/scripts/render_pdf.py", SKILL / "scripts/print_prd.py"
+        requirements = SKILL / "scripts/print_prd.py"
         for name, script, sent, code, ignored in (("stopped", SCRIPT, signal.SIGTERM, 143, False), ("its terminal closed", SCRIPT, signal.SIGHUP, 129, False),
                                                   ("two PDFs", requirements, signal.SIGTERM, 143, False),
-                                                  ("kept after its terminal", SCRIPT, signal.SIGHUP, 143, True), ("another program", markdown, signal.SIGHUP, 129, False)):
+                                                  ("kept after its terminal", SCRIPT, signal.SIGHUP, 143, True)):
             with self.subTest(name):
                 folder, before = self.new_folder(), set(self.temporary.iterdir())
                 source, started = folder / "doc.html", folder / "started"

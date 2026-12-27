@@ -271,15 +271,15 @@ def main(argv=None):
     folder = Path(args.out) if args.out else source.parent
     beside = source.with_name(source.stem + ".themes.json")
     themes_file = Path(args.themes) if args.themes else beside if beside.exists() else None
-    if folder.exists() and not folder.is_dir():
-        fail("--out %s is not a folder." % folder)
-        return 2
     forbidden = [term for terms in args.forbid for term in terms]
     if not all(term.strip() for term in forbidden):
         fail("--forbid has an empty term.")
         return 2
     terms = report.private_terms  # the ones no message repeats
     terms[:] = [("--forbid, item %d" % at, term) for at, term in enumerate(forbidden, 1)]
+    if not folder.is_dir() and (folder.exists() or folder.suffix.lower() == ".pdf"):
+        fail("--out %s is not a folder, and two PDFs go in it." % folder)
+        return 2
     try:
         brand = brands.read_profile(args.brand) if args.brand is not None else None
         terms += [("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else [], 1)]
