@@ -65,7 +65,7 @@ Read the lint, format, test, hook and CI configuration. Done when you can state:
 
 With both, the written pass is evidence for the mined one: a job is out of scope when a rule already enforces it or a convertible statement decides it, whatever the recent code does. A job that a held pair of statements decides gets no card of its own: the card of the pair settles it. And a statement that names the current way of a job is intent for that job, even if the written pass skipped it.
 
-Done when the completion criterion of each file you followed holds. With nothing to enforce, say so in one line, name the jobs with no clear winner and the statements you skipped, and end.
+Done when the completion criterion of each file you followed holds. With nothing to enforce and no rule marked for the red check of step 6, say so in one line, name the jobs with no clear winner and the statements you skipped, and end.
 
 ### 3. Choose the mechanism
 
