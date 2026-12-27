@@ -1093,7 +1093,8 @@ class RealBrowser(Program):
         (folder / "doc.pdf").write_bytes(b"older")
         cls.letter = cls.print_it(content(
             '<p>Terms on page {{p:terms}}. <a href="https://example.com/terms">Site</a> <img src="logo.png" alt="Logo"></p>\n'
-            '<h2 class="new-page">Second part</h2><div class="scope"><section class="area-1"><h3>Web app <span>120</span></h3></section></div>\n<h2 class="new-page" id="terms">Terms</h2><p>x &lt;script&gt;</p>',
+            '<h2 class="new-page">Second part</h2><div class="scope"><section class="area-1"><h3>Web app <span>120</span></h3></section></div>\n'
+            '<div class="requirements"><section><h3><span class="key">P03</span>Load balancer<small>T3, T6</small></h3><p>x</p></section></div>\n<h2 class="new-page" id="terms">Terms</h2><p>x &lt;script&gt;</p>',
             footer='A "footer" </style><script>document.title = 1</script> \\'), folder=folder, **recorded)
         cls.starts = cls.print_it(content(
             '<p>{{p:own}} {{p:inside}}</p><h2 class="new-page" id="own">One</h2><p>x</p><section class="new-page"><h2 id="inside">Two</h2><p>x</p></section>'), browser=real)
@@ -1120,6 +1121,7 @@ class RealBrowser(Program):
     def test_a_bookmark_keeps_the_spaces_between_the_parts_of_a_heading(self):
         data = (self.letter.folder / "doc.pdf").read_bytes()
         self.assertIn(b"/Title (Web app 120)", data)
+        self.assertIn(b"/Title (P03 Load balancer T3, T6)", data)
 
     def test_a_page_starts_at_one_height_whatever_opens_it(self):
         self.assertEqual(self.starts.returncode, 0, self.starts.stderr)

@@ -955,6 +955,14 @@ def settle_spaces(heading):
                 after_space = settle(child, after_space)
         return after_space
 
+    if gives_boxes(heading):  # each part is a box, and the content file may leave no space between them
+        groups = boxes_of(heading)
+        for group in groups[:-1]:
+            if isinstance(group[-1], str):
+                group[-1] += " "
+            else:
+                group[-1].add(" ")
+        heading.children = [child for group in groups for child in group]
     settle(heading, True)
     heading.attrs["style"] = ";".join(filter(None, [heading.attrs.get("style", ""), "white-space:pre-wrap"]))
 
