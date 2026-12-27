@@ -1,6 +1,6 @@
 ---
 name: create-report
-description: Create a visual HTML report, printable paper, comparison, explainer, or deck when the requested deliverable needs presentation layout, or scaffold, extend or audit a Starlight documentation site, such as a user manual or a spec site. Not for resumable research notes, plans, or routine Markdown findings.
+description: Create a printed PDF laid out for its type of document, such as a quote, a short commercial proposal, a status report or a delivery report, with the issuer's brand when it has one; create a visual HTML report, printable paper, comparison, explainer, or deck when the requested deliverable needs presentation layout; or scaffold, extend or audit a Starlight documentation site, such as a user manual or a spec site. Not for a status question answered in the chat, resumable research notes, plans, or routine Markdown findings.
 ---
 
 # Durable reports
@@ -9,9 +9,30 @@ When documentation should live as a maintained, searchable Starlight site, read 
 
 Before writing the support deliverable, read [layout and retention](../project-layout/references/layout.md).
 
-Use this skill when the requested deliverable benefits from an explicit visual or printable presentation. A request to save findings for later does not by itself call for HTML: keep resumable research in a Markdown work record, placed where that reference puts research records. Preserve an explicitly requested format. Keep ordinary answers, status updates and handoffs out of HTML; viewer publication belongs to [walkthrough](../hive-core/ui/walkthrough.md), not these assets.
+Use this skill when the requested deliverable benefits from an explicit visual or printable presentation. A request to save findings for later does not by itself call for a document: keep resumable research in a Markdown work record, placed where that reference puts research records. Preserve an explicitly requested format. What the user asks in the chat, such as how the work is going, a status update or a handoff, is answered in the chat as text; a status or delivery report they ask for as a document, or to give to someone, is a printed document. Viewer publication belongs to [walkthrough](../hive-core/ui/walkthrough.md), not these assets.
 
-Choose the asset that matches what the reader receives:
+Put the deliverable in the destination the workspace guidance resolves; do not invent one or overwrite a retained record without authorization.
+
+## Printed documents
+
+A document of one of these types prints as a PDF from a content file:
+
+| The reader receives | Guide |
+| --- | --- |
+| A quote for a project, or a short commercial proposal | [quote](references/formats/quote.md) |
+| The progress of a plan, and whether its date holds | [status report](references/formats/status-report.md) |
+| Finished work to review and accept | [delivery report](references/formats/delivery-report.md) |
+
+1. Read the guide of the type, [printed documents](references/print-documents.md), which holds the markup, the components and how to compose a page to be read, and the sources the guide names. When the issuer has a brand, or the user asks for one, read [brand profile](references/brand-profile.md).
+2. Ask what the guide needs and neither the sources nor the profile say, in one round, as [asking a round](../hive-core/messages/questions.md) sets. The reader, the issuer, the signer, the currency and the validity of an offer are asked whenever the document uses them and they are missing, in place of criteria a to f of [what to ask](../hive-core/messages/questions.md#what-to-ask), since the reader takes them as a commitment.
+3. Copy the guide's example and write the document in its reader's language, keeping the order of the blocks. Name the file `<type>-<subject>-<date>` in that language, unless the project has its own convention.
+4. Print it with `python3 -I <skill-dir>/scripts/print_report.py <content.html> --source <source>`, one `--source` per source, and `--forbid <word>` for each word this reader must not see, such as another client's name or an internal cost. Correct the content until it exits with 0: it writes no PDF while a check fails.
+5. Look at every page, with the host's image or PDF viewer or an installed tool such as `pdftoppm`, for what the checks do not measure, such as a chart that contradicts the text beside it. When you could not see the pages, say so.
+6. Deliver the PDF, the content file beside it, a message the user can send with it, and the figures, codes and dates of the sources that the document leaves out, which step 4 prints.
+
+## HTML reports
+
+For any other deliverable, choose the asset that matches what the reader receives:
 
 | Need | Asset |
 | --- | --- |
@@ -22,7 +43,7 @@ Choose the asset that matches what the reader receives:
 | Unresolved option comparison | [template](assets/skeleton-comparison.html) |
 | Guided presentation | [template](assets/skeleton-deck.html) |
 
-Copy an asset and replace its placeholders with accurate content in the session language, keeping its responsive and print behavior unless the report needs a deliberate alternative. Put the report in the destination the workspace guidance resolves; do not invent one or overwrite a retained record without authorization.
+Copy an asset and replace its placeholders with accurate content in the session language, keeping its responsive and print behavior unless the report needs a deliberate alternative.
 
 Reports are offline by default: keep styles, scripts, images and diagrams in the file. If an external asset is necessary, add `<meta name="flow-report-assets" content="external">`, name the dependency in the report, and make the readable content work without it. Include a short provenance footer with the date, inputs and relevant paths.
 

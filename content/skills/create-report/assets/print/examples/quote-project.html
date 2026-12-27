@@ -1,0 +1,140 @@
+<!--
+format: quote
+lang: en
+title: Room Booking, quote of October 7, 2026
+issuer: Example Company
+footer: Example Company · Room Booking, quote · October 7, 2026
+pages: 3
+-->
+<header class="cover">
+<div class="masthead"><p><b>Quote</b> · October 7, 2026<br>Valid until November 6, 2026</p></div>
+<h1>Room Booking</h1>
+<p class="subtitle">Web app and door tablets</p>
+<p class="cover-text">For <b>Example Library</b> · Complete project<br>Based on the document “Room Booking, functional scope”</p>
+<div class="strip"><ol class="flow-steps">
+<li><svg viewBox="0 0 34 34"><circle cx="15" cy="15" r="9.5"/><path d="M22 22l8 8"/></svg><b>Search</b>a member, by date and size</li>
+<li><svg viewBox="0 0 34 34"><rect x="4" y="6" width="26" height="24" rx="3"/><path d="M4 13.5h26M11.5 3v6M22.5 3v6M12 21.5l3.6 3.6 6.6-7"/></svg><b>Book</b>in two steps, with a code</li>
+<li><svg viewBox="0 0 34 34"><rect x="9" y="3" width="16" height="28" rx="3.5"/><path d="M15 26.5h4"/></svg><b>Check in</b>on the tablet at the door</li>
+<li><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="13"/><path d="M17 9.5V17l5.5 3.5"/></svg><b>Extend</b>if the next hour is free</li>
+<li><svg viewBox="0 0 34 34"><path d="M29 12A13 13 0 1 0 30 19M30 5v7.5h-7.5"/></svg><b>Release</b>the room, if nobody arrives</li>
+</ol></div>
+</header>
+
+<div class="split" data-side="41">
+<section>
+<h2>What the price includes</h2>
+<table class="bars"><tbody>
+<tr class="area-1"><td data-width="60"><b>Web app</b><small>Members and librarians</small></td><td><span class="bar" data-value="120"></span></td><td class="figure">120 h</td></tr>
+<tr class="area-2"><td><b>Backend</b><small>Rules, calendar and notices</small></td><td><span class="bar" data-value="96"></span></td><td class="figure">96 h</td></tr>
+<tr class="area-3"><td><b>Door tablets</b><small>Check-in and state of the room</small></td><td><span class="bar" data-value="56"></span></td><td class="figure">56 h</td></tr>
+<tr class="area-5"><td><b>Cross-cutting work</b><small>Architecture, tests and release</small></td><td><span class="bar" data-value="48"></span></td><td class="figure">48 h</td></tr>
+</tbody><tfoot><tr class="total"><td class="label">320 hours at $50.00 USD per hour</td><td class="number" colspan="2">$16,000.00 USD before tax</td></tr></tfoot></table>
+</section>
+<div class="facts">
+<div class="main"><p class="value">$16,000</p><p class="label">USD, before tax</p></div>
+<div><p class="value">8 weeks</p><p class="label">with or without the optional features</p></div>
+<div><p class="value">40/30/30 %</p><p class="label">at signing, in week 5 and at acceptance</p></div>
+<div><p class="value">30 days</p><p class="label">of warranty on the delivered code</p></div>
+</div>
+</div>
+
+<h2>Optional features</h2>
+<div class="tiles" data-cols="3">
+<div class="tile"><h3>Repeated bookings</h3><p>Weekly or monthly series, with their exceptions and a single cancellation.</p><div class="tile-foot"><p class="value">$1,200.00 <small>USD</small></p><p class="label">24 h</p></div></div>
+<div class="tile"><h3>Use reports</h3><p>Hours booked and used by room, branch and month, with export to a spreadsheet.</p><div class="tile-foot"><p class="value">$1,600.00 <small>USD</small></p><p class="label">32 h</p></div></div>
+<div class="tile"><h3>Calendar sync</h3><p>Each booking appears in the member’s own calendar and follows its changes.</p><div class="tile-foot"><p class="value">$800.00 <small>USD</small></p><p class="label">16 h</p></div></div>
+</div>
+<p class="note">The three add up to $3,600.00 USD and 72 hours. Each one is contracted on its own, includes its backend, screens and tests, and is delivered in the same 8 weeks. No amount includes tax.</p>
+
+<h2 class="new-page">What gets built</h2>
+<p>Room Booking is a new module of the library’s site. It reuses its sign-in, its list of members and its mail service, and adds the calendar of every room.</p>
+<div class="columns scope" data-cols="2">
+<div>
+<section class="area-1"><h3>Web app <span>120 h</span></h3>
+<h4>Member · 64 h</h4>
+<p class="row"><b>Search.</b> By date, time, size and equipment, with only the rooms that are free.</p>
+<p class="row"><b>Booking.</b> Room, time and reason in two steps. It ends with a code of six digits.</p>
+<p class="row"><b>My bookings.</b> Upcoming and past, with change, cancellation and the code again.</p>
+<p class="row"><b>Notices.</b> A message when booking, one hour before and when something changes.</p>
+<h4>Librarian · 56 h</h4>
+<p class="row"><b>Calendar.</b> Day and week of each branch, with bookings, closings and free time.</p>
+<p class="row"><b>Bookings.</b> Create, move or cancel for a member, always with a reason.</p>
+<p class="row"><b>Rooms.</b> Name, size, equipment, photos and opening hours.</p>
+<p class="row"><b>Closings.</b> By room or branch, with a notice to whoever had booked.</p>
+</section>
+<section class="area-3"><h3>Door tablets <span>56 h</span></h3>
+<p class="row"><b>State.</b> Free, booked or in use, with a color that can be read from the hall.</p>
+<p class="row"><b>Check-in.</b> With the code. Without it in 15 minutes, the room is released.</p>
+<p class="row"><b>Extension.</b> One more hour, if nobody booked it.</p>
+<p class="row"><b>No connection.</b> The tablet keeps the bookings of the day and sends the pending check-ins later.</p>
+</section>
+</div>
+<div>
+<section class="area-2"><h3>Backend <span>96 h</span></h3>
+<h4>Bookings and rules · 60 h</h4>
+<p class="row"><b>Bookings.</b> A single booking per room and time, even when two people confirm at once. States: booked, in use, finished, released and canceled.</p>
+<p class="row"><b>Rules.</b> Longest time, advance and bookings per member, by type of member.</p>
+<p class="row"><b>Permissions.</b> Member, librarian and administrator, by branch.</p>
+<p class="row"><b>Release.</b> Automatic, 15 minutes after the start without a check-in.</p>
+<h4>Notices and history · 36 h</h4>
+<p class="row"><b>Notices.</b> Mail and push message, with a record of each one sent.</p>
+<p class="row"><b>History.</b> Who created, moved or canceled each booking, when and why.</p>
+<p class="row"><b>Counters.</b> Bookings, use and absences by room, with export to CSV.</p>
+</section>
+<section class="area-5"><h3>Cross-cutting work <span>48 h</span></h3>
+<p class="row"><b>Tests, 20 h.</b> Automated for the critical flows, two people booking at once included.</p>
+<p class="row"><b>Release, 16 h.</b> Test and production environments, with a rehearsed way back.</p>
+<p class="row"><b>Design and documentation, 12 h.</b> Data model and contracts closed in week 1, technical manual and a guide of one page for each branch.</p>
+</section>
+</div>
+</div>
+
+<h2 class="new-page">Eight weeks and three payments</h2>
+<div class="schedule" data-periods="8">
+<div class="schedule-head"><span>Week 1</span><span>Week 2</span><span>Week 3</span><span>Week 4</span><span>Week 5</span><span>Week 6</span><span>Week 7</span><span>Week 8</span></div>
+<div class="schedule-row area-1"><b>Web app</b><span class="block" data-from="1" data-to="3">Search and booking</span><span class="block" data-from="4" data-to="6">Librarian</span><span class="block optional" data-from="7" data-to="7">Optional</span><span class="block closing" data-from="8" data-to="8">Tests</span></div>
+<div class="schedule-row area-2"><b>Backend</b><span class="block" data-from="1" data-to="1">Contracts</span><span class="block" data-from="2" data-to="4">Bookings and rules</span><span class="block" data-from="5" data-to="6">Notices</span><span class="block optional" data-from="7" data-to="7">Optional</span><span class="block closing" data-from="8" data-to="8">Tests</span></div>
+<div class="schedule-row area-3"><b>Door tablets</b><span class="block" data-from="4" data-to="6">State and check-in</span></div>
+<ul class="milestones">
+<li data-at="0"><b>$6,400.00 <small>USD</small></b>40 % at signing</li>
+<li data-at="5"><b>$4,800.00 <small>USD</small></b>30 % when a booking works<br>end to end, week 5</li>
+<li data-at="8"><b>$4,800.00 <small>USD</small></b>30 % at acceptance</li>
+</ul>
+</div>
+<p class="note">Amounts before tax. The optional features that are contracted follow the same three payments. Without them, week 7 is for integration.</p>
+<div class="split" data-side="106">
+<section class="callout"><h3>What Example Library provides</h3>
+<ul><li>Access to the site and to its list of members.</li><li>Eight tablets with their stand and power.</li><li>One librarian per branch for the tests.</li></ul></section>
+<section class="callout"><h3>How it is accepted</h3>
+<table class="terms"><tbody>
+<tr><th data-width="21">Who reviews</th><td>Example Library, with its own tests</td><td class="status"><span class="state warn">Name missing</span></td></tr>
+<tr><th>Against what</th><td>The scope of page 2</td><td></td></tr>
+<tr><th>Time</th><td>Corrections in the 5 working days after the delivery</td><td class="status"><span class="state warn">Date missing</span></td></tr>
+<tr><th>On acceptance</th><td>The last 30 % is paid, $4,800.00 USD before tax</td><td></td></tr>
+</tbody></table></section>
+</div>
+<div class="columns" data-cols="2">
+<section><h2>Conditions</h2>
+<ul>
+<li>If an access or an outside service is late, the calendar moves by the same days, at the same price.</li>
+<li>The work starts from the drawings of the scope document.</li>
+<li>Notices are sent by mail and push message.</li>
+<li>Calendar sync depends on the member’s calendar accepting the connection.</li>
+</ul></section>
+<section><h2>Outside this scope</h2>
+<ul>
+<li>Payment for rooms and deposits</li>
+<li>Booking of equipment, such as a projector</li>
+<li>Waiting list for a room that is taken</li>
+<li>Access control for the doors</li>
+<li>Apps for the App Store and Google Play</li>
+<li>Change of the current site</li>
+</ul><p class="note">Each one is quoted apart, on top of this project.</p></section>
+</div>
+<h2>Warranty and start</h2>
+<div class="columns" data-cols="2"><ul><li>The warranty covers defects of the delivered code that nobody else has changed.</li></ul><ul><li>On acceptance, Example Company calls a session to close access, contracts and the channel to talk.</li></ul></div>
+<div class="signatures" data-cols="3">
+<p><b>To accept:</b> sign this quote and name who reviews the delivery.</p>
+<div><p>For Example Company</p><p class="line">Luis Example<br><span class="muted">Technical direction</span></p></div>
+<div><p>For Example Library</p><p class="line">Name and position<br><span class="muted">Date</span></p></div>
+</div>

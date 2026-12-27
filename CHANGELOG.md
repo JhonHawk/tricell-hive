@@ -416,6 +416,10 @@ raise the minor or the patch version.
   naming the build command: the continuation into the build that the rule
   allows when the request asked for the change. `flow_entered_without_route`
   is unchanged.
+- `create-report` limits its rule against HTML status updates and handoffs to
+  the chat: asking how the work is going is still answered as text. A status or
+  delivery report you ask for as a document, or to give to someone, is now a
+  printed PDF.
 
 ### Added
 
@@ -536,6 +540,16 @@ raise the minor or the patch version.
   `(★)`, the card is sent back to the agent with how to fix it before you see it.
   Run `hive update` and restart open sessions. Grok runs the same entry for its
   `ask_user_question`; that it denies there is not measured yet.
+- `create-report` prints a quote, a short commercial proposal, a status report
+  or a delivery report as a PDF laid out for its type. It asks in one round for
+  what is missing, and writes no PDF while a check of the printed result fails.
+  You get the PDF, its content file, a message to send with it and the figures,
+  codes and dates of the sources that it leaves out. It uses a Chromium-family
+  browser already installed (131 or later for the page footer) and installs
+  nothing. Pages are Letter, or A4 on request.
+- Brand profiles for those documents. A profile in `~/.config/hive/brands/`,
+  saved only when you accept it, puts your logo and colors on them. Without
+  one, a document prints in neutral colors with the issuer's name.
 
 ### Removed
 
