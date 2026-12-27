@@ -46,11 +46,11 @@ When a revision changes a command, runner, dependency or imported module, reasse
 
 Write the plan file, at the path [plan record](../hive-core/plan/plan-record.md) sets, when any of these holds:
 
-- the work fails the resume test: it does not fit one session on this machine, spans another session, waits on something external or is delegated to a child (a child's brief names the plan's path);
+- the work fails the resume test: it spans sessions, cannot fit one session on this machine, waits on something external or delegates implementation to a child. Verification alone does not count;
 - the user asks for the file;
 - its delivery spans more than one pull request or repository;
 - the plan is a risky change, as the global guidance's «Proportionality» defines it.
 
-Otherwise keep the plan in the conversation, so a fix or a documentation change that passes the resume test carries no file. When it later meets one of these conditions, write the plan file then.
+Otherwise keep the plan in the conversation. Write the file if a condition later applies.
 
 Reply: the summary and the ending [plan handoff](references/plan-handoff.md) sets, the next-step block or the continuation into `flow-build`.
