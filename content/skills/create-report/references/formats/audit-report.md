@@ -33,7 +33,7 @@ Who receives it and what they decide with it; what it is measured against; wheth
 12. **What was reviewed, and what was not**: each part, with its version and how much of it was seen when the source says them.
 13. **How it was done**: the request, the measure and the method.
 
-A finding carries its state at the right of its title and its effort under its severity only when the source has them for the findings. Without them, leave out both and the effort column of the tables, and write the title as an `h3` without its `heading-row`.
+A finding carries its state at the right of its title and its effort under its severity, each one only when the source has it for the findings. Without the state, write the title as an `h3` without its `heading-row`; without the effort, leave its column out of the tables too.
 
 ## Blocks only this format has
 
@@ -44,6 +44,8 @@ A finding carries its state at the right of its title and its effort under its s
 
 ## Choose the severity by its effect
 
+A source that already rates its findings keeps its levels, and the map says what each one means. For the rest:
+
 - **High**: it stops the decision, or loses data, money or privacy.
 - **Medium**: someone notices it in normal use, and the work goes on.
 - **Low**: documents, tidiness or a case that has not happened.
@@ -53,6 +55,7 @@ A finding carries its state at the right of its title and its effort under its s
 - The count of each level is the same in the map, in the heading of the findings and in their rows, and no code is used twice.
 - Every open finding, high or medium, is in a step, and the efforts of the steps add up. A line under the table names the low ones left out.
 - Each finding has evidence someone else can open. One without it goes to what was ruled out, or stays out.
+- When what was reviewed contradicts the source, the finding says what was seen, and the claim of the source goes to what was ruled out.
 - “Fixed” says where it was seen working.
 
 ## Leave out

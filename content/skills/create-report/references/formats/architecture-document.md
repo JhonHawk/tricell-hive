@@ -15,11 +15,11 @@ Start from [architecture-document](../../assets/print/examples/architecture-docu
 
 ## Ask when missing
 
-Which environments it covers and which one is decided first; who authorizes the opening and the monthly cost; how much data can be lost and how long the service can be down; and whether the provider or the region is already chosen. Never assume a price: a piece without a source prints as to quote.
+Which environments it covers and which one is decided first; who authorizes the opening and the monthly cost; how much data can be lost and how long the service can be down; and whether the provider or the region is already chosen. What the user leaves open goes to what is left to decide. Never assume a price: a piece without a source prints as to quote.
 
 ## Blocks of an environment, in this order
 
-Each environment is a `part` with its own cover, map and codes, such as `P01` in production and `Q01` in test. The first one is the one the reader decides on.
+Each environment is a `part` with its own cover, map and codes, such as `P01` in production and `Q01` in test, with a letter that no code of the sources uses. The first one is the one the reader decides on.
 
 1. **Cover.** The title says what happens, such as “How Room Booking goes live”. The strip has 3 or 4 `facts`: the known cost a month, the cost of each release, the pieces still to quote and the tasks.
 2. **Map**, on white, under the cover. Each box says its code and name, what it is, and its cost or its state. The path of a visit is a `main` wire and the rest are `soft`. The legend names only the treatments used.
@@ -28,7 +28,7 @@ Each environment is a `part` with its own cover, map and codes, such as `P01` in
 5. **Pieces and cost**: code, piece, provider, what raises its cost when the source says it, and the cost a month. The total adds the monthly amounts that are known and its label says what it leaves out; with none known there is no total. A cost by the hour, by use or per release keeps its unit in the cell. A `note` under the table lists what is still to quote and is not a piece, such as traffic.
 6. **What each piece must meet**: one `requirements` section per piece, with its tasks and 1 to 3 conditions someone can check.
 7. **Public routes**: who uses each one, the route and what to check.
-8. **How a version is released**, or how the change of system is done: a `schedule lanes` with a row per server, the `phases` under it, and one line with what happens if it fails after the switch.
+8. **How a version is released**, or how the change of system is done: a `schedule lanes` with a row per server, or per version when the provider runs the servers, the `phases` under it, and one line with what happens if it fails after the switch.
 9. **Tasks**: their order as a drawing, then what is done, what it delivers and what it depends on.
 10. **When to open**: two lists of conditions seen from outside, one to open and one to call it stable.
 
@@ -52,7 +52,7 @@ Last, the sources, with their date and what was not read.
 
 - `<section class="part" data-name="Test" id="test">` holds one environment. It starts a page with its own `cover`, and its name goes beside the page number. Only the first cover has a `masthead`. What follows the last part belongs to the whole system.
 - `requirements` fills two columns with a `section` per piece: `<h3><span class="key">P03</span>Load balancer<small>T3, T6</small></h3>` and its list.
-- `schedule lanes` has a row per server, without a name and each in its own color: every block of today's server is `closing` and the new one's are not. A filled block receives the visits, `optional` is stopped, and `later`, dashed, runs in private or only for a while. `phases` is the numbered list under it, with `data-cols` equal to its steps, and `data-periods` is twice that number, so a line marks where each step starts.
+- `schedule lanes` has a row for what runs today and one for what replaces it, without a name and each in its own color: every block of today's is `closing` and the new one's are not. A filled block receives the visits, `optional` is stopped, and `later`, dashed, runs in private or only for a while. `phases` is the numbered list under it, with `data-cols` equal to its steps, and `data-periods` is twice that number, so a line marks where each step starts.
 
 ## Check before printing
 
