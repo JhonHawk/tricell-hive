@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from signed_commits import sign_commits
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/monorepo/scripts/monorepo.py"
@@ -245,6 +247,7 @@ class HostileOriginTest(unittest.TestCase):
         outside.write_text("name: TOPSECRET-OUTSIDE-VALUE\n")
         folder = self.origin("r", {"package.json": {"name": "on-main", "private": True}})
         os.symlink(outside, folder / "pubspec.yaml")
+        sign_commits(self, lambda *args: git(folder, *args))
         git(folder, "add", "pubspec.yaml")
         git(folder, "commit", "-q", "-m", "link")
         git(folder, "checkout", "-q", "-b", "feature")
@@ -258,6 +261,7 @@ class HostileOriginTest(unittest.TestCase):
         names = [p["name"] for p in report["repos"][0]["packages"]]
         self.assertEqual(names, ["on-main"])
         self.assertNotIn("TOPSECRET", result.stdout)
+        self.assertRegex(report["repos"][0]["commit_date"], r"^\d{4}-\d{2}-\d{2}$", "a signature that git log prints")
         self.assertTrue(any("checked-out" in w for w in report["repos"][0]["warnings"]), report["repos"][0]["warnings"])
 
     def test_origin_text_cannot_add_lines_and_secrets_in_urls_are_dropped(self):

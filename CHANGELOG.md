@@ -10,6 +10,12 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `monorepo` inventory gives only the date of each repository's base commit
+  when `log.showSignature` is on. It used to put what gpg prints before the
+  date, also in the provenance note of a repository it copies.
+
 ## [0.11.0] - 2026-12-27
 
 ### Changed
