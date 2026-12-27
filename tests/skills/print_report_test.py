@@ -1,13 +1,16 @@
 from pathlib import Path
 import base64
+import concurrent.futures
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import zlib
 
@@ -24,19 +27,38 @@ COVER = '<header class="cover"><div class="masthead"><p><b>Quote</b></p></div><h
 BODY_LINE = len(KEYS) + 4  # the line of a body written after the comment of keys and the cover
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
-# Stands in for the browser: it writes a PDF with as many pages as FAKE_PAGES gives to the spacing of the page.
+# Stands in for the browser: it writes a PDF with as many pages as FAKE_PAGES gives to the spacing of the page,
+# with a bookmark per heading, and answers the run that measures the page with FAKE_MEASURE, by default no finding.
 FAKE_BROWSER = textwrap.dedent("""\
     #!/usr/bin/env python3
-    import os, re, shutil, sys, urllib.parse, urllib.request
+    import base64, html, os, re, shutil, sys, urllib.parse, urllib.request
     source = urllib.request.url2pathname(urllib.parse.urlsplit(sys.argv[-1]).path)
+    if "--dump-dom" in sys.argv:
+        fence = re.search("const FENCE = '([0-9a-f]{32})'", open(source, encoding="utf-8").read()).group(1)
+        said = os.environ.get("FAKE_MEASURE", '{"findings": []}')
+        print("<html>" + fence + base64.b64encode(said.encode()).decode() + fence + "</html>" if said else "<html></html>")
+        sys.exit()
     shutil.copyfile(source, os.environ["SEEN_PAGE"])
     if os.environ.get("FAKE_FAILS"):
         sys.exit(int(os.environ["FAKE_FAILS"]))
-    level = re.search(r'<body class="[^"]*tight-([0-9])', open(source, encoding="utf-8").read())
+    page = open(source, encoding="utf-8").read()
+    level = re.search(r'<body class="[^"]*tight-([0-9])', page)
     count = int(os.environ.get("FAKE_PAGES", "1").split(",")[int(level.group(1)) if level else 0])
     kids = " ".join("%d 0 R" % (3 + at) for at in range(count))
     objects = ["<</Type /Catalog /Pages 2 0 R>>", "<</Type /Pages /Count %d /Kids [%s]>>" % (count, kids)]
     objects += ["<</Type /Page /MediaBox [0 0 612 792] /Parent 2 0 R>>"] * count
+    objects.append("<</Producer (Skia/PDF m%s)>>" % os.environ.get("FAKE_VERSION", "140"))
+    ids = re.findall('<a href="#([^"]*)" hidden>', page)
+    objects.append("<<%s>>" % " ".join("/%s [3 0 R /XYZ 0 700 0]" % name for name in ids))
+    dests = len(objects)
+    titles = [html.unescape(re.sub("<[^>]*>", "", text)) for text in re.findall("(?s)<h[1-4][^>]*>(.*?)</h[1-4]>", page)]
+    first = len(objects) + 2
+    objects[0] = "<</Type /Catalog /Pages 2 0 R /Outlines %d 0 R /Dests %d 0 R>>" % (first - 1, dests if not os.environ.get("FAKE_NO_DESTS") else first - 1)
+    objects.append("<</First %d 0 R>>" % first if titles else "<<>>")
+    for at, title in enumerate(titles):
+        after = " /Next %d 0 R" % (first + at + 1) if at + 1 < len(titles) else ""
+        literal = "(%s)" % re.sub(r"([\\\\()])", r"\\\\\\1", title)  # as the browser writes ASCII
+        objects.append("<</Title %s%s>>" % (literal if title.isascii() else "<FEFF%s>" % title.encode("utf-16-be").hex(), after))
     data, starts = b"%PDF-1.4\\n", []
     for at, body in enumerate(objects, 1):
         starts.append(len(data))
@@ -53,7 +75,8 @@ FAKE_BROWSER = textwrap.dedent("""\
 RECORDED_BROWSER = textwrap.dedent("""\
     #!/usr/bin/env python3
     import os, shutil, sys, urllib.parse, urllib.request
-    shutil.copyfile(urllib.request.url2pathname(urllib.parse.urlsplit(sys.argv[-1]).path), os.environ["SEEN_PAGE"])
+    if "--dump-dom" not in sys.argv:
+        shutil.copyfile(urllib.request.url2pathname(urllib.parse.urlsplit(sys.argv[-1]).path), os.environ["SEEN_PAGE"])
     real = os.environ["REAL_BROWSER"]
     os.execv(real, [real, *sys.argv[1:], "--log-net-log=%s/net-%d.json" % (os.environ["NET_LOGS"], os.getpid())])
 """)
@@ -76,6 +99,15 @@ def whole_pdf(path):
         except zlib.error:
             pass
     return b"\n".join(opened)
+
+
+def installed_browser():
+    """The browser of this machine; without one the tests that measure or read a real PDF are skipped."""
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import print_engine; print(print_engine.find_browser() or '')"
+    found = subprocess.run([sys.executable, "-B", "-I", "-c", code, str(SKILL / "scripts")], stdout=subprocess.PIPE, encoding="utf-8", check=True)
+    if not found.stdout.strip():
+        raise unittest.SkipTest("no Chromium-family browser on this machine: the printed PDF was not checked")
+    return found.stdout.strip()
 
 
 def page_sizes(path):
@@ -109,13 +141,13 @@ class Program(unittest.TestCase):
         return Path(tempfile.mkdtemp(dir=str(cls.top)))
 
     @classmethod
-    def print_it(cls, text, *args, folder=None, browser=None, **env):
+    def print_it(cls, text, *args, folder=None, browser=None, script=SCRIPT, **env):
         """Write the content as doc.html in `folder` and run the program on it."""
         folder = folder or cls.new_folder()
         source = folder / "doc.html"
         source.write_text(text, encoding="utf-8")
         result = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), str(source), "--browser", str(browser or cls.fake), *map(str, args)],
+            [sys.executable, "-I", str(script), str(source), "--browser", str(browser or cls.fake), *map(str, args)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
             env=dict(os.environ, TMPDIR=str(cls.temporary), SEEN_PAGE=str(cls.seen), **env))
         result.folder = folder
@@ -166,6 +198,59 @@ class RefusedContent(Program):
             "id the program uses": ('<p id="arrow">x</p>', 'id="arrow"'),
             "repeated id": ('<p id="one">x</p><p id="one">x</p>', 'id="one" is already on line %d' % (BODY_LINE + 1)),
         })
+
+    def test_a_part_of_a_component_whose_data_was_refused(self):
+        timeline = '<div class="timeline" %s>\n<p>x</p><div class="timeline-head"><div><span data-on="2026-12-01">x</span></div></div>' \
+                   '<div class="track"><span class="period" data-from="2026-11-01" data-to="2026-12-01"></span></div>' \
+                   '<div class="timeline-mark" data-on="2026-12-02"><b>x</b></div></div><p class="wrong">x</p>'
+        schedule = '<div class="schedule" %s>\n<p>x</p><span class="block" data-from="1" data-to="2">x</span>' \
+                   '<ul class="milestones"><li data-at="0">x</li><li data-at="1">x</li></ul></div><p class="wrong">x</p>'
+        cases = {
+            "timeline without its start": (timeline % 'data-end="2027-01-08"', "needs data-start"),
+            "timeline without its end": (timeline % 'data-start="2026-10-12"', "needs data-end"),
+            "timeline with a wrong start": (timeline % 'data-start="soon" data-end="2027-01-08"', 'data-start="soon"'),
+            "timeline without dates": (timeline % "", "needs data-start"),
+            "schedule without its periods": (schedule % "", "needs data-periods"),
+            "schedule with wrong periods": (schedule % 'data-periods="many"', 'data-periods="many"'),
+            "segments without their total": ('<div class="segments" data-done="1"></div>\n<p class="wrong">x</p>', "needs data-total"),
+            "segments with a wrong count": ('<div class="segments" data-done="x" data-partial="1" data-total="2"></div>\n<p class="wrong">x</p>', 'data-done="x"'),
+            "units without a count": ('<div class="units"><div>x</div></div>\n<p class="wrong">x</p>', "needs data-count"),
+            "share without its part": ('<div class="share-bar"><div>x</div></div>\n<p class="wrong">x</p>', "needs data-share"),
+            "milestone with a wrong place": ('<div class="schedule" data-periods="8"><ul class="milestones"><li data-at="x">x</li><li>x</li></ul></div>\n<p class="wrong">x</p>', 'data-at="x"'),
+            "period without its start": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><span class="period" data-to="2026-12-01"></span></div>\n<p class="wrong">x</p>', "needs data-from"),
+        }
+        self.refuse(cases)
+        for name, (body, _) in cases.items():
+            with self.subTest(name + ", and the next problem"):
+                self.assertRefused(content(body), BODY_LINE + 1, "“wrong” is not allowed")
+
+    def test_a_declaration_hidden_between_attributes_that_look_like_a_comment(self):
+        for inside in ("<![CDATA[A paragraph]]>", "<!ENTITY x>", "<?x A paragraph?>"):
+            with self.subTest(inside):
+                self.assertRefused(content('<p><a href="https://example.com/<!--x">a</a>\n%s\n<a href="https://example.com/x-->y">b</a></p>' % inside),
+                                   BODY_LINE + 1, "is not allowed", inside[:3])
+
+    def test_a_message_never_sends_a_control_character_or_a_line_break_of_the_document(self):
+        result = self.print_it(content('<div\x1b]0;x\x07>\n<p\x9b31m>x</p>\n<p class="a\x1b[2J" on\x1bx="1" id="\u202e">x</p\x1b>\n<b\x1b', footer="{{p:\x1b}}"))
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual([c for c in result.stdout + result.stderr if not c.isprintable() and c != "\n"], [])
+        self.assertIn("\\x1b", result.stderr)
+        self.assertTrue(all(re.match("print_report: |Classes allowed: |line [0-9]+[:,] ", line) for line in result.stderr.splitlines()), result.stderr)
+
+    def test_a_long_value_is_refused_at_once(self):
+        digits = "1" * 60000
+        shapes = {"number": '<rect x="%sx"/>' % digits, "decimals": '<rect x="1.%sx"/>' % digits, "path": '<path d="%s!"/>' % digits,
+                  "transform": '<g transform="%s!"></g>' % ("rotate(1) " * 6000), "spaces": '<g transform="%sx"></g>' % (" " * 60000)}
+        cases = {name: '<svg viewBox="0 0 9 9">%s</svg>' % shape for name, shape in shapes.items()}
+        cases.update({"viewBox": '<svg viewBox="0 0 9 %sx"></svg>' % digits, "address": '<p><a href="mailto:%s ">x</a></p>' % digits,
+                      "attributes": "<p %s>x</p>" % " ".join("a%d" % at for at in range(20000)), "class": '<p class="%s">x</p>' % digits,
+                      "page number": "<p>%s</p>" % ("{{p:" * 20000 + "x}}"), "declarations": "<p>%s</p>" % ("<!x>" * 20000)})
+        for name, body in cases.items():
+            with self.subTest(name):
+                start = time.monotonic()
+                result = self.print_it(content(body))
+                self.assertIn(result.returncode, (2, 5), result.stderr[:500])
+                self.assertLess(time.monotonic() - start, 5)
 
     def test_images_that_are_not_a_file_of_the_folder(self):
         folder = self.new_folder()
@@ -242,7 +327,7 @@ class RefusedContent(Program):
         self.seen.write_text("not opened")
         result = self.print_it(content("<p id=\"terms\">Page\n{{p:term}}</p>"))
         self.assertEqual(result.returncode, 5)
-        self.assertIn("line %d: {{p:term}} names no element" % (BODY_LINE + 1), result.stderr)
+        self.assertIn("line %d, {{p:term}}: no element has that id" % (BODY_LINE + 1), result.stderr)
         self.assertIn("did you mean terms?", result.stderr)
         self.assertEqual(self.seen.read_text(), "not opened")
 
@@ -293,15 +378,15 @@ class Delivery(Program):
         folder = self.with_older_pdf()
         result = self.print_it(content("<p>x</p>", pages="2"), folder=folder, FAKE_PAGES="6,5,4,4,3")
         self.assertEqual(result.returncode, 5)
-        self.assertRegex(result.stderr, "takes 3 at the tightest spacing and 6 at the normal one; allowed: 2")
+        self.assertRegex(result.stderr, "pages, allowed: 2\n  the document: 3 at the tightest spacing, 6 at the normal one")
         self.assertEqual((folder / "doc.pdf").read_bytes(), b"older")
-        rejected = Path(re.search(r"The rejected PDF is at (.*)\.", result.stderr).group(1))
+        rejected = Path(re.search(r"The rejected PDF is at (.*)", result.stderr).group(1))
         self.assertEqual(len(page_sizes(rejected)), 3)
 
     def test_a_page_number_the_pdf_does_not_give_is_not_delivered(self):
-        result = self.print_it(content('<p id="terms">Page {{p:terms}}</p>'))
+        result = self.print_it(content('<p id="terms">Page {{p:terms}}</p>'), FAKE_NO_DESTS="1")
         self.assertEqual(result.returncode, 5)
-        self.assertIn("the page of id “terms”", result.stderr)
+        self.assertIn("line %d, {{p:terms}}: the PDF does not say its page" % BODY_LINE, result.stderr)
         self.assertFalse((result.folder / "doc.pdf").exists())
 
     def test_without_a_pdf_it_leaves_the_page_and_an_older_pdf_does_not_pass_for_this_run(self):
@@ -329,11 +414,101 @@ class Delivery(Program):
         self.assertNotIn("Traceback", result.stderr)
         self.assertTrue((folder / "doc.print.html").exists())
 
+    def test_words_of_a_pdf_inside_an_id_or_a_title_change_nothing(self):
+        for name in ("event-stream", "endobj", "obj-1-0-obj", "xref"):
+            with self.subTest(name):
+                result = self.print_it(content('<h2 id="%s">%s (stream) /BaseFont /Courier /First 1 0 R &gt;&gt; endobj</h2><p>Page {{p:%s}}</p>' % (name, name, name)))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_link_at_the_destination_is_replaced_and_never_followed(self):
+        for name, browser, code in (("doc.pdf", None, 0), ("doc.print.html", self.top / "absent", 3)):
+            with self.subTest(name):
+                folder, outside = self.new_folder(), self.new_folder() / "outside.txt"
+                outside.write_text("untouched")
+                (folder / name).symlink_to(outside)
+                result = self.print_it(content("<p>x</p>"), folder=folder, browser=browser)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(outside.read_text(), "untouched")
+                self.assertFalse((folder / name).is_symlink())
+                self.assertGreater((folder / name).stat().st_size, 100)
+                self.assertEqual(sorted(path.name for path in folder.iterdir()), ["doc.html", name])
+
+    def test_the_delivered_file_has_the_permissions_of_any_other(self):
+        result = self.print_it(content("<p>x</p>"))
+        mode = lambda name: stat.S_IMODE((result.folder / name).stat().st_mode)
+        self.assertEqual(mode("doc.pdf"), mode("doc.html"))
+
     def test_the_content_file_is_never_the_destination(self):
         folder = self.new_folder()
         result = self.print_it(content("<p>x</p>"), "--out", folder / "doc.html", folder=folder)
         self.assertEqual(result.returncode, 2)
         self.assertIn("<p>x</p>", (folder / "doc.html").read_text(encoding="utf-8"))
+
+
+class TextChecks(Program):
+    """The checks of the text, which run before the browser, and what the sources add."""
+
+    def test_a_private_term_stops_the_run_without_a_browser_and_is_never_repeated(self):
+        places = {"a block": content("<p>By <b>Org</b>-A</p>"), "an address": content('<p><a href="https://org-a.example">Site</a></p>'),
+                  "an id": content('<p id="org-a">x</p>'), "a key": content("<p>x</p>", footer="Org-A"),
+                  "content that is not allowed": content('<p class="org-a">x</p>')}
+        for name, text in places.items():
+            with self.subTest(name):
+                result = self.print_it(text, "--forbid", "unused", "org-a", browser=self.top / "absent")
+                refused = name == "content that is not allowed"
+                self.assertEqual(result.returncode, 2 if refused else 5, result.stderr)
+                self.assertIn("line %d: " % BODY_LINE if refused else "--forbid, item 2", result.stderr)
+                self.assertNotIn("org-a", (result.stdout + result.stderr).lower())
+                self.assertEqual([path.name for path in result.folder.iterdir()], ["doc.html"], "a printable page was left")
+
+    def test_two_hundred_findings_fit_the_output_and_the_file_it_names_has_them_all(self):
+        body = "\n".join('<p class="note">Example Person wrote line %d of this text.</p>' % at for at in range(200))
+        result = self.print_it(content(body), "--forbid", "Example Person")
+        self.assertEqual(result.returncode, 5)
+        self.assertLessEqual(len((result.stdout + result.stderr).encode("utf-8")), 8000)
+        self.assertIn("200 findings in 1 check", result.stderr)
+        full = Path(re.search(r"The whole list is in (.*)", result.stderr).group(1)).read_text(encoding="utf-8")
+        for at in range(200):
+            self.assertIn("line %d, <p class=\"note\">" % (BODY_LINE + at), full)
+
+    def test_sources_inform_and_stop_nothing(self):
+        source = self.new_folder() / "notes.md"
+        source.write_text("Kept: ABC-61.\n\nThe task ABC-77 is open.\n", encoding="utf-8")
+        result = self.print_it(content("<p>Task ABC-61</p>"), "--source", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"Sources: 2 facts read, 1 not in the document")
+        self.assertRegex(result.stdout, r"notes\.md:3 “ABC-77”")
+        self.assertNotIn("“ABC-61”", result.stdout)
+        missing = self.print_it(content("<p>x</p>"), "--source", source.with_name("absent.md"))
+        self.assertEqual(missing.returncode, 2)
+
+
+class Measuring(Program):
+    """What the program does with the answer of the browser that measured the page."""
+
+    def test_every_failed_check_comes_out_in_one_run(self):
+        measured = {"check": "type size", "allowed": "8 pt or more", "found": "7 pt", "text": "Small", "line": BODY_LINE,
+                    "tag": "p", "classes": "note title-1"}
+        result = self.print_it(content('<p class="note" id="a">Small, page {{p:a}}</p>', pages="1"), FAKE_PAGES="2,2,2,2,2", FAKE_NO_DESTS="1",
+                               FAKE_MEASURE=json.dumps({"findings": [measured]}))
+        self.assertEqual(result.returncode, 5)
+        for said in ("3 findings in 3 checks", 'line %d, <p class="note">: 7 pt, “Small”' % BODY_LINE, "pages, allowed: 1", "{{p:a}}"):
+            self.assertIn(said, result.stderr)
+
+    def test_a_page_that_could_not_be_measured_is_not_delivered(self):
+        for name, said in (("no answer", ""), ("the script failed", '{"error": "TypeError: x"}')):
+            with self.subTest(name):
+                result = self.print_it(content("<p>x</p>"), FAKE_MEASURE=said)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertFalse((result.folder / "doc.pdf").exists())
+                self.assertTrue((result.folder / "doc.print.html").exists())
+
+    def test_a_browser_that_prints_no_footer_is_a_warning(self):
+        for version, warned in (("130", True), ("131", False)):
+            with self.subTest(version):
+                result = self.print_it(content("<p>x</p>"), FAKE_VERSION=version)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("prints no footer" in result.stdout, warned)
 
 
 class RealBrowser(Program):
@@ -342,14 +517,7 @@ class RealBrowser(Program):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        sys.path.insert(0, str(SKILL / "scripts"))
-        cls.addClassCleanup(sys.path.remove, str(SKILL / "scripts"))
-        cls.addClassCleanup(setattr, sys, "dont_write_bytecode", sys.dont_write_bytecode)
-        sys.dont_write_bytecode = True
-        import print_engine
-        real = print_engine.find_browser()
-        if real is None:
-            raise unittest.SkipTest("no Chromium-family browser on this machine: the printed PDF was not checked")
+        real = installed_browser()
         cls.logs = cls.top / "logs"
         cls.logs.mkdir()
         recorded = {"browser": cls.browser_script("recorded-browser", RECORDED_BROWSER),
@@ -359,7 +527,7 @@ class RealBrowser(Program):
         (folder / "doc.pdf").write_bytes(b"older")
         cls.letter = cls.print_it(content(
             '<p>Terms on page {{p:terms}}. <a href="https://example.com/terms">Site</a> <img src="logo.png" alt="Logo"></p>\n'
-            '<h2 class="new-page">Second part</h2><p>x</p>\n<h2 class="new-page" id="terms">Terms</h2><p>x &lt;script&gt;</p>',
+            '<h2 class="new-page">Second part</h2><div class="scope"><section class="area-1"><h3>Web app <span>120</span></h3></section></div>\n<h2 class="new-page" id="terms">Terms</h2><p>x &lt;script&gt;</p>',
             footer='A "footer" </style><script>document.title = 1</script> \\'), folder=folder, **recorded)
         cls.letter_page = cls.seen.read_text(encoding="utf-8")
         cls.a4 = cls.print_it(content("<p>A line of text.</p>\n" * 34, pages="1", paper="a4"), **recorded)
@@ -381,6 +549,10 @@ class RealBrowser(Program):
         self.assertEqual([font for font in fonts if not font.startswith((b"Figtree", b"Outfit", b"IBMPlex"))], [])
         self.assertNotIn("<script", self.letter_page)
 
+    def test_a_bookmark_keeps_the_spaces_between_the_parts_of_a_heading(self):
+        data = (self.letter.folder / "doc.pdf").read_bytes()
+        self.assertIn(b"/Title (Web app 120)", data)
+
     def test_the_image_travels_inside_the_page(self):
         self.assertIn('src="data:image/png;base64,', self.letter_page)
         self.assertIn(b"/Subtype /Image", (self.letter.folder / "doc.pdf").read_bytes())
@@ -398,6 +570,164 @@ class RealBrowser(Program):
             self.assertEqual(remote_contacts(log), [])
             self.assertEqual({json.dumps(proxy) for proxy in proxy_configs(log)},
                              {json.dumps({"bypass_list": ["<-loopback>"], "single_proxy": ["[127.0.0.1:9]"]})})
+
+
+NOTE = '<p>Before the note.</p>\n<p class="note">A small text under a block.</p>'
+ROWS = "<table><tbody>\n<tr><td>One</td><td>x</td></tr>\n<tr><td>Two</td><td>x</td></tr>\n<tr><td>Three</td><td>x</td></tr>\n</tbody></table>"
+DRAWING = '<figure><svg viewBox="0 0 %d 100" role="img" aria-label="x">\n<rect class="%s" x="20" y="20" width="%d" height="60"/>\n<text class="name" x="40" y="55">%s</text>\n</svg></figure>'
+# Each document with one defect: the body, the rule it needs in a copy of base.css, the line and the element that the
+# message names, its check with the limit, and the measure.
+DEFECTS = {
+    "a long word past the margin": ("<p>%s</p>" % ("W" * 90), "", 0, "<p>", "text past the page margin, allowed: inside the margins", r"\d+(\.\d)? px past the margin"),
+    "text past a cell": (ROWS, "table{ table-layout:fixed; } td:first-child{ width:7mm; } td:last-child{ text-align:right; }", 3, "<td>", "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its cell"),
+    "text past a cell without a border": (ROWS.replace("<table>", '<table class="terms">'), "table{ table-layout:fixed; } td:first-child{ width:7mm; } td:last-child{ text-align:right; }", 3, "<td>",
+                                          "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its cell"),
+    "text past a box with a background": ('<div class="tiles" data-cols="6">\n<div class="tile"><p>Unbreakableword</p></div>\n</div>', "", 1, "<p>",
+                                          "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "text that its container clips": (NOTE, ".note{ overflow:hidden; width:20mm; white-space:nowrap; }", 1, '<p class="note">',
+                                      "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "text past a drawn box": (DRAWING % (700, "box", 80, "Reservations and rules"), "", 2, '<text class="name">',
+                              "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "text over text": (NOTE, ".note{ margin-top:-14pt; }", 1, '<p class="note">', "text over text, allowed: no overlap", r"[\d.]+ by [\d.]+ px over “Before the note.”"),
+    "turned text past its drawn box": ('<p><svg viewBox="0 0 700 200">\n<rect class="box" x="20" y="20" width="60" height="120"/>\n<text class="name" x="55" y="160" transform="rotate(-90 55 160)">Reservations</text>\n</svg></p>', "", 2, '<text class="name">',
+                                       "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "text over the drawing of the cover": ("<p>x</p>", ".cover h1{ position:relative; left:100mm; } .cover-art *{ fill:var(--deep); stroke:var(--deep); }", -1, "<h1>", "text over the drawing of the cover, allowed: no overlap", "it reaches the drawing"),
+    "text over a wire of the cover": ("<p>x</p>", ".cover{ min-height:70mm; } .cover h1{ position:absolute; top:37mm; right:17mm; margin:0; } .cover-art :not(.art-wire, g){ display:none; }", -1, "<h1>",
+                                      "text over the drawing of the cover, allowed: no overlap", "it reaches the drawing"),
+    "small type": (NOTE, ".note{ font-size:7pt; }", 1, '<p class="note">', "type size, allowed: 8 pt or more", "7 pt"),
+    "small type in a drawing": (DRAWING.replace("figure>", "div>") % (1400, "box", 600, "Rules"), "", 2, '<text class="name">', "type size, allowed: 8 pt or more", r"[4-6](\.\d)? pt"),
+    "a crooked column": (ROWS, "tr:nth-child(2) > td:first-child{ padding-left:3pt; }", 2, "<td>", "alignment of a column, allowed: 1.5 px or less",
+                         r"4 px apart by the left edge in column 1 of its table"),
+    "blocks that start at different heights": ('<div class="columns" data-cols="2">\n<p>One</p>\n<p>Two</p>\n</div>', ".columns > :last-child{ margin-top:3pt; }", 2, "<p>",
+                                               "start of sibling blocks, allowed: 1.5 px or less", "4 px between the tops"),
+    "a crooked item of a grid": ('<ul class="checks" data-cols="2">\n<li class="done">One</li><li class="done">Two</li>\n<li class="done">Three</li><li class="done">Four</li>\n</ul>',
+                                 ".checks > :nth-child(3){ padding-left:18pt; }", 2, '<li class="done">', "alignment of a column, allowed: 1.5 px or less", "4 px apart by the left edge in column 1 of its grid"),
+    "a crooked cell in a list of rows": ('<ul class="items">\n%s</ul>' % ('<li class="item"><span class="code">ABC-61</span>\n<div><b>Load</b></div></li>\n' * 3), ".item:nth-child(2) > div{ padding-left:3pt; }", 4, "<div>",
+                                         "alignment of a column, allowed: 1.5 px or less", "4 px apart by the left edge in column 2 of its rows"),
+    "a crooked name in a schedule of two areas": (
+        '<div class="schedule" data-periods="2">\n<div class="schedule-row area-1"><b>Web app</b><span class="block" data-from="1" data-to="1">x</span></div>\n'
+        '<div class="schedule-row area-2"><b>Notices</b><span class="block" data-from="2" data-to="2">x</span></div>\n</div>', ".area-2 > b{ padding-left:6pt; }", 2, "<b>",
+        "alignment of a column, allowed: 1.5 px or less", r"\d(\.\d)? px apart by the \w+( edge)? in column 1 of its rows"),
+    "columns whose first blocks are uneven": ('<div class="columns" data-cols="2">\n<div><p>One</p></div>\n<div><p>Two</p></div>\n</div>', ".columns > :last-child > p{ padding-top:0; margin-top:3pt; } .columns > div{ display:flow-root; }", 2, "<p>",
+                                              "start of sibling blocks, allowed: 1.5 px or less", "4 px between the tops of their first blocks"),
+    "tiles whose texts are uneven": ('<div class="tiles" data-cols="2">\n<div class="tile"><h3>One</h3>\n<p>x</p></div>\n<div class="tile"><h3>Two</h3>\n<p>x</p></div>\n</div>', ".tile:last-child > p{ margin-top:3pt; }", 4, "<p>",
+                                     "start of sibling blocks, allowed: 1.5 px or less", "4 px between the tops of the same part of each block"),
+    "faint text": (NOTE, ".note{ color:#999; }", 1, '<p class="note">', "contrast, allowed: 4.5:1 or more", r"2\.8\d:1, #999999 on #ffffff"),
+    "dark text on a dark box": (DRAWING % (700, "box main", 400, "Rules"), "", 2, '<text class="name">', "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
+    "text whose end is on a dark shape": ('<p><svg viewBox="0 0 700 100">\n<circle class="box main" cx="220" cy="50" r="45"/>\n<text class="name" x="40" y="55">Reservations and rules</text>\n</svg></p>', "", 2, '<text class="name">',
+                                          "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
+    "parts of a bar with one gray": ('<div class="units">\n<div class="area-1" data-count="2"></div>\n<div class="area-1" data-count="1"></div>\n</div>', "", 2, '<div class="area-1">',
+                                     "contrast in gray, allowed: 1.2:1 or more, or a label on each", "1:1 between parts 1 and 2 of the bar"),
+    "shares with one gray": ('<div class="share-bar">\n<div data-share="50"></div>\n<div data-share="50"></div>\n</div>', "", 2, "<div>",
+                             "contrast in gray, allowed: 1.2:1 or more, or a label on each", "1:1 between parts 1 and 2 of the bar"),
+    "segments with one gray": ('<div class="segments" data-done="1" data-total="2"></div>', ".segments i.open{ background:var(--key); box-shadow:none; }", 0, '<div class="segments">',
+                               "contrast in gray, allowed: 1.2:1 or more, or a label on each", "1:1 between parts 1 and 2 of the bar"),
+    "a typeface of the machine": (NOTE, ".note{ font-family:monospace; }", None, "the PDF", "typeface, allowed: Figtree, IBM Plex Mono, Outfit", r"[A-Z]\w+"),
+    "a title that comes out twice": ('<h2 class="new-page">Second part</h2><p>x</p>', "tall headings", 0, '<h2 class="new-page">',
+                                     "bookmark, allowed: one per heading, with its text once", "“Second part ?Second part”|“Second part”, one more"),
+}
+
+
+class MeasuredDefects(Program):
+    """Documents printed and measured with the installed browser, six at a time."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.real = installed_browser()
+
+    def side_by_side(self, documents):
+        """Print each (text, script) of `documents` and return the results by name."""
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
+            runs = {name: pool.submit(self.print_it, text, script=script, browser=self.real) for name, (text, script) in documents.items()}
+            return {name: run.result() for name, run in runs.items()}
+
+    def seeded(self, rule):
+        """The program in a copy of the skill whose look has one more rule, or headings taller than their line."""
+        if not rule:
+            return SCRIPT
+        copy = self.new_folder()
+        shutil.copytree(str(SKILL / "scripts"), str(copy / "scripts"), ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(str(SKILL / "assets/print"), str(copy / "assets/print"))
+        if rule == "tall headings":
+            path = copy / "assets/print/fonts.css"
+            css, changed = re.subn("(ascent|descent|line-gap)-override:[^;}]*;?", "", path.read_text(encoding="utf-8"))
+            self.assertGreater(changed, 0)
+        else:
+            path = copy / "assets/print/base.css"
+            css = path.read_text(encoding="utf-8") + "\n" + rule
+        path.write_text(css, encoding="utf-8")
+        return copy / "scripts/print_report.py"
+
+    def test_each_defect_stops_the_delivery_with_its_measure(self):
+        results = self.side_by_side({
+            name: (content(case[0], format="architecture-document" if "wire" in name else "quote"), self.seeded(case[1]))  # only its drawing has wires
+            for name, case in DEFECTS.items()})
+        for name, (_, _, line, element, check, measure) in DEFECTS.items():
+            with self.subTest(name):
+                result = results[name]
+                place = element if line is None else "line %d, %s" % (BODY_LINE + line, element)
+                self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+                self.assertRegex(result.stderr, "(?m)^%s\n(  .*\n)*  %s: (%s)" % (re.escape(check), re.escape(place), measure))
+                self.assertIn("in 1 check.", result.stderr)
+                self.assertFalse((result.folder / "doc.pdf").exists())
+
+    def test_what_only_looks_like_a_defect_is_delivered(self):
+        bodies = {
+            "marks and periods placed by their data": (
+                '<div class="schedule" data-periods="4"><div class="schedule-head"><span>1</span><span>2</span><span>3</span><span>4</span></div>'
+                '<div class="schedule-row area-1"><b>Web app</b><span class="block" data-from="1" data-to="2">Search</span></div>'
+                '<div class="schedule-row area-2"><b>Tablets</b><span class="block" data-from="3" data-to="4">Doors</span></div>'
+                '<ul class="milestones"><li data-at="0"><b>One</b>x</li><li data-at="3"><b>Two</b>x</li></ul></div>'
+                '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"><div><span data-on="2026-10-12">Oct 12</span></div></div>'
+                '<div class="timeline-row"><p class="timeline-name">Design</p><div class="track"><span class="period" data-from="2026-10-12" data-to="2026-10-19"></span></div><p class="figure">4 of 4</p><span class="state good">Done</span></div>'
+                '<div class="timeline-row"><p class="timeline-name">Notices</p><div class="track"><span class="period open" data-from="2026-11-23" data-to="2026-12-24" data-done="50"></span></div><p class="figure">2 of 4</p><span class="state warn">Waiting</span></div>'
+                '<div class="timeline-mark" data-on="2026-12-18"><b>Today</b></div></div>'),
+            "independent columns, a list inside a text and a column chart": (
+                '<div class="columns" data-cols="2"><div><h3>One</h3><p>A line.</p><p>Another.</p></div><div><h3>Two</h3><ul><li>First<ul><li>Inside</li></ul></li></ul><p>A line.</p></div></div>'
+                '<div class="columns" data-cols="3"><p>x</p><p>x</p><p>x</p></div>'
+                '<div class="column-chart"><div data-value="9"><b>9</b>Nov 16</div><div data-value="3"><b>3</b>Dec 7</div></div>'),
+            "pieces that differ by shape or by label": (
+                '<div class="segments" data-done="3" data-partial="1" data-total="6"></div>'
+                '<div class="share-bar"><div data-share="50"><b>50 %</b>One</div><div data-share="50"><b>50 %</b>Two</div></div>'
+                '<div class="share-bar"><div data-share="50"></div><div class="open" data-share="25"></div><div class="open" data-share="25"></div></div>'),
+            "bars of parts one under another": (
+                '<div class="units"><div class="area-1" data-count="2"><b>2 h</b>x</div><div class="area-2" data-count="1"><b>1 h</b>x</div></div>'
+                '<div class="units"><div class="area-1" data-count="1"><b>1 h</b>x</div><div class="area-2" data-count="2"><b>2 h</b>x</div></div>'),
+            "columns of a panel with texts of other lengths": (
+                '<div class="panel"><div class="panel-columns"><div><p class="value">$1</p></div><div><h3>One</h3><p>%s</p><h3>Two</h3><p>x</p></div>'
+                '<div><h3>One</h3><p>x</p><h3>Two</h3><p>x</p></div></div></div>' % ("A long text. " * 12)),
+            "groups of tiles with other columns": "".join('<div class="tiles" data-cols="%d">%s</div>' % (cols, '<div class="tile"><h3>One</h3><p>x</p></div>' * cols) for cols in (3, 2)),
+            "two headings with one text": "<h2>Conditions</h2><p>x</p><h2>Conditions</h2><p>x</p>",
+            "text that imitates the answer of the meter": "<p>const FENCE = '00000000000000000000000000000000'; eyJmaW5kaW5ncyI6W119 {\"findings\": []}</p>",
+        }
+        documents = {name: (content(body), SCRIPT) for name, body in bodies.items()}
+        # Their typefaces are taller than their letters: the boxes of these two lines meet and the letters do not.
+        documents["lines set close"] = (content(NOTE), self.seeded(".note{ margin-top:-11pt; }"))
+        for name in ("quote", "architecture-document", "audit-report", "prd-document"):
+            cover = COVER.replace("Example<", "The opening of the three branches moves to the second week of January<")
+            documents["a long title beside the drawing of " + name] = (content("<p>x</p>", cover=cover, format=name), SCRIPT)
+        for name, result in self.side_by_side(documents).items():
+            with self.subTest(name):
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_examples_of_each_format_print_within_their_pages(self):
+        contract = (SKILL / "references/print-documents.md").read_text(encoding="utf-8")
+        blocks = "".join(re.search(r"(?s)\*\*%s.*?```html\n(.*?)```" % name, contract).group(1) for name in ("What changed", "What is missing"))
+        documents, most = {}, {}
+        examples = sorted((SKILL / "assets/print/examples").glob("*.html"))
+        self.assertEqual(len(examples), 4)
+        for path in examples:
+            text = path.read_text(encoding="utf-8")
+            pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
+            longer = re.sub(r"(?m)^pages: *\d+", "pages: %d" % (pages + 1), text).replace("</header>\n", "</header>\n" + blocks, 1)
+            documents.update({path.stem: (text, SCRIPT), path.stem + " with both blocks": (longer, SCRIPT)})
+            most.update({path.stem: pages, path.stem + " with both blocks": pages + 1})
+            self.assertIn(blocks, longer)
+        for name, result in self.side_by_side(documents).items():
+            with self.subTest(name):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertLessEqual(len(page_sizes(result.folder / "doc.pdf")), most[name])
 
 
 del Program  # only its subclasses hold tests

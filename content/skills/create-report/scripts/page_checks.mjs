@@ -1,0 +1,453 @@
+// Measures a printed document in the browser: margins, overlaps, type size, alignment and contrast.
+// print_engine.py adds this file to a copy of the page that is only measured, puts a fence of that run
+// where @FENCE@ stands, and reads the result back; nothing here reaches the PDF.
+const FENCE = '@FENCE@';
+
+const MARGIN = 1;          // px a text may pass an edge or another text before it counts
+const SMALLEST = 8;        // pt
+const COLUMN = 1.5;        // px between pieces of one column, and between the tops of sibling blocks
+const CONTRAST = 4.5;      // text against what is behind it
+const GRAY = 1.2;          // two adjacent pieces of a bar without labels, printed in gray
+
+// Placed by a period, a date or a value, so their position is data and not a column.
+const PLACED = '.track, .block, .units, .column-chart';
+// Columns of the page, each with its own width and text: only the tops of their first blocks have to match.
+const INDEPENDENT = '.columns, .split, .panel-columns';
+
+const style = (element) => getComputedStyle(element);
+const round = (value) => Math.round(value * 10) / 10;
+const all = (selector, root = document.body) => [...root.querySelectorAll(selector)];
+const spread = (values) => Math.max(...values) - Math.min(...values);
+const middle = (values) => [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)];
+const brief = (text) => text.replace(/\s+/g, ' ').trim().slice(0, 60);
+
+const findings = [];
+const reported = new Map(); // by check, the elements it already named
+
+/** Record a finding once per element and check. */
+function report(check, allowed, element, text, found) {
+  const source = element.closest('[data-line]');
+  const named = reported.get(check) || reported.set(check, new Set()).get(check);
+  if (named.has(element)) return;
+  named.add(element);
+  findings.push({
+    check, allowed, found, text: brief(text),
+    line: source ? Number(source.dataset.line) : 0,
+    tag: (source || element).tagName.toLowerCase(),
+    classes: (source || element).getAttribute('class') || '',
+  });
+}
+
+// ---- Text, line by line ----
+
+const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+
+/** How far the letters of a text rise and fall from its baseline, and the ascent and height of its typeface, in px. */
+function letterSize(text, css) {
+  pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+  const size = pen.measureText(text);
+  return {
+    up: size.actualBoundingBoxAscent, down: size.actualBoundingBoxDescent,
+    ascent: size.fontBoundingBoxAscent, height: size.fontBoundingBoxAscent + size.fontBoundingBoxDescent,
+  };
+}
+
+/** The scale an SVG text prints at, and whether it is turned. */
+function drawingScale(element) {
+  const matrix = element.closest('svg') && element.getScreenCTM ? element.getScreenCTM() : null;
+  if (!matrix) return { scale: 1, turned: false };
+  return { scale: Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)), turned: Math.abs(matrix.b) + Math.abs(matrix.c) > 0.001 };
+}
+
+/** The lines a text node prints on, each with the box of its letters rather than that of its typeface. */
+function linesOf(node) {
+  const parent = node.parentElement, css = style(parent), { scale, turned } = drawingScale(parent);
+  const range = document.createRange(), lines = [];
+  const add = (from, to) => {
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    for (const box of range.getClientRects()) {
+      if (box.width <= 0.5) continue;
+      const line = lines[lines.length - 1];
+      if (line && Math.abs(line.top - box.top) < 1) {
+        line.right = Math.max(line.right, box.right);
+        line.left = Math.min(line.left, box.left);
+        line.text += ' ' + node.data.slice(from, to);
+      } else {
+        lines.push({ left: box.left, right: box.right, top: box.top, bottom: box.bottom, text: node.data.slice(from, to) });
+      }
+    }
+  };
+  const start = node.data.search(/\S/), end = node.data.trimEnd().length;
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  if (range.getClientRects().length > 1) {
+    for (const word of node.data.matchAll(/\S+/g)) add(word.index, word.index + word[0].length);
+  } else {
+    add(start, end);
+  }
+  return lines.map((line) => {
+    const letters = letterSize(line.text, css);
+    const baseline = line.top + letters.ascent * scale;
+    return {
+      node, parent, text: line.text, size: parseFloat(css.fontSize) * scale, left: line.left, right: line.right,
+      top: turned ? line.top : baseline - letters.up * scale,
+      bottom: turned ? line.bottom : baseline + letters.down * scale,
+    };
+  });
+}
+
+function visibleTexts(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode, parent = node.parentElement;
+    if (node.data.trim() && !parent.closest('title, desc, script') && style(parent).visibility !== 'hidden') nodes.push(node);
+  }
+  return nodes;
+}
+
+const cachedLines = new Map();
+function lines(root) {
+  return visibleTexts(root).flatMap((node) => {
+    if (!cachedLines.has(node)) cachedLines.set(node, linesOf(node));
+    return cachedLines.get(node);
+  });
+}
+
+// ---- Text past its place ----
+
+const isPainted = (css) => css.backgroundColor !== 'rgba(0, 0, 0, 0)' || css.boxShadow !== 'none'
+  || ['Top', 'Right', 'Bottom', 'Left'].some((side) => css[`border${side}Width`] !== '0px');
+
+function checkPlace(texts) {
+  const body = document.body.getBoundingClientRect(), css = style(document.body);
+  const page = { left: body.left + parseFloat(css.paddingLeft), right: body.right - parseFloat(css.paddingRight) };
+  for (const line of texts) {
+    const past = Math.max(page.left - line.left, line.right - page.right);
+    if (past > MARGIN) report('text past the page margin', 'inside the margins', line.parent, line.text, `${round(past)} px past the margin`);
+    let holds = true; // false above an element that is positioned on its own, which its boxes do not hold
+    for (let box = line.parent; box && box !== document.body; box = box.parentElement) {
+      if (box instanceof SVGElement && box.tagName !== 'svg') continue;
+      const look = style(box), edge = box.getBoundingClientRect(), clips = look.overflowX !== 'visible' && box.tagName !== 'svg';
+      const cell = box.matches('td, th');
+      if (clips || (holds && (cell || (look.display !== 'inline' && isPainted(look))))) {
+        const across = Math.max(edge.left - line.left, line.right - edge.right);
+        const along = Math.max(edge.top - line.top, line.bottom - edge.bottom);
+        if (Math.max(across, along) > MARGIN) {
+          report('text past its box', 'inside its box', line.parent, line.text, `${round(Math.max(across, along))} px past the edge of its ${cell ? 'cell' : 'box'}`);
+          break;
+        }
+      }
+      if (look.position === 'absolute') holds = false;
+    }
+    if (line.parent.closest('svg')) checkDrawnBox(line);
+  }
+}
+
+/** A text belongs to the smallest rectangle of its drawing that holds its middle, or else its start or its end. */
+function checkDrawnBox(line) {
+  const y = (line.top + line.bottom) / 2;
+  const boxes = all('rect', line.parent.closest('svg')).map((shape) => shape.getBoundingClientRect())
+    .sort((a, b) => a.width * a.height - b.width * b.height);
+  const holder = [(line.left + line.right) / 2, line.left + MARGIN, line.right - MARGIN]
+    .map((x) => boxes.find((box) => box.left < x && x < box.right && box.top < y && y < box.bottom)).find(Boolean);
+  if (!holder) return;
+  const past = Math.max(holder.left - line.left, line.right - holder.right, holder.top - line.top, line.bottom - holder.bottom);
+  if (past > MARGIN) report('text past its box', 'inside its box', line.parent, line.text, `${round(past)} px past the edge of its box`);
+}
+
+function checkOverlaps(texts) {
+  const byTop = [...texts].sort((a, b) => a.top - b.top);
+  byTop.forEach((upper, at) => {
+    for (let next = at + 1; next < byTop.length && byTop[next].top < upper.bottom - MARGIN; next++) {
+      const lower = byTop[next];
+      const across = Math.min(upper.right, lower.right) - Math.max(upper.left, lower.left);
+      const along = Math.min(upper.bottom, lower.bottom) - lower.top;
+      if (across <= MARGIN || along <= MARGIN) continue;
+      report('text over text', 'no overlap', lower.parent, lower.text, `${round(across)} by ${round(along)} px over “${brief(upper.text)}”`);
+    }
+  });
+}
+
+/** Whether any part of a drawn shape is inside a box. A wire is followed along its length: its own box is empty or flat. */
+function shapeMeets(shape, box) {
+  if (shape.tagName !== 'path' || style(shape).fill !== 'none') {
+    const edge = shape.getBoundingClientRect();
+    return Math.min(edge.right, box.right) - Math.max(edge.left, box.left) > MARGIN
+      && Math.min(edge.bottom, box.bottom) - Math.max(edge.top, box.top) > MARGIN;
+  }
+  const matrix = shape.getScreenCTM(), length = shape.getTotalLength();
+  for (let at = 0; at <= length; at += length / 100) {
+    const point = shape.getPointAtLength(at).matrixTransform(matrix);
+    if (box.left < point.x && point.x < box.right && box.top < point.y && point.y < box.bottom) return true;
+  }
+  return false;
+}
+
+function checkCoverDrawing() {
+  for (const cover of all('.cover')) {
+    const shapes = all('.cover-art', cover).flatMap((art) => art.tagName === 'svg' ? all('rect, circle, ellipse, polygon, path', art) : [art]);
+    for (const line of lines(cover)) {
+      if (shapes.some((shape) => shapeMeets(shape, line))) {
+        report('text over the drawing of the cover', 'no overlap', line.parent, line.text, 'it reaches the drawing');
+      }
+    }
+  }
+}
+
+function checkTypeSize(texts) {
+  for (const line of texts) {
+    const points = line.size * 72 / 96;
+    if (points < SMALLEST - 0.05) report('type size', `${SMALLEST} pt or more`, line.parent, line.text, `${round(points)} pt`);
+  }
+}
+
+// ---- Alignment ----
+
+/** What the first line of a cell shows, from left to right: runs of text, and each label, bar or drawing on its own. */
+function piecesOf(cell) {
+  const found = [];
+  const visit = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.data.trim()) found.push(...lines(node.parentElement).filter((line) => line.node === node).map((line) => ({ ...line, kind: 'text' })));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const look = style(node), box = node.getBoundingClientRect();
+    if (look.display === 'none' || look.visibility === 'hidden' || !box.width) return;
+    if (node.matches('svg, img') || (look.display !== 'inline' && isPainted(look))) {
+      found.push({ left: box.left, right: box.right, top: box.top, bottom: box.bottom, kind: 'box', text: node.textContent });
+      return;
+    }
+    node.childNodes.forEach(visit);
+  };
+  cell.childNodes.forEach(visit);
+  if (!found.length) return [];
+  const first = found[0], reach = first.top + Math.max(first.bottom - first.top, 8) * 0.8, pieces = [];
+  for (const piece of found.filter((other) => other.top < reach && other.bottom > first.top).sort((a, b) => a.left - b.left)) {
+    const last = pieces[pieces.length - 1];
+    if (last && last.kind === 'text' && piece.kind === 'text' && piece.left - last.right < 6) last.right = Math.max(last.right, piece.right);
+    else pieces.push({ ...piece });
+  }
+  return pieces;
+}
+
+/** Compare the cells of one column piece by piece, by the edge or the center that fits them best. */
+function checkColumn(cells, name, only = Infinity) {
+  const rows = cells.map((cell) => ({ cell, pieces: piecesOf(cell).slice(0, only) })).filter((row) => row.pieces.length);
+  for (let at = 0; at < Math.max(0, ...rows.map((row) => row.pieces.length)); at++) {
+    const column = rows.filter((row) => row.pieces[at]).map((row) => ({ cell: row.cell, piece: row.pieces[at] }));
+    if (column.length < 2) continue;
+    const fits = [
+      ['left edge', (piece) => piece.left], ['right edge', (piece) => piece.right], ['center', (piece) => (piece.left + piece.right) / 2],
+    ].map(([edge, read]) => ({ edge, read, apart: spread(column.map(({ piece }) => read(piece))) })).sort((a, b) => a.apart - b.apart)[0];
+    if (fits.apart <= COLUMN) continue;
+    const usual = middle(column.map(({ piece }) => fits.read(piece)));
+    const worst = column.reduce((a, b) => Math.abs(fits.read(a.piece) - usual) >= Math.abs(fits.read(b.piece) - usual) ? a : b);
+    const piece = at ? `, piece ${at + 1} of its cell` : '';
+    report('alignment of a column', `${COLUMN} px or less`, worst.cell, worst.piece.text, `${round(fits.apart)} px apart by the ${fits.edge} in ${name}${piece}`);
+  }
+}
+
+function checkColumns() {
+  for (const table of all('table')) {
+    const rows = [...table.rows].filter((row) => [...row.cells].every((cell) => cell.colSpan === 1 && cell.rowSpan === 1));
+    for (let at = 0; at < Math.max(0, ...rows.map((row) => row.cells.length)); at++) {
+      checkColumn(rows.map((row) => row.cells[at]).filter(Boolean), `column ${at + 1} of its table`);
+    }
+  }
+  for (const grid of all('*').filter((element) => style(element).display === 'grid' && !element.matches(PLACED))) {
+    const count = style(grid).gridTemplateColumns.split(' ').length;
+    if (count < 2 || grid.matches(INDEPENDENT)) continue;
+    // One grid with several rows: the blocks of a column start alike.
+    const columns = new Map();
+    for (const child of flowing(grid)) {
+      const left = Math.round(child.getBoundingClientRect().left);
+      columns.set(left, [...(columns.get(left) || []), child]);
+    }
+    [...columns.values()].forEach((cells, at) => checkColumn(cells, `column ${at + 1} of its grid`, 1));
+    // One grid per row, with the same first class and as many columns: the same cell of every row.
+    const rows = [...grid.parentElement.children].filter((other) => other.classList[0] === grid.classList[0]
+      && style(other).display === 'grid' && style(other).gridTemplateColumns.split(' ').length === count);
+    if (grid.classList.length && rows.length > 1 && rows[0] === grid) {
+      const longest = Math.max(...rows.map((row) => row.children.length));
+      for (let at = 0; at < longest; at++) {
+        checkColumn(rows.map((row) => row.children[at]).filter((cell) => cell && !cell.matches(PLACED)), `column ${at + 1} of its rows`);
+      }
+    }
+  }
+}
+
+const flowing = (parent) => [...parent.children].filter((child) => style(child).position !== 'absolute' && child.getBoundingClientRect().width > 0);
+
+/** The blocks of a grid or a flexible box that stand side by side. */
+function sideBySide(parent) {
+  const rows = [];
+  for (const child of flowing(parent)) {
+    const row = rows[rows.length - 1], box = child.getBoundingClientRect();
+    if (row && box.left >= row[row.length - 1].getBoundingClientRect().right - 1) row.push(child);
+    else rows.push([child]);
+  }
+  return rows.filter((row) => row.length > 1);
+}
+
+function checkTops(blocks, what) {
+  const tops = blocks.map((block) => block.getBoundingClientRect().top);
+  if (spread(tops) <= COLUMN) return;
+  const usual = middle(tops);
+  const worst = blocks.reduce((a, b, at) => Math.abs(tops[blocks.indexOf(a)] - usual) >= Math.abs(tops[at] - usual) ? a : b);
+  report('start of sibling blocks', `${COLUMN} px or less`, worst, worst.textContent, `${round(spread(tops))} px between the tops of ${what}`);
+}
+
+function checkSiblings() {
+  for (const parent of all('*').filter((element) => /^(inline-)?(grid|flex)$/.test(style(element).display))) {
+    if (parent.matches(PLACED)) continue;
+    const fromTheTop = /^(normal|stretch|start|flex-start)$/.test(style(parent).alignItems);
+    for (const row of sideBySide(parent)) {
+      if (fromTheTop) checkTops(row, 'the blocks side by side');
+      const parts = row.map((block) => flowing(block)).filter((inner) => inner.length);
+      if (parts.length < 2) continue;
+      if (fromTheTop && row.every((block) => !isPainted(style(block)))) checkTops(parts.map((inner) => inner[0]), 'their first blocks');
+      if (parent.matches(INDEPENDENT)) continue;
+      const kind = (element) => `${element.tagName}.${element.className}`;
+      const alike = new Map();
+      for (const block of row) {
+        const shares = style(block).gridTemplateRows.startsWith('subgrid');
+        const inner = flowing(block), shape = shares ? 'subgrid' : inner.map(kind).join();
+        const seen = {};
+        inner.forEach((element) => {
+          seen[kind(element)] = (seen[kind(element)] || 0) + 1;
+          const key = `${shape}|${kind(element)}|${seen[kind(element)]}`;
+          alike.set(key, [...(alike.get(key) || []), element]);
+        });
+      }
+      const uneven = [...alike.values()].find((blocks) => blocks.length > 1 && spread(blocks.map((block) => block.getBoundingClientRect().top)) > COLUMN);
+      if (uneven) checkTops(uneven, 'the same part of each block');
+    }
+  }
+}
+
+// ---- Color ----
+
+const colors = new Map();
+/** Any CSS color as red, green, blue and opacity, 0 to 1 each. */
+function readColor(text) {
+  if (!colors.has(text)) {
+    pen.clearRect(0, 0, 1, 1);
+    pen.fillStyle = '#000';
+    pen.fillStyle = text;
+    pen.fillRect(0, 0, 1, 1);
+    colors.set(text, [...pen.getImageData(0, 0, 1, 1).data].map((value) => value / 255));
+  }
+  return colors.get(text);
+}
+const over = (top, bottom) => top.slice(0, 3).map((value, at) => value * top[3] + bottom[at] * (1 - top[3]));
+const light = (color) => color.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+  .reduce((sum, value, at) => sum + value * [0.2126, 0.7152, 0.0722][at], 0);
+function contrast(one, other) {
+  const [darker, lighter] = [light(one), light(other)].sort((a, b) => a - b);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+const hex = (color) => '#' + color.map((value) => Math.round(value * 255).toString(16).padStart(2, '0')).join('');
+
+function paintOf(element, x, y) {
+  const css = style(element);
+  let color = css.backgroundColor;
+  if (element instanceof SVGGeometryElement) {
+    const point = new DOMPoint(x, y).matrixTransform(element.getScreenCTM().inverse());
+    color = css.fill !== 'none' && element.isPointInFill(point) ? css.fill : css.stroke;
+    if (color === 'none' || color.startsWith('url')) return [0, 0, 0, 0];
+  }
+  const [red, green, blue, opacity] = readColor(color);
+  return [red, green, blue, opacity];
+}
+
+/** What is painted behind a text at a point of the window. */
+function behind(line, x, y) {
+  const stack = document.elementsFromPoint(x, y);
+  const own = stack.findIndex((element) => element.contains(line.parent));
+  const layers = [];
+  for (const element of stack.slice(Math.max(own, 0))) {
+    if (element instanceof SVGTextContentElement) continue;
+    const paint = paintOf(element, x, y);
+    layers.push(paint);
+    if (paint[3] === 1) break;
+  }
+  return layers.reverse().reduce((bottom, layer) => over(layer, bottom), [1, 1, 1]);
+}
+
+function checkContrast(texts) {
+  for (const line of [...texts].sort((a, b) => a.top - b.top)) {
+    const shift = () => window.scrollY - scrolled;
+    if (line.bottom - shift() > window.innerHeight || line.top - shift() < 0) window.scrollTo(0, line.top + scrolled - 20);
+    const css = style(line.parent), own = readColor(line.parent.closest('svg') ? css.fill : css.color);
+    if (own[3] === 0) continue; // the base paints a drawing in its place, such as the arrow of a comparison
+    const y = (line.top + line.bottom) / 2 - shift();
+    let worst = null;
+    for (const x of [line.left + 1, (line.left + line.right) / 2, line.right - 1]) {
+      const ground = behind(line, x, y), letters = over(own, ground), ratio = contrast(letters, ground);
+      if (!worst || ratio < worst.ratio) worst = { ratio, letters, ground };
+    }
+    if (worst.ratio < CONTRAST - 0.005) {
+      report('contrast', `${CONTRAST}:1 or more`, line.parent, line.text, `${Math.floor(worst.ratio * 100) / 100}:1, ${hex(worst.letters)} on ${hex(worst.ground)}`);
+    }
+  }
+}
+
+/** The color of a piece of a bar, or null for one with an outline, open or half filled, which differs by its shape. */
+function solid(element, pseudo) {
+  const css = getComputedStyle(element, pseudo);
+  return css.boxShadow === 'none' ? readColor(css.backgroundColor).slice(0, 3) : null;
+}
+
+function checkGray() {
+  const bars = [
+    ...all('.share-bar').map((bar) => [...bar.children].map((part) => ({ part, color: solid(part, '::before') }))),
+    ...all('.units').map((bar) => [...bar.children].map((part) => ({ part, color: solid(part.querySelector('.unit-blocks i')) }))),
+    ...all('.segments').map((bar) => [...bar.children]
+      .filter((piece, at, every) => !at || every[at - 1].className !== piece.className).map((part) => ({ part, color: solid(part) }))),
+  ];
+  for (const bar of bars) {
+    bar.slice(1).forEach((right, at) => {
+      const left = bar[at];
+      if (!left.color || !right.color || (left.part.textContent.trim() && right.part.textContent.trim())) return;
+      const ratio = contrast(left.color, right.color);
+      if (ratio < GRAY) {
+        report('contrast in gray', `${GRAY}:1 or more, or a label on each`, right.part, right.part.textContent, `${Math.floor(ratio * 100) / 100}:1 between parts ${at + 1} and ${at + 2} of the bar`);
+      }
+    });
+  }
+}
+
+// ---- Run ----
+
+let scrolled = 0; // where the window was when the boxes were read
+
+async function measure() {
+  document.body.getBoundingClientRect(); // lays the page out, which starts the load of its typefaces
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((image) => image.decode().catch(() => {})));
+  scrolled = window.scrollY;
+  const texts = lines(document.body);
+  checkPlace(texts);
+  checkOverlaps(texts);
+  checkCoverDrawing();
+  checkTypeSize(texts);
+  checkColumns();
+  checkSiblings();
+  checkGray();
+  checkContrast(texts); // last, because it scrolls
+  return { findings };
+}
+
+let result;
+try {
+  result = await measure();
+} catch (error) {
+  result = { error: String(error) };
+}
+// The result replaces the whole page, so no text of the document is left beside it.
+const bytes = new TextEncoder().encode(JSON.stringify(result));
+let binary = '';
+for (const byte of bytes) binary += String.fromCharCode(byte);
+document.documentElement.textContent = FENCE + btoa(binary) + FENCE;
