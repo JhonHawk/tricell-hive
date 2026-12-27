@@ -7,8 +7,10 @@ remote host unless a managed browser policy sets its proxy.
 """
 
 import base64
+import difflib
 import hashlib
 import html
+import importlib.util
 import json
 import os
 import re
@@ -18,6 +20,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import zlib
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
@@ -415,13 +418,14 @@ MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true
         ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
 
 
-def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", parts=()):
+def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", parts=(), styles=()):
     """The whole page around a body that is already safe markup.
 
     `variables` are CSS custom properties without their dashes. Each id in `targets` gets a hidden link,
     because the browser writes to the PDF only the position of an element that something links to.
     `script` is the one the content policy allows, by its hash; only the copy that is measured carries it.
     Each name in `parts` goes beside the page number on the pages of the element of class part-N, from 1.
+    `styles` are the style sheets a program adds after those of every document.
     """
     size, width = PAPERS[paper]
     labels = json.loads((ASSETS / "labels.json").read_text(encoding="utf-8"))
@@ -434,10 +438,10 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
         size, css_string(footer), count, " ".join("--%s:%s;" % pair for pair in values.items()))
     own += "".join(" .part-%d{ page:part-%d } @page part-%d{ margin-top:0; @bottom-right{ content:%s %s } }" % (
         at, at, at, css_string(name + " · "), count) for at, name in enumerate(parts, 1))
-    styles = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")]
+    base = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")]
     # The same levels for one block; a class would take from a list without one the look that only those have.
-    own += "".join(' [data-tight="%s"]%s' % rule for rule in re.findall(r"\.tight-([0-9]+)(\{[^}]*\})", styles[1]))
-    styles.append(own)
+    own += "".join(' [data-tight="%s"]%s' % rule for rule in re.findall(r"\.tight-([0-9]+)(\{[^}]*\})", base[1]))
+    styles = base + [own, *styles]
     policy = "; script-src 'sha256-%s'" % base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") if script else ""
     return ("<!doctype html>\n<html lang=\"%s\"><head><meta charset=\"utf-8\"><title>%s</title>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
@@ -536,3 +540,91 @@ def findings_text(head, findings, name, limit=OUTPUT_LIMIT):
     head = head + ["The whole list is in %s" % full_list(head + written(longest), name)]
     most = next((most for most in range(min(longest, 100), 0, -1) if text_size(head + written(most)) <= limit), 1)
     return capped(head + written(most), name, limit)
+
+
+# What the checks of the measured page and of the PDF found, for every program that prints. `shown` is the function of the
+# program that quotes a text of the document, so no message holds a private term.
+
+def sibling(name):
+    """Load a module of this folder by path: `python3 -I` puts no script folder on the import path."""
+    spec = importlib.util.spec_from_file_location("hive_" + name, str(Path(__file__).resolve().with_name(name + ".py")))
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True  # an installed skill folder gains no __pycache__
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+Finding = sibling("text_checks").Finding
+PAGE_NUMBER, BOOKMARK, TYPEFACE, SCALE, BROWSER = "page number", "bookmark", "typeface", "page scale", "browser"
+PADDING_SINCE = 130  # the first Chromium that repeats the padding of a block on each of its pages
+FOOTER_SINCE = 131  # the first Chromium that prints the text of the page margins
+
+
+def measured_findings(measures, shown, element_name, scale, key_lines=None):
+    """What page_checks.mjs measured, as findings, and pages that print smaller when none of them says why.
+
+    `element_name(tag, classes)` names an element as its writer knows it, `scale` is that of the PDF, and `key_lines`
+    gives the line of each key of the document.
+    """
+    found = []
+    for item in measures:
+        if "key" in item:
+            line = (key_lines or {}).get(item["key"])
+            place = "line %d, the key %s" % (line, item["key"]) if line else "the " + item["key"]
+            found.append(Finding(item["check"], place, item["found"], item["allowed"]))
+            continue
+        name = element_name(item["tag"], item["classes"].split())
+        quoted = ", “%s”" % shown(item["text"], 40) if item["text"] else ""
+        # The measure of an overlap quotes the other text between these marks.
+        measure = re.sub("“(.*)”", lambda other: "“%s”" % shown(other.group(1), 40), item["found"])
+        found.append(Finding(item["check"], "line %d, %s" % (item["line"], name) if item["line"] else name, measure + quoted, item["allowed"]))
+    if scale < .995 and not any("past the page margin" in finding.check for finding in found):  # one of those is its cause
+        found.append(Finding(SCALE, "the PDF", "every page prints at %d %% because something passes the page" % (100 * scale), "100 %"))
+    return found
+
+
+def bookmark_findings(headings, outline, shown):
+    """Where the bookmarks stop following the headings one by one, such as a title that comes out twice."""
+    bare = lambda text: "".join(unicodedata.normalize("NFKC", text).split())
+    titles, found = [bare(text) for _, text in headings], []
+    steps = difflib.SequenceMatcher(None, titles, [bare(title) for title in outline], False).get_opcodes()
+    for step, first, last, start, end in steps:
+        if step == "equal":
+            continue
+        for at in range(max(last - first, end - start)):
+            place, text = headings[min(first + at, len(headings) - 1)] if headings else ("the document", "")
+            title = "“%s”" % shown(outline[start + at]) if start + at < end else "no bookmark"
+            wanted = " for “%s”" % shown(text) if first + at < last else ", one more than the headings"
+            found.append(Finding(BOOKMARK, place, title + wanted, "one per heading, with its text once"))
+    return found
+
+
+def printed_findings(pdf, headings, pages, unresolved, shown, padded):
+    """What a PDF shows of its typefaces, bookmarks, page numbers and browser.
+
+    `headings` are the place and the text of each heading, `pages` the place and the id of each page number the
+    document prints, and `unresolved` the ids whose page the PDF does not give. `padded` tells whether it has
+    parts or chapters, whose padding is the top margin of each of their pages.
+    """
+    css = (ASSETS / "fonts.css").read_text(encoding="utf-8")
+    families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
+    bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
+    found = [Finding(TYPEFACE, "the PDF", "%s, for a character those lack" % shown(font), ", ".join(families)) for font in pdf.fonts
+             if not bare(font).startswith(tuple(map(bare, families)))]
+    found += bookmark_findings(headings, pdf.outline, shown)
+    found += [Finding(PAGE_NUMBER, place, "the PDF does not say its page", "an id on a heading or a block") for place, name in pages if name in unresolved]
+    if padded and pdf.browser is not None and pdf.browser < PADDING_SINCE:
+        found.append(Finding(BROWSER, "the PDF", "version %d, which leaves the pages of a part after its first without a top margin" % pdf.browser,
+                             "version %d or later for a document with parts" % PADDING_SINCE))
+    return found
+
+
+def footer_warning(pdf):
+    """A line for the summary when the browser that made the PDF prints no footer."""
+    if pdf.browser is None or pdf.browser >= FOOTER_SINCE:
+        return []
+    return ["Warning: this browser is version %d and prints no footer; %d or later does." % (pdf.browser, FOOTER_SINCE)]

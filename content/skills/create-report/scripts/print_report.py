@@ -44,7 +44,6 @@ import re
 import shutil
 import sys
 import tempfile
-import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
@@ -66,6 +65,7 @@ def sibling(name):
 engine = sibling("print_engine")
 text_checks = sibling("text_checks")
 brand_profile = sibling("brand_profile")
+cited_rules = sibling("cited_rules")
 Finding, Passage = text_checks.Finding, text_checks.Passage
 
 FORMATS = ("quote", "status-report", "delivery-report", "audit-report", "architecture-document", "prd-document")
@@ -99,7 +99,7 @@ NEW_PAGE_TAGS = HEADINGS | {"main", "section", "div", "p", "ul", "ol", "table", 
 PROGRAM_ID = re.compile("arrow(-warn|-main|-main-warn|-soft)?|page-start-[0-9]+")
 PART, PHASES = "part", 5  # the columns of `phases` in base.css without data-cols
 
-PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES, SCALE, BROWSER = "page number", "bookmark", "typeface", "pages", "page scale", "browser"  # the checks of this file
+PAGE_NUMBER, PAGES = engine.PAGE_NUMBER, "pages"  # the checks of this file
 PAGE_OF = re.compile(r"\{\{p:([^{}]*)\}\}")
 
 
@@ -1131,77 +1131,35 @@ def lowest_levels(goal):
     return choose
 
 
-def measured_findings(document, measures):
-    """What page_checks.mjs measured, as findings."""
-    found = []
-    for item in measures:
-        if "key" in item:
-            found.append(Finding(item["check"], "line %d, the key %s" % (document.key_lines[item["key"]], item["key"]), item["found"], item["allowed"]))
-            continue
-        name = element_name(item["tag"], item["classes"].split())
-        quoted = ", “%s”" % shown(item["text"], 40) if item["text"] else ""
-        # The measure of an overlap quotes the other text between these marks.
-        measure = re.sub("“(.*)”", lambda other: "“%s”" % shown(other.group(1), 40), item["found"])
-        found.append(Finding(item["check"], "line %d, %s" % (item["line"], name) if item["line"] else name, measure + quoted, item["allowed"]))
-    return found
-
-
 def heading_texts(document, numbers):
     """Each heading that prints a text: its place and the text."""
     return [("line %d, %s" % (node.line, node), " ".join(PAGE_OF.sub(lambda found: str(numbers.get(found.group(1), "?")), node.text()).split()))
             for node in document.root.walk() if node.tag in HEADINGS and node.text().strip()]
 
 
-def bookmark_findings(headings, outline):
-    """Where the bookmarks stop following the headings one by one, such as a title that comes out twice."""
-    bare = lambda text: "".join(unicodedata.normalize("NFKC", text).split())
-    titles, found = [bare(text) for _, text in headings], []
-    steps = difflib.SequenceMatcher(None, titles, [bare(title) for title in outline], False).get_opcodes()
-    for step, first, last, start, end in steps:
-        if step == "equal":
-            continue
-        for at in range(max(last - first, end - start)):
-            place, text = headings[min(first + at, len(headings) - 1)] if headings else ("the document", "")
-            title = "“%s”" % shown(outline[start + at]) if start + at < end else "no bookmark"
-            wanted = " for “%s”" % shown(text) if first + at < last else ", one more than the headings"
-            found.append(Finding(BOOKMARK, place, title + wanted, "one per heading, with its text once"))
-    return found
-
-
 def pdf_findings(document, printed, goal):
     """What the PDF itself shows: its typefaces, bookmarks, page numbers and pages."""
-    css = (engine.ASSETS / "fonts.css").read_text(encoding="utf-8")
-    families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
-    bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
-    found = [Finding(TYPEFACE, "the PDF", "%s, for a character those lack" % shown(font), ", ".join(families)) for font in printed.pdf.fonts
-             if not bare(font).startswith(tuple(map(bare, families)))]
-    found += bookmark_findings(heading_texts(document, printed.numbers), printed.pdf.outline)
-    found += [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, name), "the PDF does not say its page", "an id on a heading or a block")
-              for line, name in sorted(document.pages) if name in printed.unresolved]
-    if document.parts and printed.pdf.browser is not None and printed.pdf.browser < PART_MARGIN_SINCE:
-        found.append(Finding(BROWSER, "the PDF", "version %d, which leaves the pages of a part after its first without a top margin" % printed.pdf.browser,
-                             "version %d or later for a document with parts" % PART_MARGIN_SINCE))
-    pages = len(printed.pdf.sizes)
-    if goal is not None and pages > goal:
+    pages = [("line %d, {{p:%s}}" % (line, name), name) for line, name in sorted(document.pages)]
+    found = engine.printed_findings(printed.pdf, heading_texts(document, printed.numbers), pages, printed.unresolved, shown, bool(document.parts))
+    count = len(printed.pdf.sizes)
+    if goal is not None and count > goal:
         found.append(Finding(PAGES, "the document", "%d (%s), %d with the normal spacing; shorten the text or raise the key pages" % (
-            pages, spacing(printed), printed.tried[0]), "%d" % goal))
+            count, spacing(printed), printed.tried[0]), "%d" % goal))
     return found
 
 
-PART_MARGIN_SINCE = 130  # the first Chromium that repeats the padding of a block on each of its pages
-FOOTER_SINCE = 131  # the first Chromium that prints the text of the page margins
-SOURCES_LIMIT = 2500  # bytes of the default output for what the sources say
+SOURCES_LIMIT = 2500  # bytes of the default output for what the rules and the sources say
 
 
-def source_text(facts, missing):
+def source_lines(facts, missing):
     """What the sources say that the document leaves out, by kind; it informs and stops nothing."""
     if not facts:
-        return "Sources: no figure, code or date was found in them."
+        return ["Sources: no figure, code or date was found in them."]
     lines = ["Sources: %d facts read, %d not in the document. This only informs; say why each one is left out." % (len(facts), len(missing))]
     for kind in sorted({fact.kind for fact in missing}):
         those = [fact for fact in missing if fact.kind == kind]
         lines += ["%s, %d:" % (kind, len(those))] + ["  %s:%d “%s” in “%s”" % (fact.source, fact.line, shown(fact.written), shown(fact.context, 160)) for fact in those]
-    return engine.capped([masked(line) for line in lines], "print-report-sources", SOURCES_LIMIT)
+    return lines
 
 
 def say(*lines):
@@ -1254,6 +1212,8 @@ def main(argv=None):
     parser.add_argument("--paper", choices=sorted(engine.PAPERS), help="paper size; replaces the paper key of the file")
     parser.add_argument("--source", nargs="+", action="append", default=[], metavar="FILE",
                         help="text files the document comes from; lists their figures, codes and dates that it leaves out")
+    parser.add_argument("--rules", metavar="PRD.md",
+                        help="a requirement document in PRD format; lists the codes the content cites that it does not have or has cancelled")
     parser.add_argument("--forbid", nargs="+", action="append", default=[], metavar="TERM",
                         help="words that must not be in the document; messages name them by number and never repeat them")
     parser.add_argument("--browser", help="browser executable or command to use; skips the search")
@@ -1291,7 +1251,8 @@ def main(argv=None):
     private_terms.extend(("privateTerms, item %d" % at, term) for at, term in enumerate((brand or brand_error).private_terms if brand or brand_error else [], 1))
     try:
         facts = text_checks.read_sources([path for paths in args.source for path in paths], private_terms) if args.source else []
-    except text_checks.SourceError as error:
+        rules = cited_rules.read(Path(args.rules), sibling("prd_reader")) if args.rules is not None else None
+    except (text_checks.SourceError, cited_rules.RulesError) as error:
         say(str(error))
         return 2
     reading = read_document(raw, source.parent, brand, brand_error)
@@ -1299,7 +1260,10 @@ def main(argv=None):
         say(*refusal(reading, source))
         return 2
     document = reading.document
-    sources = source_text(facts, text_checks.left_out(passages(document), facts)) if args.source else ""
+    texts = passages(document)
+    told = [] if rules is None else cited_rules.lines([one for one in texts if not one.place.startswith("href of ")], rules, text_checks.NOT_READ, shown)
+    told += source_lines(facts, text_checks.left_out(texts, facts)) if args.source else []
+    sources = engine.capped([masked(line) for line in told], "print-report-sources", SOURCES_LIMIT) if told else ""
     failed = file_name_findings(source, pdf) + reading.failed
     if failed:
         return refuse(["%s: %s; nothing was printed." % (source, counted(failed))], failed, sources)
@@ -1317,6 +1281,8 @@ def main(argv=None):
             "It was not measured: check its pages%s%s." % (
                 ", %d allowed" % goal if goal else "", ", and the page numbers that read “?”" if document.targets else ""),
             *(["%s is from an earlier run." % named(pdf)] if pdf.exists() else []))
+        if sources:
+            print(sources, file=sys.stderr)
         return code
 
     work = Path(tempfile.mkdtemp(prefix="print-report-"))
@@ -1332,9 +1298,7 @@ def main(argv=None):
             measures = engine.measure(browser, lambda script: render(printed.levels, printed.numbers, script), source.stem, len(printed.pdf.sizes))
         except engine.PrintError as error:
             return leave_page("%s. Run it again, since a loaded computer can stop the browser too soon" % error, 4)
-        failed = measured_findings(document, measures) + pdf_findings(document, printed, goal)
-        if printed.pdf.scale < .995 and not any("past the page margin" in finding.check for finding in failed):  # one of those is its cause
-            failed.append(Finding(SCALE, "the PDF", "every page prints at %d %% because something passes the page" % (100 * printed.pdf.scale), "100 %"))
+        failed = engine.measured_findings(measures, shown, element_name, printed.pdf.scale, document.key_lines) + pdf_findings(document, printed, goal)
         if failed:
             rejected = True
             return refuse(["%s was not delivered: %s." % (named(pdf), counted(failed)), "The rejected PDF is at %s" % made], failed, sources)
@@ -1344,8 +1308,9 @@ def main(argv=None):
             return leave_page("cannot write %s: %s" % (named(pdf), error.strerror or error), 4)
         count = len(printed.pdf.sizes)
         lines = ["%s · %d page%s · %s · %s" % (named(pdf), count, "" if count == 1 else "s", paper, spacing(printed))]
-        if printed.pdf.browser is not None and printed.pdf.browser < FOOTER_SINCE:
-            lines.append("Warning: this browser is version %d and prints no footer; %d or later does." % (printed.pdf.browser, FOOTER_SINCE))
+        lines += engine.footer_warning(printed.pdf)
+        if fallback.exists():
+            lines.append("still there from an earlier run: %s" % fallback)
         print(engine.capped([masked(line) for line in lines], "print-report"))
         if sources:
             print(sources)

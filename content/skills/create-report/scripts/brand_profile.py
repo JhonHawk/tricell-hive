@@ -333,6 +333,8 @@ def read_profile(name):
     path = folder / "brand.json"
     data = read_group(load(path), "", KEYS, problems)
     terms = read_facts(data, problems)
+    if terms is None:  # the other messages quote the file, and one could repeat a private term
+        raise ProfileError("\n".join(["%s cannot be used:" % path] + ["- " + problem for problem in problems if problem.startswith("privateTerms")]))
     variables = read_colors(data, problems)
     logos = read_logos(data, folder, problems)
     if problems:

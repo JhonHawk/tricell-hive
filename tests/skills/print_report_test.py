@@ -18,7 +18,7 @@ import time
 import unittest
 import zlib
 
-from render_pdf_test import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
+from net_log import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -647,9 +647,10 @@ class Delivery(Program):
         self.assertEqual(len(runs.read_text().splitlines()), 2)
 
     def test_a_run_that_is_stopped_leaves_no_browser_and_no_temporary_file(self):
-        markdown = ROOT / "content/skills/create-prd/scripts/render_pdf.py"
+        requirements = SKILL / "scripts/print_prd.py"
         for name, script, sent, code, ignored in (("stopped", SCRIPT, signal.SIGTERM, 143, False), ("its terminal closed", SCRIPT, signal.SIGHUP, 129, False),
-                                                  ("kept after its terminal", SCRIPT, signal.SIGHUP, 143, True), ("another program", markdown, signal.SIGHUP, 129, False)):
+                                                  ("two PDFs", requirements, signal.SIGTERM, 143, False),
+                                                  ("kept after its terminal", SCRIPT, signal.SIGHUP, 143, True)):
             with self.subTest(name):
                 folder, before = self.new_folder(), set(self.temporary.iterdir())
                 source, started = folder / "doc.html", folder / "started"
@@ -748,12 +749,21 @@ class TextChecks(Program):
         for at in range(200):
             self.assertIn("line %d, <p class=\"note\">" % (BODY_LINE + at), full)
 
+    def test_a_success_names_the_page_an_earlier_run_left(self):
+        folder = self.new_folder()
+        self.assertEqual(3, self.print_it(content("<p>x</p>"), folder=folder, browser=self.top / "absent").returncode)
+        self.assertIn("still there from an earlier run: %s" % (folder / "doc.print.html"), self.print_it(content("<p>x</p>"), folder=folder).stdout)
+        self.assertNotIn("earlier run", self.print_it(content("<p>x</p>")).stdout)
+
     def test_sources_inform_and_stop_nothing(self):
         source = self.new_folder() / "notes.md"
         source.write_text("Kept: ABC-61.\n\nThe task ABC-77 is open.\n", encoding="utf-8")
         result = self.print_it(content("<p>Task ABC-61</p>"), "--source", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"Sources: 2 facts read, 1 not in the document")
+        without_a_pdf = self.print_it(content("<p>Task ABC-61</p>"), "--source", source, browser=self.top / "absent")
+        self.assertEqual(3, without_a_pdf.returncode)
+        self.assertRegex(without_a_pdf.stderr, r"Sources: 2 facts read, 1 not in the document")
         self.assertRegex(result.stdout, r"notes\.md:3 “ABC-77”")
         self.assertNotIn("“ABC-61”", result.stdout)
         source.write_text("%s 26 de septiembre de 2026 is the date.\n" % ("word " * 24), encoding="utf-8")
@@ -761,6 +771,66 @@ class TextChecks(Program):
         self.assertRegex(result.stdout, "“26 de septiembre de 2026” in “.*26 de septiembre de 2026.*”")
         missing = self.print_it(content("<p>x</p>"), "--source", source.with_name("absent.md"))
         self.assertEqual(missing.returncode, 2)
+
+
+class Rules(Program):
+    """The codes of a requirement document that the content cites."""
+    PRD = "# T\n\n## Requirements\n\n" + "".join("### R%d · P1 · %s\n\nText.\n\n- Source: Ana\n- Verdict: new\n\n" % one for one in (
+        (1, "decided"), (2, "cancelled in version 3, replaced by R1 and R4"), (3, "cancelled"), (4, "decided"), (12, "decided")))
+
+    def cited(self, body, *args, prd=PRD, **options):
+        path = self.new_folder() / "prd.md"
+        path.write_text(prd, encoding="utf-8")
+        return self.print_it(content(body), "--rules", path, *args, **options)
+
+    def test_a_missing_and_a_cancelled_code_are_named_with_their_line(self):
+        result = self.cited("<p>It follows R1, R2 and R12.</p>\n<p>And R99, <b>R3</b> and R2-R4.</p>")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Rules: 6 codes read, 1 not in the requirement document and 2 cancelled. This only informs.", result.stdout)
+        for said in ("line %d, <p>: R2, cancelled in version 3, replaced by R1, R4" % BODY_LINE, "line %d, <p>: R99, which it does not have" % (BODY_LINE + 1),
+                     "line %d, <p>: R3, cancelled\n" % (BODY_LINE + 1), "line %d, <p>: R2, cancelled" % (BODY_LINE + 1)):
+            self.assertIn(said, result.stdout)
+        self.assertNotRegex(result.stdout, r": R(1|4|12)\b")
+
+    def test_what_only_looks_like_a_code_is_none(self):
+        for body in ("<p>R2-D2, PR99, R2D2, R99a, R099, r99, R 99, docs/R99.md, R99.pdf, R99.5, #R99, AR-R99, R99-A, R1-99-A and R1 - 99 rooms.</p>",
+                     '<p><a href="https://a.example/R99?x=R98">the page</a> and https://a.example/R99/R98, a.example/R99</p>'):
+            with self.subTest(body):
+                self.assertNotIn("R99, which", self.cited(body).stdout)
+
+    def test_codes_in_every_text_of_the_reader_count(self):
+        for body in ("<p>(R99)</p>", "<p>R1/R99</p>", "<p>R1–R99</p>", "<p>R1-99</p>", "<p>R1–99</p>", "<p>R99—the old one</p>", "<p>R99–the old one</p>", "<p>R99.</p>", "<p>«R99»: x</p>", "<ul><li>R99, x</li></ul>", '<p><a href="https://a.example/x">R99</a></p>'):
+            with self.subTest(body):
+                self.assertIn("R99, which it does not have", self.cited(body).stdout)
+
+    def test_a_document_without_problems_says_so(self):
+        self.assertIn("Rules: 2 codes read, all in force.", self.cited("<p>R1 and R4, R1 again</p>").stdout)
+
+    def test_it_shares_the_limit_of_the_sources_and_goes_with_a_refusal(self):
+        source = self.new_folder() / "notes.md"
+        source.write_text("\n".join("ABC-%d is open." % at for at in range(100, 400)), encoding="utf-8")
+        body = "".join("<p>See R%d.</p>\n" % at for at in range(100, 140))
+        result = self.cited(body, "--source", source)
+        self.assertLess(len(result.stdout.encode("utf-8")), 3000)
+        self.assertIn("R100, which it does not have", result.stdout)
+        self.assertRegex(result.stdout, "[0-9]+ more lines; all of them are in ")
+        refused = self.cited("<p>R99 and [Name]</p>")
+        self.assertEqual(5, refused.returncode)
+        self.assertIn("R99, which it does not have", refused.stderr)
+
+    def test_a_document_that_cannot_be_read_is_a_wrong_use(self):
+        strange = self.cited("<p>R1</p>", prd=self.PRD + "### \n\n## \n\nIt cites R%s.\n\n### R%s · P1 · decided\n\nText.\n" % ("1" * 5000, "1" * 5000))
+        self.assertIn("Rules: 1 code read, all in force.", strange.stdout, strange.stderr)
+        for prd, said in (("# T\n\nNo rules.\n", "has no rule"), (None, "cannot read")):
+            with self.subTest(said):
+                result = self.cited("<p>x</p>", prd=prd) if prd else self.print_it(content("<p>x</p>"), "--rules", self.new_folder() / "absent.md")
+                self.assertEqual(2, result.returncode)
+                self.assertIn(said, result.stderr)
+
+    def test_a_private_term_of_the_requirement_document_is_not_repeated(self):
+        result = self.cited("<p>R2</p>", "--forbid", "zeta", prd=self.PRD.replace("version 3", "version zeta"))
+        self.assertIn("R2, cancelled", result.stdout)
+        self.assertNotIn("zeta", result.stdout)
 
 
 # A part of each component whose first <b> is a line of its own, with another one that cuts a code of its text.
@@ -894,7 +964,8 @@ class Brands(Program):
 
     def test_a_profile_whose_private_terms_cannot_be_read_stops_the_run_before_the_content(self):
         home = Path(self.config())
-        for name, profile in {"not a list": '{"name": "x", "privateTerms": "zeta-corp"}', "not a text": '{"name": "x", "privateTerms": [["zeta-corp"]]}',
+        for name, profile in {"not a list": '{"name": "x", "privateTerms": "zeta-corp", "logos": {"mark": "Zeta-Corp.svg"}, "signer": {"zeta-corp": 1}, "zeta-corp": 1}',
+                              "not a text": '{"name": "x", "privateTerms": [["zeta-corp"]]}',
                               "not JSON": '{"privateTerms": ["zeta-corp"],}'}.items():
             with self.subTest(name):
                 (home / "hive/brands/org-a/brand.json").write_text(profile, encoding="utf-8")
@@ -902,7 +973,7 @@ class Brands(Program):
                 self.assertEqual(result.returncode, 2)
                 self.assertRegex(result.stderr, r"(?m)^line 6: .*brand\.json")
                 self.assertIn("The content was not checked", result.stderr)
-                self.assertNotIn("zeta", result.stderr)
+                self.assertNotIn("zeta", result.stderr.lower())
 
     def test_a_private_term_in_the_name_of_a_file_never_comes_out(self):
         env = {"XDG_CONFIG_HOME": self.config(privateTerms=["zeta-corp"])}

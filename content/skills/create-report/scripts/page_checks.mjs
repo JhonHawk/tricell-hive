@@ -17,10 +17,14 @@ const FOOTER_GAP = 6;      // mm between the footer and the page number
 const STROKE = 4;          // px, more than half the width of any line of a drawing
 const MILLIMETER = 96 / 25.4;
 
+// Painted to the edges of the paper on purpose.
+const FULL_BLEED = '.cover, .chapter-band';
 // Placed by a period, a date or a value, so their position is data and not a column.
 const PLACED = '.track, .block, .units, .column-chart';
 // Parts side by side, each with its own width and text: only the tops of their first blocks have to match.
 const INDEPENDENT = '.columns, .split, .panel-columns, .share-bar';
+// Running text, such as that of a rule: only its start is in a column. The source of the rule follows its last sentence.
+const RUNNING = '.entry-text';
 
 const style = (element) => getComputedStyle(element);
 const round = (value) => Math.round(value * 10) / 10;
@@ -188,7 +192,7 @@ function checkDrawnBox(line) {
 function checkWidth() {
   const page = pageEdges();
   for (const element of all('*')) {
-    if (element.closest('.cover, defs') || !(element.matches('table, img') || element instanceof SVGGeometryElement || isPainted(style(element)))) continue;
+    if (element.closest(`${FULL_BLEED}, defs`) || !(element.matches('table, img') || element instanceof SVGGeometryElement || isPainted(style(element)))) continue;
     let { left, right } = element.getBoundingClientRect();
     for (let box = element.parentElement; box !== document.body; box = box.parentElement) {
       if (style(box).overflowX === 'visible') continue;
@@ -380,7 +384,10 @@ function piecesOf(cell) {
       found.push({ left: box.left, right: box.right, top: box.top, bottom: box.bottom, kind: 'box', text: node.textContent });
       return;
     }
+    const before = found.length;
     node.childNodes.forEach(visit);
+    // A list starts at its marks, which are no text of the page.
+    if (node.matches('ul:not([class]), ol:not([class])') && found[before]) found[before].left = Math.min(found[before].left, box.left);
   };
   cell.childNodes.forEach(visit);
   if (!found.length) return [];
@@ -398,7 +405,8 @@ const isLaidOut = (cell) => /^(grid|flex)$/.test(style(cell).display) && flowing
 
 /** Compare the cells of one column piece by piece, by the edge or the center that fits them best. */
 function checkColumn(cells, name, only = Infinity) {
-  const rows = cells.map((cell) => ({ cell, pieces: piecesOf(cell).slice(0, isLaidOut(cell) ? 1 : only) })).filter((row) => row.pieces.length);
+  const reach = (cell) => (cell.matches(RUNNING) || isLaidOut(cell) ? 1 : only);
+  const rows = cells.map((cell) => ({ cell, pieces: piecesOf(cell).slice(0, reach(cell)) })).filter((row) => row.pieces.length);
   for (let at = 0; at < Math.max(0, ...rows.map((row) => row.pieces.length)); at++) {
     const column = rows.filter((row) => row.pieces[at]).map((row) => ({ cell: row.cell, piece: row.pieces[at] }));
     if (column.length < 2) continue;
