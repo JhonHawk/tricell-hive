@@ -119,7 +119,8 @@ It asks which hosts to install and confirms before it writes.
   also run bundled scripts with `python3` (3.7 or later), such as the change
   folder checks and the Git-state and task-progress helpers; the last two fall
   back to the commands they replace when `python3` is missing. Printing a
-  document as PDF also needs a Chromium-family browser already installed.
+  document as PDF also needs a Chromium-family browser already installed,
+  version 131 or later.
 
 The [installer contract](_support/docs/architecture/installer.md#one-line-installation)
 lists what the script checks.
