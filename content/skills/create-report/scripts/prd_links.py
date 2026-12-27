@@ -124,7 +124,9 @@ def read_links(text, name, rules, themes):
                 problems.append("%s, item %d, “%s”: it cites a code that is too long to be one" % (kind, at, item["id"][:60]))
         return found
 
-    reach = {reader.flat(theme.name): {rule.number for section in theme.sections for rule in section.rules} for theme in themes or ()}
+    reach = {}  # the rules by the name of their theme, which two themes may share
+    for theme in themes or ():
+        reach.setdefault(reader.flat(theme.name), set()).update(rule.number for section in theme.sections for rule in section.rules)
 
     def read_ticket(item):
         """The rules a ticket cites, and its theme when it cites none, otherwise None."""
@@ -164,21 +166,24 @@ def read_links(text, name, rules, themes):
 
 
 def rows(themes, links, tested, deciders):
-    """What each theme has and lacks. `tested` are the rules a criterion cites and `deciders` who settles a rule to decide, by its number."""
+    """What each theme has and lacks. `tested` are the rules a criterion cites and `deciders` who settles a rule to decide, by its number.
+
+    Every count is of rules and not of codes, because a document may repeat a code.
+    """
     found = []
     for theme in themes:
         rules = [rule for section in theme.sections for rule in section.rules]
-        numbers = {rule.number for rule in rules}
+        among = lambda numbers: sum(rule.number in numbers for rule in rules)
         waiting = [rule.number for rule in rules if rule.kind == "to-decide"]
         tickets, designs = links.tickets, links.designs
         found.append(Row(
             name=theme.name, rules=len(rules), to_decide=len(waiting),
             who=tuple(dict.fromkeys(deciders[number] for number in waiting if deciders.get(number))),
-            screens=len(numbers & designs.shown) if designs else None,
+            screens=among(designs.shown) if designs else None,
             compared=sum(bool(rule.verdict) and rule.verdict_kind != "not-checked" for rule in rules),
-            closed=len(numbers & tickets.closed) if tickets else None, open=len(numbers & tickets.open) if tickets else None,
-            unknown=len(numbers & tickets.unknown) if tickets else 0,
-            tested=len(numbers & tested), contradicts=sum(rule.verdict_kind == "contradicts" for rule in rules),
+            closed=among(tickets.closed) if tickets else None, open=among(tickets.open) if tickets else None,
+            unknown=among(tickets.unknown) if tickets else 0,
+            tested=among(tested), contradicts=sum(rule.verdict_kind == "contradicts" for rule in rules),
             urgent=sum(rule.priority in ("P0", "P1") and rule.number not in tested for rule in rules)))
     return found
 

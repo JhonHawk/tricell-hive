@@ -1,6 +1,8 @@
 /* The requirement document, over base.css. print_prd.py writes every class here: a content file cannot use them.
    Each part of the document carries its own tight-1 to tight-4, so --gap changes by chapter. */
 
+:is(h1,h2,h3,h4){ white-space:pre-wrap; } /* a browser drops the space where a line breaks, and the bookmark would join the two words */
+
 /* Parts and chapters. A chapter page has no top margin, so its band and its tab reach the edge. */
 .part + .part{ break-before:page; } .part > h2:first-child{ margin-top:0; }
 .part-end{ display:block; height:0; margin-top:-1px; } .page-turn{ break-after:page; } .page-turn + h2{ margin-top:0; } /* one step back: after columns that fill the page it would fall on a page that does not exist */

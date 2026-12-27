@@ -5,8 +5,9 @@ Standard library only; it prints nothing. It informs: whoever writes the documen
 
 import re
 
-# As the requirement document writes it, alone or joined to others; not a part of a name, a path or an address.
-CODES = re.compile(r"(?<![\w.@#/\\-])R[1-9][0-9]*(?:\s?[-–—/]\s?R[1-9][0-9]*)*(?!\w|[-–—/\\.]\w)")
+# As the requirement document writes it, alone or joined to others, whose last one may lose its letter, as in R1-9;
+# not a part of a name, a path or an address. A long dash after a code starts another phrase.
+CODES = re.compile(r"(?<![\w.@#/\\-])R[1-9][0-9]*(?:\s?[-–—/]\s?R[1-9][0-9]*|[-–][1-9][0-9]*)*(?!\w|[-/\\.]\w)")
 
 
 class RulesError(ValueError):
@@ -44,8 +45,8 @@ def lines(passages, rules, addresses, shown):
     cited = {}  # each code of a place, once, in the order of the document
     for passage in passages:
         for codes in CODES.finditer(addresses.sub(lambda found: " " * len(found.group()), passage.text)):
-            for code in re.findall("R[0-9]+", codes.group()):
-                cited[code, passage.line, passage.place] = problem(code, rules)
+            for number in re.findall("[0-9]+", codes.group()):
+                cited["R" + number, passage.line, passage.place] = problem("R" + number, rules)
     if not cited:
         return ["Rules: no code of a rule was found in the document."]
     every, missing = {code for code, _, _ in cited}, {code for code, _, _ in cited if code not in rules}

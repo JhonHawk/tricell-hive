@@ -34,8 +34,9 @@ THEMES = json.loads(EXAMPLE.with_name("prd.themes.json").read_text(encoding="utf
 LINKS = json.loads(EXAMPLE.with_name("prd.links.json").read_text(encoding="utf-8"))
 
 # Stands in for the browser: each part of the page takes one page of the PDF, and every id is on that of its part.
-# The part FAKE_LONG names takes a second page, nearly empty, until its spacing is tighter. Each heading has its bookmark, and
-# the one FAKE_REPEATS names has two. The run that measures the main page answers with FAKE_MEASURE, by default no finding.
+# The part FAKE_LONG names takes a second page, nearly empty, until its spacing is tighter, and the id FAKE_LATER names stands a
+# page after its part. Each heading has its bookmark, and the one FAKE_REPEATS names has two. The run that measures the main page
+# answers with FAKE_MEASURE, by default no finding.
 FAKE_BROWSER = textwrap.dedent("""\
     #!/usr/bin/env python3
     import base64, html, os, re, sys, urllib.parse, urllib.request
@@ -54,7 +55,7 @@ FAKE_BROWSER = textwrap.dedent("""\
     for part in parts:
         keys = re.findall(' id="([^"]+)"', part)
         long = keys[0] == os.environ.get("FAKE_LONG") and " tight-" not in part.split(">")[0]
-        dests += ["/%s [%d 0 R /XYZ 0 700 0]" % (key, 4 + pages + (long and key.startswith("end-"))) for key in keys
+        dests += ["/%s [%d 0 R /XYZ 0 700 0]" % (key, 4 + pages + (long and key.startswith("end-") or key == os.environ.get("FAKE_LATER"))) for key in keys
                   if key != os.environ.get("FAKE_LOSES")]
         pages += 1 + long
     objects = ["<< /Pages 2 0 R /Dests 3 0 R >>",
@@ -357,6 +358,18 @@ class Links(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(unknown, [row.unknown for row in self.rows(tickets(said, item), themes=themes)])
                 self.assertEqual(note, self.read(tickets(said, item), themes).tickets.silent)
+
+    def test_a_code_the_document_repeats_counts_the_same_in_every_column(self):
+        rules = linked.reader.read_prd(requirements(rule("R1") + rule("R1") + rule("R2")), "t").rules
+        themes = linked.reader.read_themes(json.dumps({"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R1-R2"}]}]}), "t", rules).themes
+        links = linked.read_links(json.dumps(dict(tickets(("T-1", True, {"covers": "Covers: R1"})), **designs(("one", True, "R1")))), "t", rules, themes)
+        row, = linked.rows(themes, links, {1}, {})
+        self.assertEqual((3, 2, 2, 2, 1), (row.rules, row.screens, row.closed, row.tested, row.urgent))
+
+    def test_a_ticket_reaches_the_two_themes_of_one_name(self):
+        themes = [self.themes[0], self.themes[1]._replace(name="A")]
+        links = linked.read_links(json.dumps(tickets(("T-1", True, {"theme": "A"}))), "t", self.prd.rules, themes)
+        self.assertEqual([3, 3], [row.unknown for row in linked.rows(themes, links, set(), {})])
 
     def test_a_code_that_does_not_count_is_reported_with_where_it_stands(self):
         found = self.read(dict(tickets(("T-1", True, {"covers": "Covers: R1, R4, R99"}), ("T-2", True, {"covers": "Covers: R3-R5"}), ("T-3", True, {"covers": "Covers:\n- R2 and the rest"})),
@@ -783,6 +796,9 @@ class Crossing(Program):
         return [[" ".join(html.unescape(re.sub("<[^>]*>", " ", cell)).split()) for cell in re.findall("(?s)<td[^>]*>(.*?)</td>", row)]
                 for row in body.split("</tr>")[:-1]]
 
+    def notes(self, page):
+        return [" ".join(re.sub("<[^>]*>", "", note).split()) for note in re.findall("<div><b>.*?</div>", page.split('class="crossing-notes"')[1])]
+
     def test_the_example_with_its_links(self):
         text = EXAMPLE.read_text(encoding="utf-8")
         result = self.run_it(text, LINKS, themes=THEMES)
@@ -799,6 +815,16 @@ class Crossing(Program):
         self.assertEqual(["cover", "opening", "crossing", "theme-1"], re.findall('<section id="([^"]+)"', result.pages["main"])[:4])
         self.assertRegex(result.pages["main"], '<a href="#crossing"><span>What each area lacks</span><span>3</span></a>')
         self.assertIn("What each area lacks", program.engine.read_pdf(result.folder / "doc.pdf").outline)
+
+    def test_the_stories_say_their_last_page_too(self):
+        page = self.page(self.run_it(EXAMPLE.read_text(encoding="utf-8"), LINKS, themes=THEMES, FAKE_LATER="end-stories"))
+        self.assertIn("Reads Stories, p. 2 to 3; themes, p. 4 to 6", self.cells(page, "area-line"))
+
+    def test_links_of_a_document_without_live_rules_say_why_there_is_no_page(self):
+        result = self.run_it(requirements(rule("R1", "cancelled in version 2")), tickets())
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+        self.assertNotIn('id="crossing"', result.pages["main"])
+        self.assertIn("the links add no page: the document has no live rule", result.stdout)
 
     def test_without_links_nothing_of_the_page_prints(self):
         page = self.print_it(EXAMPLE.read_text(encoding="utf-8"), themes=THEMES).pages["main"].split("<body", 1)[1]
@@ -821,6 +847,7 @@ class Crossing(Program):
                 page = self.page(self.run_it(text, links))
                 self.assertEqual(figures, self.cells(page, "area-figure"))
                 self.assertEqual(row, self.table(page)[0][4:])
+                self.assertNotIn("another", page)
 
     def test_a_theme_partly_without_data_shows_both_counts(self):
         page = self.page(self.run_it(requirements(rule("R1") + rule("R2") + rule("R3")), tickets(("T-1", True, {"covers": "Covers: R1"}), ("T-2", True, {}))))
@@ -835,7 +862,13 @@ class Crossing(Program):
         page = self.page(self.run_it(text, tickets(("T-1", True, {"theme": "A"}), ("T-2", False, {"theme": "A"}), ("T-3", True, {"covers": "Covers: R2"})),
                                      themes={"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R1-R2"}]}, {"name": "B", "sections": [{"name": "b", "rules": "R3-R4"}]}]}))
         self.assertEqual(["2 tickets cite no rule: A.", "3 rules contradict the code: 1 in A; 2 in B.", "2 rules P0 or P1 have no test: 1 in A; 1 in B."],
-                         [" ".join(re.sub("<[^>]*>", "", note).split()) for note in re.findall("<div><b>.*?</div>", page.split('class="crossing-notes"')[1])])
+                         self.notes(page))
+
+    def test_a_note_says_how_many_tickets_name_no_theme(self):
+        text, themes = requirements(rule("R1", priority="P2")), {"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R1"}]}]}
+        for name, items, said in (("only them", ({},), "1 ticket cites no rule: no theme named."), ("beside others", ({}, {"theme": "A"}), "2 tickets cite no rule: 1 with no theme named; 1 in A.")):
+            with self.subTest(name):
+                self.assertEqual([said], self.notes(self.page(self.run_it(text, tickets(*(("T-%d" % at, True, more) for at, more in enumerate(items))), themes=themes))))
 
     def test_a_question_names_who_decides_when_the_rule_does_not(self):
         text = requirements(rule("R1", "to decide"), after="## Open questions\n\n- **Q1. Which?** Holds back: R1. Answers: the lawyer.\n")
@@ -931,7 +964,9 @@ class RealBrowser(Program):
                     (folder / "links.json").write_text(json.dumps(links), encoding="utf-8")
                     result = self.print_it(text, "--links", folder / "links.json", "--paper", paper, browser=real, themes=groups)
                     self.assertEqual([], result.stderr.split("\n")[:-1])
-                    targets = program.engine.read_pdf(result.folder / "doc.pdf").targets
+                    printed = program.engine.read_pdf(result.folder / "doc.pdf")
+                    targets = printed.targets
+                    self.assertIn("Theme number 2 of the document" if name == "long texts" else "Notices and reports", printed.outline)
                     self.assertEqual(name == "the example", targets["crossing"][0] == targets["end-crossing"][0])
                     self.assertEqual(name != "the example", "what each area lacks takes more than one page" in result.stdout)
 

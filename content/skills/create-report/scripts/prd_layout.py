@@ -115,7 +115,7 @@ def runs(numbers, to):
 
 def plain(title):
     """A title where nothing but text can stand, such as the margin of a page: its links and marks become their text."""
-    return markdown.linked(title, lambda label, target, link: label).replace("**", "").replace("`", "")
+    return reader.flat(markdown.linked(title, lambda label, target, link: label).replace("**", "").replace("`", ""))
 
 
 def capital(text):
@@ -508,7 +508,7 @@ class Layout:
         return self.heading(self.labels["stories"], "stories", len(items), line=self.prd.lines["user stories"]) + "".join(self.entry(
             '<span class="code">%s</span>' % html.escape(item.code), self.whole(self.item_text(item)) + (
                 '<p class="beside">%s</p>' % self.codes(item.refs) if item.refs else ""), classes="short" if coded else "short no-code", line=item.line)
-            for item in items)
+            for item in items) + '<i class="part-end" id="end-stories"></i>'
 
     def reading(self):
         """How to read the rules of this PDF. What the document says about its own order goes to the annexes."""
@@ -631,7 +631,7 @@ class Layout:
             if own:
                 rows.append("<tr><td>%s</td><td>%s</td></tr>" % (html.escape(theme.name), self.places(own)))
         return '%s<p class="note">%s</p><table class="untested"><thead><tr><th>%s</th><th><span class="places"><span>%s</span><span>%s</span></span></th></tr></thead><tbody>%s</tbody></table>' % (
-            self.section_head(self.labels["untested"], "untested", count=len(missing)), self.labels["untestedNote"], self.labels["theme"],
+            self.section_head(self.labels["untested"], "untested", count=sum(rule.number in missing for rule in self.live)), self.labels["untestedNote"], self.labels["theme"],
             self.labels["rules"], self.labels["pageColumn"], "".join(rows))
 
     def tab(self, items, label):

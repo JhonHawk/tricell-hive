@@ -233,6 +233,8 @@ def summary(prd, layout, loose, cancelled, unplaced, booklets, results, pdfs, pa
             len(loose), "" if len(loose) == 1 else "s", layouts.runs([rule.number for rule in loose], "to")))
     if cancelled:
         lines.append("cancelled rules that the themes name, only in the annexes: %s" % layouts.runs(cancelled, "to"))
+    if layout.links and not layout.themes:
+        lines.append("the links add no page: the document has no live rule")
     lines += ignored_links(layout)
     if prd.empty:
         lines.append("not printed, for they have nothing under them: %s" % "; ".join(

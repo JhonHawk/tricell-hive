@@ -589,13 +589,13 @@ class Rules(Program):
         self.assertNotRegex(result.stdout, r": R(1|4|12)\b")
 
     def test_what_only_looks_like_a_code_is_none(self):
-        for body in ("<p>R2-D2, PR99, R2D2, R99a, R099, r99, R 99, docs/R99.md, R99.pdf, R99.5, #R99 and AR-R99.</p>",
+        for body in ("<p>R2-D2, PR99, R2D2, R99a, R099, r99, R 99, docs/R99.md, R99.pdf, R99.5, #R99, AR-R99, R99-A, R1-99-A and R1 - 99 rooms.</p>",
                      '<p><a href="https://a.example/R99?x=R98">the page</a> and https://a.example/R99/R98, a.example/R99</p>'):
             with self.subTest(body):
-                self.assertIn("Rules: no code of a rule was found in the document.", self.cited(body).stdout)
+                self.assertNotIn("R99, which", self.cited(body).stdout)
 
     def test_codes_in_every_text_of_the_reader_count(self):
-        for body in ("<p>(R99)</p>", "<p>R1/R99</p>", "<p>R1–R99</p>", "<p>R99.</p>", "<p>«R99»: x</p>", "<ul><li>R99, x</li></ul>", '<p><a href="https://a.example/x">R99</a></p>'):
+        for body in ("<p>(R99)</p>", "<p>R1/R99</p>", "<p>R1–R99</p>", "<p>R1-99</p>", "<p>R1–99</p>", "<p>R99—the old one</p>", "<p>R99–the old one</p>", "<p>R99.</p>", "<p>«R99»: x</p>", "<ul><li>R99, x</li></ul>", '<p><a href="https://a.example/x">R99</a></p>'):
             with self.subTest(body):
                 self.assertIn("R99, which it does not have", self.cited(body).stdout)
 

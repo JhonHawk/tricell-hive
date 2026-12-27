@@ -34,7 +34,7 @@ def areas(layout, whole, annexes):
     at = lambda name, first, last: labels[name].format(pages="\x02pages:%s,%s\x03" % (first, last))
     themes = at("readsThemes", "theme-1", "end-theme-%d" % len(layout.themes))
     waits = at("readsPending", "pending", "end-pending") if whole.to_decide else themes
-    stories = at("readsStories", "stories", "stories") + "; " if layout.prd.stories else ""
+    stories = at("readsStories", "stories", "end-stories") + "; " if layout.prd.stories else ""
     criteria = at("readsCriteria", "criteria", "end-criteria") if layout.prd.criteria else labels["noCriteria"]
     annex = next((name.split(".")[0] for name in annexes if name.endswith(labels["provenance"])), "")
     annex = "; " + html.escape(in_line(annex)).replace(" ", "\u00a0") if annex else ""
@@ -43,7 +43,7 @@ def areas(layout, whole, annexes):
     if whole.unknown and not tickets:
         tickets = None
     figures = (whole.to_decide, screens, whole.rules - whole.compared, tickets, whole.rules - whole.tested)
-    beside = {"Development": layout.label("alsoUnknown", n=whole.unknown, noData=no_data) if whole.unknown else "",
+    beside = {"Development": layout.label("alsoUnknown", n=whole.unknown, noData=no_data) if tickets and whole.unknown else "",
               "Testing": layout.count("alsoUrgent", whole.urgent) if whole.urgent else ""}
     columns = list(zip(("Product", "Design", "Architecture", "Development", "Testing"), figures,
                        (document, source(layout, layout.links.designs), document, source(layout, layout.links.tickets), document),
@@ -100,11 +100,12 @@ def legend(layout, whole):
 def notes(layout, rows, silent):
     """What the counts ask someone to look at; each note only when it has something."""
     found = [
-        ("noteSilent", [(number, theme or layout.labels["wholeDocument"]) for theme, number in silent]),
+        ("noteSilent", [(number, theme) for theme, number in silent]),
         ("noteContradicts", [(row.contradicts, row.name) for row in rows if row.contradicts]),
         ("noteUrgent", [(row.urgent, row.name) for row in rows if row.urgent])]
+    each = lambda number, theme: layout.label("ofTheme" if theme else "ofNoTheme", n=number, theme=theme)
     found = ["<div><b>%s</b> %s.</div>" % (
         layout.count(name, sum(number for number, _ in themes)),
-        html.escape("; ".join(layout.label("ofTheme", n=number, theme=theme) for number, theme in themes) if len(themes) > 1 else themes[0][1]))
+        html.escape("; ".join(each(*one) for one in themes) if len(themes) > 1 else themes[0][1] or layout.labels["wholeDocument"]))
         for name, themes in found if themes]
     return '<div class="crossing-notes">%s</div>' % "".join(found) if found else ""
