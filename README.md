@@ -118,7 +118,8 @@ It asks which hosts to install and confirms before it writes.
 - **Requirements:** `curl`, `tar`, `gzip`, and `shasum` or `sha256sum`. Some skills
   also run bundled scripts with `python3` (3.7 or later), such as the change
   folder checks and the Git-state and task-progress helpers; the last two fall
-  back to the commands they replace when `python3` is missing.
+  back to the commands they replace when `python3` is missing. Printing a
+  document as PDF also needs a Chromium-family browser already installed.
 
 The [installer contract](_support/docs/architecture/installer.md#one-line-installation)
 lists what the script checks.

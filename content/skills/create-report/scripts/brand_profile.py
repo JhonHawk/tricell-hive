@@ -71,13 +71,11 @@ class Brand(NamedTuple):
 
 
 class ProfileError(Exception):
-    """Why a profile cannot be used, as one message for the user."""
+    """Why a profile cannot be used, as one message for the user, and the private terms that could still be read."""
 
-
-def shown(text, limit=60):
-    """A text from the file or the caller on one line, short and without control characters."""
-    flat = "".join(c if c.isprintable() else "\\x%02x" % ord(c) for c in " ".join(text.split()))
-    return "“%s”" % (flat if len(flat) <= limit else flat[:limit] + "…")
+    def __init__(self, message, private_terms=()):
+        super().__init__(message)
+        self.private_terms = list(private_terms)
 
 
 # Color: sRGB as #rrggbb, and OKLCH, where the same step of lightness looks the same in every hue.
@@ -229,7 +227,7 @@ def read_group(data, prefix, allowed, problems):
         problems.append("%s: must be an object; allowed keys: %s" % (prefix, listed))
         return {}
     where = prefix + ": " if prefix else ""
-    problems += ["%s%s is not a key; allowed: %s" % (where, shown(key), listed) for key in data if key not in allowed]
+    problems += ["%s%s is not a key; allowed: %s" % (where, engine.quoted(key), listed) for key in data if key not in allowed]
     return {key: data[key] for key in allowed if key in data}
 
 
@@ -265,7 +263,7 @@ def read_colors(data, problems):
     named = [("colors." + key, value) for key, value in given.items()]
     named += [("areas, item %d" % at, value) for at, value in enumerate(areas, 1)]
     is_color = lambda value: isinstance(value, str) and HEX.fullmatch(value) is not None
-    problems += ["%s: %s is not valid; allowed: %s" % (place, shown(value) if isinstance(value, str) else "the value", COLOR)
+    problems += ["%s: %s is not valid; allowed: %s" % (place, engine.quoted(value) if isinstance(value, str) else "the value", COLOR)
                  for place, value in named if not is_color(value)]
     variables, found = read_palette({key: value for key, value in given.items() if is_color(value)},
                                     [(at, value) for at, value in enumerate(areas, 1) if is_color(value)])
@@ -283,7 +281,7 @@ def read_logos(data, folder, problems):
         try:
             logos[key] = engine.embedded_image(value, folder)
         except ValueError as error:
-            problems.append("logos.%s: %s %s; allowed: %s" % (key, shown(value), error, IMAGE))
+            problems.append("logos.%s: %s %s; allowed: %s" % (key, engine.quoted(value), error, IMAGE))
     return logos
 
 
@@ -323,7 +321,7 @@ def read_profile(name):
     """Return the Brand of a profile, or raise ProfileError with every problem of its file."""
     if not FOLDER_NAME.fullmatch(name):
         raise ProfileError("brand: %s is not the name of a profile; allowed: lowercase letters, digits and hyphens, "
-                           "starting with a letter or a digit" % shown(name))
+                           "starting with a letter or a digit" % engine.quoted(name))
     folder, problems = brands_folder() / name, []
     path = folder / "brand.json"
     data = read_group(load(path), "", KEYS, problems)
@@ -331,5 +329,5 @@ def read_profile(name):
     variables = read_colors(data, problems)
     logos = read_logos(data, folder, problems)
     if problems:
-        raise ProfileError("\n".join(["%s cannot be used:" % path] + ["- " + problem for problem in problems]))
+        raise ProfileError("\n".join(["%s cannot be used:" % path] + ["- " + problem for problem in problems]), terms)
     return Brand(data["name"].strip(), variables, logos, terms)

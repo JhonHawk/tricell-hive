@@ -57,53 +57,121 @@ class SourceError(Exception):
     """Why a source cannot be read, as one message for the user."""
 
 
-# Private terms. Text and term are compared in one folded form: no case, accents or invisible characters, and one
-# space for any run of spaces, hyphens and underscores.
+# Private terms. Text and term are compared by their letters and digits alone, without case or accents. The text may write
+# the words of a term together or with any sign between them, and a term never starts or ends inside a word or a number.
 
 MASK = "[private]"
 BAR = "\u2588"  # one for each character, where the places of the text must stay
+NONE, CHANGE, SIGN = 0, 1, 2  # what stands before a letter: nothing, only a change of kind as in orgAlfa or A4471, a sign
+ESCAPES = re.compile("(?:%[0-9A-Fa-f]{2})+")
+GROUPED = re.compile(r"(?<!\d)\d{1,3}([.,'’])\d{3}(?:\1\d{3})*(?!\d)")  # 12,500 and 1.250.000 are one number each
+CENTS = re.compile(r"(?<=\d)[.,]00(?!\d)")  # of a whole amount: they do not make it another one
+LONG_NUMBER = 7  # digits from which a number is a telephone or an account: split anywhere, or inside a longer one
 
 
 @functools.lru_cache(maxsize=4096)
 def folded(character):
-    if character.isspace() or character in "_\u2212" or unicodedata.category(character) == "Pd":
+    """A character without case or accent: none for an invisible one, a space for any space."""
+    if character.isspace():
         return " "
     return "".join(" " if c.isspace() else c for c in unicodedata.normalize("NFKD", character).casefold()
                    if unicodedata.category(c) not in ("Mn", "Me", "Cf"))
 
 
 def fold(text):
-    """The folded text, and the place in `text` of each of its characters."""
-    out, places = [], []
-    for at, character in enumerate(text):
+    return "".join(map(folded, text))
+
+
+def unescaped(text):
+    """The characters of a text, with those a link escapes as what they stand for, and where each starts and ends."""
+    characters, places, at = [], [], 0
+
+    def as_written(end):
+        characters.extend(text[at:end])
+        places.extend((place, place + 1) for place in range(at, end))
+
+    for run in ESCAPES.finditer(text):
+        as_written(run.start())
+        raw, at = bytes.fromhex(run.group().replace("%", "")), run.start()
+        try:
+            encoding, read = "utf-8", raw.decode("utf-8")
+        except UnicodeDecodeError:
+            encoding, read = "latin-1", raw.decode("latin-1")
+        for character in read:
+            end = at + 3 * len(character.encode(encoding))
+            characters.append(character)
+            places.append((at, end))
+            at = end
+    as_written(len(text))
+    return "".join(characters), places
+
+
+class Letters(NamedTuple):
+    """The letters and digits of a text, folded and one after another."""
+    text: str
+    places: List[Tuple[int, int]]  # where each one starts and ends in the text it comes from
+    before: List[int]  # what stands before each one: NONE, CHANGE or SIGN
+
+
+def letters_of(text):
+    characters, places = unescaped(text)
+    # Invisible, the mark of the thousands separates nothing. Each replacement is as long as what it replaces.
+    characters = GROUPED.sub(lambda number: re.sub(r"\D", "\u200b", number.group()), characters)
+    characters = CENTS.sub("   ", characters)
+    found, spots, before, gap, last = [], [], [], SIGN, " "
+    for at, character in enumerate(characters):
         for c in folded(character):
-            if c != " " or not out or out[-1] != " ":
-                out.append(c)
-                places.append(at)
-    return "".join(out), places
+            if not c.isalnum():
+                gap = SIGN
+                continue
+            if not gap and (c.isdigit() != last.isdigit()
+                            or (character.isupper() and (last.islower() or characters[at + 1:at + 2].islower()))):
+                gap = CHANGE
+            found.append(c)
+            spots.append(places[at])
+            before.append(gap)
+            gap, last = NONE, character
+    return Letters("".join(found), spots, before)
 
 
-def is_inside_word(edge, neighbor):
-    """Whether a term that ends in `edge` goes on in `neighbor`. A digit beside a letter starts something else."""
-    return (edge.isalpha() and neighbor.isalpha()) or (edge.isdigit() and neighbor.isdigit())
+@functools.lru_cache(maxsize=256)
+def needle_of(term):
+    """The letters of a term, the places where a text may separate them and those where it must."""
+    letters = letters_of(term)
+    may = {at for at, gap in enumerate(letters.before) if gap and at}
+    must = set()
+    for run in re.finditer("[0-9]+", letters.text):
+        first, last = run.span()
+        may |= {at for at in range(first + 1, last) if last - first >= LONG_NUMBER or not (last - at) % 3}
+    for mark in re.finditer(r"(?<=\d)[.,](?=\d)", term):  # 12.5 is not 125
+        must |= {at for at, (start, _) in enumerate(letters.places) if start == mark.end() and letters.before[at] == SIGN}
+    return letters.text, frozenset(may), frozenset(must)
+
+
+def spans_of(term, text, letters):
+    """Where the term stands in the text, whose letters are `letters`."""
+    needle, may, must = needle_of(term)
+    if len(needle) < 2 and len(needle) < len(term.strip()):  # C++: without its signs it would be any C
+        yield from (found.span() for found in re.finditer(re.escape(term.strip()), text, re.IGNORECASE) if found.group())
+        return
+    is_long = len(needle) >= LONG_NUMBER and needle.isdigit()
+    at = letters.text.find(needle) if needle else -1
+    while at >= 0:
+        after = at + len(needle)
+        if is_long or (letters.before[at] and (after == len(letters.text) or letters.before[after])):
+            signs = {place for place in range(1, len(needle)) if letters.before[at + place] == SIGN}
+            if must <= signs <= may:
+                end = letters.places[after - 1][1]
+                while end < len(text) and not folded(text[end]):
+                    end += 1
+                yield letters.places[at][0], end
+        at = letters.text.find(needle, at + 1)
 
 
 def private_spans(text, terms):
     """Where each term stands in the text: (start, end, name of the term), in order."""
-    haystack, places = fold(text)
-    spans = []
-    for name, term in terms:
-        needle = fold(term)[0].strip()
-        at = haystack.find(needle) if needle else -1
-        while at >= 0:
-            after = at + len(needle)
-            if not (is_inside_word(needle[0], haystack[at - 1:at]) or is_inside_word(needle[-1], haystack[after:after + 1])):
-                end = places[after - 1] + 1
-                while end < len(text) and not folded(text[end]):
-                    end += 1
-                spans.append((places[at], end, name))
-            at = haystack.find(needle, at + 1)
-    return sorted(spans)
+    letters = letters_of(text) if terms else None
+    return sorted((start, end, name) for name, term in terms for start, end in spans_of(term, text, letters))
 
 
 def without(text, spans, start=0, end=None, mask=MASK):
@@ -154,7 +222,7 @@ def is_label(text):
         return False
     if re.fullmatch(r"[_\s]+|[Xx]{2,}", text):
         return bool(text.strip())
-    words = re.findall(r"[^\W_]+", fold(text)[0])
+    words = re.findall(r"[^\W_]+", fold(text))
     return bool(words) and words[0] not in NOT_LABELS and any(word in LABEL_WORDS for word in words)
 
 
@@ -434,7 +502,7 @@ def figure_at(text, at, prefix):
     number, after = match.group("number"), match.group("after") or ""
     is_share = bool(re.search("%|cent|cient", after, re.IGNORECASE))
     is_money = bool(match.group("before") or (after and not is_share))
-    scale = fold(match.group("scale") or "")[0].strip()
+    scale = fold(match.group("scale") or "").strip()
     found = values(number, SCALES.get(scale, 0))
     says = {("share" if is_share else "number", value) for value in found}
     is_lone = len(re.sub("[^0-9]", "", number)) == 1 and not (is_share or is_money or scale)
@@ -669,21 +737,22 @@ def json_lines(raw):
     return lines
 
 
-def read_lines(path):
+def read_lines(path, terms):
+    name = shown(masked(str(path), terms), 200)
     allowed = "allowed: a file of text in UTF-8 that ends in %s or %s" % (", ".join(SOURCE_KINDS[:-1]), SOURCE_KINDS[-1])
     kind = path.suffix.lower()
     if kind not in SOURCE_KINDS:
-        raise SourceError("%s: cannot be read as a source; %s. Of any other file, pass its text" % (shown(str(path), 200), allowed))
+        raise SourceError("%s: cannot be read as a source; %s. Of any other file, pass its text" % (name, allowed))
     if not path.is_file():
-        raise SourceError("%s: is not a file; %s" % (shown(str(path), 200), allowed))
+        raise SourceError("%s: is not a file; %s" % (name, allowed))
     try:
         raw = path.read_bytes().decode("utf-8-sig")
     except OSError as error:
-        raise SourceError("%s: cannot be read: %s; %s" % (shown(str(path), 200), error.strerror, allowed)) from None
+        raise SourceError("%s: cannot be read: %s; %s" % (name, error.strerror, allowed)) from None
     except UnicodeDecodeError:
         raw = CUT
     if CUT in raw:
-        raise SourceError("%s: is not text in UTF-8; %s" % (shown(str(path), 200), allowed))
+        raise SourceError("%s: is not text in UTF-8; %s" % (name, allowed))
     raw = unicodedata.normalize("NFC", raw.replace("\r\n", "\n"))
     readers = {".html": html_lines, ".csv": csv_lines, ".json": json_lines}
     try:
@@ -727,12 +796,12 @@ def read_sources(paths, terms: List[Tuple[str, str]] = ()) -> List[Fact]:
     covered before anything is read, so no fact, nor the words around it, holds a part of one."""
     facts, said = [], set()
     for path in map(Path, paths):
-        lines = read_lines(path)
+        lines = read_lines(path, terms)
         text = covered("".join(lines.parts), terms)
         for reading in scan(NOT_READ.sub(lambda match: " " * len(match.group()), text)):
             if reading.is_fact and not is_said(reading, said):
                 said |= reading.says
-                facts.append(Fact(reading.kind, " ".join(text[reading.start:reading.end].split()), path.name,
+                facts.append(Fact(reading.kind, " ".join(text[reading.start:reading.end].split()), masked(path.name, terms),
                                   lines.line_at(reading.start), context_of(text, reading.start, reading.end)))
     return facts
 

@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import zlib
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -67,36 +68,43 @@ class PrintError(Exception):
 
 
 def run_browser(browser, page, stem, work, options):
-    """Open the page with a temporary profile inside `work` and return what the browser wrote. Raise PrintError."""
-    source = work / (stem + ".html")
-    source.write_text(page, encoding="utf-8")
-    profile = work / "profile"
-    profile.mkdir()
-    command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-               "--disable-extensions", "--disable-background-networking",
-               # The browser's own requests go to a closed local port and fail at once, so no
-               # remote host is reached and shutdown has no network work left to wait on.
-               "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update",
-               "--user-data-dir=%s" % profile, *options, source.as_uri()]
-    try:
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise PrintError(str(error)) from error
-    if result.returncode != 0:
-        said = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
-        raise PrintError("the browser exited with code %d%s" % (result.returncode, ": " + said[-1] if said else ""))
-    return result.stdout
+    """Open the page with a new profile inside `work`; return what the browser wrote and the folder of the run.
+
+    `options(folder)` gives the arguments of a run that writes to that folder. A browser that ends with an error is
+    run once more: a loaded computer can make it end itself after it has done its work. Raise PrintError.
+    """
+    for folder in (work / "run-1", work / "run-2"):  # nothing of a failed run reaches the next one
+        profile = folder / "profile"
+        profile.mkdir(parents=True)
+        source = folder / (stem + ".html")
+        source.write_text(page, encoding="utf-8")
+        command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                   "--disable-extensions", "--disable-background-networking",
+                   # The browser's own requests go to a closed local port and fail at once, so no
+                   # remote host is reached and shutdown has no network work left to wait on.
+                   "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update",
+                   "--user-data-dir=%s" % profile, *options(folder), source.as_uri()]
+        try:
+            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise PrintError(str(error)) from error
+        if result.returncode == 0:
+            return result.stdout, folder
+    said = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
+    raise PrintError("the browser exited with code %d%s" % (result.returncode, ": " + said[-1] if said else ""))
 
 
 def print_pdf(browser, page, stem, pdf, flags=()):
     """Print the page to `pdf` with a temporary browser profile and any extra browser `flags`. Return an error text or None."""
     work = Path(tempfile.mkdtemp(prefix="print-pdf-"))
     try:
-        printed = work / "printed.pdf"  # never the destination: an older PDF there must not pass for this run's
         try:
-            run_browser(browser, page, stem, work, ("--no-pdf-header-footer", "--print-to-pdf=%s" % printed, *flags))
+            # Never the destination: an older PDF there must not pass for this run's.
+            _, folder = run_browser(browser, page, stem, work, lambda folder: (
+                "--no-pdf-header-footer", "--print-to-pdf=%s" % (folder / "printed.pdf"), *flags))
         except PrintError as error:
             return str(error)
+        printed = folder / "printed.pdf"
         if not printed.is_file() or printed.stat().st_size == 0:
             return "the browser wrote no PDF"
         try:
@@ -105,21 +113,21 @@ def print_pdf(browser, page, stem, pdf, flags=()):
             return "cannot write %s: %s" % (pdf, error.strerror or error)
         return None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(str(work), ignore_errors=True)
 
 
-def measure(browser, render, stem):
+def measure(browser, render, stem, pages=1):
     """Measure a page in the browser with page_checks.mjs and return its findings, a dictionary each.
 
-    `render(script)` returns the page with that script allowed. The result comes back between two copies of a
+    `render(script)` returns the page with that script allowed; `pages` is how many the PDF has. The result comes back between two copies of a
     fence no document can know. Raise PrintError when the browser or the script fails.
     """
     fence = secrets.token_hex(16)
-    script = Path(__file__).resolve().with_name("page_checks.mjs").read_text(encoding="utf-8").replace("@FENCE@", fence)
+    script = Path(__file__).resolve().with_name("page_checks.mjs").read_text(encoding="utf-8").replace("@FENCE@", fence).replace("@PAGES@", str(pages))
     work = Path(tempfile.mkdtemp(prefix="print-measure-"))
     try:
-        said = run_browser(browser, render(script), stem, work,
-                           ("--window-size=1000,1400", "--virtual-time-budget=20000", "--dump-dom"))
+        said, _ = run_browser(browser, render(script), stem, work,
+                              lambda _: ("--window-size=1000,1400", "--virtual-time-budget=20000", "--dump-dom"))
     finally:
         shutil.rmtree(str(work), ignore_errors=True)
     found = re.search("%s([A-Za-z0-9+/=]*)%s" % (fence, fence), said.decode("utf-8", errors="replace"))
@@ -137,6 +145,7 @@ class Pdf(NamedTuple):
     outline: List[str]  # the titles of the bookmarks, in their order
     fonts: List[str]  # the names of the typefaces, without the prefix of a subset
     browser: Optional[int]  # the version of the browser that wrote it, when it says so
+    scale: float = 1.0  # the size its smallest page prints at; the browser reduces them all when something is too wide
 
 
 class Printed(NamedTuple):
@@ -148,7 +157,7 @@ class Printed(NamedTuple):
 
 
 def pdf_objects(data):
-    """The dictionaries of a PDF by object number, without their streams, and the number of its root."""
+    """The dictionaries of a PDF by object number, their streams apart, and the number of its root."""
     try:
         table = int(re.findall(rb"startxref\s+([0-9]+)", data)[-1])
         head = re.compile(rb"xref\s+0 ([0-9]+)\s+").match(data, table)
@@ -156,8 +165,9 @@ def pdf_objects(data):
         starts = {number: int(entries[20 * number:20 * number + 10])
                   for number in range(1, int(head.group(1))) if entries[20 * number + 17:20 * number + 18] == b"n"}
         ends = dict(zip(sorted(starts.values()), sorted(starts.values())[1:] + [table]))
-        objects = {number: re.split(rb">>\s*stream\r?\n", data[start:ends[start]], 1)[0] for number, start in starts.items()}
-        return objects, int(re.search(rb"/Root ([0-9]+) 0 R", data[table:]).group(1))
+        parts = {number: re.split(rb">>\s*stream\r?\n", data[start:ends[start]], 1) for number, start in starts.items()}
+        streams = {number: part[1] for number, part in parts.items() if len(part) == 2}
+        return {number: part[0] for number, part in parts.items()}, streams, int(re.search(rb"/Root ([0-9]+) 0 R", data[table:]).group(1))
     except (AttributeError, IndexError, ValueError) as error:
         raise PrintError("the browser wrote a PDF that cannot be read") from error
 
@@ -170,6 +180,18 @@ def pdf_text(written):
     escapes = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
     return re.sub(rb"\\([0-7]{1,3}|.)", lambda found: bytes([int(found.group(1), 8) & 255]) if found.group(1).isdigit()
                   else escapes.get(found.group(1), found.group(1)), written[1:-1], flags=re.S).decode("latin-1")
+
+
+PIXEL = 0.75  # points
+
+
+def drawing_scale(stream, compressed):
+    """The size a page prints at, 1 for 100 %. Chromium places the whole body with one matrix that starts at the left
+    edge of the paper; the first matrix of the page turns its units into points."""
+    text = zlib.decompressobj().decompress(stream, 1 << 20) if compressed else stream
+    unit, *placed = [float(across) for across, down in re.findall(rb"(?m)^([0-9.]+) 0 0 (-?[0-9.]+) 0 -?[0-9.]+ cm$", text)
+                     if float(across) == abs(float(down))] or [PIXEL]
+    return min([1.0] + [size * unit / PIXEL for size in placed])
 
 
 def without_strings(item):
@@ -194,7 +216,7 @@ def bookmarks(objects, catalog):
 def read_pdf(path):
     """Read what the checks need of a PDF that a Chromium-family browser wrote."""
     data = Path(path).read_bytes()
-    objects, root = pdf_objects(data)
+    objects, streams, root = pdf_objects(data)
     number = rb"(-?[0-9.]+)"
     try:
         catalog = without_strings(objects[root])
@@ -208,17 +230,19 @@ def read_pdf(path):
                 pages.append(at)
         boxes = [re.search(rb"/MediaBox\s*\[\s*" + rb"\s+".join([number] * 4), objects[page]).groups() for page in pages]
         sizes = [(float(right) - float(left), float(top) - float(bottom)) for left, bottom, right, top in boxes]
+        drawn = [int(found.group(1)) for found in (re.search(rb"/Contents ([0-9]+) 0 R", objects[page]) for page in pages) if found]
+        scale = min([1.0] + [drawing_scale(streams[at], b"/FlateDecode" in objects[at]) for at in drawn])
         named = re.search(rb"/Dests ([0-9]+) 0 R", catalog)
         found = re.findall(rb"/([\w-]+)\s*\[([0-9]+) 0 R\s*/XYZ\s+" + number + rb"\s+" + number,
                            objects[int(named.group(1))] if named else b"")
         targets = {name.decode("ascii"): (pages.index(int(page)) + 1, float(top)) for name, page, _, top in found}
         outline = bookmarks(objects, catalog)
-    except (AttributeError, KeyError, ValueError) as error:
+    except (AttributeError, KeyError, ValueError, zlib.error) as error:
         raise PrintError("the browser wrote a PDF that cannot be read") from error
     fonts = {name.decode("latin-1") for item in objects.values()
              for name in re.findall(rb"/BaseFont\s*/(?:[A-Z]{6}\+)?([^\s/<>\[\]()]+)", without_strings(item))}
     version = re.search(rb"/Producer \(Skia/PDF m([0-9]+)", data)
-    return Pdf(sizes, targets, outline, sorted(fonts), int(version.group(1)) if version else None)
+    return Pdf(sizes, targets, outline, sorted(fonts), int(version.group(1)) if version else None, scale)
 
 
 def print_fitted(browser, render, stem, pdf, goal=None, targets=()):
@@ -290,6 +314,7 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
     """
     size, width = PAPERS[paper]
     labels = json.loads((ASSETS / "labels.json").read_text(encoding="utf-8"))
+    # The copy that is measured carries the texts of the page margins, which no script can read there.
     label = labels.get(lang.split("-")[0].lower(), {"page": "{page} / {pages}"})["page"]
     counters = {"{page}": "counter(page)", "{pages}": "counter(pages)"}
     count = " ".join(counters.get(part) or css_string(part) for part in re.split(r"(\{pages?\})", label) if part)
@@ -301,9 +326,10 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
     return ("<!doctype html>\n<html lang=\"%s\"><head><meta charset=\"utf-8\"><title>%s</title>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
             "font-src data:; img-src data:%s\">%s</head>\n<body class=\"format-%s%s\">"
-            "<span class=\"footer-font\">.</span>%s%s%s%s</body></html>\n") % (
+            "<span class=\"footer-font\"%s>.</span>%s%s%s%s</body></html>\n") % (
                 html.escape(lang), html.escape(title), policy, "".join("<style>%s</style>" % style for style in styles),
                 format_name, " tight-%d" % level if level else "",
+                ' data-footer="%s" data-number="%s"' % (html.escape(footer), html.escape(label)) if script else "",
                 "".join('<a href="#%s" hidden></a>' % name for name in targets), MARKERS, body,
                 "<script type=\"module\">%s</script>" % script if script else "")
 
@@ -330,6 +356,16 @@ def put(data, path):
 def visible(text):
     """The text on one line, with its control and invisible characters written as escapes."""
     return "".join(c if c.isprintable() else ("\\x%02x" if ord(c) < 256 else "\\u%04x") % ord(c) for c in text)
+
+
+def shown(text, limit=60):
+    """A text from a file or the caller for a message: on one line, short, without control characters."""
+    flat = visible(" ".join(text.split()))
+    return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
+def quoted(text, limit=60):
+    return "“%s”" % shown(text, limit)
 
 
 def text_size(lines):
@@ -402,18 +438,29 @@ def sibling(name):
 
 
 Finding = sibling("text_checks").Finding
-PAGE_NUMBER, BOOKMARK, TYPEFACE = "page number", "bookmark", "typeface"
+PAGE_NUMBER, BOOKMARK, TYPEFACE, SCALE = "page number", "bookmark", "typeface", "page scale"
 
 
-def measured_findings(measures, shown, element_name):
-    """What page_checks.mjs measured, as findings. `element_name(tag, classes)` names an element as its writer knows it."""
+def measured_findings(measures, shown, element_name, scale, key_lines=None):
+    """What page_checks.mjs measured, as findings, and pages that print smaller when none of them says why.
+
+    `element_name(tag, classes)` names an element as its writer knows it, `scale` is that of the PDF, and `key_lines`
+    gives the line of each key of the document.
+    """
     found = []
     for item in measures:
+        if "key" in item:
+            line = (key_lines or {}).get(item["key"])
+            place = "line %d, the key %s" % (line, item["key"]) if line else "the " + item["key"]
+            found.append(Finding(item["check"], place, item["found"], item["allowed"]))
+            continue
         name = element_name(item["tag"], item["classes"].split())
         quoted = ", “%s”" % shown(item["text"], 40) if item["text"] else ""
         # The measure of an overlap quotes the other text between these marks.
         measure = re.sub("“(.*)”", lambda other: "“%s”" % shown(other.group(1), 40), item["found"])
         found.append(Finding(item["check"], "line %d, %s" % (item["line"], name) if item["line"] else name, measure + quoted, item["allowed"]))
+    if scale < .995 and not any("past the page margin" in finding.check for finding in found):  # one of those is its cause
+        found.append(Finding(SCALE, "the PDF", "every page prints at %d %% because something passes the page" % (100 * scale), "100 %"))
     return found
 
 

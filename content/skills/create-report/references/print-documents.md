@@ -22,7 +22,7 @@ pages: 3
 | `format` | The format's name, that of its guide |
 | `lang` | Language of the document, such as `en` or `es` |
 | `title` | Title of the PDF: subject, type and date |
-| `footer` | Text at the left of every footer; the program adds the page number |
+| `footer` | Text at the left of every footer, on one line with the page number, which the program adds |
 | `issuer` | Who signs the document. Required without `brand` |
 | `brand` | Name of a brand profile. Without it the document prints in neutral colors with the issuer's name as its logo |
 | `paper` | `letter`, the default, or `a4` |
@@ -38,7 +38,7 @@ pages: 3
 
 - **The cover answers.** Its `h1` says the result or names the subject in 60 characters or fewer, and `cover-text` adds up to 45 words. The cover is the only strong gesture: the pages after it stay white and calm.
 - **Show it before you write it.** Amounts to compare go in bars, parts of a total in a share bar, dates in a schedule or a timeline, a sequence in steps, attributes of several things in a table. A paragraph is for reasoning.
-- **One kind of data, one column.** A state, an amount, a date, an owner and a code each get their own column, in the same place in every row, never inside the sentence of another column. A cell stays empty only when the datum does not apply to its row. Figures go to the right with `number`.
+- **One kind of data, one column.** The state, the amount, the date, the owner and the code of a row each get their own column, in the same place in every row, never inside the sentence of another column. The code of something the text only cites stays in the text. A cell stays empty only when the datum does not apply to its row, and its element stays in the file: a row that leaves one out is an error. Figures go to the right with `number`.
 - **Short blocks.** At most 75 words in a paragraph, a cell or a list item; 25 in a list item is a good length. Split what is longer into rows with a bold start.
 - **State is a word and a color.** `good` done or met, `warn` missing, waiting or to confirm, `bad` late, failed or blocking, and no color for a neutral word such as “No date”. A solid bar is agreed or done; an outline is estimated, optional or open.
 - **Say what is missing.** A datum the source lacks prints as “No date”, “No owner” or the like, with `warn`. Never fill it with a guess.
@@ -126,7 +126,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 
 - `schedule` is for equal periods. `block` names the first and the last period it fills, and a milestone's `data-at` the period it closes, `0` for the start. Up to 3 milestones fit under a schedule, a quarter of its length apart or more; show other payments as a `share-bar`. Above 10 periods, label each head with its number alone.
 - `timeline` is for real dates. A `track` holds one `period`, or two when part of the row ended and the rest is still open: a filled one to the last date that closed, then `period open` from it. Without a `period` it says why in words, such as “No date in the plan”.
-- `segments` draws a piece per unit up to 20 units, and one continuous bar above that.
+- `segments` draws a piece per unit up to 20 units, and one continuous bar above that. `data-partial` counts the units already started and not done.
 
 | Where | Attribute | Value |
 | --- | --- | --- |

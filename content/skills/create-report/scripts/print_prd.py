@@ -147,7 +147,7 @@ def print_booklet(browser, booklet, stem, pdf):
 def rejections(layout, booklet, printed, measures, name):
     """What the measured page and the PDF show; any of it stops the delivery."""
     pages = [("%s, the page of “%s”" % (name, target), target) for target in booklet.targets]
-    return engine.measured_findings(measures, report.shown, report.element_name) + engine.printed_findings(
+    return engine.measured_findings(measures, report.shown, report.element_name, printed.pdf.scale) + engine.printed_findings(
         printed.pdf, checks.headings(layout, booklet, printed.numbers), pages, printed.unresolved, report.shown)
 
 
@@ -307,7 +307,8 @@ def main(argv=None):
             both = list(zip((book, annexes), (first, second), pdfs))
             with ThreadPoolExecutor(2) as pool:
                 measures = list(pool.map(lambda one: engine.measure(
-                    browser, lambda script: one[0].page(one[1].levels, one[1].numbers, one[1].turned, script), one[2].stem), both))
+                    browser, lambda script: one[0].page(one[1].levels, one[1].numbers, one[1].turned, script), one[2].stem,
+                    len(one[1].pdf.sizes)), both))
         except engine.PrintError as error:
             return leave_pages(str(error), 4)
         failed = [finding for (booklet, printed, pdf), found in zip(both, measures)

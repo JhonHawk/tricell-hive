@@ -2,13 +2,19 @@
 // print_engine.py adds this file to a copy of the page that is only measured, puts a fence of that run
 // where @FENCE@ stands, and reads the result back; nothing here reaches the PDF.
 const FENCE = '@FENCE@';
+const PAGES = Number('@PAGES@'); // of the printed document
 
 const MARGIN = 1;          // px a text may pass an edge or another text before it counts
 const SMALLEST = 8;        // pt
 const COLUMN = 1.5;        // px between pieces of one column, and between the tops of sibling blocks
 const CONTRAST = 4.5;      // text against what is behind it
 const GRAY = 1.2;          // two adjacent pieces of a bar without labels, printed in gray
+const FOOTER_GAP = 6;      // mm between the footer and the page number
+const STROKE = 4;          // px, more than half the width of any line of a drawing
+const MILLIMETER = 96 / 25.4;
 
+// Painted to the edges of the paper on purpose.
+const FULL_BLEED = '.cover, .chapter-band';
 // Placed by a period, a date or a value, so their position is data and not a column.
 const PLACED = '.track, .block, .units, .column-chart';
 // Columns of the page, each with its own width and text: only the tops of their first blocks have to match.
@@ -44,9 +50,16 @@ function report(check, allowed, element, text, found) {
 
 const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
 
+const setPen = (css) => { pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`; };
+
+function letterWidth(text, css) {
+  setPen(css);
+  return pen.measureText(text).width;
+}
+
 /** How far the letters of a text rise and fall from its baseline, and the ascent and height of its typeface, in px. */
 function letterSize(text, css) {
-  pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+  setPen(css);
   const size = pen.measureText(text);
   return {
     up: size.actualBoundingBoxAscent, down: size.actualBoundingBoxDescent,
@@ -122,8 +135,7 @@ const isPainted = (css) => css.backgroundColor !== 'rgba(0, 0, 0, 0)' || css.box
   || ['Top', 'Right', 'Bottom', 'Left'].some((side) => css[`border${side}Width`] !== '0px');
 
 function checkPlace(texts) {
-  const body = document.body.getBoundingClientRect(), css = style(document.body);
-  const page = { left: body.left + parseFloat(css.paddingLeft), right: body.right - parseFloat(css.paddingRight) };
+  const page = pageEdges();
   for (const line of texts) {
     const past = Math.max(page.left - line.left, line.right - page.right);
     if (past > MARGIN) report('text past the page margin', 'inside the margins', line.parent, line.text, `${round(past)} px past the margin`);
@@ -146,16 +158,52 @@ function checkPlace(texts) {
   }
 }
 
-/** A text belongs to the smallest rectangle of its drawing that holds its middle, or else its start or its end. */
+/** How far a box passes each edge of another one, in px: the most of the four. */
+const beyond = (inner, outer) => Math.max(outer.left - inner.left, inner.right - outer.right, outer.top - inner.top, inner.bottom - outer.bottom);
+const meet = (one, other) => Math.min(one.right, other.right) - Math.max(one.left, other.left) > MARGIN
+  && Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top) > MARGIN;
+
+/** A text of a drawing is whole inside each rectangle it touches, but those its own box is drawn over. */
 function checkDrawnBox(line) {
-  const y = (line.top + line.bottom) / 2;
-  const boxes = all('rect', line.parent.closest('svg')).map((shape) => shape.getBoundingClientRect())
-    .sort((a, b) => a.width * a.height - b.width * b.height);
-  const holder = [(line.left + line.right) / 2, line.left + MARGIN, line.right - MARGIN]
-    .map((x) => boxes.find((box) => box.left < x && x < box.right && box.top < y && y < box.bottom)).find(Boolean);
-  if (!holder) return;
-  const past = Math.max(holder.left - line.left, line.right - holder.right, holder.top - line.top, line.bottom - holder.bottom);
-  if (past > MARGIN) report('text past its box', 'inside its box', line.parent, line.text, `${round(past)} px past the edge of its box`);
+  const boxes = all('rect', line.parent.closest('svg')).map((shape) => shape.getBoundingClientRect());
+  const own = boxes.reduce((last, box, at) => beyond(line, box) <= MARGIN ? at : last, -1);
+  const crossed = boxes.slice(own + 1).find((box) => meet(line, box));
+  if (crossed) report('text past its box', 'inside its box', line.parent, line.text, `${round(beyond(line, crossed))} px past the edge of its box`);
+}
+
+/** Whatever passes the margins makes the browser print every page smaller, or is cut at the edge of the paper. */
+function checkWidth() {
+  const page = pageEdges();
+  for (const element of all('*')) {
+    if (element.closest(`${FULL_BLEED}, defs`) || !(element.matches('table, img') || element instanceof SVGGeometryElement || isPainted(style(element)))) continue;
+    let { left, right } = element.getBoundingClientRect();
+    for (let box = element.parentElement; box !== document.body; box = box.parentElement) {
+      if (style(box).overflowX === 'visible') continue;
+      left = Math.max(left, box.getBoundingClientRect().left);
+      right = Math.min(right, box.getBoundingClientRect().right);
+    }
+    const past = Math.max(page.left - left, right - page.right);
+    if (past > MARGIN && !element.parentElement.closest('[data-past]')) {
+      element.dataset.past = ''; // what it holds passes the margin because it does
+      report('block past the page margin', 'inside the margins', element, '', `${round(past)} px past the margin`);
+    }
+  }
+}
+
+function pageEdges() {
+  const body = document.body.getBoundingClientRect(), css = style(document.body);
+  return { left: body.left + parseFloat(css.paddingLeft), right: body.right - parseFloat(css.paddingRight) };
+}
+
+/** The footer and the longest page number print on one line; the engine leaves both on the element that loads their typeface. */
+function checkFooter() {
+  const holder = document.querySelector('.footer-font'), { left, right } = pageEdges();
+  const width = (text) => letterWidth(text.replace(/\s+/g, ' '), style(holder));
+  const numbers = Array.from({ length: PAGES }, (_, at) => holder.dataset.number.replace('{page}', at + 1).replace('{pages}', PAGES));
+  const needed = width(holder.dataset.footer) + FOOTER_GAP * MILLIMETER + Math.max(...numbers.map(width));
+  if (needed <= right - left) return;
+  findings.push({ check: 'footer', allowed: `${round((right - left) / MILLIMETER)} mm or less, one line`, key: 'footer', text: '',
+    found: `${round(needed / MILLIMETER)} mm with the page number and ${FOOTER_GAP} mm between them` });
 }
 
 function checkOverlaps(texts) {
@@ -171,13 +219,23 @@ function checkOverlaps(texts) {
   });
 }
 
+/** Whether an image paints something inside a box: a symbol leaves most of its own box transparent. */
+function imageMeets(image, box) {
+  const edge = image.getBoundingClientRect(), scale = Math.min(edge.width / image.naturalWidth, edge.height / image.naturalHeight);
+  const [across, down] = style(image).objectPosition.split(' ').map((part) => parseFloat(part) / 100);
+  const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(box.right - box.left);
+  canvas.height = Math.ceil(box.bottom - box.top);
+  const paint = canvas.getContext('2d');
+  paint.drawImage(image, edge.left + (edge.width - width) * across - box.left, edge.top + (edge.height - height) * down - box.top, width, height);
+  return paint.getImageData(0, 0, canvas.width, canvas.height).data.some((value, at) => at % 4 === 3 && value > 25);
+}
+
 /** Whether any part of a drawn shape is inside a box. A wire is followed along its length: its own box is empty or flat. */
 function shapeMeets(shape, box) {
-  if (shape.tagName !== 'path' || style(shape).fill !== 'none') {
-    const edge = shape.getBoundingClientRect();
-    return Math.min(edge.right, box.right) - Math.max(edge.left, box.left) > MARGIN
-      && Math.min(edge.bottom, box.bottom) - Math.max(edge.top, box.top) > MARGIN;
-  }
+  if (shape.tagName === 'IMG') return imageMeets(shape, box);
+  if (shape.tagName !== 'path' || style(shape).fill !== 'none') return meet(shape.getBoundingClientRect(), box);
   const matrix = shape.getScreenCTM(), length = shape.getTotalLength();
   for (let at = 0; at <= length; at += length / 100) {
     const point = shape.getPointAtLength(at).matrixTransform(matrix);
@@ -254,12 +312,28 @@ function checkColumn(cells, name, only = Infinity) {
   }
 }
 
+/** The cells that span one column of a table, by the column where they stand. */
+function tableColumns(table) {
+  const columns = new Map();
+  for (const group of [table.tHead, ...table.tBodies, table.tFoot].filter(Boolean)) {
+    const taken = []; // by row and column, what a cell of a row above still fills
+    [...group.rows].forEach((row, line) => {
+      let at = 0;
+      for (const cell of row.cells) {
+        while (taken[line]?.[at]) at++;
+        for (let down = 0; down < cell.rowSpan; down++) {
+          for (let across = 0; across < cell.colSpan; across++) (taken[line + down] ||= [])[at + across] = true;
+        }
+        if (cell.colSpan === 1) columns.set(at, [...(columns.get(at) || []), cell]);
+      }
+    });
+  }
+  return columns;
+}
+
 function checkColumns() {
   for (const table of all('table')) {
-    const rows = [...table.rows].filter((row) => [...row.cells].every((cell) => cell.colSpan === 1 && cell.rowSpan === 1));
-    for (let at = 0; at < Math.max(0, ...rows.map((row) => row.cells.length)); at++) {
-      checkColumn(rows.map((row) => row.cells[at]).filter(Boolean), `column ${at + 1} of its table`);
-    }
+    for (const [at, cells] of [...tableColumns(table)].sort((a, b) => a[0] - b[0])) checkColumn(cells, `column ${at + 1} of its table`);
   }
   for (const grid of all('*').filter((element) => style(element).display === 'grid' && !element.matches(PLACED))) {
     const count = style(grid).gridTemplateColumns.split(' ').length;
@@ -284,6 +358,9 @@ function checkColumns() {
 }
 
 const flowing = (parent) => [...parent.children].filter((child) => style(child).position !== 'absolute' && child.getBoundingClientRect().width > 0);
+
+/** The blocks inside another one; a bold word or a link is part of a text, and stands where its line does. */
+const partsOf = (block) => flowing(block).filter((part) => !style(part).display.startsWith('inline'));
 
 /** The blocks of a grid or a flexible box that stand side by side. */
 function sideBySide(parent) {
@@ -310,7 +387,7 @@ function checkSiblings() {
     const fromTheTop = /^(normal|stretch|start|flex-start)$/.test(style(parent).alignItems);
     for (const row of sideBySide(parent)) {
       if (fromTheTop) checkTops(row, 'the blocks side by side');
-      const parts = row.map((block) => flowing(block)).filter((inner) => inner.length);
+      const parts = row.map(partsOf).filter((inner) => inner.length);
       if (parts.length < 2) continue;
       if (fromTheTop && row.every((block) => !isPainted(style(block)))) checkTops(parts.map((inner) => inner[0]), 'their first blocks');
       if (parent.matches(INDEPENDENT)) continue;
@@ -318,7 +395,7 @@ function checkSiblings() {
       const alike = new Map();
       for (const block of row) {
         const shares = style(block).gridTemplateRows.startsWith('subgrid');
-        const inner = flowing(block), shape = shares ? 'subgrid' : inner.map(kind).join();
+        const inner = partsOf(block), shape = shares ? 'subgrid' : inner.map(kind).join();
         const seen = {};
         inner.forEach((element) => {
           seen[kind(element)] = (seen[kind(element)] || 0) + 1;
@@ -381,13 +458,57 @@ function behind(line, x, y) {
   return layers.reverse().reduce((bottom, layer) => over(layer, bottom), [1, 1, 1]);
 }
 
+/** Bring a line into the window, which is all elementsFromPoint sees; return how far the page moved. */
+function reach(line) {
+  const moved = () => window.scrollY - scrolled;
+  if (line.bottom - moved() > window.innerHeight || line.top - moved() < 0) window.scrollTo(0, line.top + scrolled - 20);
+  return moved();
+}
+
+/** What is painted over a line of text, or undefined: each piece of 8 px or more is found, at three heights. */
+function coverOf(line, moved) {
+  const steps = Math.max(1, Math.ceil((line.right - line.left - 2) / 8));
+  for (let step = 0; step <= steps; step++) {
+    const x = line.left + 1 + (line.right - line.left - 2) * step / steps;
+    for (const share of [0.25, 0.5, 0.75]) {
+      const y = line.top + (line.bottom - line.top) * share - moved, stack = document.elementsFromPoint(x, y);
+      const above = stack.slice(0, Math.max(0, stack.findIndex((element) => element.contains(line.parent))));
+      const cover = above.find((element) => element.tagName === 'IMG' || paintOf(element, x, y)[3] > 0);
+      if (cover) return cover;
+    }
+  }
+}
+
+/** The boxes that paint something other than text, from top to bottom, with room for the width of a stroke. */
+function paintedBoxes() {
+  return all('*').filter((element) => element.tagName === 'IMG' || element instanceof SVGGeometryElement || readColor(style(element).backgroundColor)[3] > 0)
+    .map((element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return { element, left: left - STROKE, right: right + STROKE, top: top - STROKE, bottom: bottom + STROKE };
+    }).sort((a, b) => a.top - b.top);
+}
+
+/** `texts` go from top to bottom. The browser is asked only about a line that a painted box touches: on a long document each question is slow. */
+function checkCovered(texts) {
+  const boxes = paintedBoxes();
+  let next = 0, near = [];
+  for (const line of texts) {
+    while (next < boxes.length && boxes[next].top < line.bottom) near.push(boxes[next++]);
+    near = near.filter((box) => box.bottom > line.top);
+    if (!near.some((box) => box.left < line.right && box.right > line.left && !box.element.contains(line.parent))) continue;
+    const cover = coverOf(line, reach(line));
+    if (!cover) continue;
+    const name = cover.getAttribute('class');
+    report('text under something else', 'nothing painted over it', line.parent, line.text, `<${cover.tagName.toLowerCase()}${name ? ` class="${name}"` : ''}> covers it`);
+  }
+}
+
 function checkContrast(texts) {
-  for (const line of [...texts].sort((a, b) => a.top - b.top)) {
-    const shift = () => window.scrollY - scrolled;
-    if (line.bottom - shift() > window.innerHeight || line.top - shift() < 0) window.scrollTo(0, line.top + scrolled - 20);
+  for (const line of texts) {
+    const moved = reach(line);
     const css = style(line.parent), own = readColor(line.parent.closest('svg') ? css.fill : css.color);
     if (own[3] === 0) continue; // the base paints a drawing in its place, such as the arrow of a comparison
-    const y = (line.top + line.bottom) / 2 - shift();
+    const y = (line.top + line.bottom) / 2 - moved;
     let worst = null;
     for (const x of [line.left + 1, (line.left + line.right) / 2, line.right - 1]) {
       const ground = behind(line, x, y), letters = over(own, ground), ratio = contrast(letters, ground);
@@ -435,13 +556,17 @@ async function measure() {
   scrolled = window.scrollY;
   const texts = lines(document.body);
   checkPlace(texts);
+  checkWidth();
+  checkFooter();
   checkOverlaps(texts);
   checkCoverDrawing();
   checkTypeSize(texts);
   checkColumns();
   checkSiblings();
   checkGray();
-  checkContrast(texts); // last, because it scrolls
+  const down = [...texts].sort((a, b) => a.top - b.top); // the last two scroll
+  checkCovered(down);
+  checkContrast(down);
   return { findings };
 }
 
