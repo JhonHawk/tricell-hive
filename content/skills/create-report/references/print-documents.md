@@ -79,7 +79,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 
 ### Page and columns
 
-- `new-page` on a heading or a block starts a page there; `keep` holds a block in one page.
+- `new-page` on a heading or a block starts a page there; drop it when it leaves more than half of the page before it empty. `keep` holds a block in one page.
 - `<div class="columns" data-cols="2">`: equal columns, one child per column.
 - `<div class="split" data-side="60">`: the second column measures those millimeters and the first takes the rest. Two `callout` children become two boxes of one height.
 - `<div class="heading-row"><h2>…</h2><span class="state warn">…</span></div>`: a heading with its state at the right. `<span class="count">6</span>` inside a heading is its total.
@@ -95,6 +95,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 </tbody><tfoot><tr class="total"><td class="label">320 hours at $50.00 USD</td><td class="number" colspan="2">$16,000.00 USD</td></tr></tfoot></table>
 ```
 
+- `facts` stacks its figures one under another, for the narrow column of a `split`.
 - A plain `table` with `thead` needs no class. `number` aligns a figure to the right in its `th` and its `td`, `figure` is a figure in large type, `before` a value that no longer holds, `status` the cell of a `state`, `total` the closing row, and `data-width` the millimeters of a column.
 - `<table class="terms">` holds label and value rows, `<tr><th>Who reviews</th><td>…</td><td class="status">…</td></tr>`.
 - `<span class="state good">Done</span>`: `good`, `warn`, `bad` or neither.
@@ -124,7 +125,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 <p class="legend"><i class="done"></i>done <i class="open"></i>open <i class="partial"></i>done part of an open term</p>
 ```
 
-- `schedule` is for equal periods. `block` names the first and the last period it fills, and a milestone's `data-at` the period it closes, `0` for the start. Up to 3 milestones fit under a schedule, a quarter of its length apart or more; show other payments as a `share-bar`. Above 10 periods, label each head with its number alone.
+- `schedule` is for equal periods. `block` names the first and the last period it fills, and two blocks of a row share none; a milestone's `data-at` is the period it closes, `0` for the start. Up to 3 milestones fit under a schedule, a quarter of its length apart or more; show other payments as a `share-bar`. Above 10 periods, label each head with its number alone.
 - `timeline` is for real dates. A `track` holds one `period`, or two when part of the row ended and the rest is still open: a filled one to the last date that closed, then `period open` from it. Without a `period` it says why in words, such as “No date in the plan”.
 - `segments` draws a piece per unit up to 20 units, and one continuous bar above that. `data-partial` counts the units already started and not done.
 
@@ -155,6 +156,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 <div class="columns scope" data-cols="2"><div><section class="area-1"><h3>Web app <span>120 h</span></h3><h4>Member</h4><p class="row"><b>Search.</b> By date, time and size.</p></section></div></div>
 ```
 
+- An `item` starts with its `code`, empty when it has none.
 - A `ul` without a class is a bulleted list and an `ol` a numbered one. The typefaces have no italic: use `b` for what must stand out. A `tile` holds up to 4 blocks and its `tile-foot`, which lines up with the others. `callout` is a light box for a proposal or terms, and `panel` a dark one for the action the reader must take, with up to three columns in `<div class="panel-columns">`; one `panel` per document.
 - `<ul class="checklist"><li>…</li></ul>` prints boxes to tick, and `<div class="choices"><span>Accepted</span><span>With remarks</span></div>` a choice.
 - Signatures: `<div class="signatures" data-cols="2"><div><p>For Example Company</p><p class="line">Name<br><span class="muted">Position</span></p></div></div>`.

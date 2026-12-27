@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,16 @@ WIDE = '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBo
 PROFILE = {"name": "Example Company", "colors": {"deep": "#1f2a37"}}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
+
+def flat_png(width, height, color=(96, 128, 160)):
+    """A PNG of one color."""
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress((b"\0" + bytes(color) * width) * height, 9)) + part(b"IEND", b""))
+
+
+LARGE_PNG = flat_png(3000, 3000)
+
 # Stands in for the browser: it writes a PDF with as many pages as FAKE_PAGES gives to the spacing of the page,
 # with a bookmark per heading, and answers the run that measures the page with FAKE_MEASURE, by default no finding.
 FAKE_BROWSER = textwrap.dedent("""\
@@ -44,7 +55,10 @@ FAKE_BROWSER = textwrap.dedent("""\
         with open(os.environ["FAKE_RUNS"], "a+") as runs:
             runs.write("run\\n")
             runs.seek(0)
-            if len(runs.readlines()) == int(os.environ.get("FAKE_FAILED_RUN", "0")):
+            count = len(runs.readlines())
+            if "--dump-dom" in sys.argv and count == int(os.environ.get("FAKE_SILENT_RUN", "0")):
+                sys.exit(print("<html></html>"))
+            if count == int(os.environ.get("FAKE_FAILED_RUN", "0")):
                 for out in [a.split("=", 1)[1] for a in sys.argv if a.startswith("--print-to-pdf=")]:
                     open(out, "w").write("of the run that failed")
                 print("of the run that failed")
@@ -173,8 +187,9 @@ class Program(unittest.TestCase):
     def print_it(cls, text, *args, folder=None, browser=None, script=SCRIPT, **env):
         """Write the content as doc.html in `folder` and run the program on it."""
         folder = folder or cls.new_folder()
-        if "wide.svg" in text:
-            (folder / "wide.svg").write_text(WIDE, encoding="utf-8")
+        for name, drawing in (("wide.svg", WIDE), ("broken.svg", WIDE.replace("/>", ">"))):
+            if name in text:
+                (folder / name).write_text(drawing, encoding="utf-8")
         source = folder / "doc.html"
         source.write_text(text, encoding="utf-8")
         result = subprocess.run(
@@ -300,7 +315,12 @@ class RefusedContent(Program):
         (folder / "linked.png").symlink_to(folder.parent / "outside.png")
         (folder / "renamed.png").write_text("not an image")
         (folder / "notes.txt").write_text("private")
+        whole = {"half.png": LARGE_PNG, "half.jpg": b"\xff\xd8\xff" + b"x" * 90 + b"\xff\xd9", "half.webp": b"RIFF\x5c\0\0\0WEBP" + b"x" * 88}
+        for name, data in whole.items():
+            (folder / name).write_bytes(data[:len(data) // 2])
+        (folder / "bare.svg").write_text("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z'/></svg>")
         for source, why in {"../outside.png": "outside that folder", "linked.png": "outside that folder",
+                            **dict.fromkeys(whole, "cut short"), "bare.svg": "xmlns",
                             str(folder.parent / "outside.png"): "absolute path", "https://example.com/x.png": "address",
                             "data:image/png;base64,AAAA": "address", "renamed.png": "not the kind of image",
                             "notes.txt": "another extension", "absent.png": "does not exist"}.items():
@@ -348,8 +368,6 @@ class RefusedContent(Program):
         for name, wrong, right, at, said in (
                 ("timeline", line % (row % '<p class="figure">1</p>' + row % ""), line % (row % '<p class="figure">1</p>' + row % '<p class="figure"></p>'), 2,
                  '<div class="timeline-row">: has 3 cells and another row of its list has 4'),
-                ("items", '<ul class="items">\n%s</ul>' % (item % "" + item % '<span class="code">ABC-61</span>'),
-                 '<ul class="items">\n%s</ul>' % (item % '<span class="code"></span>' + item % '<span class="code">ABC-61</span>'), 1, '<li class="item">: has 1 cell and another row of its list has 2'),
                 ("table", table % "<tr><td>x</td><td>x</td></tr>\n", table % '<tr><td>x</td><td colspan="2">x</td></tr>\n', 2, "<tr>: fills 2 columns and another row of its table fills 3"),
                 ("table with a cell of two rows", table % '<tr><td rowspan="2">x</td><td>x</td><td>x</td></tr>\n<tr><td>x</td></tr>\n',
                  table % '<tr><td rowspan="2">x</td><td>x</td><td>x</td></tr>\n<tr><td>x</td><td>x</td></tr>\n<tr><td>x</td><td>x</td><td>x</td></tr>\n', 3, "<tr>: fills 2 columns")):
@@ -357,6 +375,11 @@ class RefusedContent(Program):
                 self.assertRefused(content(wrong), BODY_LINE + at, said, "leave the cell empty instead of leaving it out")
                 result = self.print_it(content(right))
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_item_starts_with_its_code(self):
+        wrong = {"no code": "<div>x</div>", "a text first": 'Load <span class="code">ABC-61</span>', "only text": "Two <b>bold</b> words", "nothing": ""}
+        self.refuse({name: ('<ul class="items"><li class="item">%s</li></ul>' % inner, '<li class="item">: does not start with its code', '<span class="code"></span>')
+                     for name, inner in wrong.items()})
 
     def test_keys(self):
         for name, text, line, said in (
@@ -467,10 +490,10 @@ class Delivery(Program):
                 self.assertIn("Page ?", page.read_text(encoding="utf-8"))
 
     def test_a_browser_that_fails_once_is_run_again(self):
-        for name, failed in (("printing", 1), ("measuring", 2)):
+        for name, failed in (("printing", {"FAKE_FAILED_RUN": "1"}), ("measuring", {"FAKE_FAILED_RUN": "2"}), ("no measure", {"FAKE_SILENT_RUN": "2"})):
             with self.subTest(name):
                 before, runs = set(self.temporary.iterdir()), self.new_folder() / "runs"
-                result = self.print_it(content("<p>x</p>"), FAKE_RUNS=str(runs), FAKE_FAILED_RUN=str(failed))
+                result = self.print_it(content("<p>x</p>"), FAKE_RUNS=str(runs), **failed)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(len(runs.read_text().splitlines()), 3)
                 self.assertEqual(len(page_sizes(result.folder / "doc.pdf")), 1)
@@ -529,6 +552,7 @@ class TextChecks(Program):
         places = {"a block": content("<p>By <b>Org</b>-A</p>"), "an address": content('<p><a href="https://org-a.example">Site</a></p>'),
                   "an id": content('<p id="org-a">x</p>'), "a key": content("<p>x</p>", footer="Org-A"),
                   "content that is not allowed": content('<p class="org-a">x</p>')}
+        self.assertEqual(self.print_it(content("<p>x</p>", lang="en-secret"), "--forbid", "secret", browser=self.top / "absent").returncode, 5)
         for name, text in places.items():
             with self.subTest(name):
                 result = self.print_it(text, "--forbid", "unused", "org-a", browser=self.top / "absent")
@@ -663,6 +687,18 @@ class Brands(Program):
                     self.assertRegex(result.stderr, "Sources: 2 facts read(?s:.*)ABC-77")  # a private code is no fact
                 self.assertEqual([path.name for path in result.folder.iterdir()], ["doc.html"])
 
+    def test_a_profile_whose_private_terms_cannot_be_read_stops_the_run_before_the_content(self):
+        home = Path(self.config())
+        for name, profile in {"not a list": '{"name": "x", "privateTerms": "zeta-corp"}', "not a text": '{"name": "x", "privateTerms": [["zeta-corp"]]}',
+                              "not JSON": '{"privateTerms": ["zeta-corp"],}'}.items():
+            with self.subTest(name):
+                (home / "hive/brands/org-a/brand.json").write_text(profile, encoding="utf-8")
+                result = self.print_it(content('<p class="zeta-corp">x</p>', issuer=None, brand="org-a"), "--source", self.top / "zeta-corp.md", XDG_CONFIG_HOME=str(home))
+                self.assertEqual(result.returncode, 2)
+                self.assertRegex(result.stderr, r"(?m)^line 6: .*brand\.json")
+                self.assertIn("The content was not checked", result.stderr)
+                self.assertNotIn("zeta", result.stderr)
+
     def test_a_private_term_in_the_name_of_a_file_never_comes_out(self):
         env = {"XDG_CONFIG_HOME": self.config(privateTerms=["zeta-corp"])}
         text = content("<p>x</p>", issuer=None, brand="org-a")
@@ -675,6 +711,7 @@ class Brands(Program):
         self.assertEqual(missing.returncode, 2)
         delivered = self.print_it(text, "--out", inside, **env)
         self.assertEqual(delivered.returncode, 0, delivered.stderr)
+        self.assertRegex(delivered.stdout, r"(?m)^doc\.pdf · 1 page")
         for result in (named, missing, delivered):
             self.assertNotIn("zeta-corp", (result.stdout + result.stderr).lower())
 
@@ -689,6 +726,25 @@ class Lists(Program):
         page = self.seen.read_text(encoding="utf-8")
         self.assertEqual(re.findall('<ul class="items" style="--code:([0-9]+)">', page), ["3", "10", "8", "8"])
         self.assertNotIn("--code", re.search("(?s)<html.*?<header", page).group().split("</style>")[-1])
+
+    def test_a_sentence_is_one_cell_where_the_look_gives_a_box_to_each_part(self):
+        sentence = "Two <b>bold</b> words, <code>ABC-1</code>"
+        whole = "Two <b>bold</b> words, <code>[^/]*ABC-1.*?</code>"
+        places = {
+            "item": ('<ul class="items"><li class="item"><span class="code"></span>%s</li></ul>', '<span class="code"></span><(\\w+)>%s</\\1></li>'),
+            "item with a detail": ('<ul class="items"><li class="item"><span class="code"></span>%s<small>x</small></li></ul>', '<span class="code"></span><(\\w+)>%s<small>x</small></\\1></li>'),
+            "track": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-row"><div class="track">%s</div></div></div>', '<div class="track"><(\\w+)>%s</\\1></div>'),
+            "block": ('<div class="schedule" data-periods="4"><div class="schedule-row"><span class="block" data-from="1" data-to="4">%s</span></div></div>', '<span class="block"[^>]*><(\\w+)>%s</\\1></span>'),
+            "tile": ('<div class="tiles"><div class="tile"><h3>x</h3>%s</div></div>', '<h3[^>]*>x</h3><(\\w+)>%s</\\1></div>'),
+            "heading of an area": ('<div class="scope"><section><h3>%s <span>9 h</span></h3></section></div>', '<h3[^>]*><(\\w+)>%s ?</\\1><span>9\\sh</span></h3>'),
+        }
+        for name, (body, wanted) in places.items():
+            with self.subTest(name):
+                result = self.print_it(content(body % sentence))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(self.seen.read_text(encoding="utf-8"), wanted % whole)
+        self.print_it(content("<p>x</p>", cover=COVER.replace("<p><b>Quote</b></p>", "<b>Quote</b> of October<br>Valid")))
+        self.assertRegex(self.seen.read_text(encoding="utf-8"), r"</span><(\w+)><b>Quote</b> of October<br>Valid</\1></div>")
 
 
 class Measuring(Program):
@@ -842,7 +898,7 @@ DEFECTS = {
                                      "start of sibling blocks, allowed: 1.5 px or less", "4 px between the tops of the same part of each block"),
     "faint text": (NOTE, ".note{ color:#999; }", 1, '<p class="note">', "contrast, allowed: 4.5:1 or more", r"2\.8\d:1, #999999 on #ffffff"),
     "dark text on a dark box": (DRAWING % (700, "box main", 400, "Rules"), "", 2, '<text class="name">', "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
-    "text whose end is on a dark shape": ('<p><svg viewBox="0 0 700 100">\n<circle class="box main" cx="220" cy="50" r="45"/>\n<text class="name" x="40" y="55">Reservations and rules</text>\n</svg></p>', "", 2, '<text class="name">',
+    "text whose end is on a dark shape": ('<p><svg viewBox="0 0 700 100">\n<circle cx="220" cy="50" r="45"/>\n<text class="name" x="40" y="55">Reservations and rules</text>\n</svg></p>', "", 2, '<text class="name">',
                                           "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
     "parts of a bar with one gray": ('<div class="units">\n<div class="area-1" data-count="2"></div>\n<div class="area-1" data-count="1"></div>\n</div>', "", 2, '<div class="area-1">',
                                      "contrast in gray, allowed: 1.2:1 or more, or a label on each", "1:1 between parts 1 and 2 of the bar"),
@@ -860,12 +916,19 @@ DEFECTS = {
                                '<p class="figure">1,204 of 3,404</p><span class="state good">Done</span></div></div>', "", 2, '<p class="figure">', "text under something else, allowed: nothing painted over it", '<span class="state good"> covers it'),
     "a shape over a text": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<text class="name" x="40" y="55">Reservations</text>\n<rect class="box" x="20" y="20" width="400" height="60"/>\n</svg></figure>', "", 1, '<text class="name">',
                             "text under something else, allowed: nothing painted over it", '<rect class="box"> covers it'),
-    "a shape over the foot of a text": ('<figure><svg viewBox="0 0 700 120" role="img" aria-label="x">\n<text class="name" x="40" y="55">Reservations</text>\n<circle class="box main" cx="75" cy="80" r="28.5"/>\n</svg></figure>', "", 1, '<text class="name">',
-                                        "text under something else, allowed: nothing painted over it", '<circle class="box main"> covers it'),
+    "a shape over the foot of a text": ('<figure><svg viewBox="0 0 700 120" role="img" aria-label="x">\n<text class="name" x="40" y="55">Reservations</text>\n<circle cx="75" cy="80" r="28.5"/>\n</svg></figure>', "", 1, '<text class="name">',
+                                        "text under something else, allowed: nothing painted over it", "<circle> covers it"),
     "an image over a text, far down the page": ("<p>x</p>" * 150 + '\n<p class="note">Rooms</p>\n<figure><img src="wide.svg" alt=""></figure>', "figure{ margin-top:-20mm; }", 1, '<p class="note">',
                                                  "text under something else, allowed: nothing painted over it", "<img> covers it"),
     "an amount away from its column": ('<table><tbody>\n<tr><td>x</td><td>x</td><td class="number">$10.00</td></tr>\n<tr><td>x</td><td>x</td><td class="number">$20.00</td></tr>\n'
                                        '<tr><td colspan="2">Total</td><td>$30.00</td></tr>\n</tbody></table>', "", 3, "<td>", "alignment of a column, allowed: 1.5 px or less", r"[\d.]+ px apart by the \w+ edge in column 3 of its table"),
+    "a total under the column of the names": ('<table><tbody>\n<tr><td>One</td><td>x</td><td class="number">$10.00</td></tr>\n<tr><td>Two</td><td>x</td><td class="number">$20.00</td></tr>\n'
+                                             '<tr><td>Total</td><td colspan="2">MXN 30.00</td></tr>\n</tbody></table>', "", 3, "<td>", "alignment of a column, allowed: 1.5 px or less", r"[\d.]+ px apart by the \w+ edge in column 3 of its table"),
+    "a text longer than its circle": ('<figure><svg viewBox="0 0 700 200" role="img" aria-label="x">\n<circle class="box" cx="100" cy="100" r="60"/>\n<text class="name middle" x="100" y="105">Reservations and rules</text>\n</svg></figure>', "", 2, '<text class="name middle">',
+                                      "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "a text past the sides of a diamond and not its corners": ('<figure><svg viewBox="0 0 700 200" role="img" aria-label="x">\n<polygon class="box" points="200,20 380,100 200,180 20,100"/>\n<text class="name middle" x="200" y="60">Reservations and rules</text>\n</svg></figure>', "", 2, '<text class="name middle">',
+                                                               "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
+    "an image that draws nothing": ('<figure>\n<img src="broken.svg" alt="x"></figure>', "", 1, "<img>", "image, allowed: one the browser can draw", "it draws nothing"),
     "a text across the edge of a box": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<rect class="box" x="200" y="20" width="200" height="60"/>\n<text class="name" x="220" y="23">Reservations</text>\n</svg></figure>', "", 2, '<text class="name">',
                                  "text past its box, allowed: inside its box", r"[\d.]+ px past the edge of its box"),
     "a text that leaves an inner box": ('<figure><svg viewBox="0 0 700 200" role="img" aria-label="x">\n<rect class="box zone" x="20" y="20" width="600" height="160"/><rect class="box" x="100" y="50" width="100" height="60"/>\n'
@@ -954,6 +1017,15 @@ class MeasuredDefects(Program):
             "a drawing that cuts what is outside": '<p><svg viewBox="0 0 700 100"><rect class="box" x="600" y="20" width="300" height="60"/></svg></p>',
             "a table with a cell of two rows": ('<table><tbody><tr><td rowspan="2">Rooms</td><td>x</td><td class="number">$10.00</td></tr><tr><td>x</td><td class="number">$2.00</td></tr>'
                                                  '<tr><td colspan="2">Total</td><td class="number">$12.00</td></tr></tbody></table>'),
+            "cells over several columns": (
+                '<table><thead><tr><th>x</th><th>x</th><th colspan="2">2026</th></tr></thead><tbody><tr><td colspan="4"><b>2025</b></td></tr><tr><td>One</td><td>x</td><td>x</td><td class="number">$10.00</td></tr>'
+                '<tr><td>Note</td><td colspan="3">12 days and 3 visits are agreed with the client</td></tr><tr><td>Note</td><td colspan="2">12 days</td><td class="number">$2.00</td></tr>'
+                '<tr><td colspan="3" class="number">Total</td><td class="number">$12.00</td></tr><tr><td>Total</td><td colspan="3" class="number">$12.00 MXN</td></tr></tbody></table>'),
+            "labels inside round pieces and beside them": (
+                '<figure><svg viewBox="0 0 700 200" role="img" aria-label="x"><circle class="box" cx="100" cy="100" r="60"/><text class="name middle" x="100" y="105">Rooms</text>'
+                '<ellipse class="box" cx="300" cy="100" rx="90" ry="50"/><text class="name middle" x="300" y="105">Reservations</text><text class="detail" x="372" y="62">rules</text>'
+                '<polygon class="box" points="500,20 590,100 500,180 410,100"/><text class="name middle" x="500" y="105">Rooms</text>'
+                '<path class="box" d="M610 60a40 12 0 0 1 80 0v80a40 12 0 0 1 -80 0z"/><text class="name middle" x="650" y="110">Mail</text></svg></figure>'),
             "labels beside a wire and on the edge of a zone": (
                 '<figure><svg viewBox="0 0 700 200" role="img" aria-label="x"><rect class="box zone" x="20" y="60" width="600" height="120"/><rect class="box" x="60" y="45" width="200" height="30"/><text class="name" x="70" y="65">Reservations</text>'
                 '<rect class="box" x="60" y="100" width="100" height="50"/><text class="name" x="70" y="130">Web</text><path class="wire" d="M160 125 H400"/><text class="detail" x="200" y="118">every hour</text>'
@@ -970,6 +1042,12 @@ class MeasuredDefects(Program):
         for name, result in self.side_by_side(documents).items():
             with self.subTest(name):
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_large_image_is_measured(self):
+        folder = self.new_folder()
+        (folder / "large.png").write_bytes(LARGE_PNG)
+        result = self.print_it(content('<figure><img src="large.png" alt="x"></figure>'), folder=folder, browser=self.real)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_an_image_past_the_margin_stops_the_delivery(self):
         result = self.print_it(content('<figure><img src="wide.svg" alt="x"></figure>'), script=self.seeded("img{ max-width:none; }"), browser=self.real)
@@ -991,19 +1069,30 @@ class MeasuredDefects(Program):
         text = re.sub("(?m)^issuer: .*", "brand: org-a", (SKILL / "assets/print/examples/quote-project.html").read_text(encoding="utf-8"))
         parts = content('<div class="units">\n<div class="area-1" data-count="2"></div>\n<div class="area-2" data-count="1"></div>\n</div>', issuer=None, brand="org-a")
         near, symbol = self.seeded(".cover h1{ position:relative; left:100mm; }"), content("<p>x</p>", issuer=None, brand="org-a")
-        mark = lambda shape: {"XDG_CONFIG_HOME": self.config(logos={"mark": "mark.svg"}, files={"mark.svg": SVG % ("9 9", shape)})}
+        corner = self.seeded(".cover h1{ position:absolute; top:14mm; right:3mm; }")
+        mark = lambda shape, size="9 9": {"XDG_CONFIG_HOME": self.config(logos={"mark": "mark.svg"}, files={"mark.svg": SVG % (size, shape)})}
         colors = lambda deep, **more: {"XDG_CONFIG_HOME": self.config(colors={"deep": deep}, **more)}
+        logo = lambda *shapes: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={"onDark": "logo.svg"}, files={
+            "logo.svg": SVG % ("9 3", "".join("<path fill='%s' d='%s'/>" % shape for shape in shapes))})}
+        whole, start, end = "M0 0h9v3H0z", "M0 0h6v3H0z", "M6 0h3v3H6z"
         results = self.side_by_side({
             "neutral": (text, SCRIPT, colors("#1f2a37")), "red": (text, SCRIPT, colors("#8a1f1f")), "amber": (text, SCRIPT, colors("#7a4a00")),
             "areas with one gray": (parts, SCRIPT, colors("#1f2a37", areas=["#5a2d82", "#5a2d82"])),
             "symbol under the title": (symbol, near, mark("<path fill='#345' d='M0 0h9v9H0z'/>")),
-            "symbol beside the title": (symbol, near, mark("<path fill='#345' d='M8 0h1v1H8z'/>"))})
+            "symbol beside the title": (symbol, near, mark("<path fill='#345' d='M8 0h1v1H8z'/>")),
+            "narrow symbol": (symbol, corner, mark("<path fill='#345' d='M0 0h1v6H0z'/>", "1 6")),
+            "flat symbol": (symbol, corner, mark("<path fill='#345' d='M0 0h6v1H0z'/>", "6 1")),
+            "light logo": (symbol, SCRIPT, logo(("#dddddd", whole))), "dark logo": (symbol, SCRIPT, logo(("#111111", whole))),
+            "logo for a light page": (symbol, SCRIPT, logo(("#111111", start), ("#8fe230", end))),
+            "logo with a tile of the color of the cover": (symbol, SCRIPT, logo(("#1f2a37", start), ("#8fe230", end)))})
         pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
-        for name in ("neutral", "red", "amber", "symbol beside the title"):
+        for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "logo with a tile of the color of the cover"):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 0, results[name].stderr)
-                self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), 1 if "symbol" in name else pages)
-        for name, said in (("areas with one gray", "contrast in gray"), ("symbol under the title", "text over the drawing of the cover")):
+                self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), pages if name in ("neutral", "red", "amber") else 1)
+        for name, said in (("areas with one gray", "contrast in gray"), ("symbol under the title", "text over the drawing of the cover"),
+                           ("narrow symbol", "text over the drawing of the cover"), ("flat symbol", "text over the drawing of the cover"),
+                           ("dark logo", "logo, allowed: half of it or more at 3:1 against the cover"), ("logo for a light page", "33 % of it can be seen on the cover")):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 5, results[name].stderr)
                 self.assertIn(said, results[name].stderr)

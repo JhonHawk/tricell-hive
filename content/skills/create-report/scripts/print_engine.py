@@ -63,11 +63,11 @@ class PrintError(Exception):
     """The browser failed, or wrote something this module cannot read."""
 
 
-def run_browser(browser, page, stem, work, options):
+def run_browser(browser, page, stem, work, options, awaited=b""):
     """Open the page with a new profile inside `work`; return what the browser wrote and the folder of the run.
 
-    `options(folder)` gives the arguments of a run that writes to that folder. A browser that ends with an error is
-    run once more: a loaded computer can make it end itself after it has done its work. Raise PrintError.
+    `options(folder)` gives the arguments of a run that writes to that folder. A browser that ends with an error, or
+    without the `awaited` bytes in what it wrote, is run once more: on a loaded computer it can end too soon. Raise PrintError.
     """
     for folder in (work / "run-1", work / "run-2"):  # nothing of a failed run reaches the next one
         profile = folder / "profile"
@@ -82,10 +82,14 @@ def run_browser(browser, page, stem, work, options):
                    "--user-data-dir=%s" % profile, *options(folder), source.as_uri()]
         try:
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except OSError as error:
             raise PrintError(str(error)) from error
-        if result.returncode == 0:
+        except subprocess.TimeoutExpired as error:
+            raise PrintError("the browser did not finish in %d seconds; a drawing with too many shapes can take that long" % error.timeout) from error
+        if result.returncode == 0 and awaited in result.stdout:
             return result.stdout, folder
+    if result.returncode == 0:
+        raise PrintError("the browser did not finish measuring the page")
     said = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
     raise PrintError("the browser exited with code %d%s" % (result.returncode, ": " + said[-1] if said else ""))
 
@@ -123,12 +127,10 @@ def measure(browser, render, stem, pages=1):
     work = Path(tempfile.mkdtemp(prefix="print-measure-"))
     try:
         said, _ = run_browser(browser, render(script), stem, work,
-                              lambda _: ("--window-size=1000,1400", "--virtual-time-budget=20000", "--dump-dom"))
+                              lambda _: ("--window-size=1000,1400", "--virtual-time-budget=20000", "--dump-dom"), fence.encode() + b"<")
     finally:
         shutil.rmtree(str(work), ignore_errors=True)
-    found = re.search("%s([A-Za-z0-9+/=]*)%s" % (fence, fence), said.decode("utf-8", errors="replace"))
-    if found is None:
-        raise PrintError("the browser did not finish measuring the page")
+    found = re.search("%s([A-Za-z0-9+/=]*)%s<" % (fence, fence), said.decode("utf-8", errors="replace"))
     result = json.loads(base64.b64decode(found.group(1)).decode("utf-8"))
     if "error" in result:
         raise PrintError("the page could not be measured: %s" % result["error"])
@@ -285,6 +287,13 @@ def embedded_image(name, folder):
              "webp": data[:4] == b"RIFF" and data[8:12] == b"WEBP", "svg+xml": b"<svg" in data}
     if not known[kind]:
         raise ValueError("is not the kind of image its extension says")
+    if kind == "svg+xml" and b"http://www.w3.org/2000/svg" not in data:
+        raise ValueError('needs xmlns="http://www.w3.org/2000/svg" in its <svg>, or the browser draws nothing')
+    # What closes each file; that of a JPEG is looked for past the small copy its head can hold.
+    whole = {"png": b"IEND" in data, "jpeg": b"\xff\xd9" in data[len(data) // 2:],
+             "webp": int.from_bytes(data[4:8], "little") + 8 <= len(data), "svg+xml": True}
+    if not whole[kind]:
+        raise ValueError("is cut short")
     return "data:image/%s;base64,%s" % (kind, base64.b64encode(data).decode("ascii"))
 
 
