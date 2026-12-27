@@ -19,7 +19,7 @@ From the second version on, allow one more page for what changed.
 
 ## Ask when missing
 
-Who receives it, with name and position; who issues it and who signs it; the currency, and whether the amounts include tax; until when it is valid; the payments and what triggers each one. Without an estimate, ask for the hours or the price. Never assume an amount, a discount, a rate or a date.
+Who receives it, with name and position; who issues it and who signs it; the currency, and whether the amounts include tax; until when it is valid; the payments and what triggers each one; the warranty, the days to review a delivery and what is left out, in a project. Without an estimate, ask for the hours or the price. Never assume an amount, a discount, a rate or a date.
 
 ## Project quote, in this order
 
@@ -39,6 +39,8 @@ Who receives it, with name and position; who issues it and who signs it; the cur
 3. **What the reader gets**, in 4 points at most, each a result for them.
 4. **Conditions**, tax data of the issuer included when the reader needs it to pay.
 5. **What is needed to start**, as one question or one action, and the signatures.
+
+A change with its own dates or more than one payment takes a second page, `pages: 2`, with the schedule and the payments of the project quote before the conditions.
 
 ## Check the figures
 

@@ -53,11 +53,12 @@ h2 .count,h3 .count{ font-weight:500; color:var(--accent); margin-left:3pt; }
 /* Cover: the one strong gesture of the document */
 .cover{ position:relative; overflow:hidden; margin:0 calc(-1 * var(--edge)) calc(7mm * var(--gap)); padding:calc(5mm + 6mm * var(--gap)) var(--edge) calc(9mm * var(--gap)); background:var(--deep); color:#fff; break-inside:avoid; }
 .cover > *{ position:relative; } .cover > .cover-art{ position:absolute; top:0; right:0; width:90mm; height:66mm; overflow:visible; }
-.cover > img.cover-art{ top:-7mm; right:-19mm; width:92mm; height:92mm; object-fit:contain; object-position:right top; } .cover:has(> .cover-split) > img.cover-art{ top:-24mm; right:-19mm; width:62mm; height:62mm; }
+/* The symbol of a brand, cropped by a part of its own size, so a narrow or a flat one stays on the page. */
+.cover > img.cover-art{ width:auto; height:92mm; max-width:92mm; object-fit:contain; object-position:right 20%; transform:translate(23%,-7.6%); } .cover:has(> .cover-split) > img.cover-art{ height:62mm; max-width:62mm; object-position:right 60%; transform:translate(34%,-38.7%); }
 .art-hi{ fill:var(--hi); } .art-key{ fill:var(--key); } .art-mid{ fill:var(--area-5); } .art-wire{ fill:none; stroke:var(--on2); stroke-width:1.1; stroke-opacity:.5; }
 .masthead{ display:flex; align-items:center; gap:5mm; font-size:8.8pt; line-height:1.45; color:var(--on2); margin-bottom:calc(9mm * var(--gap)); } .masthead b{ color:#fff; }
 .masthead p{ margin:0; border-left:.8pt solid rgba(255,255,255,.28); padding-left:5mm; }
-.masthead .logo{ display:block; height:10.5mm; width:auto; max-width:62mm; } .masthead .wordmark{ font:600 19pt/1.05 var(--display); letter-spacing:-.015em; color:#fff; max-width:62mm; text-wrap:balance; }
+.masthead .logo{ display:block; height:10.5mm; width:auto; max-width:62mm; object-fit:contain; object-position:left center; } .masthead .wordmark{ font:600 19pt/1.05 var(--display); letter-spacing:-.015em; color:#fff; max-width:62mm; text-wrap:balance; }
 .cover > h1,.cover > .subtitle,.cover > .cover-text{ max-width:132mm; }
 .title-1{ font-size:48pt; } .title-2{ font-size:42pt; } .title-3{ font-size:35pt; } .title-4{ font-size:31pt; } .title-5{ font-size:26pt; }
 .subtitle{ font:500 20pt/1.2 var(--display); letter-spacing:-.005em; margin:calc(2mm * var(--gap)) 0 0; text-wrap:balance; }

@@ -39,6 +39,7 @@ import datetime
 import difflib
 import html
 import importlib.util
+import itertools
 import re
 import shutil
 import sys
@@ -518,6 +519,10 @@ def data_problems(node):
     if timeline:
         dates = (timeline.data["start"], timeline.data["end"]) if {"start", "end"} <= set(timeline.data) else None
         yield from order_problems(data, dates, "the dates of its timeline, %s to %s")
+    if "item" in names:
+        first = next((child for child in node.children if isinstance(child, Node) or child.strip()), None)
+        if not isinstance(first, Node) or "code" not in first.classes:
+            yield 'does not start with its code; write <span class="code"></span> when it has none'
     counts = {"flow-steps": (3, 5, "steps"), "milestones": (0, 3, "milestones"), "panel-columns": (1, 3, "columns"),
               "track": (0, 2, "periods"), "tile": (1, 4, "blocks besides its tile-foot")}
     if node.inside("strip"):
@@ -558,17 +563,36 @@ def table_rows(table):
             held = [(down - 1, across) for down, across in held + [(span(cell, "rowspan"), span(cell, "colspan")) for cell in row.nodes()] if down > 1]
 
 
-def cells_of(row):
-    """The cells a row of a grid has: its elements, and each text between them."""
-    kinds = [isinstance(child, str) for child in row.children if not isinstance(child, str) or child.strip()]
-    return len([at for at, is_text in enumerate(kinds) if not is_text or not at or not kinds[at - 1]])
+# What the look gives a box to each child of: an element by its class, or by its tag inside a component.
+BOXES = {"item", "timeline-row", "track", "block", "tile", "tile-foot", "heading-row", "masthead"}
+BOXES_IN = {"li": ("cards", "index"), "h3": ("scope", "requirements")}
+PHRASE = INLINE - {"span", "img", "svg"}
+
+
+def boxes_of(node):
+    """The children of such a component by box. A text and the inline elements beside it are one, and so is all that follows the code of an item."""
+    if "item" in node.classes:
+        code = next(at for at, child in enumerate(node.children, 1) if isinstance(child, Node))
+        groups = [node.children[:code], node.children[code:]]
+    else:
+        in_text = lambda child: isinstance(child, str) or (
+            child.tag in PHRASE and not child.classes and not (child.tag == "small" and any(map(child.inside, SECOND_LINE))))
+        groups = []
+        for joined, run in itertools.groupby(node.children, in_text):
+            run = list(run)
+            whole = joined and any(isinstance(child, str) and child.strip() for child in run)
+            groups += [run] if whole else [[child] for child in run]
+    return [group for group in groups if any(isinstance(child, Node) or child.strip() for child in group)]
+
+
+def gives_boxes(node):
+    return bool(BOXES & set(node.classes)) or any(node.inside(name) for name in BOXES_IN.get(node.tag, ()))
 
 
 def uneven_rows(node):
     """The rows of a table or a list that leave out a cell, which moves the ones after it to another column."""
     groups = [(list(table_rows(node)), "fills %s and another row of its table fills %d", "column")] if node.tag == "table" else []
-    groups += [([(row, cells_of(row)) for row in node.nodes() if name in row.classes], "has %s and another row of its list has %d", "cell")
-               for name in ("item", "timeline-row")]
+    groups.append(([(row, len(boxes_of(row))) for row in node.nodes() if "timeline-row" in row.classes], "has %s and another row of its list has %d", "cell"))
     for rows, said, what in groups:
         most = max([count for _, count in rows] or [0])
         for row, count in rows:
@@ -677,11 +701,9 @@ def read_document(raw, folder, brand=None, brand_error=None):
 
 # Inline elements that base.css prints as blocks of their own, by the class of their parent.
 OWN_LINE = {"choices", "schedule-head", "schedule-row"}
-# Components whose <b> is a line of its own, those whose <small> is, and those that put each child in a box.
+# Components whose <b> is a line of its own, and those whose <small> is.
 FIRST_LINE = ("flow-steps", "share-bar", "units", "column-chart", "milestones", "phases")
-SECOND_LINE = ("item", "timeline-name")
-BOXES = {"item", "timeline-row", "track", "tile-foot", "heading-row", "masthead"}
-BOXES_IN = {"li": ("cards", "index"), "h3": ("scope", "requirements")}  # the same, by the tag inside the component
+SECOND_LINE = ("item", "timeline-name", "requirements")
 
 
 def is_apart(node):
@@ -693,11 +715,10 @@ def is_apart(node):
 def is_spaced(node):
     """Whether base.css prints an inline element away from the text beside it, on its own line or in its own box."""
     within = lambda names: any(node.inside(name) for name in names)
-    return bool(BOXES & set(node.parent.classes)) or "count" in node.classes or (
+    return (gives_boxes(node.parent) and any(group == [node] for group in boxes_of(node.parent))) or "count" in node.classes or (
         node.tag == "b" and within(FIRST_LINE + ("legend",))) or (node.tag == "i" and within(("legend",))) or (
         node.tag == "small" and (within(SECOND_LINE) or node.inside_tag("td") is not None)) or (
-        node.tag == "em" and within(("compare",))) or within(BOXES_IN.get(node.parent.tag, ())) or (
-        node.tag == "b" and "label" in node.parent.classes and within(("severity",))) or (
+        node.tag == "em" and within(("compare",))) or (node.tag == "b" and "label" in node.parent.classes and within(("severity",))) or (
         "key" in node.classes and within(("finding",))) or "evidence" in node.classes
 
 
@@ -718,7 +739,7 @@ def passages(document):
     """Every text the reader gets, in the order of the file."""
     clean = lambda text: " ".join(PAGE_OF.sub("?", text).split())
     found = [Passage(document.key_lines[name], "the key " + name, clean(document.keys[name]), False)
-             for name in ("title", "issuer", "footer") if name in document.keys]
+             for name in ("lang", "title", "issuer", "footer") if name in document.keys]
     if document.brand:
         found.insert(0, Passage(document.key_lines["brand"], "the name in the brand profile", document.brand.name, False))
     if clean(own_text(document.root)):
@@ -777,6 +798,9 @@ def lay_out(document):
     for at, part in enumerate(document.parts, 1):
         part.mark("part-%d" % at)
     measure_codes(root)
+    for node in list(root.walk()):
+        if gives_boxes(node):
+            join_sentences(node)
     for node in root.walk():
         names, data = node.classes, node.data
         for name in AS_WRITTEN:
@@ -826,6 +850,16 @@ def lay_out(document):
         node.children = [UNIT.sub("\\1\u00a0", child) if isinstance(child, str) else child for child in node.children]
     keep_codes_whole(root)
     return dict(document.brand.variables) if document.brand else {}
+
+
+def join_sentences(node):
+    """Put each box of a component that holds more than one part in one element, or the look would spread its words."""
+    boxes = boxes_of(node)
+    node.children = []
+    for box in boxes:
+        home = node.add(Node("data")) if len([child for child in box if isinstance(child, Node) or child.strip()]) > 1 else node
+        for child in box:
+            home.add(child)
 
 
 def measure_codes(root):
@@ -1060,7 +1094,7 @@ def pdf_findings(document, printed, goal):
     css = (engine.ASSETS / "fonts.css").read_text(encoding="utf-8")
     families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
     bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
-    found = [Finding(TYPEFACE, "the PDF", shown(font), ", ".join(families)) for font in printed.pdf.fonts
+    found = [Finding(TYPEFACE, "the PDF", "%s, for a character those lack or for live text in an SVG image" % shown(font), ", ".join(families)) for font in printed.pdf.fonts
              if not bare(font).startswith(tuple(map(bare, families)))]
     found += bookmark_findings(heading_texts(document, printed.numbers), printed.pdf.outline)
     found += [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, name), "the PDF does not say its page", "an id on a heading or a block")
@@ -1100,6 +1134,11 @@ def refuse(head, findings, extra):
     return 5
 
 
+def named(path):
+    """A path for a message; only its name when a folder of it holds a private term, since half a path opens nothing."""
+    return path if masked(str(path)) == str(path) else path.name
+
+
 def spacing(printed):
     """The spacing of a printed document, by the pages of its sections when they differ."""
     levels = printed.levels
@@ -1135,6 +1174,7 @@ def main(argv=None):
                         help="words that must not be in the document; messages name them by number and never repeat them")
     parser.add_argument("--browser", help="browser executable or command to use; skips the search")
     args = parser.parse_args(argv)
+    engine.clean_up_when_stopped()
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="backslashreplace")
 
@@ -1160,7 +1200,11 @@ def main(argv=None):
         return 2
     # Before any message or source: none may repeat a private term of the profile.
     brand, brand_error = read_brand(raw)
-    private_terms.extend(("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else brand_error.private_terms if brand_error else [], 1))
+    if brand_error and brand_error.private_terms is None:
+        problems = [(read_keys(raw)[1]["brand"], text) for text in str(brand_error).splitlines()]
+        say(*refusal(Reading(None, problems, []), source), "The content was not checked: a message could repeat a private term that this profile holds.")
+        return 2
+    private_terms.extend(("privateTerms, item %d" % at, term) for at, term in enumerate((brand or brand_error).private_terms if brand or brand_error else [], 1))
     try:
         facts = text_checks.read_sources([path for paths in args.source for path in paths], private_terms) if args.source else []
     except text_checks.SourceError as error:
@@ -1185,10 +1229,10 @@ def main(argv=None):
     def leave_page(reason, code):
         engine.put(render([0], {}).encode("utf-8"), fallback)
         say("%s. No PDF was written." % reason,
-            "The printable page is at %s: open it in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % fallback,
+            "The printable page is at %s: open it in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % named(fallback),
             "It was not measured: check its pages%s%s." % (
                 ", %d allowed" % goal if goal else "", ", and the page numbers that read “?”" if document.targets else ""),
-            *(["%s is from an earlier run." % pdf] if pdf.exists() else []))
+            *(["%s is from an earlier run." % named(pdf)] if pdf.exists() else []))
         return code
 
     work = Path(tempfile.mkdtemp(prefix="print-report-"))
@@ -1203,19 +1247,19 @@ def main(argv=None):
             printed = engine.print_fitted(browser, render, source.stem, made, lowest_levels(goal), starts, document.targets, goal)
             measures = engine.measure(browser, lambda script: render(printed.levels, printed.numbers, script), source.stem, len(printed.pdf.sizes))
         except engine.PrintError as error:
-            return leave_page(str(error), 4)
+            return leave_page("%s. Run it again, since a loaded computer can stop the browser too soon" % error, 4)
         failed = measured_findings(document, measures) + pdf_findings(document, printed, goal)
         if printed.pdf.scale < .995 and not any("past the page margin" in finding.check for finding in failed):  # one of those is its cause
             failed.append(Finding(SCALE, "the PDF", "every page prints at %d %% because something passes the page" % (100 * printed.pdf.scale), "100 %"))
         if failed:
             rejected = True
-            return refuse(["%s was not delivered: %s." % (pdf, counted(failed)), "The rejected PDF is at %s" % made], failed, sources)
+            return refuse(["%s was not delivered: %s." % (named(pdf), counted(failed)), "The rejected PDF is at %s" % made], failed, sources)
         try:
             engine.put(made.read_bytes(), pdf)
         except OSError as error:
-            return leave_page("cannot write %s: %s" % (pdf, error.strerror or error), 4)
+            return leave_page("cannot write %s: %s" % (named(pdf), error.strerror or error), 4)
         count = len(printed.pdf.sizes)
-        lines = ["%s · %d page%s · %s · %s" % (pdf, count, "" if count == 1 else "s", paper, spacing(printed))]
+        lines = ["%s · %d page%s · %s · %s" % (named(pdf), count, "" if count == 1 else "s", paper, spacing(printed))]
         if printed.pdf.browser is not None and printed.pdf.browser < FOOTER_SINCE:
             lines.append("Warning: this browser is version %d and prints no footer; %d or later does." % (printed.pdf.browser, FOOTER_SINCE))
         print(engine.capped([masked(line) for line in lines], "print-report"))
