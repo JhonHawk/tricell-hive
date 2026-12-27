@@ -10,8 +10,52 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
 ### Changed
 
+- Hive's session hooks now put the text of `~/.config/hive/HIVE.local.md` and of
+  the repository's `HIVE.local.md` in the model's context, early in a session
+  and after a compaction, on Claude Code, Codex and Grok. Before, that depended
+  on the agent reading them. The text takes at most 8,000 bytes: a file that
+  does not fit, or that is a symbolic link, is named for the agent to read, and
+  one with a line that looks like a secret is named so the agent tells you. Run
+  `hive update` and restart open sessions; Codex may ask you to approve the
+  changed hook again in `/hooks` (#590).
+- Before sending an email or a chat message for you, the agent shows the
+  account, every recipient, the subject, the attachments and the full text, and
+  sends it only after your next message approves that preview.
+- The code review now depends on the change's risk. A risky change, or one that
+  changes behavior without adding or changing a test, gets a second,
+  independent review. Any other gets one, except a change you validate yourself
+  before it is published, since that check replaces the review. The review
+  question asks only which mechanism runs it.
+- The request to validate a screen, and its delivery report, list for each flow
+  the states and the actions off its intended path that the walk exercised, and
+  what it did not cover and why. The review of a risky change lists what depends
+  on each symbol it alters and names each dependent that no run reached.
+- A step of a screen counts as checked only with the input its users give, such
+  as clicks and typing, not with a script that runs in the page. After the steps
+  pass, the agent walks each changed flow again with at least two actions off
+  its intended path, such as cancelling or reloading midway.
+- A pull request fills the repository's template when it has one.
+- The names a diagram or a design document introduces, such as services, topics
+  and tables, are in English too, also in a document written for a customer. A
+  name that already exists in the customer's systems keeps its language.
+- When starting, serving or checking a project needs an environment variable, a
+  flag or two or more steps, the agent keeps them in a local script that checks
+  each precondition first and names what is missing. The line of
+  `HIVE.local.md` names that script.
+- A form may keep its submit control disabled until it is valid, as long as it
+  shows what enables it. Before, the UX review asked for an enabled one.
+- `create-design` lays out the crops of a screen's states in a grid below the
+  row of screens. In the row, a view with many dialogs grew ten dialogs wide.
+- A close takes less time and prints less. Its branch cleanup lists the remote's
+  branches once instead of once per merged pull request, and prints a summary of
+  about 20 lines instead of its whole result (`--json` prints it). The close no
+  longer offers again what the delivery report already offered.
+- The global guidance and the flow skills lost the claims that repeated the rule
+  of another file or that no failure, source or reason supported.
 - A plan now reaches the place where its result is real: the one you name, such
   as QA or production, or the last place where a criterion has to be observed.
   When that place comes after the merge, or a task touches a system outside the
@@ -121,28 +165,13 @@ raise the minor or the patch version.
   scope includes. The same answer says whether an effect the table does not
   name extends the scope, when it acts on the same target, can be reverted,
   exposes no data, widens no access and stays within the ceiling, or stops the
-  work; a warned case the table does
-  not name always stops. An approved scope is not asked again during the build
-  or at `flow-deploy` step 4. A round of one decision that follows another
-  names the answer it waited on, `tasks.py status-set "Ready for flow-build"`
-  refuses a plan whose `## Effects` holds a scope left unanswered, and
-  `--audit-gates` reports `authorization_like` questions and
+  work, which asks for it once, with the remaining tasks that take it; a warned
+  case the table does not name always stops. An approved scope is not asked
+  again during the build or at `flow-deploy` step 4. A round of one decision
+  that follows another names the answer it waited on, `tasks.py status-set
+  "Ready for flow-build"` refuses a plan whose `## Effects` holds a scope left
+  unanswered, and `--audit-gates` reports `authorization_like` questions and
   `single_decision_runs`.
-- `jetbrains-inspect` no longer copies the repository for WebStorm and
-  DataGrip. It generates a JetBrains project in the temporary folder whose
-  content root is the repository, excluding the folders Git ignores (except
-  `node_modules`), the repository's `.idea`, the secrets folders, linked
-  folders and the `.env*` and credential files, and passes the uncommitted
-  changes as a `-scope` file pattern, so the IDE runs no Git command and
-  writes nothing in the repository. IntelliJ IDEA, Android Studio, GoLand and
-  PyCharm keep the copy-on-write clone, since GoLand's module sync wrote a
-  missing `go.sum` entry into the tree. The summary also leaves out and counts the findings in
-  files Git ignores and, for the changes, those in other files.
-
-- `jetbrains-inspect` with no path on a tree without uncommitted changes no
-  longer reports zero findings: no IDE runs, the script lists the project
-  folders an installed IDE inspects, and the skill asks which one to inspect,
-  or the whole repository.
 
 - The gate questions (delivery mode, code review, security review and
   validation) carry their own ID, `G1`, `G2`… numbered through the session,
@@ -231,9 +260,9 @@ raise the minor or the patch version.
   the prose rule already applies when a commit message, pull request text or
   documentation is written. The blast-radius pass runs only for a risky
   candidate or one that changes or deletes a symbol code outside the diff
-  uses. The naming-language pass runs before the reviews only when the code review
-  is a host's native command; with `hive-review-code`, which checks the names
-  a change introduces, Verify acts on each name that review reports.
+  uses. The naming-language pass runs before the reviews only when no
+  `hive-review-code` review runs; that review checks the names a change
+  introduces, and Verify acts on each one it reports.
 - On Claude Code, the implementation roles (`hive-build-frontend`,
   `hive-build-mobile`, `hive-build-owner` and the new `hive-build-code`) run
   on Opus at medium effort instead of Sonnet at medium effort, since Anthropic measured Opus 5.5 at
@@ -397,9 +426,6 @@ raise the minor or the patch version.
   `git status` show, and turns a reviewer finding that names a failure the build
   can introduce or a consumer the plan missed into a criterion, a `Locations:`
   entry or a `Verification:` line.
-- An effect no approved class foresaw, arriving in attended work, is asked once
-  as a new class with the remaining tasks that take it, instead of one effect
-  at a time. The cases that keep their own question do not change.
 - The round of fixes now fixes every confirmed finding that names a concrete
   failure scenario, or the project standard it violates, when the fix stays in
   files the change already changed and adds no task, dependency or effect,
@@ -453,13 +479,18 @@ raise the minor or the patch version.
 
 - The `jetbrains-inspect` skill, which runs only when you type its command or
   name it. It runs the code inspections of the JetBrains IDEs installed on a
-  Mac, such as WebStorm or GoLand, with no IDE window open, on a copy-on-write
-  clone of the repository and with a temporary copy of the IDE's settings, so
-  neither the repository nor the IDE keeps any trace. Its script picks one
-  installed IDE per technology of the uncommitted changes or of a named folder
-  and prints a summary of at most 8 KB, with the full report in a folder it
-  names. Its own profile turns off grammar and spelling checks unless the
-  project has one.
+  Mac, such as WebStorm or GoLand, with no IDE window open and a temporary copy
+  of the IDE's settings. IntelliJ IDEA, Android Studio, GoLand and PyCharm open
+  a copy-on-write clone of the repository. WebStorm and DataGrip open a project
+  generated in the temporary folder, which reads the repository and leaves out
+  the folders Git ignores (except `node_modules`), the secrets folders and the
+  `.env*` and credential files. Neither the repository nor the IDE keeps any
+  trace. Its script picks one installed IDE per technology of the uncommitted
+  changes or of a named folder; with neither, it lists the folders it can
+  inspect and the skill asks which. It prints a summary of at most 8 KB, which
+  counts and leaves out the findings in files Git ignores, with the full report
+  in a folder it names. Its own profile turns off grammar and spelling checks
+  unless the project has one.
 - `git_state.py commit` refuses a new file that Git ignores, even one already
   forced into the index, or that lies in `_support/workspace/`,
   `_support/evidence/` or a top-level `evidence/` folder that no `.gitignore`
@@ -584,6 +615,14 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- `hive view work` follows one session through several folders of the same
+  project, such as a checkout and its worktrees. Opening a work again from a
+  second folder used to leave a step that nothing could settle, and two of them
+  blocked every new publication on the machine. The journal it writes has a new
+  version that `hive` 0.10.2 and earlier cannot read (#698).
+- The viewer's page is built with vite 8.3.8 and Rolldown 1.2.19, past
+  CVE-2026-140097. The defect is in vite's development server, which an
+  installed Hive does not run (#798).
 - `git_state.py commit` makes the first commit of a new repository: it
   scanned the paths against `HEAD`, which does not exist before that commit,
   so it failed instead of committing.
@@ -620,8 +659,8 @@ raise the minor or the patch version.
   configuration name, so no smudge or process command from the checkout runs
   and a failing required filter no longer stops the update. Its Git calls now
   stop after 2 minutes with `git timed out after 2m0s` instead of blocking.
-- create-prd's `render_pdf.py` no longer reports a complete PDF as a failure
-  (exit 4) under load. Headless Chrome made its own requests to Google hosts
+- Printing a requirement document no longer reports a complete PDF as a failure
+  under load. Headless Chrome made its own requests to Google hosts
   during a render, and its shutdown then waited on the network until Chrome's
   10-second teardown watchdog killed it with exit 2. The browser now sends
   every request to a closed local port and runs with component updates off, so

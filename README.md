@@ -70,7 +70,7 @@ Use it to investigate an uncertain request, plan a consequential change, or carr
 an understood task through implementation and verification—with clear boundaries
 between what was requested, what was authorized, and what was demonstrated.
 
-> **Version 0.10.2 · the unslop writing skill, UX review fixes by impact, neighbor tickets checked before planning, and checks that run once before each push**
+> **Version 0.11.0 · PDFs laid out for each type of document, plans that reach the environment you name, a code review by the change's risk, and four new skills**
 > Each release sets [VERSION](VERSION) to its product version; between releases,
 > `development` carries `dev`. Packages for macOS Apple
 > Silicon and Linux arm64/amd64 are published on
@@ -111,7 +111,7 @@ It asks which hosts to install and confirms before it writes.
 
 - **Preview first:** append `-s -- --dry-run`. No host changes; the package is
   still downloaded; behavior depends on the selected package version.
-- **Pick a release or hosts:** append `-s -- --version 0.10.2 --hosts claude,codex`.
+- **Pick a release or hosts:** append `-s -- --version 0.11.0 --hosts claude,codex`.
 - **Afterwards:** packages with the new update protocol register
   `~/.local/bin/hive` as the stable command. The installer does not edit `PATH`
   or overwrite an unowned file there. Older packages print their versioned path.
