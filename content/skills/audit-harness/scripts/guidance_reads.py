@@ -33,7 +33,7 @@ PREFIXES = {"sudo", "env", "command", "builtin", "exec", "time", "nohup"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"}
 REDIRECT = re.compile(r"&>>?|<<<|<<-?|<>|>>|>\||[<>]&?")
-ARITHMETIC = re.compile(r"\$?\(\(.*?(?:\)\)|\Z)", re.DOTALL)
+ARITHMETIC, PAREN = re.compile(r"\$?\(\("), re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|[()]""", re.DOTALL)
 LITERAL, ESCAPED = re.compile(r"[^']*"), re.compile(r"[^'\\]*(?:\\.[^'\\]*)*", re.DOTALL)  # '…' and $'…'
 LINE = re.compile(r"[^\n]*")
 TYPED = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
@@ -91,12 +91,22 @@ class Guidance:
         return key if key in self.files else None
 
 
+def arithmetic_end(command, at):
+    """Where the "((…))" or "$((…))" at a position ends. None for anything else, such as a subshell inside another."""
+    depth = 0
+    for paren in PAREN.finditer(command, at) if ARITHMETIC.match(command, at) else ():
+        depth += {"(": 1, ")": -1}.get(paren.group(), 0)
+        if paren.group() == ")" and depth == 1:
+            return paren.end() + 1 if command.startswith(")", paren.end()) else None
+    return None
+
+
 def shell_reads(command, cwd):
     """The Markdown paths a shell command reads with a reading program, resolved against the directory it ran in.
 
     Quotes are followed over the whole command, so a quoted operator is text and what "$(…)" runs is a command.
-    Comments, arithmetic and heredoc bodies are skipped, control keywords before a program are dropped, and a cd
-    inside parentheses ends with them.
+    Arithmetic is read as quoted text. Comments and heredoc bodies are skipped, control keywords before a program
+    are dropped, and a cd inside parentheses ends with them.
     """
     found, outer, heredocs = [], [], []
     here, words, word, quoted, redirect = cwd or None, [], None, False, ""
@@ -137,8 +147,9 @@ def shell_reads(command, cwd):
             at += 1
         elif char == '"':
             word, quoted = word or "", not quoted
-        elif (char == "$" or not quoted) and ARITHMETIC.match(command, at - 1):
-            word, at = (word or "") + "$", ARITHMETIC.match(command, at - 1).end()
+        elif (char == "$" or not quoted) and (stop := arithmetic_end(command, at - 1)):
+            found += shell_reads('"%s"' % command[at:stop], here)
+            word, at = (word or "") + "$", stop
         elif command.startswith("(", at) and (char == "$" or char in "<>" and not quoted):
             outer.append((here, words, (word or "") + "$", quoted, redirect))
             words, word, quoted, redirect, at = [], None, False, "", at + 1
