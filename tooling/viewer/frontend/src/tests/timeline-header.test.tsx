@@ -104,6 +104,128 @@ test("leaving title edit returns focus to the edit button", async () => {
   }
 });
 
+test("desktop actions edit the same title, preserve validation and return focus", async (t) => {
+  const matchMedia = window.matchMedia;
+  t.mock.method(window, "matchMedia", (query: string) => ({
+    ...matchMedia(query),
+    matches: query === "(min-width: 64rem)",
+  }));
+  const writes: { title?: string; version: number }[] = [];
+  const { container, unmount } = await mount(
+    <TimelineHeader
+      data={timelineFixture}
+      lang="en"
+      onUpdate={async ({ title }, version) => {
+        writes.push({ title, version });
+      }}
+      onDelete={async () => assert.fail("Title editing must not delete")}
+      onRetry={() => {}}
+    />,
+  );
+  t.after(unmount);
+  const trigger = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Actions",
+  );
+  assert.ok(trigger);
+  assert.equal(
+    container.querySelector('button[aria-label="Edit title"]'),
+    null,
+  );
+  const edit = async () => {
+    await act(async () => trigger.click());
+    const item = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((node) => node.textContent === "Edit title");
+    assert.ok(item);
+    await act(async () => item.click());
+    const input = container.querySelector("input");
+    assert.ok(input);
+    assert.equal(document.activeElement, input);
+    return input;
+  };
+  const enter = (input: HTMLInputElement, key: string) =>
+    act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+  const type = (input: HTMLInputElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const draft = await edit();
+  await type(draft, " ");
+  await enter(draft, "Enter");
+  assert.equal(draft.getAttribute("aria-invalid"), "true");
+  assert.deepEqual(writes, []);
+  await enter(draft, "Escape");
+  assert.equal(document.activeElement, trigger);
+  assert.deepEqual(writes, []);
+
+  const next = await edit();
+  await type(next, "  Audit current views  ");
+  await enter(next, "Enter");
+  assert.deepEqual(writes, [
+    { title: "Audit current views", version: timelineFixture.session.version },
+  ]);
+  assert.equal(document.activeElement, trigger);
+});
+
+test("desktop actions pin and unpin the opened work, and deletion can be canceled", async (t) => {
+  const matchMedia = window.matchMedia;
+  t.mock.method(window, "matchMedia", (query: string) => ({
+    ...matchMedia(query),
+    matches: query === "(min-width: 64rem)",
+  }));
+  const data = structuredClone(timelineFixture);
+  const { container, unmount } = await mount(
+    <TimelineHeader
+      data={data}
+      lang="en"
+      onUpdate={async ({ pinned }, version) => {
+        assert.equal(version, data.session.version);
+        assert.equal(typeof pinned, "boolean");
+        data.session.pinned = Boolean(pinned);
+      }}
+      onDelete={async () => assert.fail("Canceled deletion must not write")}
+      onRetry={() => {}}
+    />,
+  );
+  t.after(unmount);
+  const trigger = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Actions",
+  );
+  assert.ok(trigger);
+  const choose = async (name: string) => {
+    await act(async () => trigger.click());
+    const item = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((node) => node.textContent === name);
+    assert.ok(item, name);
+    await act(async () => item.click());
+  };
+
+  await choose("Pin");
+  assert.equal(data.session.pinned, true);
+  await choose("Unpin");
+  assert.equal(data.session.pinned, false);
+  await choose("Delete from viewer…");
+  const confirmation = document.querySelector('[role="alertdialog"]');
+  assert.ok(confirmation);
+  assert.ok(
+    confirmation.textContent?.includes("Original project files are preserved."),
+  );
+  const cancel = [...confirmation.querySelectorAll("button")].find(
+    (button) => button.textContent === "Cancel",
+  );
+  assert.ok(cancel);
+  await act(async () => cancel.click());
+  assert.equal(document.querySelector('[role="alertdialog"]'), null);
+  assert.equal(container.querySelector("h1")?.textContent, data.session.title);
+});
+
 test("a long title with spaces is clamped to two lines; an unbroken one scrolls", async () => {
   const spaced = await mount(
     header(withTitle("word ".repeat(40).trim()), "en"),

@@ -1,9 +1,11 @@
 import "./dom-setup.mjs";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { completeFixture } from "../dev/timeline-complete-fixture";
+import { loadPreviewDocument } from "../dev/timeline-documents-fixture";
+import { timelineFixture } from "../dev/timeline-fixture";
 import { TimelineContent } from "../timeline-content";
 import type {
   TimelineEvent,
@@ -278,6 +280,271 @@ test("capture carousel remains scoped to its view and ignores unsafe capability 
   assert.ok(container.textContent?.includes("Capture unavailable"));
   await act(async () => root.unmount());
   container.remove();
+});
+
+function desktopViewport(t: TestContext) {
+  const matchMedia = window.matchMedia;
+  t.mock.method(window, "matchMedia", (query: string) => ({
+    ...matchMedia(query),
+    matches: query === "(min-width: 64rem)",
+  }));
+}
+function mountDesktop(t: TestContext) {
+  desktopViewport(t);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  return { root, container };
+}
+
+test("desktop stage evidence opens the selected image and changes only through its own chain", async (t) => {
+  const { root, container } = mountDesktop(t);
+  const data = fixture();
+  const initial = data.session.events[0];
+  const view = initial.views?.[0];
+  assert.ok(view);
+  data.session.current_stage_event_id = "stage-verify";
+  initial.stage_event_id = "stage-verify";
+  data.session.events.push({
+    ...initial,
+    event_id: "stage-verify",
+    stage_event_id: undefined,
+    sequence: 0,
+    kind: "stage",
+    stage: "verify",
+    stage_state: "in_progress",
+    views: undefined,
+    evidence_id: undefined,
+  });
+  const publication = (
+    preceding: TimelineEvent,
+    viewID: string,
+    title: string,
+    sequence: number,
+    imageID: string,
+  ) => ({
+    ...initial,
+    event_id: `event-${sequence}`,
+    evidence_id: `evidence-${sequence}`,
+    sequence,
+    views: [
+      {
+        ...view,
+        title,
+        view_id: viewID,
+        supersedes:
+          preceding.evidence_id && preceding.views?.[0]
+            ? {
+                event_id: preceding.event_id,
+                evidence_id: preceding.evidence_id,
+                view_id: preceding.views[0].view_id,
+              }
+            : undefined,
+        image_refs: view.image_refs.filter(
+          (ref) => ref.artifact_id === imageID,
+        ),
+      },
+    ],
+  });
+  const now = publication(initial, "view-chat-v2", "Chat", 2, "image-two");
+  const separate = publication(
+    data.session.events[1],
+    "view-assign",
+    "Assign",
+    3,
+    "image-one",
+  );
+  data.session.events.push(now, separate);
+  const render = async (next: TimelineSessionResponse) => {
+    await act(async () => {
+      root.render(<TimelineContent data={next} onRetry={() => {}} />);
+      await settle();
+    });
+  };
+  await render(data);
+  const summary = container.querySelector<HTMLElement>(
+    '[data-slot="frame"][role="region"]',
+  );
+  assert.ok(summary);
+  const chat = summary.querySelector<HTMLElement>("section:first-of-type");
+  assert.ok(chat);
+  assert.ok(chat.textContent?.includes("Current v2"));
+  assert.ok(summary.textContent?.includes("Current v1"));
+  assert.ok(!summary.textContent?.includes("Superseded"));
+  const thumbnail = chat.querySelector<HTMLButtonElement>(
+    'button[aria-label="Captures: Chat · 320 px · dark"]',
+  );
+  assert.ok(thumbnail);
+  await act(async () => {
+    thumbnail.focus();
+    thumbnail.click();
+    await settle();
+  });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog);
+  const openedImage = dialog.querySelector("img");
+  assert.ok(openedImage);
+  assert.ok(openedImage.getAttribute("src")?.endsWith("/two.png"));
+  assert.ok(!dialog.textContent?.includes("390 × 760"));
+  Object.defineProperties(openedImage, {
+    naturalWidth: { value: 390 },
+    naturalHeight: { value: 760 },
+  });
+  await act(async () => openedImage.dispatchEvent(new Event("load")));
+  assert.ok(dialog.textContent?.includes("390 × 760"));
+  const unrelatedUpdate = structuredClone(data);
+  unrelatedUpdate.session.version++;
+  unrelatedUpdate.session.events.push(
+    publication(separate, "view-assign-v2", "Assign", 4, "image-one"),
+  );
+  await render(unrelatedUpdate);
+  assert.equal(dialog.querySelector("img"), openedImage);
+  assert.doesNotMatch(
+    dialog.textContent ?? "",
+    /Superseded|Show current|update is available/i,
+  );
+  const replacement = structuredClone(unrelatedUpdate);
+  replacement.session.version++;
+  const newerChat = publication(now, "view-chat-v3", "Chat", 5, "image-one");
+  newerChat.views[0].image_refs = view.image_refs;
+  replacement.session.events.push(newerChat);
+  await render(replacement);
+  assert.equal(dialog.querySelector("img"), openedImage);
+  assert.match(dialog.textContent ?? "", /Viewing v2 · Superseded/);
+  assert.match(dialog.textContent ?? "", /Current v3/);
+  await click("Show current");
+  assert.match(dialog.textContent ?? "", /Current v3/);
+  assert.ok(
+    dialog.querySelector("img")?.getAttribute("src")?.endsWith("/two.png"),
+  );
+  assert.equal(document.activeElement, button("Close"));
+  await click("Close");
+
+  await click("Open gallery: Chat");
+  await click("Change version");
+  const choices = [
+    ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+  ];
+  assert.deepEqual(
+    choices.map((choice) => choice.textContent?.trim()),
+    ["Current v3", "Superseded v2", "Superseded v1"],
+  );
+  const older = choices.find(
+    (choice) => choice.textContent?.trim() === "Superseded v2",
+  );
+  assert.ok(older);
+  await act(async () => {
+    older.click();
+    await settle();
+  });
+  assert.match(
+    document.querySelector('[role="dialog"]')?.textContent ?? "",
+    /Viewing v2 · Superseded/,
+  );
+  await click("Close");
+
+  await click("History: Chat");
+  const historyRevision = button("Chat · v1");
+  historyRevision.focus();
+  await click("Chat · v1");
+  assert.match(
+    document.querySelector('[role="dialog"]')?.textContent ?? "",
+    /Viewing v1 · Superseded/,
+  );
+  await click("Show current");
+  assert.match(
+    document.querySelector('[role="dialog"]')?.textContent ?? "",
+    /Current v3/,
+  );
+  await click("Close");
+  assert.equal(document.activeElement, historyRevision);
+  const limited = structuredClone(replacement);
+  delete limited.artifact_urls?.["image-one"];
+  await render(limited);
+  assert.match(chat.textContent ?? "", /1 capture ·/);
+  assert.match(chat.textContent ?? "", /Capture unavailable/);
+  await click("Open gallery: Chat");
+  assert.match(
+    document.querySelector('[role="dialog"]')?.textContent ?? "",
+    /1 \/ 1/,
+  );
+  await click("Close");
+});
+
+test("the summary opens the stage document in the existing Sheet and keeps the opened revision", async (t) => {
+  const { root, container } = mountDesktop(t);
+  const data = structuredClone(timelineFixture);
+  data.session.current_stage_event_id = "event_plan_r3";
+  const render = async (next: TimelineSessionResponse) => {
+    await act(async () => {
+      root.render(
+        <TimelineContent
+          data={next}
+          loadDocument={loadPreviewDocument}
+          onRetry={() => {}}
+        />,
+      );
+      await settle();
+    });
+  };
+  await render(data);
+  const summary = container.querySelector('[data-slot="frame"][role="region"]');
+  assert.match(summary?.textContent ?? "", /Current stage.+Current v3/s);
+  const reportTrigger = button("Open report");
+  reportTrigger.focus();
+  await click("Open report");
+  await click("Diseño");
+  const sheet = document.querySelector('[data-slot="sheet-content"]');
+  assert.ok(sheet);
+  assert.ok(sheet.textContent?.includes("Native composition and sketches"));
+  const newer = structuredClone(data);
+  newer.session.version++;
+  const stage = newer.session.events.find(
+    (event) => event.event_id === "event_plan_r3",
+  );
+  const previous = stage?.document_snapshots?.at(-1);
+  assert.ok(previous && stage?.document_snapshots);
+  stage.document_snapshots.push({
+    ...previous,
+    document_revision_id: "revision-summary-successor",
+    predecessor_revision_id: previous.document_revision_id,
+    tabs: previous.tabs.map((tab) =>
+      tab.label === "Diseño"
+        ? { ...tab, document_id: "document_earlier" }
+        : tab,
+    ),
+  });
+  await render(newer);
+  assert.ok(sheet.textContent?.includes("A newer revision"));
+  assert.ok(sheet.textContent?.includes("Native composition and sketches"));
+  await click("Show latest");
+  assert.ok(sheet.textContent?.includes("Plan · revisión R2"));
+  const followingStage = structuredClone(newer);
+  followingStage.session.version++;
+  followingStage.session.current_stage_event_id = "event_following_stage";
+  followingStage.session.events.push({
+    ...followingStage.session.events[0],
+    event_id: "event_following_stage",
+    sequence:
+      Math.max(
+        ...followingStage.session.events.map((event) => event.sequence),
+      ) + 1,
+    kind: "stage",
+    stage: "verify",
+    stage_state: "in_progress",
+  });
+  await render(followingStage);
+  assert.equal(reportTrigger.isConnected, false);
+  assert.ok(sheet.textContent?.includes("Plan · revisión R2"));
+  await click("Close");
+  assert.ok(
+    document.activeElement === button("Go to current"),
+    "focus falls back to the timeline control",
+  );
 });
 
 test("header saves title against its opened version and keeps input on failure", async () => {

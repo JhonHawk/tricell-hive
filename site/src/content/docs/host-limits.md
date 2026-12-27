@@ -31,7 +31,7 @@ verified.
   Cursor or Antigravity sessions, so restart those yourself.
 - **Host hooks load when a session starts.** The hooks that report a session to
   the [viewer](/viewer/#host-observed-activity) are read at session start, so
-  restart open sessions after installing them. Codex also skips them until you
+  restart open sessions after installing them. The same hooks add your `HIVE.local.md` facts to the agent's context (Claude Code at session start, Codex with the first prompt, Grok with the first tool call). Codex also skips them until you
   approve them in `/hooks`, and again after a Hive update that changes them, and Cursor CLI's use of its hooks file is verified
   only in the installed code. Antigravity's turn-end hook reply is not yet
   verified in a live session.
@@ -43,7 +43,9 @@ verified.
   you, not a hang.
 - While a card is open it covers the screen (an open Claude Code issue), so each
   card carries the context needed to answer on its own.
-- Each round of decisions comes in the card when it waits for your answer, after the agent's report, and the round appears once per turn, not also as text, unless the card closed by itself.
+- A round of decisions comes in the card or in the message, as the agent chooses, after its report; the round appears once per turn, not in both, unless the card closed by itself or is one that does not wait and is still pending when the turn ends.
+  When Claude Code shows a plan in its side panel, the agent still asks the open
+  decisions in the card or in the message.
   Dismissing the card with Esc stops the turn, and what the agent does next
   depends on what you write: see «If you cancel a card» below.
 - A session isolated in a worktree has its `Edit` and `Write` of the main
@@ -73,27 +75,27 @@ verified.
   this hook "Hive: add message formats as developer context and report session
   start"; approve it there for the entry to arrive, and again after a Hive update
   that changes it.
-- **A decision round is asked once, through the waiting card or in the chat in
-  full, also in Default mode.**
+- **A decision round is asked once, in the card or in the chat, as the agent
+  chooses, also in Default mode.**
   Codex's Default-mode instructions reserve the card for optional questions and
-  ask required input as a concise question in chat. Hive uses
-  `request_user_input` for a round when the mode offers it and the card waits and
-  takes a description per option; otherwise, or when the agent writes the round
-  in the chat, the whole round goes there with its full format: a `❓ **D<n>**`
-  title, options with their effects and the recommended one marked (★), and a
-  `➡️` reason. The round appears once per turn, in one of the two. A choice asked
-  as loose prose or a reply offer, such as "interactive or hold?" or "reply
-  «automatic»", is the one form that fails, on every host. Sessions observed on
-  2026-11-19 and 2026-11-24 (Codex 0.170.0 and 0.172) showed that form for the
-  delivery question. While Codex offers `request_user_input`, Hive does not use
-  the asynchronous card, which returns at once. The Default-mode form stays for
-  Codex's own sandbox and approval requests. An unanswered card grants no
-  permission.
+  ask required input as a concise question in chat. Hive leaves the choice of
+  channel to the agent: it can use `request_user_input` when the mode offers it
+  and the card waits, or write the round in the chat with its full format (a
+  `❓` title, options with their effects, the recommended one marked (★), and a
+  `➡️` reason). The round goes in the chat when no tool waits for your answer and
+  in a headless run, a helper or unattended work.
+  The round appears once per turn, in one of the two, except that a card still
+  pending when the turn ends is also written in full in the last message. A choice asked as loose
+  prose or a reply offer, such as "interactive or hold?" or "reply «automatic»",
+  fails on every host. Sessions observed on 2026-11-19 and
+  2026-11-24 (Codex 0.170.0 and 0.172) showed that form for the delivery
+  question. The Default-mode form stays for Codex's own sandbox and approval
+  requests. An unanswered card grants no permission.
 - A Default-mode waiting card left untouched closes after about 120 seconds:
   60 seconds hidden, then a 60-second visible countdown. Pressing a key in the
   card stops that. Esc interrupts the turn. The feature
   `default_mode_request_user_input` enables the tool in Default mode, and
-  `hive doctor` reports its state. A card that closes by itself brings the
+  `hive doctor --full` reports its state. A card that closes by itself brings the
   round back in the chat with its full format.
 - Hive does not send the same pending question through both an asynchronous
   tool and a waiting card. An acceptance receipt is not your answer.
@@ -105,7 +107,8 @@ verified.
 - Codex lets an agent give up waiting for helper roles quickly. An optional Hive
   capability writes longer minimum waits (5 and 10 minutes) into your Codex
   `config.toml`; a wait still ends early when a helper finishes or you write.
-  `hive doctor` reports whether those keys are set.
+  `hive doctor --full` reports whether those keys are set (`hive doctor` lists the row only when
+  Hive cannot edit the file).
 
 ## Grok Build
 
@@ -117,11 +120,23 @@ verified.
   session runs another one (observed). The agent can still mistake this for
   inheritance, so if it asks you about which model a verifier used, point it to the
   role file.
+- Grok keeps sessions in two layouts: 1.0.x (the stable channel) under
+  `~/.grok/sessions/`, and 2.x (the unified channel, observed with Grok 2.0.7 on
+  2026-12-04) under `~/.grok/agent-host/`. The harness audit, `hive time` and the
+  viewer read both. On a 2.x session `hive time` always reports `partial`: Grok
+  2.x records no time per tool call, so CI and question-card waits inside a turn
+  are not measured, and without marks the ticket time guidance writes no
+  worklog from it. The
+  audit reads 2.x tool results with the `sqlite3` command; without it every
+  criterion of a 2.x session reports `not_observed`.
+- The hook that makes skill references read whole matches `read_file` and `Read`,
+  the file tool of the Cursor preset in 2.x. Run `hive update` and restart Grok
+  sessions to get it. Whether it fires in a live 2.x session was not verified.
 
 ## Pi
 
 - Pi has no built-in question tool. Cards exist only if you install the
-  third-party `rpiv-ask-user-question` extension, and then each round comes in the
+  third-party `rpiv-ask-user-question` extension, and then a round can come in the
   card; without it the agent writes the full options in the message and you
   answer in text.
 - Helper roles need the `pi-subagents` package. Hive declares it with
@@ -160,6 +175,13 @@ verified.
   working while a card is open is not settled: the binary waits and the
   documentation says otherwise.
 - Helper roles run on your session's model.
+- **`cursor-agent` can run Grok Build.** `cursor-agent update --channel grok`
+  switches it to Grok's binary and `--channel cursor` switches back (documented at
+  docs.grok.com, read 2026-12-04). Grok's binary reads `.md` rules in
+  `.cursor/rules` but not `.mdc` (documented), so `hive.mdc` does not reach it;
+  the Grok install is what reaches it. `hive
+  doctor` and the CLIs view say so when they see the switch, and the Cursor model
+  list then shows Grok's models.
 
 ## Antigravity
 
@@ -202,8 +224,8 @@ response format; where it leaves those choices to Hive, the agent acts on what
 you write next:
 
 - You answer by ID (for example `D4 A, D5 B`) or write "ok": those answers
-  apply, and anything still open is asked again in a card.
-- You say it was a mistake, or ask for the questions again: the same card
+  apply, and anything still open is asked again.
+- You say it was a mistake, or ask for the questions again: the same round
   comes back.
 - You say the work is going the wrong way, or your free text changes a question
   or one of its options: the agent drops the questions that touches, rethinks
@@ -216,4 +238,4 @@ you write next:
 - You have said nothing about the open decisions yet (you declined and the
   turn went on, answered only part of the card, or chose to talk without saying
   about what): one line names the open decisions and tells you to say "ask
-  again" for the card, or what to change.
+  again" for them, or what to change.

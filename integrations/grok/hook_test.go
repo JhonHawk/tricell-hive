@@ -34,7 +34,7 @@ func TestRenderReadHookShape(t *testing.T) {
 		t.Fatalf("invalid JSON: %v\n%s", err, data)
 	}
 	groups := f.Hooks.PreToolUse
-	if len(groups) != 1 || groups[0].Matcher != "read_file" || len(groups[0].Hooks) != 1 {
+	if len(groups) != 1 || groups[0].Matcher != "read_file|Read" || len(groups[0].Hooks) != 1 {
 		t.Fatalf("unexpected groups: %+v", groups)
 	}
 	h := groups[0].Hooks[0]

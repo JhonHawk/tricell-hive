@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -57,8 +60,8 @@ func newViewFixture(t *testing.T) *viewFixture {
 
 func (f *viewFixture) deps() viewDeps {
 	return viewDeps{
-		launch: func(args []string, logPath string) (int, error) {
-			pid, err := defaultViewLauncher(args, logPath)
+		launch: func(args []string, logPath string, stdin []byte) (int, error) {
+			pid, err := defaultViewLauncher(args, logPath, stdin)
 			if pid > 0 {
 				f.launched = append(f.launched, pid)
 			}
@@ -167,7 +170,7 @@ func TestViewGroupHelpHasNoEffects(t *testing.T) {
 		t.Run(alias, func(t *testing.T) {
 			var out bytes.Buffer
 			deps := viewDeps{
-				launch: func([]string, string) (int, error) {
+				launch: func([]string, string, []byte) (int, error) {
 					t.Fatal("help launched a server")
 					return 0, nil
 				},
@@ -179,7 +182,7 @@ func TestViewGroupHelpHasNoEffects(t *testing.T) {
 			if err := runView([]string{alias}, &out, deps); err != nil {
 				t.Fatalf("help failed: %v", err)
 			}
-			for _, sub := range []string{"start", "stop", "status", "open", "register", "serve"} {
+			for _, sub := range []string{"start", "stop", "restart", "status", "open", "register", "serve"} {
 				if !strings.Contains(out.String(), sub) {
 					t.Errorf("help does not list %s", sub)
 				}
@@ -272,9 +275,9 @@ func TestViewStartStatusStopLifecycle(t *testing.T) {
 	launches := 0
 	deps := f.deps()
 	counting := deps.launch
-	deps.launch = func(args []string, logPath string) (int, error) {
+	deps.launch = func(args []string, logPath string, stdin []byte) (int, error) {
 		launches++
-		return counting(args, logPath)
+		return counting(args, logPath, stdin)
 	}
 	run := func(args ...string) (string, error) {
 		var buf bytes.Buffer
@@ -482,7 +485,7 @@ func TestViewStartReportsAWorkWhoseRemoteChanged(t *testing.T) {
 	}
 	git := func(args ...string) {
 		t.Helper()
-		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+		if out, err := testGitCommand(t, repo, args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
@@ -544,7 +547,7 @@ func TestViewServesRegisteredRepositoryEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "https://github.com/acme/demo.git"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+		if out, err := testGitCommand(t, repo, args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
@@ -680,7 +683,7 @@ func TestViewGitRemoteOnlyAnswersForAGitToplevel(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "https://github.com/acme/outer.git"}} {
-		if out, err := exec.Command("git", append([]string{"-C", outer}, args...)...).CombinedOutput(); err != nil {
+		if out, err := testGitCommand(t, outer, args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
@@ -769,7 +772,7 @@ func TestViewServeRetriesALockHeldMomentarily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pid, err := defaultViewLauncher([]string{"view", "serve", "--state-dir", f.stateDir, "--port", "0"}, p.log)
+	pid, err := defaultViewLauncher([]string{"view", "serve", "--state-dir", f.stateDir, "--port", "0"}, p.log, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -939,5 +942,981 @@ func TestViewIndexRequiresLeanV3Envelope(t *testing.T) {
 	index, err := viewIndex(serverInfo{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "fixture-token"})
 	if err != nil || index.ProtocolVersion != 3 || index.TimelineSessions == nil {
 		t.Fatal("valid v2 index rejected", err)
+	}
+}
+
+// viewTab is a viewer page left open in the browser: it holds the token it
+// got by exchanging the one-use code that `hive view open` hands to the
+// browser, and reads the index as the page does.
+type viewTab struct {
+	t      *testing.T
+	origin string
+	access string // the token the page keeps in sessionStorage
+}
+
+func openViewTab(t *testing.T, info serverInfo) *viewTab {
+	t.Helper()
+	code, err := viewAccessCode(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, info.url()+"/api/access-codes/exchange", strings.NewReader(`{"code":"`+code+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", info.url())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var result struct {
+		Token string `json:"token"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&result) != nil || result.Token == "" {
+		t.Fatalf("the tab could not exchange its code: HTTP %d", resp.StatusCode)
+	}
+	return &viewTab{t: t, origin: info.url(), access: result.Token}
+}
+
+// read returns the status of the tab's next index read.
+func (tab *viewTab) read() int {
+	tab.t.Helper()
+	req, err := http.NewRequest(http.MethodGet, tab.origin+"/api/index?navigation=grouped", nil)
+	if err != nil {
+		tab.t.Fatal(err)
+	}
+	req.Header.Set("X-Hive-Token", tab.access)
+	req.Header.Set(viewer.TimelineRevisionHeader, viewer.TimelineRevisionValue)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		tab.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestViewRestartKeepsAnOpenTabAuthorized(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	tab := openViewTab(t, before)
+	if status := tab.read(); status != http.StatusOK {
+		t.Fatalf("the open tab reads %d before the restart", status)
+	}
+	f.mustView("restart")
+	if f.info().PID == before.PID {
+		t.Fatal("restart did not start a new server")
+	}
+	if status := tab.read(); status != http.StatusOK {
+		t.Fatalf("the open tab reads %d after the restart, want 200 without a new `hive view open`", status)
+	}
+	f.mustView("stop")
+}
+
+func TestViewRestartKeepsTokenPortAndStateDir(t *testing.T) {
+	f := newViewFixture(t)
+	var launched [][]string
+	deps := f.deps()
+	inner := deps.launch
+	deps.launch = func(args []string, logPath string, stdin []byte) (int, error) {
+		launched = append(launched, args)
+		return inner(args, logPath, stdin)
+	}
+	run := func(args ...string) (string, error) {
+		var buf bytes.Buffer
+		err := runView(f.args(args...), &buf, deps)
+		return buf.String(), err
+	}
+	if out, err := run("start"); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	before := f.info()
+	out, err := run("restart")
+	if err != nil {
+		t.Fatalf("restart: %v\n%s", err, out)
+	}
+	after := f.info()
+	if after.PID == before.PID {
+		t.Fatal("restart kept the old process")
+	}
+	if after.Token != before.Token || after.Port != before.Port || after.StateDir != before.StateDir || after.TTL != before.TTL {
+		t.Fatalf("restart changed the server: port %d -> %d, state %q -> %q, ttl %q -> %q, same token %v",
+			before.Port, after.Port, before.StateDir, after.StateDir, before.TTL, after.TTL, after.Token == before.Token)
+	}
+	st, err := os.Stat(f.serverJSON())
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("server.json mode after restart = %v, %v", st.Mode(), err)
+	}
+	if strings.Contains(out, before.Token) {
+		t.Fatal("restart printed the token")
+	}
+	if len(out) > defaultOutputCap {
+		t.Fatalf("restart printed %d bytes, over the %d-byte default output cap", len(out), defaultOutputCap)
+	}
+	if len(launched) != 2 || strings.Contains(strings.Join(launched[1], " "), before.Token) {
+		t.Fatalf("restart must launch one server without the token in its arguments (launches: %d)", len(launched))
+	}
+	log, _ := os.ReadFile(filepath.Join(f.stateDir, "viewer", "server.log"))
+	if strings.Contains(string(log), before.Token) {
+		t.Fatal("server.log holds the token")
+	}
+	f.mustView("stop")
+}
+
+func TestViewStopThenStartRotatesTheToken(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	tab := openViewTab(t, before)
+	f.mustView("stop")
+	f.mustView("start", "--port", fmt.Sprint(before.Port))
+	if f.info().Token == before.Token {
+		t.Fatal("stop and start kept the token")
+	}
+	if status := tab.read(); status != http.StatusForbidden {
+		t.Fatalf("the old token reads %d after stop and start, want 403", status)
+	}
+	f.mustView("stop")
+}
+
+func TestViewRestartWithoutAServerStartsNothing(t *testing.T) {
+	f := newViewFixture(t)
+	deps := f.deps()
+	deps.launch = func([]string, string, []byte) (int, error) {
+		t.Fatal("restart launched a server while none was running")
+		return 0, nil
+	}
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, deps); err != nil {
+		t.Fatalf("restart without a server: %v", err)
+	}
+	if !strings.Contains(out.String(), "not running") {
+		t.Fatalf("restart output = %q", out.String())
+	}
+}
+
+func TestViewRestartRefusesWithoutAMatchingServer(t *testing.T) {
+	bystanderInfo := func(pid int, stateDir string) []byte {
+		hexRun := strings.Repeat("a", 64)
+		data, _ := json.Marshal(serverInfo{PID: pid, Port: 1, Token: hexRun, StateDir: stateDir})
+		return data
+	}
+	for _, tc := range []struct {
+		name string
+		info func(pid int, stateDir string) []byte
+	}{
+		{"missing", nil},
+		{"unreadable", func(int, string) []byte { return []byte("{not json") }},
+		{"another process", bystanderInfo},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shortViewStopWait(t)
+			shortViewStartWait(t)
+			f := newViewFixture(t)
+			if err := viewer.PrepareState(f.stateDir); err != nil {
+				t.Fatal(err)
+			}
+			lock, err := viewer.AcquireLock(filepath.Join(f.stateDir, "viewer", "server.lock"), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			bystander := exec.Command("sleep", "60")
+			if err := bystander.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = bystander.Process.Kill(); _ = bystander.Wait() })
+			if tc.info != nil {
+				if err := os.WriteFile(f.serverJSON(), tc.info(bystander.Process.Pid, f.stateDir), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deps := f.deps()
+			deps.launch = func([]string, string, []byte) (int, error) {
+				t.Fatal("restart launched a server after refusing")
+				return 0, nil
+			}
+			var out bytes.Buffer
+			err = runView(f.args("restart"), &out, deps)
+			if err == nil || !strings.Contains(err.Error(), "nothing was stopped") {
+				t.Fatalf("restart error = %v", err)
+			}
+			if syscall.Kill(bystander.Process.Pid, 0) != nil {
+				t.Fatal("restart signalled a process whose health did not answer")
+			}
+		})
+	}
+}
+
+func TestViewRestartFailsWhenThePortIsTaken(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	deps := f.deps()
+	inner := deps.launch
+	var taken net.Listener
+	deps.launch = func(args []string, logPath string, stdin []byte) (int, error) {
+		ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", before.Port))
+		if err != nil {
+			t.Fatalf("the test could not take port %d: %v", before.Port, err)
+		}
+		taken = ln
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				conn.Close()
+			}
+		}()
+		return inner(args, logPath, stdin)
+	}
+	t.Cleanup(func() {
+		if taken != nil {
+			taken.Close()
+		}
+	})
+	var out bytes.Buffer
+	err := runView(f.args("restart"), &out, deps)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("port %d", before.Port)) || !strings.Contains(err.Error(), "lost access") {
+		t.Fatalf("restart over a taken port: %v", err)
+	}
+	if strings.Contains(err.Error(), before.Token) || strings.Contains(out.String(), before.Token) {
+		t.Fatal("the restart error or output holds the token")
+	}
+	log, _ := os.ReadFile(filepath.Join(f.stateDir, "viewer", "server.log"))
+	if strings.Contains(string(log), before.Token) {
+		t.Fatal("server.log holds the token")
+	}
+	if info, err := readServerInfo(f.serverJSON()); err == nil {
+		t.Fatalf("a viewer runs after the failed restart, on port %d", info.Port)
+	}
+}
+
+func TestViewRestartReportsSuccessWhenAnotherRestartWon(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	deps := f.deps()
+	inner := deps.launch
+	first := true
+	deps.launch = func(args []string, logPath string, stdin []byte) (int, error) {
+		if first {
+			// A concurrent restart launches its server first and wins the lock.
+			first = false
+			winner, err := inner(args, logPath, stdin)
+			if err != nil {
+				return winner, err
+			}
+			if _, err := waitViewReady(newViewPaths(f.stateDir), winner); err != nil {
+				t.Fatalf("the concurrent restart did not come up: %v", err)
+			}
+		}
+		return inner(args, logPath, stdin)
+	}
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, deps); err != nil {
+		t.Fatalf("restart that lost to a concurrent one: %v", err)
+	}
+	if !strings.Contains(out.String(), "keep their access") || strings.Contains(out.String(), "lost access") {
+		t.Fatalf("restart output = %q", out.String())
+	}
+	after := f.info()
+	if after.PID == before.PID || after.Token != before.Token || after.Port != before.Port {
+		t.Fatal("the running viewer does not keep the port and token")
+	}
+	f.mustView("stop")
+}
+
+func TestViewServeRejectsAnInvalidStdinTokenWithoutRepeatingIt(t *testing.T) {
+	for _, input := range []string{"", "not-a-token", strings.Repeat("A", 64), strings.Repeat("a", 65), strings.Repeat("a", 63) + "\n"} {
+		_, err := readViewToken(strings.NewReader(input))
+		if err == nil {
+			t.Fatalf("token %q accepted", input)
+		}
+		if input != "" && strings.Contains(err.Error(), strings.TrimSpace(input)) {
+			t.Fatal("the error repeats the input")
+		}
+	}
+	wellFormed := strings.Repeat("0123456789abcdef", 4)
+	if got, err := readViewToken(strings.NewReader(wellFormed + "\n")); err != nil || got != wellFormed {
+		t.Fatalf("valid token read as %v", err)
+	}
+}
+
+// The overlap this guards (the old server still in a store write while the
+// next one starts) cannot be produced on demand: it needs SIGTERM to land in
+// the Startup or maintenance pass. The test pins the order serve relies on:
+// the wait ends only when the store loop has ended, or at the shutdown bound.
+func TestAwaitViewStoreWaitsForTheStoreLoop(t *testing.T) {
+	runDone := make(chan error, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		runDone <- nil
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	began := time.Now()
+	if err := awaitViewStore(ctx, runDone); err != nil {
+		t.Fatalf("await: %v", err)
+	}
+	if waited := time.Since(began); waited < 150*time.Millisecond {
+		t.Fatalf("returned after %s, before the store loop ended", waited)
+	}
+
+	stuck, cancelStuck := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelStuck()
+	err := awaitViewStore(stuck, make(chan error))
+	if err == nil || !strings.Contains(err.Error(), "shutdown timeout") {
+		t.Fatalf("a loop that never ends must give up at the bound, got %v", err)
+	}
+
+	if err := awaitViewStore(ctx, nil); err != nil {
+		t.Fatalf("a loop that already ended needs no wait, got %v", err)
+	}
+}
+
+// exitedViewPID returns the PID of a process that has exited and been reaped.
+func exitedViewPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestViewStopServerReportsAReplacementOnceTheOldPidIsGone(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rival.Release()
+	began := time.Now()
+	err = stopViewServer(p, serverInfo{PID: exitedViewPID(t)})
+	if !errors.Is(err, errViewServerReplaced) {
+		t.Fatalf("stop with the old pid gone and the lock held by another process = %v", err)
+	}
+	if waited := time.Since(began); waited >= viewStopWait() {
+		t.Fatalf("waited %s, the whole stop wait, before seeing the replacement", waited)
+	}
+}
+
+func TestViewRestartWaitsForAReplacementStillStarting(t *testing.T) {
+	slowViewLaunches(t)
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	p := newViewPaths(f.stateDir)
+	launched := make(chan error, 1)
+	go func() {
+		// The replacement comes up after the stop wait of a short restart.
+		time.Sleep(500 * time.Millisecond)
+		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(before.Port), "--token-stdin"}, p.log, []byte(before.Token+"\n"))
+		launched <- err
+	}()
+	var out bytes.Buffer
+	replaced := fmt.Errorf("pid %d exited, but %w", before.PID, errViewServerReplaced)
+	if launch, err := viewRestartStopFailed(p, &out, before, replaced); launch || err != nil {
+		t.Fatalf("restart replaced by a server still starting: launch %v, %v", launch, err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("output = %q", out.String())
+	}
+	if after := f.info(); after.Token != before.Token || after.Port != before.Port {
+		t.Fatal("the replacement does not keep the port and token")
+	}
+
+	rotated := before
+	otherHex := strings.Repeat("0", 64)
+	rotated.Token = otherHex
+	if _, err := viewRestartStopFailed(p, &out, rotated, replaced); err == nil || !strings.Contains(err.Error(), "lost access") {
+		t.Fatalf("a replacement with another token must report lost access, got %v", err)
+	}
+	f.mustView("stop")
+}
+
+func TestViewStopServerToleratesAServerThatAlreadyExited(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	// Its health matched, then a concurrent stop or restart ended it before
+	// this SIGTERM: the free lock, not the signal, says it stopped.
+	if err := stopViewServer(p, serverInfo{PID: exitedViewPID(t)}); err != nil {
+		t.Fatalf("stop of a server that already exited = %v", err)
+	}
+}
+
+func TestViewServeRefusesATerminalForTheStdinToken(t *testing.T) {
+	// /dev/null is a character device, as a terminal is.
+	device, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	if _, err := readViewTokenPipe(device); err == nil || !strings.Contains(err.Error(), "character device") {
+		t.Fatalf("token read from a character device = %v", err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	wellFormed := strings.Repeat("0123456789abcdef", 4)
+	if _, err := w.WriteString(wellFormed + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if got, err := readViewTokenPipe(r); err != nil || got != wellFormed {
+		t.Fatalf("token read from a pipe: %v", err)
+	}
+}
+
+func TestAwaitViewStorePrefersTheStoreResultOverTheBound(t *testing.T) {
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	loopErr := errors.New("store loop error")
+	for range 50 {
+		runDone := make(chan error, 1)
+		runDone <- loopErr
+		if err := awaitViewStore(ended, runDone); !errors.Is(err, loopErr) {
+			t.Fatalf("a store loop that already ended lost to the expired bound: %v", err)
+		}
+	}
+}
+
+func TestViewRestartLaunchesItsOwnServerWhenTheReplacementLeaves(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		// The concurrent restart's server fails in Startup and frees the lock.
+		time.Sleep(300 * time.Millisecond)
+		rival.Release()
+	}()
+	zeroHex := strings.Repeat("0", 64)
+	old := serverInfo{PID: exitedViewPID(t), Port: 1}
+	old.Token = zeroHex
+	began := time.Now()
+	launch, err := viewRestartStopFailed(p, io.Discard, old, fmt.Errorf("pid %d exited, but %w", old.PID, errViewServerReplaced))
+	if !launch || err != nil {
+		t.Fatalf("a freed lock must send restart to its own launch: launch %v, %v", launch, err)
+	}
+	if waited := time.Since(began); waited > 5*time.Second {
+		t.Fatalf("waited %s for a replacement that had left", waited)
+	}
+}
+
+func TestViewRestartAdoptsAServerAfterAStopTimeout(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	running := f.info()
+	old := running
+	old.PID = exitedViewPID(t)
+	var out bytes.Buffer
+	launch, err := viewRestartStopFailed(newViewPaths(f.stateDir), &out, old, errors.New("pid did not release the server lock"))
+	if launch || err != nil || !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("a matching server after a stop timeout: launch %v, %v, %q", launch, err, out.String())
+	}
+	f.mustView("stop")
+}
+
+func TestViewRestartLostWaitsForAServerStillStarting(t *testing.T) {
+	slowViewLaunches(t)
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	p := newViewPaths(f.stateDir)
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launched := make(chan error, 1)
+	go func() {
+		// A concurrent restart's server holds the lock through its Startup pass.
+		time.Sleep(500 * time.Millisecond)
+		rival.Release()
+		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(before.Port), "--token-stdin"}, p.log, []byte(before.Token+"\n"))
+		launched <- err
+	}()
+	var out bytes.Buffer
+	if err := viewRestartLost(p, &out, before, 0, errors.New("own server lost the lock")); err != nil {
+		t.Fatalf("restart whose rival was still starting: %v", err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("output = %q", out.String())
+	}
+	f.mustView("stop")
+}
+
+// slowViewLaunches lets a test launch a server some time after the lock is
+// free without awaitViewReplacement reading that gap as a freed lock.
+func slowViewLaunches(t *testing.T) {
+	t.Helper()
+	saved := viewReplacementFreeWindow
+	viewReplacementFreeWindow = 30 * time.Second
+	t.Cleanup(func() { viewReplacementFreeWindow = saved })
+}
+
+func TestViewRestartWaitsAfterAStopTimeoutOnceTheOldPidIsGone(t *testing.T) {
+	f := newViewFixture(t)
+	p := newViewPaths(f.stateDir)
+	if err := viewer.PrepareState(p.state); err != nil {
+		t.Fatal(err)
+	}
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		// The holder that outlasted the stop wait exits without serving.
+		time.Sleep(300 * time.Millisecond)
+		rival.Release()
+	}()
+	old := serverInfo{PID: exitedViewPID(t), Port: 1}
+	launch, err := viewRestartStopFailed(p, io.Discard, old, errors.New("pid did not release the server lock"))
+	if !launch || err != nil {
+		t.Fatalf("a stop timeout after the old pid exited: launch %v, %v", launch, err)
+	}
+
+	stuck := serverInfo{PID: os.Getpid(), Port: 1}
+	if _, err := viewRestartStopFailed(p, io.Discard, stuck, errors.New("pid did not release the server lock")); err == nil || !strings.Contains(err.Error(), "lose access once it exits") {
+		t.Fatalf("a server still running past the stop wait must say tabs lose access when it exits, got %v", err)
+	}
+}
+
+// shortViewStopWait shortens the stop wait, which restart also spends reading
+// a server that does not answer before it refuses.
+func shortViewStopWait(t *testing.T) {
+	t.Helper()
+	saved := viewShutdownTimeout
+	viewShutdownTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { viewShutdownTimeout = saved })
+}
+
+// shortViewStartWait shortens start's wait for its server, which restart also
+// spends while the lock is held and no server has written server.json.
+func shortViewStartWait(t *testing.T) {
+	t.Helper()
+	saved := viewStartTimeout
+	viewStartTimeout = time.Second
+	t.Cleanup(func() { viewStartTimeout = saved })
+}
+
+func TestViewRestartWaitsForAServerInTransition(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	running := f.info()
+	// A concurrent restart is between servers: server.json does not yet name
+	// the server that answers.
+	transient := running
+	transient.PID = exitedViewPID(t)
+	data, err := json.Marshal(transient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.serverJSON(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		settled, _ := json.Marshal(running)
+		_ = os.WriteFile(f.serverJSON(), settled, 0o600)
+	}()
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, f.deps()); err != nil {
+		t.Fatalf("restart during another restart's transition: %v", err)
+	}
+	if after := f.info(); after.PID == running.PID || after.Token != running.Token || after.Port != running.Port {
+		t.Fatal("restart did not restart the server with its port and token")
+	}
+	f.mustView("stop")
+}
+
+// launchViewServer starts a server with info's port and token after delay,
+// as a concurrent restart's launch does.
+func launchViewServer(f *viewFixture, info serverInfo, delay time.Duration) <-chan error {
+	launched := make(chan error, 1)
+	go func() {
+		time.Sleep(delay)
+		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(info.Port), "--token-stdin"}, newViewPaths(f.stateDir).log, []byte(info.Token+"\n"))
+		launched <- err
+	}()
+	return launched
+}
+
+func TestViewRestartWaitsOutTheGapBetweenAnotherRestartsServers(t *testing.T) {
+	slowViewLaunches(t)
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	// Another restart has stopped the server and its child has not yet taken
+	// the lock.
+	launched := launchViewServer(f, before, 300*time.Millisecond)
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, f.deps()); err != nil {
+		t.Fatalf("restart in another restart's gap: %v", err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("restart in another restart's gap reported %q", out.String())
+	}
+	f.mustView("stop")
+}
+
+func TestViewRestartWaitsForAServerStillInStartup(t *testing.T) {
+	slowViewLaunches(t)
+	shortViewStopWait(t)
+	f := newViewFixture(t)
+	f.mustView("start")
+	before := f.info()
+	f.mustView("stop")
+	p := newViewPaths(f.stateDir)
+	rival, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The new server holds the lock through a Startup pass longer than the
+	// stop wait before it writes server.json.
+	go func() {
+		time.Sleep(viewStopWait() + 500*time.Millisecond)
+		rival.Release()
+	}()
+	launched := launchViewServer(f, before, viewStopWait()+500*time.Millisecond)
+	var out bytes.Buffer
+	if err := runView(f.args("restart"), &out, f.deps()); err != nil {
+		t.Fatalf("restart while another server was in Startup: %v", err)
+	}
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keep their access") {
+		t.Fatalf("output = %q", out.String())
+	}
+	f.mustView("stop")
+}
+
+// fakeShutdown is how a fakeViewer answers POST /api/shutdown.
+type fakeShutdown int
+
+const (
+	fakeAccepts         fakeShutdown = iota // 202, then frees server.lock
+	fakeConflicts                           // 409: another server took the port
+	fakeForbids                             // 403
+	fakeDrops                               // closes the connection without an answer
+	fakeRedirects                           // 307 to a path that would accept
+	fakeLacksShutdown                       // an older viewer: no capability; frees server.lock once the bystander exits
+	fakeHealthRedirects                     // health answers 307 to a path that would match; shutdown accepts
+)
+
+// fakeViewer answers on 127.0.0.1 as the viewer of a state directory would,
+// with server.json naming a bystander process: its pid stands for the pid of
+// a viewer that exited and was reused by another process of the same user.
+type fakeViewer struct {
+	t         *testing.T
+	p         viewPaths
+	mode      fakeShutdown
+	info      serverInfo
+	healthPID int
+	exited    chan struct{} // closed when the bystander exits
+	release   func()
+
+	mu         sync.Mutex
+	shutdowns  []fakeShutdownRequest
+	redirected bool
+}
+
+type fakeShutdownRequest struct {
+	pid        int
+	origin     string
+	authorized bool
+}
+
+func newFakeViewer(t *testing.T, state string, mode fakeShutdown) *fakeViewer {
+	t.Helper()
+	p := newViewPaths(state)
+	if err := viewer.PrepareState(state); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := viewer.AcquireLock(p.lock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { _ = lock.Release() }) }
+	t.Cleanup(release)
+	bystander := exec.Command("sleep", "60")
+	if err := bystander.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = bystander.Wait(); close(exited) }()
+	t.Cleanup(func() { _ = bystander.Process.Kill(); <-exited })
+	fv := &fakeViewer{t: t, p: p, mode: mode, healthPID: bystander.Process.Pid, exited: exited, release: release}
+	srv := httptest.NewServer(http.HandlerFunc(fv.serve))
+	t.Cleanup(srv.Close)
+	fakeToken := strings.Repeat("ab", 32)
+	fv.info = serverInfo{PID: bystander.Process.Pid, Port: srv.Listener.Addr().(*net.TCPAddr).Port, Token: fakeToken, StateDir: state}
+	if err := writeServerInfo(p, fv.info); err != nil {
+		t.Fatal(err)
+	}
+	if mode == fakeLacksShutdown {
+		go func() { <-exited; release() }()
+	}
+	return fv
+}
+
+func (fv *fakeViewer) serve(w http.ResponseWriter, r *http.Request) {
+	withToken := r.Header.Get("X-Hive-Token") == fv.info.Token
+	if !withToken && r.URL.Path != "/api/shutdown" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	switch r.URL.Path {
+	case "/api/health":
+		if fv.mode == fakeHealthRedirects {
+			http.Redirect(w, r, "/api/health-elsewhere", http.StatusTemporaryRedirect)
+			return
+		}
+		fallthrough
+	case "/api/health-elsewhere":
+		if r.URL.Path == "/api/health-elsewhere" {
+			fv.mu.Lock()
+			fv.redirected = true
+			fv.mu.Unlock()
+		}
+		capabilities := []string{"local_actions_cli", "host_events", "shutdown"}
+		if fv.mode == fakeLacksShutdown {
+			capabilities = capabilities[:2]
+		}
+		fv.mu.Lock()
+		pid := fv.healthPID
+		fv.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"pid": pid, "state_dir": fv.p.state, "capabilities": capabilities})
+	case "/api/shutdown":
+		if fv.mode == fakeLacksShutdown {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			PID int `json:"pid"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		fv.mu.Lock()
+		fv.shutdowns = append(fv.shutdowns, fakeShutdownRequest{pid: body.PID, origin: r.Header.Get("Origin"), authorized: withToken})
+		fv.mu.Unlock()
+		if !withToken {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		switch fv.mode {
+		case fakeAccepts, fakeHealthRedirects:
+			w.WriteHeader(http.StatusAccepted)
+			fv.release()
+		case fakeConflicts:
+			http.Error(w, "this server has another pid", http.StatusConflict)
+		case fakeForbids:
+			http.Error(w, "forbidden", http.StatusForbidden)
+		case fakeDrops:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close()
+			}
+		case fakeRedirects:
+			http.Redirect(w, r, "/api/shutdown-elsewhere", http.StatusTemporaryRedirect)
+		}
+	case "/api/shutdown-elsewhere":
+		fv.mu.Lock()
+		fv.redirected = true
+		fv.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		fv.release()
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// requireAlive fails when the bystander exited, which only a signal from the
+// command under test can cause.
+func (fv *fakeViewer) requireAlive() {
+	fv.t.Helper()
+	select {
+	case <-fv.exited:
+		fv.t.Fatalf("pid %d from server.json was signalled, though another process may hold it", fv.info.PID)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func (fv *fakeViewer) requests() []fakeShutdownRequest {
+	fv.mu.Lock()
+	defer fv.mu.Unlock()
+	return slices.Clone(fv.shutdowns)
+}
+
+func TestViewStopAsksTheServerToShutDownInsteadOfSignalling(t *testing.T) {
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeAccepts)
+	out, err := f.view("stop")
+	if err != nil || !strings.Contains(out, "The viewer stopped.") {
+		t.Fatalf("stop = %q, %v", out, err)
+	}
+	fv.requireAlive()
+	if got := fv.requests(); len(got) != 1 || got[0].pid != fv.info.PID || got[0].origin != "" || !got[0].authorized {
+		t.Fatalf("shutdown requests = %+v, want one with pid %d, the token and no Origin", got, fv.info.PID)
+	}
+	if _, err := os.Stat(f.serverJSON()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("server.json after stop: %v", err)
+	}
+}
+
+func TestViewStopNeverSignalsWhenTheShutdownRequestFails(t *testing.T) {
+	shortViewStopWait(t)
+	for _, c := range []struct {
+		name     string
+		mode     fakeShutdown
+		replaced bool
+	}{
+		{"another server answers 409", fakeConflicts, true},
+		{"the server refuses with 403", fakeForbids, false},
+		{"the connection drops", fakeDrops, false},
+		{"the server redirects", fakeRedirects, false},
+		{"health redirects", fakeHealthRedirects, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newViewFixture(t)
+			fv := newFakeViewer(t, f.stateDir, c.mode)
+			_, err := f.view("stop")
+			if err == nil {
+				t.Fatal("stop succeeded though the server did not accept the shutdown")
+			}
+			if errors.Is(err, errViewServerReplaced) != c.replaced {
+				t.Fatalf("stop error %v: replaced = %v, want %v", err, !c.replaced, c.replaced)
+			}
+			if strings.Contains(err.Error(), fv.info.Token) {
+				t.Fatal("the error repeats the token")
+			}
+			fv.requireAlive()
+			fv.mu.Lock()
+			redirected := fv.redirected
+			fv.mu.Unlock()
+			if redirected {
+				t.Fatal("stop followed a redirect with the token")
+			}
+		})
+	}
+}
+
+func TestViewStopServerNeverSignalsAPidWhoseHealthNoLongerMatches(t *testing.T) {
+	shortViewStopWait(t)
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeAccepts)
+	// The viewer that server.json names exited after the caller's health
+	// matched, and a server for another pid answers on its port now.
+	other := exitedViewPID(t)
+	fv.mu.Lock()
+	fv.healthPID = other
+	fv.mu.Unlock()
+	err := stopViewServer(fv.p, fv.info)
+	if err == nil || !strings.Contains(err.Error(), "no shutdown request or signal was sent") {
+		t.Fatalf("stop with a health that no longer matches = %v, want an error saying nothing was sent", err)
+	}
+	fv.requireAlive()
+	if got := fv.requests(); len(got) != 0 {
+		t.Fatalf("stop asked a server that did not match server.json to shut down: %+v", got)
+	}
+}
+
+func TestViewStopSignalsAnOlderServerWithoutTheShutdownCapability(t *testing.T) {
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeLacksShutdown)
+	if out, err := f.view("stop"); err != nil || !strings.Contains(out, "The viewer stopped.") {
+		t.Fatalf("stop of an older server = %q, %v", out, err)
+	}
+	select {
+	case <-fv.exited:
+	case <-time.After(viewStopWait()):
+		t.Fatal("an older server without the shutdown capability was not signalled")
+	}
+	if got := fv.requests(); len(got) != 0 {
+		t.Fatalf("stop sent a shutdown request to a server that did not announce it: %+v", got)
+	}
+}
+
+func TestViewServeShutsDownOnAnAuthorizedRequest(t *testing.T) {
+	f := newViewFixture(t)
+	f.mustView("start")
+	info := f.info()
+	code, body := f.get("/api/health", true)
+	var h struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.Unmarshal(body, &h); code != http.StatusOK || err != nil || !slices.Contains(h.Capabilities, "shutdown") {
+		t.Fatalf("health = %d %s, want the shutdown capability", code, body)
+	}
+	req, err := http.NewRequest(http.MethodPost, info.url()+"/api/shutdown", strings.NewReader(fmt.Sprintf(`{"pid":%d}`, info.PID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Hive-Token", info.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("shutdown = %d", resp.StatusCode)
+	}
+	p := newViewPaths(f.stateDir)
+	for deadline := time.Now().Add(viewStopWait()); ; time.Sleep(viewPollStep) {
+		held, err := viewLockHeld(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, statErr := os.Stat(p.info); !held && errors.Is(statErr, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server did not stop after an authorized shutdown request")
+		}
+	}
+}
+
+func TestViewRestartRefusedByTheViewerSaysItKeepsRunning(t *testing.T) {
+	f := newViewFixture(t)
+	fv := newFakeViewer(t, f.stateDir, fakeForbids)
+	_, err := f.view("restart")
+	if err == nil || strings.Contains(err.Error(), "once it exits") || !strings.Contains(err.Error(), "keeps running") {
+		t.Fatalf("restart refused by the viewer = %v, want an error saying it keeps running", err)
+	}
+	fv.requireAlive()
+	if len(f.launched) != 0 {
+		t.Fatal("restart launched a server though the viewer refused to stop")
 	}
 }

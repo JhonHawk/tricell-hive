@@ -32,27 +32,27 @@ func TestRuleEnforcerPathsExist(t *testing.T) {
 }
 
 func TestRuleEnforcersDetectMissingPath(t *testing.T) {
-	b, err := os.ReadFile(ruleEnforcersPath)
-	if err != nil {
-		t.Fatal(err)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "tests", "x_test.go"), "package x\n\nconst criterion = \"real_criterion\"\n")
+	table := func(rows ...string) string {
+		return "| Rule | Home | Mechanism | Kind | Status |\n| --- | --- | --- | --- | --- |\n" + strings.Join(rows, "\n") + "\n"
 	}
-	doc := strings.Replace(string(b), "`tests/content/skill_size_test.go`", "`tests/content/no_such_enforcer_test.go`", 1)
-	if doc == string(b) {
-		t.Fatal("the mutation did not change the document; update the test to the table's current rows")
+	valid := table(
+		"| A rule | home | `tests/x_test.go` (`real_criterion`) | detects | enforced |",
+		"| Another | home | none | — | judgment |",
+	)
+	if errs := checkRuleEnforcers(valid, root); len(errs) != 0 {
+		t.Fatalf("a valid table was rejected: %v", errs)
 	}
-	if len(checkRuleEnforcers(doc, repositoryRoot)) == 0 {
-		t.Error("checkRuleEnforcers accepted a mechanism path that does not exist")
-	}
-	for name, mutate := range map[string][2]string{
-		"renamed criterion":      {"`close_before_branch_cleanup`", "`no_such_criterion`"},
-		"unknown status":         {"| detects | enforced |", "| detects | maybe |"},
-		"no mechanism, enforced": {"| none | — | judgment |", "| none | — | enforced |"},
+	for name, doc := range map[string]string{
+		"missing path":           table("| A rule | home | `tests/no_such_enforcer_test.go` | prevents | enforced |"),
+		"renamed criterion":      table("| A rule | home | `tests/x_test.go` (`no_such_criterion`) | detects | enforced |"),
+		"unknown status":         table("| A rule | home | `tests/x_test.go` | detects | maybe |"),
+		"unknown kind":           table("| A rule | home | `tests/x_test.go` | stops | enforced |"),
+		"no mechanism, enforced": table("| A rule | home | none | — | enforced |"),
+		"no rows":                table(),
 	} {
-		doc := strings.Replace(string(b), mutate[0], mutate[1], 1)
-		if doc == string(b) {
-			t.Fatalf("%s: the mutation did not change the document; update the test to the table's current rows", name)
-		}
-		if len(checkRuleEnforcers(doc, repositoryRoot)) == 0 {
+		if len(checkRuleEnforcers(doc, root)) == 0 {
 			t.Errorf("%s: checkRuleEnforcers accepted it", name)
 		}
 	}

@@ -5,7 +5,7 @@ description: Audit the comments of a repository or an area and remove them in ba
 
 # Comment audit
 
-Remove the comments a codebase does not need, keep what they recorded where it belongs, and stop new ones with a lint that only gets stricter. The [no comments](../hive-core/review/no-comments.md) leaf is the criterion for each comment's category: read it before step 4. The audit adds to the normal flows and replaces none of their steps: steps 1–4 are research and change no repository file; step 5 adds to [flow-plan](../flow-plan/SKILL.md); steps 6–9 to [flow-build](../flow-build/SKILL.md); [flow-verify](../flow-verify/SKILL.md) follows. When you route between flows, name the audit in the command's argument (`/flow-plan audit-comments <area>`) so this skill keeps applying.
+Remove the comments a codebase does not need, keep what they recorded where it belongs, and stop new ones with a lint that only gets stricter. The [no comments](../hive-core/review/no-comments.md) leaf is the criterion for each comment's category: read it before step 4. Read [cleanup audit](../hive-core/review/cleanup-audit.md) before step 1: it sets how the audit's steps join the flows, the baseline, the lanes and the report; this skill adds what is particular to comments.
 
 ## Scope
 
@@ -18,13 +18,7 @@ Remove the comments a codebase does not need, keep what they recorded where it b
 
 ## Ledger
 
-4. **Mark every comment.** With at most 200 comments in scope, mark them in the main thread; otherwise give each lane (one app or package) to one `hive-write-ledger` child, briefed as [delegation](../hive-core/delegation/delegation.md) sets, with:
-   - this section;
-   - the no-comments leaf;
-   - the lane's inventory lines in a file of their own in the host's temporary location, since a comment's text can hold a secret that a brief never carries;
-   - a ledger file of its own there as its output destination.
-
-   The child marks only the comments of its inventory file. It reads each comment with the code around it and its history (`git log -S`), writes one row per comment as `category · file:line · evidence` and returns its counts per category. A mechanical class (banners like `// ======`, labels like `// Arrange`) is one row with the exact pattern that found it, so a later batch can repeat it.
+4. **Mark every comment.** The lane threshold is 200 comments in scope, a lane is one app or package, the criterion is the no-comments leaf, and each lane's inventory lines go in a file of their own, as [cleanup audit](../hive-core/review/cleanup-audit.md) sets. The child marks only the comments of its inventory file. It reads each comment with the code around it and its history (`git log -S`), writes one row per comment as `category · file:line · evidence` and returns its counts per category. A mechanical class (banners like `// ======`, labels like `// Arrange`) is one row with the exact pattern that found it, so a later batch can repeat it.
 
    The categories, with their no-comments counterpart:
    - **Tautology** (Kill): it repeats what the code, a name or a type already says, including a rule the code expresses as the leaf's Kill sets, or marks a section the structure shows.
@@ -35,7 +29,7 @@ Remove the comments a codebase does not need, keep what they recorded where it b
    - **Public API contract**: apply the leaf’s public API contract criterion. Keep the contract on the declaration and record the public surface and supporting code or test in its ledger row. Verify these rows even when the inventory flags the block as a public API doc candidate. Configure and test the project’s matcher as [ratchet](references/ratchet.md) sets before deleting any comments.
    - **Directive**: a tool reads it, or it is a license header; it stays. A lint or type-checker suppression among them goes to [suppression review](../hive-core/review/suppression-review.md).
 
-   A Tautology under that clause that also holds a part the code does not express gets one row per part: the restated part Tautology, the rest under its own category, so step 6's record commit keeps that part before the removal commit deletes the comment. A row without evidence stays unmarked and the report names it. A comment that holds a credential is reported as an exposed secret, as the global guidance's «Secrets» sets, and its text is never copied to the ledger, a ticket or the decision record.
+   A Tautology under that clause that also holds a part the code does not express gets one row per part: the restated part Tautology, the rest under its own category, so step 6's record commit keeps that part before the removal commit deletes the comment. A row without evidence stays unmarked. A comment that holds a credential is reported as an exposed secret, as the global guidance's «Secrets» sets, and its text is never copied to the ledger, a ticket or the decision record.
 
 ## Plan
 
@@ -58,5 +52,3 @@ Steps 6–9 add to flow-build.
     - the comments left, by lane, and the rows left unmarked for lack of evidence;
     - the lint's command and the CI job that runs it, the generated skill's path, and the `## Comments` section written, with its path;
     - the line estimate for removing every removable comment, from step 3.
-
-    Do not set or report a deletion target: a comment that records a fact the code cannot hold stays recorded somewhere, so a target would push facts out.

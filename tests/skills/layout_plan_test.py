@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from signed_commits import sign_commits
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "content/skills/project-layout/scripts/plan_layout.py"
@@ -183,6 +185,53 @@ class PlanLayoutTest(Fixture, unittest.TestCase):
                 sorted((r["file"], r["old"], r["new"]) for r in plan["rewrites"]),
             )
         self.assertEqual(shape(one, first), shape(self.plan(second).stdout, second))
+
+    def test_printed_plan_is_a_summary_with_out_and_a_capped_table_without(self):
+        repo = self.tmp() / "shop"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        for n in range(60):
+            write(repo, f"_support/scripts/job-{n:02d}.sh", "echo job\n", 0o755)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "fixture")
+        out = repo.parent / "plan.json"
+        base = ["python3", "-I", str(SCRIPT), "plan", "--root", str(repo)]
+
+        whole = subprocess.run([*base, "--json"], text=True, capture_output=True, check=True).stdout
+        summary = subprocess.run([*base, "--out", str(out)], text=True, capture_output=True, check=True).stdout
+        self.assertLessEqual(len(summary.encode()), 2048)
+        self.assertIn(f"full: {out}", summary)
+        self.assertIn("60 rows", summary)
+        self.assertNotIn("job-00.sh", summary)
+        self.assertEqual(out.read_text(), whole, "the file holds the same plan --json prints")
+
+        table = subprocess.run(base, text=True, capture_output=True, check=True).stdout
+        self.assertEqual(table.count("| `_support/scripts/job-"), 40)
+        self.assertIn("+20 more rows", table)
+
+        both = subprocess.run([*base, "--json", "--out", str(out)], text=True, capture_output=True, check=True).stdout
+        self.assertEqual(both, whole, "--json prints the plan whether or not --out is given")
+
+    def test_table_mode_stays_under_the_cap_on_several_roots_with_many_reviews(self):
+        roots = []
+        for name in ("shop", "blog"):
+            repo = self.tmp() / name
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "config", "user.name", "t")
+            for n in range(60):
+                write(repo, f"_support/scripts/job-{n:02d}.sh", "echo job\n", 0o755)
+                write(repo, f"_support/plan/p-{n:02d}.md", "# plan\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", "fixture")
+            roots += ["--root", str(repo)]
+        table = subprocess.run(["python3", "-I", str(SCRIPT), "plan", *roots], text=True,
+                               capture_output=True, check=True).stdout
+        self.assertIn("more: pass --out FILE or --json", table)
+        self.assertLessEqual(len(table.encode()), 8192)
 
     def test_existing_homes_are_reused(self):
         repo = monorepo(self.tmp() / "shop")
@@ -461,6 +510,82 @@ class ApplyLayoutTest(Fixture, unittest.TestCase):
         self.assertEqual(self.state(repo), before)
         self.assertIn("echo other session", ci.read_text())
 
+    def test_undo_removes_a_folder_a_nested_move_created_in_a_moved_folder(self):
+        for case, docs, tracked in (("tracked", "_support/docs", True), ("other case", "_support/DOCS", True),
+                                    ("untracked", "_support/docs", False)):
+            with self.subTest(case):
+                repo = monorepo(self.tmp() / "shop")
+                if not tracked:
+                    git(repo, "rm", "-r", "-q", "--cached", "_support/contracts")
+                    git(repo, "commit", "-q", "-m", "untrack contracts")
+                before = self.state(repo)
+                tree = sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.relative_to(repo).parts[0] != ".git")
+                plan_file = self.planned(repo, "--override", f"_support/scripts/backfill-users.sh={docs}/contracts/sub/backfill-users.sh")
+                rows = {r["source"]: r for r in json.loads(plan_file.read_text())["rows"]}
+                self.assertEqual((rows["_support/contracts"]["kind"], rows["_support/contracts"]["destination"],
+                                  rows["_support/contracts"]["tracked"]), ("folder", "_support/docs/contracts", tracked))
+                self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+                result = self.run_cmd("undo", plan_file)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*")
+                                        if p.relative_to(repo).parts[0] != ".git"), tree)
+                self.assertEqual(self.state(repo), before)
+
+    def test_undo_moves_a_folder_back_over_the_empty_folders_apply_created_at_its_source(self):
+        for case, tracked in (("tracked", True), ("untracked", False)):
+            with self.subTest(case):
+                repo = monorepo(self.tmp() / "shop")
+                if not tracked:
+                    git(repo, "rm", "-r", "-q", "--cached", "_support/contracts")
+                    git(repo, "commit", "-q", "-m", "untrack contracts")
+                before = self.state(repo)
+                tree = sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.relative_to(repo).parts[0] != ".git")
+                plan_file = self.planned(repo, "--override", "_support/scripts/backfill-users.sh=_support/contracts/sub/backfill-users.sh")
+                self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+                result = self.run_cmd("undo", plan_file)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*")
+                                        if p.relative_to(repo).parts[0] != ".git"), tree)
+                self.assertEqual(self.state(repo), before)
+
+    def test_undo_holds_the_rewrites_inside_a_moved_file_that_stays(self):
+        repo = monorepo(self.tmp() / "shop")
+        write(repo, "_support/contracts/guide.md", "see [runbook](../docs/runbook.md)\n")
+        commit(repo)
+        before = self.state(repo)
+        plan_file = self.planned(repo)
+        self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+        moved = repo / "_support/docs/contracts/guide.md"
+        self.assertEqual(moved.read_text(), "see [runbook](../runbook.md)\n")
+        shutil.copytree(repo / "_support/docs/contracts", repo / "_support/contracts")  # another work's copy at the old path
+        result = self.run_cmd("undo", plan_file)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual((repo / "_support/contracts/guide.md").read_text(), "see [runbook](../runbook.md)\n",
+                         "undo wrote into the copy at the old path")
+        shutil.rmtree(repo / "_support/contracts")
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual((repo / "_support/contracts/guide.md").read_text(), "see [runbook](../docs/runbook.md)\n")
+        self.assertEqual(self.state(repo), before)
+
+    def test_undo_keeps_a_moved_folder_that_holds_a_row_it_cannot_move_back(self):
+        repo = monorepo(self.tmp() / "shop")
+        before = self.state(repo)
+        inner = "_support/docs/contracts/sub/backfill-users.sh"
+        plan_file = self.planned(repo, "--override", f"_support/scripts/backfill-users.sh={inner}")
+        self.assertEqual(self.run_cmd("apply", plan_file).returncode, 0)
+        write(repo, "_support/scripts/backfill-users.sh", "another work\n")
+        result = self.run_cmd("undo", plan_file)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("_support/docs/contracts", result.stderr)
+        self.assertTrue((repo / inner).exists(), "the row stays where its record says it is")
+        self.assertFalse((repo / "_support/contracts").exists())
+        (repo / "_support/scripts/backfill-users.sh").unlink()
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(self.state(repo), before)
+
 
 def small_repo(repo):
     repo.mkdir(parents=True)
@@ -504,6 +629,22 @@ class ReviewFindingsTest(Fixture, unittest.TestCase):
         write(repo, "_support/scripts/deploy.sh", "echo\n")
         commit(repo)
         self.assertIn(("src/sessions/start.sh", "_support/scripts/deploy.sh", "scripts/deploy.sh"), self.rewrites(self.plan_json(repo)))
+
+    def test_a_path_after_a_git_ref_is_never_rewritten(self):
+        repo = small_repo(self.tmp() / "r")
+        write(repo, "src/start.sh", "bash _support/scripts/deploy.sh\n")
+        write(repo, "_support/scripts/deploy.sh", "echo\n")
+        write(repo, "docs/guide.md", "see archive/2026-11-24-cleanup:_support/scripts/deploy.sh\n")
+        write(repo, "docs/accented.md", "see archive/2026-11-24-revisión:_support/scripts/deploy.sh\n")
+        write(repo, "docs/hash.md", "see abc1234def:_support/scripts/deploy.sh\n")
+        write(repo, "docs/stamp.md", "at 1700000000:_support/scripts/deploy.sh\n")
+        write(repo, "docs/env.md", "PYTHONPATH=_support/archive/lib:_support/scripts/deploy.sh\n")
+        commit(repo)
+        pairs = self.rewrites(self.plan_json(repo))
+        self.assertIn(("src/start.sh", "_support/scripts/deploy.sh", "scripts/deploy.sh"), pairs)
+        self.assertIn(("docs/env.md", "_support/scripts/deploy.sh", "scripts/deploy.sh"), pairs, "only a whole tag or hash is a ref")
+        self.assertIn(("docs/stamp.md", "_support/scripts/deploy.sh", "scripts/deploy.sh"), pairs, "a bare number is no commit hash")
+        self.assertEqual([p for p in pairs if p[0] in ("docs/guide.md", "docs/accented.md", "docs/hash.md")], [], pairs)
 
     def test_a_failed_apply_leaves_an_undo_record(self):
         repo = small_repo(self.tmp() / "r")
@@ -797,6 +938,7 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
     def test_an_undated_item_takes_its_first_commit_date(self):
         repo = legacy_repo(self.tmp())
         write(repo, "_support/sessions/notes/plan.md", "# plan\n")
+        sign_commits(self, lambda *args: git(repo, *args))
         dated_commit(repo, "2026-04-05")
         row = self.row(self.plan_json(repo), "_support/sessions/notes")
         self.assertEqual(row["destination"], "_support/workspace/2026-04-05-notes")
@@ -1113,6 +1255,8 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         real = os.replace
 
         def refuse(src, dst):
+            if str(dst).endswith(".undo.json"):
+                return real(src, dst)  # the record's own save
             raise OSError("no space left")
 
         module.os.replace = refuse
@@ -1135,6 +1279,20 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             module.untracked_entries(str(repo), "_support/sessions/2026-01-02-x")
         self.assertIn("UTF-8", str(caught.exception))
+
+    def test_index_read_runs_no_repository_fsmonitor_command(self):
+        base = self.tmp()
+        repo = legacy_repo(base)
+        marker = base / "ran"
+        hook = base / "fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        git(repo, "config", "core.fsmonitor", str(hook))
+        spec = importlib.util.spec_from_file_location("plan_layout_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.untracked_entries(str(repo), "_support/sessions/2026-01-02-x")
+        self.assertFalse(marker.exists())
 
     def test_apply_refuses_a_source_whose_index_flags_undo_cannot_restore(self):
         for flag in ("skip-worktree", "assume-unchanged", "intent-to-add"):
@@ -1225,6 +1383,205 @@ class LegacyMigrationTest(Fixture, unittest.TestCase):
         self.assertEqual(self.run_cmd("undo", plan_file).returncode, 0)
         self.assertEqual(git(repo, "ls-files", "-s").stdout, before)
         self.assertEqual(git(repo, "ls-files", "--cached", "--", "*.log").stdout, "")
+
+    UNDO_MOVES = {"x.sh": ("_support/scripts/x.sh", "scripts/ci/x.sh"),
+                  "sessions": ("_support/sessions/2026-01-02-x", "_support/workspace/2026-01-02-x"),
+                  "evidence": ("_support/evidence/b.txt", "_support/workspace/2026-02-03-legacy-evidence/evidence/b.txt")}
+
+    def undo_after(self, change):
+        """Apply a plan with a git move, two moves that leave Git and two rewrites, run change, then undo."""
+        repo = legacy_repo(self.tmp())
+        write(repo, ".github/workflows/deploy.yml", "steps:\n  - run: _support/scripts/x.sh\n")
+        write(repo, "_support/scripts/x.sh", "echo\n")
+        commit(repo)
+        self.before_apply = (git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
+                             (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text())
+        plan_file = self.make_plan(repo)
+        self.assertEqual(self.apply_after_tag(repo, plan_file).returncode, 0)
+        change(repo)
+        return repo, plan_file, self.run_cmd("undo", plan_file)
+
+    def assert_undid_the_rest(self, repo, plan_file, result, conflict, blocked=(), unwritten=()):
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn(conflict, result.stderr)
+        self.assertTrue(Path(str(plan_file) + ".undo.json").exists(), "a conflict keeps the undo record")
+        for name, (source, destination) in self.UNDO_MOVES.items():
+            if name in blocked:
+                continue
+            self.assertTrue((repo / source).exists(), name)
+            self.assertFalse((repo / destination).exists(), name)
+            self.assertNotEqual(git(repo, "ls-files", "--", source).stdout, "", name)
+        for name, (old, new) in ((".github/workflows/deploy.yml", ("_support/scripts/x.sh", "scripts/ci/x.sh")),
+                                 (".github/workflows/ci.yml", ("_support/scripts", "scripts/ci"))):
+            kept = name in unwritten or "x.sh" in blocked  # a line citing a row that stays keeps pointing where it is
+            self.assertIn(new if kept else old, (repo / name).read_text(), name)
+        gone = ["scripts"] if "x.sh" not in blocked else []
+        if "evidence" not in blocked:
+            gone.append("_support/workspace/2026-02-03-legacy-evidence")
+        if not {"sessions", "evidence"} & set(blocked):
+            gone.append("_support/workspace")
+        for folder in gone:
+            self.assertFalse((repo / folder).exists(), f"{folder}: a folder apply created stays")
+
+    def assert_undo_finishes(self, repo, plan_file):
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
+        self.assertEqual((git(repo, "status", "--porcelain", "--ignored").stdout, git(repo, "ls-files", "-s").stdout,
+                          (repo / ".github/workflows/ci.yml").read_text(), (repo / ".github/workflows/deploy.yml").read_text()),
+                         self.before_apply)
+
+    def test_undo_leaves_a_file_created_at_a_source_and_undoes_the_rest(self):
+        source, destination = self.UNDO_MOVES["evidence"]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, source, "another work\n"))
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["evidence"])
+        self.assertEqual((repo / source).read_text(), "another work\n")
+        self.assertEqual((repo / destination).read_text(), "evidence\n")
+        self.assertEqual(git(repo, "ls-files", "--", source).stdout, "", "the index entry would track the other file")
+        self.assertEqual(result.stdout.strip(), "undid 2 moves and 2 line rewrites; 1 moves and 0 line rewrites not undone, listed above")
+
+    def test_undo_leaves_a_folder_created_at_a_source_and_undoes_the_rest(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, f"{source}/new.md", "another work\n"))
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+        self.assertEqual(sorted(p.name for p in (repo / source).iterdir()), ["new.md"])
+        self.assertEqual((repo / destination / "a.md").read_text(), "# session\n")
+
+    def test_undo_leaves_a_folder_created_at_a_tracked_source_and_undoes_the_rest(self):
+        source, destination = self.UNDO_MOVES["x.sh"]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, f"{source}/new.md", "another work\n"))
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["x.sh"])
+        self.assertEqual(sorted(p.name for p in (repo / source).iterdir()), ["new.md"])
+        self.assertEqual((repo / destination).read_text(), "echo\n")
+
+    def test_undo_reports_a_folder_created_at_a_source_whose_destination_is_gone(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):
+            shutil.rmtree(repo / destination)
+            write(repo, f"{source}/new.md", "another work\n")
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+        self.assertEqual(git(repo, "ls-files", "--", source).stdout, "", "the record still holds the index entries")
+
+    def test_undo_finishes_on_a_second_run_once_its_conflict_is_cleared(self):
+        source = self.UNDO_MOVES["evidence"][0]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, source, "another work\n"))
+        self.assertEqual(result.returncode, 1)
+        (repo / source).unlink()
+        self.assert_undo_finishes(repo, plan_file)
+
+    def test_undo_reports_a_source_staged_after_its_destination_was_removed(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):
+            shutil.rmtree(repo / destination)
+            write(repo, f"{source}/new.md", "another work\n")
+            git(repo, "add", "--", f"{source}/new.md")
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+        self.assertEqual(git(repo, "ls-files", "--", source).stdout, f"{source}/new.md\n")
+
+    def test_undo_finishes_once_the_index_it_could_not_write_is_free(self):
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, ".git/index.lock", ""))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        (repo / ".git/index.lock").unlink()
+        self.assert_undo_finishes(repo, plan_file)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes a read-only file")
+    def test_undo_run_again_leaves_alone_the_lines_an_earlier_run_restored(self):
+        source = self.UNDO_MOVES["evidence"][0]
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, source, "another work\n"))
+        self.assertEqual(result.returncode, 1)
+        (repo / source).unlink()
+        (repo / ".github/workflows/deploy.yml").chmod(0o444)
+        again = self.run_cmd("undo", plan_file)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout.strip(), "undid 1 moves and 0 line rewrites")
+
+    def test_undo_reports_a_destination_removed_while_the_index_still_tracks_its_source(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):  # the state apply leaves when it stops after moving the files, before untracking them
+            record = json.loads(Path(str(repo.parent / "plan.json") + ".undo.json").read_text())
+            entries = [m["index"] for m in record["moves"] if m["source"] == source][0]
+            subprocess.run(["git", "-C", str(repo), "update-index", "-z", "--index-info"], input=entries.encode(), check=True)
+            shutil.rmtree(repo / destination)
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes into a read-only folder")
+    def test_undo_reports_a_record_it_cannot_save_and_finishes_on_the_next_run(self):
+        def before_a_move(repo):
+            repo.parent.chmod(0o555)
+
+        def after_a_move(repo):  # Git runs this hook once `git mv` wrote the index
+            git(repo, "config", "core.hooksPath", str(repo / ".git/hooks"))
+            write(repo, ".git/hooks/post-index-change", f"#!/bin/sh\n[ ! -e {self.UNDO_MOVES['x.sh'][0]} ] || chmod 555 '{repo.parent}'\n", mode=0o755)
+
+        for change in (before_a_move, after_a_move):
+            with self.subTest(change.__name__):
+                repo, plan_file, result = self.undo_after(change)
+                repo.parent.chmod(0o755)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn("saving the undo record failed", result.stderr)
+                (repo / ".git/hooks/post-index-change").unlink(missing_ok=True)
+                self.assert_undo_finishes(repo, plan_file)
+
+    def test_undo_takes_a_line_already_put_back_as_undone(self):
+        workflow = ".github/workflows/deploy.yml"  # what an earlier run leaves when it cannot save its record after writing the line
+        _, plan_file, result = self.undo_after(lambda repo: (repo / workflow).write_text(self.before_apply[3]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(Path(str(plan_file) + ".undo.json").exists())
+
+    def test_undo_says_which_source_still_holds_the_files_of_a_row_apply_never_moved(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+
+        def change(repo):  # apply stopped before moving this row, and the source was edited and staged since
+            record = json.loads(Path(str(repo.parent / "plan.json") + ".undo.json").read_text())
+            entries = [m["index"] for m in record["moves"] if m["source"] == source][0]
+            shutil.move(repo / destination, repo / source)
+            subprocess.run(["git", "-C", str(repo), "update-index", "-z", "--index-info"], input=entries.encode(), check=True)
+            write(repo, f"{source}/a.md", "# session, edited\n")
+            git(repo, "add", "--", f"{source}/a.md")
+
+        repo, plan_file, result = self.undo_after(change)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{source} still holds", result.stderr)
+        self.assertNotIn(f"{source} exists", result.stderr)
+        self.assertEqual((repo / source / "a.md").read_text(), "# session, edited\n")
+
+    def test_undo_refuses_an_unreadable_record_without_a_traceback(self):
+        repo, plan_file, result = self.undo_after(lambda repo: Path(str(repo.parent / "plan.json") + ".undo.json").write_text('{"moves": ['))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("undo record", result.stderr)
+        self.assertTrue((repo / self.UNDO_MOVES["sessions"][1]).exists(), "nothing moves")
+
+    def test_undo_reports_a_destination_removed_after_apply_and_undoes_the_rest(self):
+        source, destination = self.UNDO_MOVES["sessions"]
+        repo, plan_file, result = self.undo_after(lambda repo: shutil.rmtree(repo / destination))
+        self.assert_undid_the_rest(repo, plan_file, result, destination, blocked=["sessions"])
+        self.assertFalse((repo / source).exists())
+
+    def test_undo_reports_a_file_where_apply_removed_a_folder_and_undoes_the_rest(self):
+        repo, plan_file, result = self.undo_after(lambda repo: write(repo, "_support/scripts", "another work\n"))
+        self.assert_undid_the_rest(repo, plan_file, result, "_support/scripts", blocked=["x.sh"])
+        self.assertEqual((repo / "_support/scripts").read_text(), "another work\n")
+        self.assertTrue((repo / self.UNDO_MOVES["x.sh"][1]).exists())
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes a read-only file")
+    def test_undo_reports_a_rewritten_file_it_cannot_write_and_undoes_the_rest(self):
+        workflow = ".github/workflows/deploy.yml"
+        repo, plan_file, result = self.undo_after(lambda repo: (repo / workflow).chmod(0o444))
+        self.assert_undid_the_rest(repo, plan_file, result, workflow, unwritten=[workflow])
+        self.assertIn("scripts/ci/x.sh", (repo / workflow).read_text())
 
     def test_apply_refuses_a_source_with_staged_changes(self):
         repo = legacy_repo(self.tmp())

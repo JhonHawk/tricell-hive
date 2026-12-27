@@ -1,5 +1,6 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import importlib.util
 import json
 import os
 import shutil
@@ -10,6 +11,8 @@ import textwrap
 import threading
 import time
 import unittest
+
+from signed_commits import sign_commits
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,12 +78,13 @@ class Repos:
                 (repo / ".git/index").read_bytes())
 
 
-def run(repo, *args, env=None, path=None):
+def run(repo, *args, env=None, path=None, summary=False):
     env = dict(env or os.environ)
     if path is not None:
         env["PATH"] = path
     started = time.monotonic()
-    proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(repo), *args],
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(repo), *args,
+                           *([] if summary or args[:1] == ("commit",) else ["--full"])],
                           env=env, capture_output=True, text=True, timeout=60)
     elapsed = time.monotonic() - started
     data = json.loads(proc.stdout) if proc.stdout.strip() else None
@@ -135,6 +139,198 @@ class GitStateTest(unittest.TestCase):
         r.git(r.work, "push", "-q", "origin", "feature")
         code, data, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
         self.assertIs(data["base_in_pushed_head"], True)
+
+    def test_a_signature_that_git_log_prints_is_no_part_of_a_commit(self):
+        r = self.r
+        r.git(r.work, "switch", "-q", "-c", "feature")
+        sign_commits(self, lambda *args: r.git(r.work, *args))
+        sha = r.commit(r.work, "signed")
+        _, data, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
+        self.assertEqual([(c["sha"], c["subject"]) for c in data["commits_ahead"]], [(sha, "signed")])
+
+    def test_default_output_caps_commits_and_keeps_the_fields_rules_read(self):
+        r = self.r
+        r.git(r.work, "switch", "-q", "-c", "feature")
+        for n in range(42):
+            r.commit(r.work, f"change-{n:02d}-" + "x" * 60)
+        r.git(r.work, "push", "-q", "-u", "origin", "feature")
+
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--no-pr"], env=r.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["ahead"], 42)
+        self.assertEqual(len(data["commits_ahead"]), 20)
+        self.assertIs(data["commits_ahead_truncated"], True)
+        newest = data["commits_ahead"][0]
+        self.assertEqual(newest, {"sha": r.git(r.work, "rev-parse", "HEAD")[:12],
+                                  "subject": newest["subject"], "author": "Ana"})
+        for field in ("base_in_head", "base_in_pushed_head", "branch", "dirty", "errors"):
+            self.assertIn(field, data)
+
+        code, full, _, _ = run(r.work, "--base", "main", "--no-pr", env=r.env)
+        self.assertEqual(len(full["commits_ahead"]), 42)
+        self.assertEqual(full["commits_ahead"][0]["author"], "Ana <ana@example.com>")
+
+    def test_default_output_drops_passing_checks_and_settled_comment_bodies(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        person = {"login": "maria", "type": "User"}
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        author = {"login": "dev", "type": "User"}
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head},
+                                "user": author},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": [
+                {"name": f"unit-{n}", "status": "completed", "conclusion": "success"} for n in range(30)]
+                + [{"name": "lint", "status": "completed", "conclusion": "failure"}]},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [],
+            f"{repo}/pulls/7/comments?per_page=100": [
+                {"id": 10, "user": person, "original_commit_id": OLD, "body": "old root",
+                 "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
+                {"id": 11, "user": author, "original_commit_id": OLD, "in_reply_to_id": 10, "body": "fresh reply",
+                 "created_at": "2026-11-08T10:00:00Z", "updated_at": "2026-11-08T10:00:00Z"},
+                {"id": 15, "user": person, "original_commit_id": OLD, "body": "open request",
+                 "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
+                {"id": 16, "user": bot, "original_commit_id": OLD, "in_reply_to_id": 15, "body": "bot follow-up",
+                 "created_at": "2026-11-08T07:10:00Z", "updated_at": "2026-11-08T07:10:00Z"},
+                {"id": 12, "user": person, "original_commit_id": OLD, "body": "unreplied old",
+                 "created_at": "2026-11-08T07:00:00Z", "updated_at": "2026-11-08T07:00:00Z"},
+                {"id": 13, "user": person, "original_commit_id": OLD, "body": "replied but new",
+                 "created_at": "2026-11-08T09:30:00Z", "updated_at": "2026-11-08T09:30:00Z"},
+                {"id": 14, "user": bot, "original_commit_id": OLD, "in_reply_to_id": 13, "body": "answer",
+                 "created_at": "2026-11-08T09:40:00Z", "updated_at": "2026-11-08T09:40:00Z"}],
+            f"{repo}/issues/7/comments?per_page=100": [],
+        })
+
+        code, data, _, stderr = run(r.work, "--base", "main", "--pr", "7", "--since", "2026-11-08T09:00:00Z",
+                                    env=env, summary=True)
+        self.assertEqual(code, 0, stderr)
+        pr = data["pr"]
+        self.assertEqual([c["name"] for c in pr["checks"]], ["lint"])
+        self.assertEqual(pr["checks_count"], 31)
+        bodies = {c["id"]: c.get("body") for c in pr["review_comments"]}
+        self.assertEqual(bodies, {10: None, 11: "fresh reply", 12: "unreplied old",
+                                  13: "replied but new", 14: "answer", 15: "open request",
+                                  16: "bot follow-up"})
+        self.assertEqual(pr["bodies_omitted"], 1)
+        for c in pr["review_comments"]:
+            self.assertIn("user_type", c)
+            self.assertIn("on_head", c)
+            self.assertIn("after_since", c)
+
+    def test_default_output_cuts_long_bodies_and_stays_under_the_cap(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        long_body = "finding " * 3000
+        stamp = "2026-11-08T10:00:00Z"
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head}},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": []},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [
+                {"id": n, "user": bot, "state": "COMMENTED", "commit_id": head, "body": long_body,
+                 "submitted_at": stamp} for n in range(3)],
+            f"{repo}/pulls/7/comments?per_page=100": [
+                {"id": 20 + n, "user": bot, "original_commit_id": head, "body": "short " * 30,
+                 "created_at": stamp, "updated_at": stamp} for n in range(2)],
+            f"{repo}/issues/7/comments?per_page=100": [
+                {"id": 30, "user": bot, "body": long_body, "created_at": stamp, "updated_at": stamp}],
+        })
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--pr", "7"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        pr = json.loads(proc.stdout)["pr"]
+        self.assertIn(f"{len(long_body)} chars; --full", pr["reviews"][0]["body"])
+        self.assertEqual(pr["review_comments"][0]["body"], "short " * 30)
+
+        code, full, _, _ = run(r.work, "--base", "main", "--pr", "7", env=env)
+        self.assertEqual(full["pr"]["reviews"][0]["body"], long_body)
+
+    def test_default_output_caps_the_number_of_open_comments(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head},
+                                "user": {"login": "dev", "type": "User"}},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": []},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [],
+            f"{repo}/pulls/7/comments?per_page=100": [
+                {"id": 100 + n, "user": bot, "original_commit_id": head, "commit_id": head,
+                 "path": f"src/module_{n}.py", "body": f"finding {n} " + "detail " * 170,
+                 "html_url": f"https://github.com/acme/widget/pull/7#discussion_r{100 + n}",
+                 "created_at": f"2026-11-08T10:{n:02d}:00Z", "updated_at": f"2026-11-08T10:{n:02d}:00Z"}
+                for n in range(12)],
+            f"{repo}/issues/7/comments?per_page=100": [],
+        })
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--pr", "7"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        pr = json.loads(proc.stdout)["pr"]
+        shown = [c["id"] for c in pr["review_comments"]]
+        self.assertGreater(len(shown), 0)
+        self.assertEqual(pr["review_comments_omitted"], 12 - len(shown))
+        self.assertIn(111, shown, "the newest open comment is kept")
+        self.assertEqual(shown, sorted(shown), "kept comments stay in their original order")
+
+        code, full, _, _ = run(r.work, "--base", "main", "--pr", "7", env=env)
+        self.assertEqual(len(full["pr"]["review_comments"]), 12)
+        self.assertNotIn("review_comments_omitted", full["pr"])
+
+    def test_default_output_keeps_open_comments_before_the_authors_replies(self):
+        r = self.r
+        self.feature_two_ahead_one_behind()
+        r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        head = r.git(r.work, "rev-parse", "HEAD")
+        repo = "repos/acme/widget"
+        bot = {"login": "review-bot[bot]", "type": "Bot"}
+        author = {"login": "dev", "type": "User"}
+
+        def comment(cid, user, minute, reply_to=None):
+            return {"id": cid, "user": user, "original_commit_id": head, "in_reply_to_id": reply_to,
+                    "body": f"text {cid} " + "word " * 230,
+                    "created_at": f"2026-11-08T{minute // 60:02d}:{minute % 60:02d}:00Z",
+                    "updated_at": f"2026-11-08T{minute // 60:02d}:{minute % 60:02d}:00Z"}
+
+        open_ids = [200 + n for n in range(4)]
+        answered = [comment(300 + n, bot, 60 + n) for n in range(6)]
+        replies = [comment(400 + n, author, 600 + n, reply_to=300 + n) for n in range(6)]
+        env = self.fake_gh({
+            f"{repo}/pulls/7": {"number": 7, "state": "open", "merged_at": None, "head": {"sha": head},
+                                "user": author},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": []},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": []},
+            f"{repo}/pulls/7/reviews?per_page=100": [
+                {"id": 500, "user": bot, "state": "APPROVED", "commit_id": head, "body": None,
+                 "submitted_at": "2026-11-08T23:00:00Z"}],
+            f"{repo}/pulls/7/comments?per_page=100":
+                [comment(cid, bot, n) for n, cid in enumerate(open_ids)] + answered + replies,
+            f"{repo}/issues/7/comments?per_page=100": [],
+        })
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(r.work), "--base", "main",
+                               "--pr", "7"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertLessEqual(len(proc.stdout.encode()), 8192)
+        pr = json.loads(proc.stdout)["pr"]
+        shown = {c["id"] for c in pr["review_comments"]}
+        self.assertTrue(set(open_ids) <= shown, f"open comments dropped: {set(open_ids) - shown}")
+        self.assertGreater(pr["review_comments_omitted"], 0)
 
     def test_failed_fetch_reports_no_comparison(self):
         r = self.r
@@ -255,6 +451,151 @@ class GitStateTest(unittest.TestCase):
         self.assertIn("502", data["pr"]["reason"])
         self.assertIs(data["base_in_head"], True)
 
+    def gate(self, pull=None, behind=0, merged_tree="merged", merged_base="b" * 40, runs=None, statuses=(),
+             suites=(), reviews=(), broken=()):
+        """Run merge-gate on pull request 7 of a fake GitHub and return its
+        exit status and its JSON. GitHub's test merge joins `merged_base` and
+        the head, whose tree is "tested", and holds `merged_tree`."""
+        repo, head, test_merge = "repos/acme/widget", "a" * 40, "c" * 40
+        self.r.git(self.r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+        runs = [{"name": "unit", "status": "completed", "conclusion": "success"}] if runs is None else runs
+        fixture = {
+            f"{repo}/pulls/7": dict({
+                "number": 7, "state": "open", "merged_at": None, "draft": False, "mergeable": True,
+                "mergeable_state": "clean", "auto_merge": None, "user": {"login": "ana", "type": "User"},
+                "head": {"sha": head}, "base": {"ref": "release/1.0"}, "merge_commit_sha": test_merge,
+                "requested_reviewers": [], "requested_teams": []}, **(pull or {})),
+            f"{repo}/compare/release/1.0...{head}?per_page=1&page=2": {
+                "behind_by": behind, "base_commit": {"sha": "b" * 40}},
+            f"{repo}/git/commits/{head}": {"tree": {"sha": "tested"}, "parents": [{"sha": "d" * 40}]},
+            f"{repo}/git/commits/{test_merge}": {
+                "tree": {"sha": merged_tree}, "parents": [{"sha": merged_base}, {"sha": head}]},
+            f"{repo}/commits/{head}/check-runs?per_page=100": {"check_runs": runs},
+            f"{repo}/commits/{head}/status?per_page=100": {"statuses": list(statuses)},
+            f"{repo}/commits/{head}/check-suites?per_page=100": {"check_suites": list(suites)},
+            f"{repo}/pulls/7/reviews?per_page=100": [
+                {"id": n, "user": {"login": login, "type": kind} if login else None, "state": state,
+                 "commit_id": head if on_head else OLD}
+                for n, (login, kind, state, on_head) in enumerate(reviews)],
+            f"{repo}/pulls/7/comments?per_page=100": [],
+            f"{repo}/issues/7/comments?per_page=100": [{"id": 1}],
+        }
+        for path in fixture:
+            if any(part in path for part in broken):
+                fixture[path] = {"__fail__": "HTTP 502: Bad Gateway"}
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-gate", "--repo", str(self.r.work),
+                               "--pr", "7"], env=self.fake_gh(fixture), capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.stdout.count("\n"), 1, proc.stdout + proc.stderr)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def test_merge_gate_is_clear_only_when_nothing_holds(self):
+        code, gate = self.gate(suites=[{"app": {"slug": "idle-app"}, "status": "queued", "conclusion": None,
+                                        "latest_check_runs_count": 0}],
+                               reviews=[("maria", "User", "CHANGES_REQUESTED", False),
+                                        ("maria", "User", "APPROVED", True),
+                                        ("maria", "User", "COMMENTED", True),
+                                        ("ana", "User", "COMMENTED", True),
+                                        ("review-bot[bot]", "Bot", "CHANGES_REQUESTED", True),
+                                        (None, None, "COMMENTED", True), (None, None, "DISMISSED", True)],
+                               pull={"requested_reviewers": [{"login": "slow-bot[bot]", "type": "Bot"}]})
+        self.assertEqual((code, gate["verdict"], gate["holds"], gate["to_check"]), (0, "clear", [], []))
+        self.assertIs(gate["base_current"], True)
+        self.assertEqual((gate["repo"], gate["head"]), ("acme/widget", "a" * 40))
+        self.assertEqual(gate["pending_bots"], ["slow-bot[bot]"])
+        self.assertEqual((gate["checks_count"], gate["reviews_count"], gate["comments_count"]), (1, 7, 1))
+
+    def test_merge_gate_accepts_a_base_whose_missing_commits_change_nothing(self):
+        # Each promotion leaves a merge commit on the environment branch that
+        # the branch it came from never holds.
+        code, gate = self.gate(behind=2, merged_tree="tested")
+        self.assertEqual((code, gate["verdict"], gate["holds"]), (0, "clear", []))
+        self.assertIs(gate["base_current"], True)
+
+    def test_merge_gate_holds_a_base_that_changes_files_or_must_be_in_the_head(self):
+        cases = {
+            "the base changes files": {},
+            "GitHub requires the head to hold the base": {
+                "merged_tree": "tested", "pull": {"mergeable_state": "behind"}},
+        }
+        for case, setup in cases.items():
+            with self.subTest(case):
+                code, gate = self.gate(behind=2, **setup)
+                self.assertEqual((code, gate["verdict"]), (3, "hold"))
+                self.assertEqual(gate["holds"], ["base: 2 commits of release/1.0 are missing from the head"])
+                self.assertIs(gate["base_current"], False)
+
+    def test_merge_gate_asks_for_another_read_without_a_current_test_merge(self):
+        cases = {
+            "it is of an earlier base": {"merged_base": "e" * 40},
+            "GitHub has none": {"pull": {"merge_commit_sha": None}},
+        }
+        for case, setup in cases.items():
+            with self.subTest(case):
+                code, gate = self.gate(behind=2, merged_tree="tested", **setup)
+                self.assertEqual((code, gate["verdict"], gate["holds"]), (3, "check", []))
+                self.assertIsNone(gate["base_current"])
+                self.assertIn("release/1.0", gate["to_check"][0])
+
+    def test_merge_gate_names_each_hold(self):
+        cases = {
+            "already merged": {"pull": {"state": "closed", "merged_at": "2026-11-08T08:00:00Z"}},
+            "closed": {"pull": {"state": "closed"}},
+            "base: 2 commits of release/1.0 are missing from the head": {"behind": 2},
+            "draft": {"pull": {"draft": True}},
+            "conflicts with the base": {"pull": {"mergeable": False}},
+            "blocked by a branch protection or ruleset requirement": {"pull": {"mergeable_state": "blocked"}},
+            "review requested from: maria": {
+                "pull": {"requested_reviewers": [{"login": "maria", "type": "User"}]}},
+            "review requested from teams: core": {"pull": {"requested_teams": [{"slug": "core"}]}},
+            "reviewed without a standing approval: maria": {"reviews": [("maria", "User", "COMMENTED", True)]},
+            "reviewed without a standing approval: luis": {"reviews": [("luis", "User", "APPROVED", True),
+                                                                       ("luis", "User", "DISMISSED", True)]},
+            "reviewed without a standing approval: a deleted account (review 0)": {
+                "reviews": [(None, None, "CHANGES_REQUESTED", True), (None, None, "APPROVED", True)]},
+        }
+        for hold, setup in cases.items():
+            with self.subTest(hold):
+                code, gate = self.gate(**setup)
+                self.assertEqual((code, gate["verdict"], gate["holds"]), (3, "hold", [hold]))
+
+    def test_merge_gate_leaves_judgment_to_the_reader(self):
+        failed = [{"name": "bot-lint", "status": "completed", "conclusion": "failure"}]
+        running = [{"name": "e2e", "status": "in_progress", "conclusion": None}]
+        unapproved = [{"app": {"slug": "github-actions"}, "status": "completed", "conclusion": "action_required",
+                       "latest_check_runs_count": 0}]
+        cases = {
+            "checks running: e2e": {"runs": running},
+            "checks running: legacy": {"statuses": [{"context": "legacy", "state": "pending"}]},
+            "check suites that ran nothing: github-actions (action_required)": {"suites": unapproved},
+            "GitHub reports the merge state unstable": {"pull": {"mergeable_state": "unstable"}},
+            "checks failed: bot-lint": {"runs": failed},
+            "no check reported on the head": {"runs": []},
+            "approved an earlier commit: maria": {"reviews": [("maria", "User", "APPROVED", False)]},
+            "GitHub is still computing conflicts; run it again": {"pull": {"mergeable": None}},
+        }
+        for item, setup in cases.items():
+            with self.subTest(item):
+                code, gate = self.gate(**setup)
+                self.assertEqual((code, gate["verdict"], gate["holds"], gate["to_check"]), (3, "check", [], [item]))
+
+    def test_merge_gate_is_never_clear_when_a_source_fails(self):
+        for part in ("pulls/7", "compare", "check-runs", "/status", "check-suites", "reviews", "pulls/7/comments", "issues"):
+            with self.subTest(part):
+                code, gate = self.gate(broken=[part])
+                self.assertEqual((code, gate["verdict"]), (1, "unknown"))
+                self.assertIn("502", gate["errors"][0])
+        with self.subTest("the test merge"):
+            code, gate = self.gate(behind=2, broken=["git/commits"])
+            self.assertEqual((code, gate["verdict"]), (1, "unknown"))
+            self.assertIn("502", gate["errors"][0])
+
+    def test_merge_gate_output_stays_small_on_a_large_pull_request(self):
+        runs = [{"name": f"job-{n:03}\u202e\u2028 " + "x" * 2000, "status": "completed", "conclusion": "failure"} for n in range(300)]
+        _, gate = self.gate(runs=runs)
+        self.assertIn("and 290 more", gate["to_check"][0])
+        self.assertTrue(gate["to_check"][0].isprintable())
+        self.assertLess(len(json.dumps(gate)), 8192)
+
     def test_a_slow_gh_is_cut_at_its_time_limit(self):
         r = self.r
         r.git(r.work, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
@@ -295,10 +636,12 @@ class GitStateTest(unittest.TestCase):
 
     def test_commit_preserves_unrelated_staged_files_and_handles_untracked(self):
         r = self.r
-        (r.work / "kept.txt").write_text("staged earlier\n")
-        r.git(r.work, "add", "kept.txt")
+        kept, new, staged = 'señal "1".txt', 'señal "2".txt', 'señal "3".txt'  # names that Git quotes in its lists
+        for name in (kept, staged):
+            (r.work / name).write_text("staged earlier\n")
+        r.git(r.work, "add", kept, staged)
         (r.work / "base.txt").write_text("updated base\n")
-        (r.work / "newfile.txt").write_text("brand new file\n")
+        (r.work / new).write_text("brand new file\n")
 
         code, data, _, stderr = run(
             r.work,
@@ -309,16 +652,74 @@ class GitStateTest(unittest.TestCase):
             "minor lint adjustment",
             "--",
             "base.txt",
-            "newfile.txt",
+            new,
+            staged,
             env=r.env,
         )
         self.assertEqual(code, 0, stderr)
         self.assertTrue(data["ok"])
-        self.assertEqual(sorted(data["paths"]), ["base.txt", "newfile.txt"])
-        self.assertEqual(data["preserved_staged"], ["kept.txt"])
-        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only"), "kept.txt")
+        self.assertEqual(sorted(data["paths"]), ["base.txt", new, staged])
+        self.assertEqual(data["preserved_staged"], [kept])
+        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only", "-z"), kept + "\0")
         msg = r.git(r.work, "log", "-1", "--format=%B")
         self.assertIn("Unreviewed: minor lint adjustment", msg)
+
+    def test_commit_makes_the_first_commit_of_a_new_repository(self):
+        r = self.r
+        fresh = Path(self.tmpdir.name) / "fresh"
+        r.git(self.tmpdir.name, "init", "-q", "-b", "main", str(fresh))
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        (fresh / "leaked.txt").write_text(f"API_TOKEN={token}\n")
+        (fresh / "README.md").write_text("first\n")
+
+        code, data, _, stderr = run(fresh, "commit", "-m", "leak", "--", "leaked.txt", env=r.env)
+        self.assertEqual(code, 1, stderr)
+        self.assertTrue(data["secret_findings"])
+        self.assertTrue(r.git(fresh, "status", "--porcelain=v1", "--", "leaked.txt").startswith("??"))
+
+        code, data, _, stderr = run(fresh, "commit", "-m", "chore: start", "--", "README.md", env=r.env)
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue(data["ok"])
+        self.assertEqual(r.git(fresh, "ls-tree", "--name-only", "HEAD"), "README.md")
+
+    def test_commit_refuses_when_gitleaks_cannot_finish(self):
+        r = self.r
+        gitleaks = self.bin / "gitleaks"
+        gitleaks.write_text("#!/bin/sh\nexit 2\n")
+        gitleaks.chmod(0o755)
+        (r.work / "plain.txt").write_text("nothing secret here\n")
+        code, data, _, _ = run(r.work, "commit", "-m", "plain", "--", "plain.txt",
+                               env=dict(r.env, PATH=str(self.bin)))
+        self.assertEqual(code, 1, "a gitleaks error must not count as a clean scan")
+        self.assertEqual(data["secret_findings"], [{"path": "plain.txt", "rule": "gitleaks-failed"}])
+        self.assertTrue(r.git(r.work, "status", "--porcelain=v1", "--", "plain.txt").startswith("??"))
+
+    def test_commit_scans_what_it_adds_to_a_path_without_a_text_diff(self):
+        r = self.r
+        gitleaks, leak = self.bin / "gitleaks", b"only gitleaks knows this\n"
+        gitleaks.write_text(f"#!{sys.executable}\nimport sys\nread = sys.stdin.buffer.read()\n"
+                            f"sys.exit(not read.startswith(b'PK') and {leak!r} in read)\n")  # it skips an archive
+        gitleaks.chmod(0o755)
+        env = dict(r.env, PATH=str(self.bin))
+        (r.work / ".gitattributes").write_text("*.lock -diff\n")
+        for name, start in (("known.lock", b""), ("known.bin", b"\0")):
+            (r.work / name).write_bytes(start + b"api_token=" + b"Abc1" * 6 + b"\n")
+        r.git(r.work, "add", ".")
+        r.git(r.work, "commit", "-q", "-m", "files without a text diff")
+        filler = b"\1\2" * (5 * 1024 * 1024) + b"\n"
+        for name, content in (("new.lock", leak), ('señal "1".bin', b"\0" + leak), ("small.zip", b"PK\3\4\0" + leak),
+                              ("large.zip", b"PK\3\4\0" + filler + leak)):
+            with self.subTest(name):
+                (r.work / name).write_bytes(content)
+                code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", name, env=env)
+                self.assertEqual((code, data["secret_findings"]), (1, [{"path": name, "rule": "gitleaks"}]))
+        for name in ("known.lock", "known.bin"):
+            for more, expected in ((b"harmless\n", 0), (b"password=" + b"Zx9!" * 3 + b"\n", 1)):
+                with self.subTest(name, more=more):
+                    with (r.work / name).open("ab") as handle:
+                        handle.write(more)
+                    code, data, _, _ = run(r.work, "commit", "-m", "grow", "--", name, env=env)
+                    self.assertEqual(code, expected, data)
 
     def test_commit_rejects_wildcards_directories_and_hook_bypass(self):
         r = self.r
@@ -334,6 +735,42 @@ class GitStateTest(unittest.TestCase):
             code, _, _, _ = run(r.work, *bad, env=r.env)
             self.assertEqual(code, 2, f"expected rejection for {bad}")
 
+    def test_commit_refuses_new_work_material_unless_the_project_unignores_it(self):
+        r = self.r
+        (r.work / ".gitignore").write_text("_support/workspace/\nbuild/\n!apps/\n!_support/evidence/kept/\n")
+        legacy = r.work / "evidence/old/shot.png"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_bytes(b"old")
+        r.git(r.work, "add", ".gitignore", "evidence/old/shot.png")
+        r.git(r.work, "commit", "-q", "-m", "legacy evidence")
+        files = {
+            "_support/workspace/2026-12-02-cut/frame.png": b"frame",
+            "apps/web/_support/evidence/run/capture.webp": b"capture",
+            "evidence/TRI-1/walk.png": b"walk",
+            "build/clave-ñ.png": b"forced",
+            "_support/evidence/kept/approved.png": b"approved",
+        }
+        for rel, data in files.items():
+            (r.work / rel).parent.mkdir(parents=True, exist_ok=True)
+            (r.work / rel).write_bytes(data)
+        r.git(r.work, "add", "-f", "_support/workspace/2026-12-02-cut/frame.png", "build/clave-ñ.png")
+
+        for rel in list(files)[:4]:
+            code, _, _, stderr = run(r.work, "commit", "-m", "add capture", "--", rel, env=r.env)
+            self.assertEqual(code, 2, f"{rel} must be refused")
+            self.assertIn(rel, stderr)
+            self.assertIn("un-ignores its folder in .gitignore", stderr)
+        self.assertEqual(r.git(r.work, "log", "-1", "--format=%s"), "legacy evidence")
+
+        legacy.write_bytes(b"retaken")
+        for args in (["_support/evidence/kept/approved.png"], ["evidence/old/shot.png"]):
+            code, data, _, stderr = run(r.work, "commit", "-m", "keep", "--", *args, env=r.env)
+            self.assertEqual(code, 0, stderr)
+            self.assertTrue(data["ok"])
+        legacy.unlink()
+        code, _, _, stderr = run(r.work, "commit", "-m", "drop legacy", "--", "evidence/old/shot.png", env=r.env)
+        self.assertEqual(code, 0, stderr)
+
     def test_commit_blocks_secret_and_restores_untracked_index_state(self):
         r = self.r
         (r.work / "kept.txt").write_text("staged earlier\n")
@@ -348,6 +785,61 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only"), "kept.txt")
         status = r.git(r.work, "status", "--porcelain=v1", "--", "leaked.txt")
         self.assertTrue(status.startswith("??"), f"expected untracked restoration, got {status!r}")
+
+        r.git(r.work, "config", "color.diff", "always")
+        r.git(r.work, "config", "diff.noprefix", "true")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.txt", env=r.env)
+        self.assertEqual(code, 1, "the user's diff settings must not hide added lines")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "leaked.bin").write_bytes(f"API_TOKEN={token}\n".encode() + b"\0")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.bin", env=r.env)
+        self.assertEqual(code, 1, "a secret in a binary file must be scanned")
+        self.assertTrue(data["secret_findings"])
+
+        (r.work / "leaked.bin").write_bytes(b"\0hdr\x0c" + f"API_TOKEN={token}\n".encode())
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "leaked.bin", env=r.env)
+        self.assertEqual(code, 1, "a control byte must not split a secret off its line")
+        self.assertTrue(data["secret_findings"])
+
+        value = "Zx9!kQ2" + "#mP7@abc"
+        (r.work / "plus.txt").write_text(f"++ b/other.txt\n++API_KEY={value}\n")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "plus.txt", env=r.env)
+        self.assertEqual(code, 1, "an added line starting with '++' is content, not a header")
+        self.assertEqual(data["secret_findings"], [{"path": "plus.txt", "rule": "secret-assignment"}])
+
+        r.git(r.work, "config", "diff.suppressBlankEmpty", "true")
+        (r.work / "blanks.txt").write_text("a\n\nb\n" + "keep\n" * 8 + "c\n\nd\n")
+        r.git(r.work, "add", "blanks.txt")
+        r.git(r.work, "commit", "-q", "-m", "blanks")
+        (r.work / "blanks.txt").write_text("a\n\nB\n" + "keep\n" * 8 + "c\n\nD\n" + f"API_KEY={value}\n")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "blanks.txt", env=r.env)
+        self.assertEqual(code, 1, "blank context lines must not end a hunk early")
+        self.assertTrue(data["secret_findings"])
+        r.git(r.work, "checkout", "-q", "--", "blanks.txt")
+
+        spec = importlib.util.spec_from_file_location("git_state", SCRIPT)
+        git_state = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(git_state)
+        for broken in ("@@ -1,2 +1,2 @@\n+x\n", "@@ -1 +1 @@\n?odd\n+API_KEY=hidden\n"):
+            self.assertIn({"path": "a.txt", "rule": "diff-unparsed"}, git_state.scan_diff_secrets("a.txt", broken))
+
+        (r.work / "cr.txt").write_text(f"a\rAPI_TOKEN={token}\r", newline="")
+        code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "cr.txt", env=r.env)
+        self.assertEqual(code, 1, "a secret on a CR-only line must be scanned")
+        self.assertTrue(data["secret_findings"])
+
+        head = r.git(r.work, "rev-parse", "HEAD")
+        (r.work / "big.txt").write_text(("x" * 79 + "\n") * 110000)
+        code, _, _, stderr = run(r.work, "commit", "-m", "big", "--", "big.txt", env=r.env)
+        self.assertEqual(code, 1, "a diff past the output cap must fail closed")
+        self.assertIn("too large to scan", stderr)
+        self.assertEqual(r.git(r.work, "rev-parse", "HEAD"), head)
+
+        (r.work / "asset.bin").write_bytes(b"\0" + b"\x01\x02" * (5 * 1024 * 1024))
+        code, data, _, stderr = run(r.work, "commit", "-m", "chore: add asset", "--", "asset.bin", env=r.env)
+        self.assertEqual(code, 0, f"a large binary without a secret must commit: {stderr}")
+        self.assertTrue(data["ok"])
 
     def test_commit_supports_symlink_to_directory_and_blocks_short_password_secret(self):
         r = self.r

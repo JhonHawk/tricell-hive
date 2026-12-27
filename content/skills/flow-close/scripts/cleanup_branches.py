@@ -8,7 +8,7 @@ Usage:
                               [--worktree BRANCH PATH]... [--destination FINGERPRINT]
                               [--apply | --verify | --resume]
 
-By default runs in dry-run mode and prints a JSON plan of `worktrees` and
+By default runs in dry-run mode and builds a JSON plan of `worktrees` and
 `branches` with their action (`remove_worktree`, `delete_branch`, or `keep`)
 and reason, and `base_update` with what would happen to the base in the main
 checkout (`fast_forward`, `current` or `keep`, judged from the refs already
@@ -20,6 +20,13 @@ ignored there; then it executes only the safe removals and deletions.
 `--verify` reports exact resource status without changing Git. `--apply` adds
 that status as read-back. `--resume` reads one authorized resource row from
 stdin and acts on that resource alone, without updating the base.
+
+Every mode writes its JSON result to `--out FILE`, or to a new file in the
+system's temporary folder, and prints a short summary that names that file;
+`--json` prints the JSON instead. `--merged-prs-file FILE` reads the rows of
+merged_prs.py (`[{"branch": ..., "oid": ...}]`) as `--merged-pr` values. A plan
+or an apply drops each merged PR branch that is neither a local branch, nor a
+worktree's branch, nor advertised by origin, and counts it in `swept_absent`.
 
 In both modes `stray_clones` lists each full clone of the same origin under the
 worktree folders of the main checkout and of its parent folder, with its
@@ -41,12 +48,20 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import unquote, urlsplit
 
-DISPOSABLE_BUILD_DIRS = {"node_modules", ".venv", "venv", "dist", "build", ".next", "target", "out", "coverage"}
+DISPOSABLE_BUILD_DIRS = {"node_modules", ".venv", "venv", "dist", "build", ".next", "target", "out", "coverage",
+                         ".dart_tool", ".gradle", "storybook-static", "Pods", ".symlinks", ".cxx", ".kotlin"}
 DISPOSABLE_CACHE_DIRS = {".turbo", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
-DISPOSABLE_FILE_GLOBS = ("*.tsbuildinfo", "next-env.d.ts", "*.pyc", ".DS_Store")
+DISPOSABLE_FILE_GLOBS = ("*.tsbuildinfo", "next-env.d.ts", "*.pyc", ".DS_Store", ".flutter-plugins",
+                         ".flutter-plugins-dependencies", "GeneratedPluginRegistrant.*", "gradlew", "gradlew.bat",
+                         "gradle-wrapper.jar", "Generated.xcconfig", "flutter_export_environment.sh")
+DISPOSABLE_PATH_PAIRS = {("flutter", "ephemeral"), ("Flutter", "ephemeral")}
+SECRET_FILE_GLOBS = (".env", ".env.*", "*.env", "local.properties")
+SECRET_DIR = ("_support", "secrets")
+UNIQUE_WALK_LIMIT = 2000
 
 
 def run_git(repo, *args, timeout=None, input_data=None):
@@ -64,13 +79,81 @@ def run_git(repo, *args, timeout=None, input_data=None):
     return proc.returncode, proc.stdout, proc.stderr.strip()
 
 
+DOCKER_DESKTOP_CONTEXT = "desktop-linux"
+DOCKER_ERRORS = (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError)
+
+
+def docker_output(docker, context, *args):
+    proc = subprocess.run([docker, *(["--context", context] if context else []), *args], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, errors="surrogateescape", timeout=15)
+    if proc.returncode != 0:
+        raise ValueError(proc.stderr.strip() or "docker failed")
+    return proc.stdout
+
+
+def context_mounts(docker, context):
+    """What a context's containers mount. None when it lists some and does not describe them, tried twice since
+    one can go away after the list; a context that does not answer raises."""
+    listed = False
+    for _ in range(2):
+        try:
+            ids = docker_output(docker, context, "ps", "-aq").split()
+            listed = listed or bool(ids)
+            return container_mounts(docker, context, ids)
+        except DOCKER_ERRORS:
+            if not listed:
+                raise
+    return None
+
+
+def container_mounts(docker, context, ids):
+    containers = json.loads(docker_output(docker, context, "inspect", *ids)) if ids else []
+    mounts, volumes = [], {}
+    for container in containers:
+        name = container.get("Name", "").lstrip("/")
+        for mount in container.get("Mounts") or []:
+            if mount.get("Type") == "volume" and mount.get("Name"):
+                volumes.setdefault(mount["Name"], []).append(name)
+            elif mount.get("Source"):
+                mounts.append((name, mount["Source"]))
+    for volume in json.loads(docker_output(docker, context, "volume", "inspect", *volumes)) if volumes else []:
+        options = volume.get("Options") or {}
+        if "bind" in (options.get("o") or "").split(",") and options.get("device"):
+            mounts += [(name, options["device"]) for name in volumes.get(volume.get("Name"), [])]
+    return mounts
+
+
+def default_container_mounts():
+    """Returns 0 only when Docker Desktop's containers were read, since only its VM is exempted; the
+    mounts also hold those of the current context, which keep a worktree whatever the engine. They are
+    None when a context has containers whose mounts it does not say."""
+    docker = shutil.which("docker")
+    if not docker:
+        return 1, []
+    code, mounts = 0, []
+    for context in (None, DOCKER_DESKTOP_CONTEXT):
+        try:
+            found = context_mounts(docker, context)
+        except DOCKER_ERRORS:
+            code = 1 if context else code
+            continue
+        if found is None:
+            return 1, None
+        mounts += found
+    return code, sorted(set(mounts))
+
+
+def default_process_state():
+    return (*default_lsof_runner(), default_container_mounts())
+
+
 def default_lsof_runner():
     lsof = shutil.which("lsof")
     if not lsof:
         return 1, "lsof not found"
     try:
         proc = subprocess.run(
-            [lsof, "-nP", "-F0n"],
+            [lsof, "-nP", "-F0pcn"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -121,6 +204,8 @@ def is_disposable_ignored_path(rel_path):
         return False
     if any(p in DISPOSABLE_BUILD_DIRS or p in DISPOSABLE_CACHE_DIRS for p in parts):
         return True
+    if any(parts[i:i + 2] in DISPOSABLE_PATH_PAIRS for i in range(len(parts) - 1)):
+        return True
     name = parts[-1]
     return any(fnmatch.fnmatch(name, pat) for pat in DISPOSABLE_FILE_GLOBS)
 
@@ -169,42 +254,239 @@ def matches_main_checkout(main_path, wt_path, rel_path):
     return False
 
 
-def inspect_worktree_cleanliness(main_path, wt_path):
-    code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--ignored", "--porcelain=v1", "-z")
+def is_secret_path(rel_path):
+    parts = pathlib.PurePosixPath(rel_path.strip("/")).parts
+    if any(parts[i:i + 2] == SECRET_DIR for i in range(len(parts) - 1)) and len(parts) > 2:
+        return True
+    return bool(parts) and any(fnmatch.fnmatch(parts[-1], pat) for pat in SECRET_FILE_GLOBS)
+
+
+def main_links(main_path, rel):
+    """A main checkout path that is a symlink may resolve into the worktree, whose removal would break it."""
+    if not main_path:
+        return False
+    target = pathlib.Path(main_path)
+    for part in pathlib.PurePosixPath(rel).parts:
+        target = target / part
+        if target.is_symlink():
+            return True
+        if not target.exists():
+            return False
+    return False
+
+
+def sort_ignored_file(main_path, wt_path, rel, rescue, unique):
+    secret = is_secret_path(rel)
+    if not secret and is_disposable_ignored_path(rel):
+        return
+    mode = (pathlib.Path(wt_path) / rel).lstat().st_mode
+    if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
+        unique.append(rel)
+    elif matches_main_checkout(main_path, wt_path, rel):
+        return
+    elif secret and stat.S_ISREG(mode) and not main_links(main_path, rel):
+        rescue.append(rel)
+    else:
+        unique.append(rel)
+
+
+def unique_ignored_files(main_path, wt_path, rel, rescue, unique):
+    root = pathlib.Path(wt_path)
+    for current, dirs, files in os.walk(root / rel, onerror=lambda error: (_ for _ in ()).throw(error)):
+        for name in sorted(files) + sorted(d for d in dirs if (pathlib.Path(current) / d).is_symlink()):
+            sort_ignored_file(main_path, wt_path, (pathlib.Path(current) / name).relative_to(root).as_posix(),
+                              rescue, unique)
+            if len(rescue) + len(unique) > UNIQUE_WALK_LIMIT:
+                unique.append(f"{rel} (more files)")
+                return
+        dirs[:] = [d for d in dirs if not (pathlib.Path(current) / d).is_symlink()
+                   and not is_disposable_ignored_path((pathlib.Path(current) / d).relative_to(root).as_posix())]
+
+
+SECRET_SEARCH_SKIPS = ("node_modules", ".venv", "venv", "Pods", ".symlinks", ".gradle", ".dart_tool",
+                       *sorted(DISPOSABLE_CACHE_DIRS))
+
+
+def secret_files_in(checkout):
+    """Secret-named ignored files at any depth, such as `build/.env` that a folder entry would hide, outside
+    dependency folders whose packages ship sample `.env` files."""
+    specs = [f":(glob)**/{pat}" for pat in SECRET_FILE_GLOBS] + [f":(glob)**/{'/'.join(SECRET_DIR)}/**"]
+    specs += [f":(exclude,glob)**/{name}/**" for name in SECRET_SEARCH_SKIPS]
+    code, out, err = run_git(checkout, "--no-optional-locks", "ls-files", "--others", "--ignored",
+                             "--exclude-standard", "-z", "--", *specs, timeout=120)
     if code != 0:
-        return False, f"git status failed: {err}"
-    for line in out.split("\0"):
-        if len(line) < 4:
-            continue
-        status = line[:2]
-        rel = line[3:]
-        if status == "??":
-            return False, f"untracked entry: {rel}"
-        if status != "!!":
-            return False, f"uncommitted change ({status.strip()}): {rel}"
-        if is_disposable_ignored_path(rel):
-            continue
-        try:
-            if matches_main_checkout(main_path, wt_path, rel):
+        raise OSError(err or "git ls-files failed")
+    return [rel for rel in out.split("\0") if rel]
+
+
+def main_secret_link_into(main_path, wt_path):
+    """A secret-named link in the main checkout that resolves into the worktree, such as `.env -> <wt>/api/.env`."""
+    if not main_path:
+        return None
+    prefix = os.path.realpath(wt_path).rstrip("/") + "/"
+    for rel in secret_files_in(main_path):
+        path = pathlib.Path(main_path) / rel
+        if path.is_symlink() and os.path.realpath(path).startswith(prefix):
+            return rel
+    return None
+
+
+def inspect_worktree_cleanliness(main_path, wt_path):
+    code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--ignored=matching",
+                             "--untracked-files=all", "--porcelain=v1", "-z")
+    if code != 0:
+        return False, f"git status failed: {err}", []
+    rescue, unique = [], []
+    try:
+        for line in out.split("\0"):
+            if len(line) < 4:
                 continue
+            status = line[:2]
+            rel = line[3:]
+            if status == "??":
+                return False, f"untracked entry: {rel}", []
+            if status != "!!":
+                return False, f"uncommitted change ({status.strip()}): {rel}", []
+            path = pathlib.Path(wt_path) / rel
+            if path.is_dir() and not path.is_symlink():
+                if not is_disposable_ignored_path(rel) and not matches_main_checkout(main_path, wt_path, rel):
+                    unique_ignored_files(main_path, wt_path, rel.rstrip("/"), rescue, unique)
+            else:
+                sort_ignored_file(main_path, wt_path, rel, rescue, unique)
+        for rel in secret_files_in(wt_path):
+            if is_disposable_ignored_path(rel) and rel not in rescue:
+                sort_ignored_file(main_path, wt_path, rel, rescue, unique)
+        linked = main_secret_link_into(main_path, wt_path)
+        if linked:
+            unique.append(f"{linked} (main checkout link into the worktree)")
+    except OSError:
+        return False, "git status failed: cannot verify ignored material", []
+    unique = list(dict.fromkeys(unique))
+    if unique:
+        return False, f"non-disposable ignored entry differs from main checkout: {', '.join(unique)}", []
+    return True, None, list(dict.fromkeys(rescue))
+
+
+def rescue_name(branch, rel):
+    parts = pathlib.PurePosixPath(rel).parts
+    for i in range(len(parts) - 1):
+        if parts[i:i + 2] == SECRET_DIR:
+            parts = parts[i + 2:]
+            break
+    return f"{branch.replace('/', '-')}-{'-'.join(parts)}"
+
+
+def ensure_ignored(main, names):
+    """Each destination is checked, since a negated pattern can unignore one file of an ignored folder."""
+    paths = ["/".join(SECRET_DIR) + "/" + name for name in names]
+    def ignored():
+        codes = [run_git(main, "check-ignore", "-q", "--no-index", "--", path)[0] for path in paths]
+        if any(code not in (0, 1) for code in codes):
+            raise OSError("check-ignore failed")
+        return all(code == 0 for code in codes)
+    if ignored():
+        return
+    code, common, _ = run_git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if code != 0:
+        raise OSError("git common dir unavailable")
+    exclude = pathlib.Path(common.strip(), "info", "exclude")
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    with exclude.open("a") as handle:
+        handle.write(f"\n/{'/'.join(SECRET_DIR)}/\n")
+    if not ignored():
+        raise OSError("secret folder is not ignored")
+
+
+def ensure_secret_dir(main, names):
+    ensure_ignored(main, names)
+    target = pathlib.Path(main, *SECRET_DIR)
+    target.mkdir(parents=True, exist_ok=True)
+    target.chmod(0o700)
+    return target
+
+
+def copy_regular_file(source, dest):
+    fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as src:
+        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+            raise OSError("not a regular file")
+        out_fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(out_fd, "wb") as out:
+                shutil.copyfileobj(src, out)
         except OSError:
-            return False, "git status failed: cannot verify ignored material"
-        return False, f"non-disposable ignored entry differs from main checkout: {rel}"
-    return True, None
+            dest.unlink(missing_ok=True)
+            raise
+    os.chmod(dest, 0o600)
 
 
-def worktree_has_active_path(wt_path, lsof_code, lsof_out):
+def rescue_files(main, wt_path, branch, rels):
+    """Copies only: `git worktree remove` deletes the originals, so a refused removal keeps both copies."""
+    if not rels:
+        return None, []
+    if not main:  # a bare repository has no checkout to keep them in
+        return "rescue_failed", []
+    try:
+        target = ensure_secret_dir(main, [rescue_name(branch, rel) for rel in rels])
+    except OSError:
+        return "rescue_failed", []
+    moved = []
+    for rel in rels:
+        source, dest = pathlib.Path(wt_path) / rel, target / rescue_name(branch, rel)
+        try:
+            if dest.exists() or dest.is_symlink():
+                if (dest.is_file() and not dest.is_symlink() and source.is_file() and not source.is_symlink()
+                        and filecmp.cmp(str(source), str(dest), shallow=False)):
+                    continue
+                return "rescue_target_exists", moved
+            copy_regular_file(source, dest)
+        except OSError:
+            return "rescue_failed", moved
+        moved.append(str(dest))
+    return None, moved
+
+
+DOCKER_DESKTOP_DISK = os.path.expanduser("~/Library/Containers/com.docker.docker/Data/vms/")
+VM_COMMAND = "com.apple.Virtua"
+
+
+def worktree_has_active_path(wt_path, lsof_code, lsof_out, container_mounts=None):
+    """Docker Desktop's VM keeps file-sharing handles after its containers stop, so it holds a worktree
+    only while a container, running or stopped, mounts a path inside it."""
     if lsof_code != 0:
         return True, "process check could not run (lsof unavailable or failed)"
     real_wt = os.path.realpath(wt_path)
     prefix = real_wt.rstrip("/") + "/"
+
+    def inside(path):
+        path = os.path.realpath(path)
+        return path == real_wt or path.startswith(prefix)
+
+    mounts_code, mounts = container_mounts or (1, [])
+    if mounts is None:
+        return True, "container check could not run (docker lists containers and does not say what they mount)"
+    mounting = sorted({name for name, source in mounts if inside(source)})
+    if mounting:
+        return True, f"container mounts worktree: {', '.join(mounting)}"
+    no_container_reaches = mounts_code == 0 and not any(
+        prefix.startswith(os.path.realpath(source).rstrip("/") + "/") for _, source in mounts)
+    holders, docker_vms, pid, command = {}, set(), None, ""
     for field in lsof_out.split("\0"):
-        if not field.startswith("n/"):
-            continue
-        open_path = os.path.realpath(field[1:])
-        if open_path == real_wt or open_path.startswith(prefix):
-            return True, "running process uses worktree"
-    return False, None
+        field = field.lstrip("\n")
+        if field.startswith("p"):
+            pid, command = field[1:], ""
+        elif field.startswith("c"):
+            command = field[1:]
+        elif field.startswith("n/"):
+            if command.startswith(VM_COMMAND) and field[1:].startswith(DOCKER_DESKTOP_DISK) and field.endswith(".raw"):
+                docker_vms.add(pid)
+            if inside(field[1:]):
+                holders[pid] = command
+    if not holders or (no_container_reaches and set(holders) <= docker_vms):
+        return False, None
+    named = ", ".join(f"{command or 'unknown'} ({pid})" for pid, command in sorted(holders.items())[:3])
+    named += f" +{len(holders) - 3} more" if len(holders) > 3 else ""
+    return True, f"running process uses worktree: {named}"
 
 
 def read_agents_env_branches(repo):
@@ -223,7 +505,7 @@ def read_agents_env_branches(repo):
     return envs
 
 
-def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue):
+def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, heads=None):
     ref = full_branch(repo, branch)
     code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
     local_status, local_oid = observed_ref(code, out, ref, None)
@@ -234,7 +516,7 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue):
     if origin_issue and origin_issue != "no_origin":
         return {**entry, "reason": origin_issue}
     remote_status, remote_oid, reason = (
-        remote_ref(repo, origin, ref) if origin else ("unverified", None, "no_origin")
+        remote_ref(repo, origin, ref, heads) if origin else ("unverified", None, "no_origin")
     )
     entry.update(remote_oid=remote_oid, remote_status=remote_status)
     if reason not in (None, "remote_ref_not_advertised", "no_origin"):
@@ -278,18 +560,20 @@ def plan_cleanup(
     lsof_runner=None,
     destination=None,
     candidate_oid=None,
+    heads=None,
+    read_origin=False,
 ):
     env_branches = set(env_branches or []) | read_agents_env_branches(repo)
     active_branches = set(active_branches or [])
     open_pr_bases = set(open_pr_bases or [])
     scopes = dict.fromkeys(candidates or [], candidate_oid)
     scopes.update(merged_prs or {})
-    lsof_runner = lsof_runner or default_lsof_runner
+    lsof_runner = lsof_runner or default_process_state
 
     worktrees = parse_worktrees(repo)
-    main_checkout = worktrees[0]["path"] if worktrees and not worktrees[0].get("bare") else None
+    main_checkout = first_checkout(worktrees)
     protected = {base, "master", "main"} | env_branches
-    origin, origin_issue = single_origin(repo) if scopes else (None, None)
+    origin, origin_issue = single_origin(repo) if scopes or read_origin else (None, None)
     current_destination = fingerprint(origin) if origin else None
     if destination and destination != current_destination:
         if origin_issue in (None, "no_origin"):
@@ -299,6 +583,9 @@ def plan_cleanup(
     if code != 0:
         raise ValueError("local branch inventory unavailable")
     branches = set(out.splitlines()) | scopes.keys()
+    looked_up = (branches - protected - open_pr_bases - active_branches) & scopes.keys()
+    if heads is None and origin and not origin_issue and looked_up:
+        heads = remote_heads(repo, origin)
     branch_plans = {}
     for branch in sorted(branches - protected):
         if branch in open_pr_bases:
@@ -309,7 +596,7 @@ def plan_cleanup(
             reason = "branch is not in merged PRs or explicit cleanup candidates"
         else:
             branch_plans[branch] = branch_plan(
-                repo, branch, base, scopes[branch], branch in (merged_prs or {}), origin, origin_issue
+                repo, branch, base, scopes[branch], branch in (merged_prs or {}), origin, origin_issue, heads
             )
             continue
         branch_plans[branch] = {"branch": branch, "action": "keep", "reason": reason}
@@ -334,10 +621,10 @@ def plan_cleanup(
         else:
             busy, reason = worktree_has_active_path(path, *processes)
             if not busy:
-                clean, reason = inspect_worktree_cleanliness(main_checkout, path)
+                clean, reason, rescue = inspect_worktree_cleanliness(main_checkout, path)
                 if clean:
                     wt_plans.append({"path": path, "branch": branch, "action": "remove_worktree",
-                                     "reason": "clean merged worktree"})
+                                     "reason": "clean merged worktree", "rescue": rescue})
                     continue
         if entry.get("action") == "delete_branch":
             entry.update(action="keep", reason=reason)
@@ -352,7 +639,7 @@ def plan_cleanup(
 
 def apply_cleanup(repo, plan):
     errors, removed_worktrees, deleted_branches, remote_deleted = [], [], [], []
-    local_deleted = []
+    local_deleted, rescued = [], []
     metadata_retained = []
     origin, issue = single_origin(repo)
 
@@ -405,7 +692,7 @@ def apply_cleanup(repo, plan):
             continue
         for path, wt in planned.items():
             item = inventory[path]
-            main = next(iter(inventory), None)
+            main = first_checkout(inventory.values())
             current, head, _ = run_git(path, "symbolic-ref", "--quiet", "HEAD")
             located, root, _ = run_git(path, "rev-parse", "--show-toplevel")
             if (
@@ -417,9 +704,12 @@ def apply_cleanup(repo, plan):
             elif item.get("locked"):
                 blocker = "worktree_locked"
             else:
-                clean, reason = inspect_worktree_cleanliness(main, path)
-                busy, cwd_reason = worktree_has_active_path(path, *default_lsof_runner()) if clean else (False, None)
+                clean, reason, rescue = inspect_worktree_cleanliness(main, path)
+                busy, cwd_reason = worktree_has_active_path(path, *default_process_state()) if clean else (False, None)
                 blocker = safe_blocker(cwd_reason or reason) if busy or not clean else None
+                if not blocker:
+                    blocker, moved = rescue_files(main, path, branch, rescue)
+                    rescued += moved
             if not blocker:
                 code, _, _ = run_git(repo, "worktree", "remove", "--", path)
                 blocker = "worktree_remove_refused" if code else None
@@ -477,14 +767,18 @@ def apply_cleanup(repo, plan):
         "ok": not errors, "removed_worktrees": removed_worktrees,
         "deleted_branches": deleted_branches, "remote_deleted": remote_deleted,
         "local_deleted": local_deleted, "metadata_retained": metadata_retained, "errors": errors,
+        "rescued": rescued,
     }
 
 
 def main_checkout_of(repo):
-    worktrees = parse_worktrees(repo)
-    if worktrees and not worktrees[0].get("bare"):
-        return worktrees[0]["path"]
-    return None
+    return first_checkout(parse_worktrees(repo))
+
+
+def first_checkout(worktrees):
+    """The main checkout, which Git lists before the other worktrees, or None in a bare repository."""
+    main = next(iter(worktrees), None)
+    return main["path"] if main and not main.get("bare") else None
 
 
 STRAY_CLONE_DIRS = (".worktrees", ".claude/worktrees", ".grok/worktrees")
@@ -777,9 +1071,29 @@ def observed_ref(code, output, ref, missing_code):
     return "unverified", None
 
 
-def remote_ref(repo, origin, ref):
-    code, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, ref)
-    status, oid = observed_ref(code, out, ref, 2)
+def remote_heads(repo, origin):
+    try:
+        code, out, _ = run_origin(repo, origin, "ls-remote", "--heads", "--refs", "--", origin)
+    except ValueError:
+        return None
+    if code != 0:
+        return None
+    heads = {}
+    for line in out.splitlines():
+        oid, separator, name = line.partition("\t")
+        if not separator or not OID.fullmatch(oid) or not name.startswith("refs/heads/") or name in heads:
+            return None
+        heads[name] = oid
+    return heads
+
+
+def remote_ref(repo, origin, ref, heads=None):
+    if heads is None:
+        code, out, _ = run_origin(repo, origin, "ls-remote", "--exit-code", "--refs", "--", origin, ref)
+        status, oid = observed_ref(code, out, ref, 2)
+    else:
+        oid = heads.get(ref)
+        status = "present" if oid else "absent"
     if status != "absent":
         return status, oid, "remote_ref_unavailable" if status == "unverified" else None
     if os.path.isabs(origin):
@@ -888,6 +1202,7 @@ def safe_blocker(reason):
         "worktree_remove_refused", "protected_worktree", "cleanup_refused",
         "worktree_in_use", "local_delete_refused", "local_recovery_unverified", "ownership_unverified",
         "integration_unverified", "remote_integration_not_atomic", "remote_ref_not_advertised",
+        "rescue_target_exists", "rescue_failed",
     }:
         return reason
     for prefix, category in (
@@ -895,7 +1210,9 @@ def safe_blocker(reason):
         ("untracked entry", "untracked_material"),
         ("non-disposable ignored", "protected_ignored_material"),
         ("running process", "worktree_in_use"),
+        ("container mounts", "worktree_in_use"),
         ("process check", "worktree_unverified"),
+        ("container check", "worktree_unverified"),
         ("git status failed", "worktree_unverified"),
         ("protected branch", "protected_branch"),
         ("used as base", "protected_branch"),
@@ -950,12 +1267,12 @@ def worktree_blocker(main, path, process_state, item=None):
     busy, reason = worktree_has_active_path(path, *process_state)
     if busy:
         return safe_blocker(reason)
-    clean, reason = inspect_worktree_cleanliness(main, path)
+    clean, reason, _ = inspect_worktree_cleanliness(main, path)
     return None if clean else safe_blocker(reason)
 
 
 def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, protected, expected, path=None,
-                 inventory=None, blocker=None):
+                 inventory=None, blocker=None, heads=None):
     row = {"kind": kind, "branch": branch, "repository": identity}
     if kind == "worktree":
         if path:
@@ -986,7 +1303,7 @@ def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, pro
         status, oid, reason = "unverified", None, origin_issue
     else:
         row["destination"] = fingerprint(origin)
-        status, oid, reason = remote_ref(repo, origin, ref)
+        status, oid, reason = remote_ref(repo, origin, ref, heads)
     if status == "present":
         reason = (
             "protected_branch" if branch in protected else
@@ -1029,8 +1346,9 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
         for path, item in inventory.items():
             if item.get("branch") in scopes:
                 paths.setdefault(item["branch"], set()).add(path)
-    main = next(iter(inventory), None) if inventory else None
-    processes = default_lsof_runner() if any(paths.values()) else (0, "")
+    main = first_checkout((inventory or {}).values())
+    processes = default_process_state() if any(paths.values()) else (0, "")
+    heads = remote_heads(repo, origin) if origin and not issue and scopes else None
     rows = []
     for branch, expected in sorted(scopes.items()):
         ref = full_branch(repo, branch)
@@ -1043,6 +1361,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
                 row = resource_row(
                     repo, branch, kind, identity, ref=ref, origin=origin, origin_issue=issue,
                     protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
+                    heads=heads,
                 )
                 if destination and kind == "remote_branch":
                     row["destination"] = destination
@@ -1126,12 +1445,12 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
         return unverified(issue or IDENTITY_CHANGED)
 
     inventory = worktree_inventory(repo)
-    main = next(iter(inventory), None) if inventory else None
+    main = first_checkout((inventory or {}).values())
 
     def observe():
         blocker = None
         if path and inventory and path in inventory and inventory[path].get("branch") == branch:
-            blocker = worktree_blocker(main, path, default_lsof_runner(), inventory[path])
+            blocker = worktree_blocker(main, path, default_process_state(), inventory[path])
         return resource_row(
             repo, branch, kind, identity, ref=ref, origin=origin, origin_issue=issue,
             protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
@@ -1159,9 +1478,9 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
     if current_inventory is None or detached_operation_present(current_inventory):
         row["reason"] = "worktree_unverified"
         return finish(row)
-    current_main = next(iter(current_inventory), None)
+    current_main = first_checkout(current_inventory.values())
     attached = [item for item in current_inventory.values() if item.get("branch") == branch]
-    processes = default_lsof_runner() if attached else (0, "")
+    processes = default_process_state() if attached else (0, "")
     for item in attached:
         blocker = worktree_blocker(current_main, item["path"], processes, item)
         if blocker:
@@ -1172,6 +1491,161 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
     if remaining["status"] == "present" and not deleted and remaining["reason"] == "remaining":
         remaining["reason"] = "head_changed" if remaining.get("oid") != recorded else "cleanup_refused"
     return finish(remaining, deleted=deleted)
+
+
+def drop_absent_merged(repo, merged_prs, sweepable, destination=None):
+    """Drop the sweepable merged PR branches the plan would report as `no_branch`.
+
+    Returns the kept rows, the dropped count, the origin heads listing and the
+    reason the sweep was skipped. A branch leaves only when it is no local
+    branch, no worktree's branch, and origin proves it absent or does not
+    advertise it, the same evidence the plan accepts for `no_branch`.
+    """
+    candidates = sweepable & merged_prs.keys()
+    if not candidates:
+        return merged_prs, 0, None, None
+    origin, issue = single_origin(repo)
+    if issue or not origin:
+        return merged_prs, 0, None, issue or "no_origin"
+    if destination and fingerprint(origin) != destination:
+        return merged_prs, 0, None, IDENTITY_CHANGED
+    heads = remote_heads(repo, origin)
+    if heads is None:
+        return merged_prs, 0, None, "remote_listing_unavailable"
+    code, out, _ = run_git(repo, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads")
+    if code != 0:
+        return merged_prs, 0, heads, "local_listing_unavailable"
+    present = set(out.splitlines()) | {wt["branch"] for wt in parse_worktrees(repo) if wt.get("branch")}
+    gone = set()
+    for branch in candidates - present:
+        status, _, reason = remote_ref(repo, origin, f"refs/heads/{branch}", heads)
+        if status == "absent" or reason == "remote_ref_not_advertised":
+            gone.add(branch)
+    kept = {branch: oid for branch, oid in merged_prs.items() if branch not in gone}
+    return kept, len(gone), heads, None
+
+
+def read_merged_prs_file(path):
+    with open(path, encoding="utf-8") as handle:
+        rows = json.load(handle)
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("branch"), str) and isinstance(row.get("oid"), str)
+        for row in rows
+    ):
+        raise ValueError("merged PR file must hold branch and oid rows")
+    return [f"{row['branch']}={row['oid']}" for row in rows]
+
+
+def capped(lines, limit=10):
+    return lines[:limit] + ([f"- +{len(lines) - limit} more in the file"] if len(lines) > limit else [])
+
+
+def listed(names, limit=10):
+    names = sorted(names)
+    more = f" (+{len(names) - limit} more)" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more
+
+
+def summarize_rows(rows, error=None):
+    if error:
+        return [f"read-back: unavailable ({error})"]
+    counts = {}
+    for row in rows:
+        counts[row.get("status")] = counts.get(row.get("status"), 0) + 1
+    lines = ["read-back: " + ", ".join(f"{status} {n}" for status, n in sorted(counts.items(), key=str))]
+    open_rows = [row for row in rows if row.get("status") in ("present", "unverified")]
+    for row in open_rows[:10]:
+        lines.append(f"- {row['kind']} {row['branch']}: {row.get('status')} ({row.get('reason')})")
+    if len(open_rows) > 10:
+        lines.append(f"- +{len(open_rows) - 10} more in the file")
+    return lines
+
+
+def shortened(line, limit=400):
+    return line if len(line) <= limit else line[:limit - 30].rstrip(", ") + " … (full list in the JSON file)"
+
+
+def summarize(result):
+    if "branches" not in result:
+        rows = result.get("hygiene", {}).get("resources", [])
+        return [f"ok: {str(result.get('ok')).lower()}", *summarize_rows(rows, result.get("hygiene", {}).get("error"))]
+    branches, worktrees = result["branches"], result["worktrees"]
+    deleting = [b for b in branches if b["action"] == "delete_branch"]
+    removing = [w for w in worktrees if w["action"] == "remove_worktree"]
+    kept = [b for b in branches if b["action"] == "keep" and b.get("reason") != "no_branch"]
+    absent = result.get("swept_absent", 0) + sum(1 for b in branches if b.get("reason") == "no_branch")
+    applied = result.get("applied")
+    if applied is None:
+        lines = [f"plan: {len(deleting)} branches to delete, {len(removing)} worktrees to remove, "
+                 f"{len(kept)} kept, {absent} already gone"]
+        rows = []
+        for b in deleting:
+            where = "+".join(p for p, on in (("local", b.get("has_local")), ("origin", b.get("delete_remote"))) if on)
+            rows.append(f"- delete {b['branch']} ({where or 'none'})")
+        rows += [f"- remove worktree of {w['branch']}" + (f", moving {len(w['rescue'])} secret or config files to "
+                 f"{'/'.join(SECRET_DIR)}/ of the main checkout" if w.get("rescue") else "") for w in removing]
+        lines += capped(rows)
+    else:
+        local, remote = set(applied.get("local_deleted", [])), set(applied.get("remote_deleted", []))
+        lines = [f"apply: {len(local | remote)} branches deleted, {len(applied.get('removed_worktrees', []))} "
+                 f"worktrees removed, {len(kept)} kept, {absent} already gone"]
+        rows = []
+        for b in deleting:
+            done = "+".join(p for p, on in (("local", b["branch"] in local), ("origin", b["branch"] in remote)) if on)
+            planned = "+".join(p for p, on in (("local", b.get("has_local")), ("origin", b.get("delete_remote"))) if on)
+            state = f"deleted {done}" if done == planned else f"planned {planned}, deleted {done or 'none'}"
+            rows.append(f"- {b['branch']}: {state}")
+        removed = applied.get("removed_worktrees", [])
+        rows += [f"- worktree of {w['branch']}: " + ("removed" if w.get("path") in removed else "not removed")
+                 for w in removing]
+        rows += [f"- moved to the main checkout: {path}" for path in applied.get("rescued", [])]
+        lines += capped(rows)
+    by_reason = {}
+    for b in kept:
+        by_reason.setdefault(b.get("reason"), []).append(b["branch"])
+    lines += capped([shortened(f"- keep {listed(names)}: {reason}")
+                     for reason, names in sorted(by_reason.items(), key=lambda item: str(item[0]))])
+    for w in worktrees:
+        if w["action"] == "keep" and w.get("branch") not in {b["branch"] for b in kept}:
+            lines.append(shortened(f"- keep worktree of {w.get('branch') or 'detached HEAD'}: {w.get('reason')}"))
+    base = result.get("base_update") or {}
+    lines.append(f"- base {result.get('base')}: {base.get('action')}" + (f" ({base['reason']})" if base.get("reason") else ""))
+    if result.get("sweep_skipped"):
+        lines.append(f"- sweep skipped ({result['sweep_skipped']}): every merged PR branch was looked up")
+    if result.get("stray_clones"):
+        lines.append(f"- stray clones: {len(result['stray_clones'])}")
+    if result.get("destination"):
+        lines.append(f"destination: {result['destination']}")
+    if applied is not None:
+        lines.append(f"applied: ok {str(applied.get('ok')).lower()}, errors {len(applied.get('errors', []))}")
+        lines += capped([f"- error: {error}" for error in applied.get("errors", [])])
+        hygiene = result.get("hygiene", {})
+        lines.extend(summarize_rows(hygiene.get("resources", []), hygiene.get("error")))
+    return lines
+
+
+def check_out_path(path):
+    if path and (os.path.lexists(path) or not os.path.isdir(os.path.dirname(os.path.abspath(path)))):
+        raise ValueError("--out must name a new file in an existing folder")
+
+
+def emit(result, args):
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return
+    try:
+        if args.out:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            path, fd = args.out, os.open(args.out, flags, 0o600)
+        else:
+            fd, path = tempfile.mkstemp(prefix="cleanup-branches-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(result, handle, indent=2)
+    except OSError as exc:
+        print(f"cannot write the JSON result ({exc.strerror}); it follows in full")
+        print(json.dumps(result, indent=2))
+        return
+    print("\n".join([*summarize(result), f"full: {path}"]))
 
 
 def main(argv=None):
@@ -1189,6 +1663,9 @@ def main(argv=None):
                         help="Independently authorized resource selector for a retry")
     parser.add_argument("--authorized-oid", help="Original non-PR retry OID (one --candidate for full cleanup)")
     parser.add_argument("--destination", help="Verified push destination fingerprint for full cleanup")
+    parser.add_argument("--merged-prs-file", help="JSON rows of merged_prs.py, read as --merged-pr values")
+    parser.add_argument("--out", help="Write the JSON result here instead of a new temporary file")
+    parser.add_argument("--json", action="store_true", help="Print the JSON result instead of the summary")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="Execute removals and branch deletions")
     mode.add_argument("--verify", action="store_true", help="Read current status for the selected resources only")
@@ -1198,7 +1675,10 @@ def main(argv=None):
     try:
         if args.resume != bool(args.resource):
             raise ValueError("retry requires an explicit resource selector")
-        merged_prs = parse_merged_pr_arg(args.merged_pr)
+        check_out_path(args.out)
+        file_rows = read_merged_prs_file(args.merged_prs_file) if args.merged_prs_file else []
+        named = set(parse_merged_pr_arg(args.merged_pr))
+        merged_prs = parse_merged_pr_arg(args.merged_pr + file_rows)
         full_retry = bool(args.authorized_oid and not args.resume)
         if args.authorized_oid is not None and (
             not OID.fullmatch(args.authorized_oid)
@@ -1230,7 +1710,7 @@ def main(argv=None):
             if not scopes:
                 raise ValueError("select the branches of this work")
             if args.verify:
-                print(json.dumps({"ok": True, "hygiene": hygiene_readback(args.repo, scopes, paths, protected)}, indent=2))
+                emit({"ok": True, "hygiene": hygiene_readback(args.repo, scopes, paths, protected)}, args)
                 return 0
             raw = sys.stdin.read(65537)
             if not raw or len(raw) > 65536:
@@ -1238,10 +1718,16 @@ def main(argv=None):
             ok, row = resume_resource(
                 args.repo, scopes, protected, args.resource, paths, args.authorized_oid, json.loads(raw)
             )
-            print(json.dumps({"ok": ok, "hygiene": {"resources": [row]}}, indent=2))
+            emit({"ok": ok, "hygiene": {"resources": [row]}}, args)
             return 0 if ok else 1
+        sweepable = set(parse_merged_pr_arg(file_rows)) - named - set(args.candidate) - {b for b, _ in args.worktree}
+        merged_prs, swept_absent, heads, sweep_skipped = drop_absent_merged(
+            args.repo, merged_prs, sweepable, args.destination if args.apply else None
+        )
+        scopes = dict.fromkeys(args.candidate, args.authorized_oid if full_retry else None)
+        scopes.update(merged_prs)
         if args.apply:
-            origin, issue = single_origin(args.repo) if scopes else (None, None)
+            origin, issue = single_origin(args.repo) if scopes or swept_absent else (None, None)
             if args.destination and (issue or not origin or fingerprint(origin) != args.destination):
                 base_update, base_error = {"action": "keep", "reason": issue or IDENTITY_CHANGED}, None
             else:
@@ -1258,6 +1744,8 @@ def main(argv=None):
             candidates=args.candidate,
             destination=args.destination,
             candidate_oid=args.authorized_oid if full_retry else None,
+            heads=heads,
+            read_origin=bool(swept_absent),
         )
     except (ValueError, RuntimeError, OSError) as exc:
         error = "cannot verify the selected resources" if args.verify or args.resume else str(exc)
@@ -1265,6 +1753,8 @@ def main(argv=None):
         return 2
 
     plan["base_update"] = base_update
+    plan["swept_absent"] = swept_absent
+    plan["sweep_skipped"] = sweep_skipped
     plan["stray_clones"] = plan_stray_clones(main_checkout_of(args.repo))
     if args.apply:
         applied = apply_cleanup(args.repo, plan)
@@ -1282,10 +1772,10 @@ def main(argv=None):
             )
         except (ValueError, RuntimeError, OSError):
             plan["hygiene"] = {"resources": [], "error": "resource_readback_unavailable"}
-        print(json.dumps(plan, indent=2))
+        emit(plan, args)
         return 0 if applied["ok"] else 1
 
-    print(json.dumps(plan, indent=2))
+    emit(plan, args)
     return 0
 
 

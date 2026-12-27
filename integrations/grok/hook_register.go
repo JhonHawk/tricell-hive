@@ -26,8 +26,10 @@ func SessionEventsPath(grokHome string) string {
 
 // sessionEventNames are the Grok events registered. Stop is passive for the
 // hook, which prints nothing. SubagentStart reports a subagent as activity of
-// its parent even when Grok does not also run Claude Code's hooks.
-var sessionEventNames = []string{"SessionStart", "UserPromptSubmit", "SubagentStart", "Stop", "SessionEnd"}
+// its parent even when Grok does not also run Claude Code's hooks. PostToolUse
+// and PostCompact carry the local facts block to the model (tooling/cli
+// hook_local_facts.go) and report nothing to the viewer.
+var sessionEventNames = []string{"SessionStart", "UserPromptSubmit", "SubagentStart", "Stop", "SessionEnd", "PostToolUse", "PostCompact"}
 
 type programHandler struct {
 	Type    string   `json:"type"`

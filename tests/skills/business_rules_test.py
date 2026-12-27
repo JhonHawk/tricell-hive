@@ -1,5 +1,9 @@
 import importlib.util
+import json
 import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -69,6 +73,24 @@ class BusinessRulesScriptTests(unittest.TestCase):
         res_dup = self.mod.splice_description(dup, heading, "2026-11-16\n- Rule")
         self.assertFalse(res_dup["ok"])
         self.assertTrue(res_dup["fallback_to_comment"])
+
+    def test_out_file_holds_the_description_and_the_printed_result_omits_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "desc.md").write_text("# Title\n\n" + "Author text line.\n" * 200, encoding="utf-8")
+            (tmp / "body.md").write_text("2026-11-16\n\n- Rule one.", encoding="utf-8")
+            argv = [sys.executable, "-I", str(SCRIPT), "splice-description", "--description-file", str(tmp / "desc.md"),
+                    "--heading", "Business rules · export", "--body-file", str(tmp / "body.md")]
+
+            printed = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+            self.assertIn("Rule one.", json.loads(printed)["description"], "without --out the result carries it")
+
+            printed = subprocess.run([*argv, "--out", str(tmp / "new.md")], capture_output=True, text=True, check=True).stdout
+            result = json.loads(printed)
+            self.assertNotIn("description", result)
+            self.assertTrue(result["ok"] and result["changed"])
+            self.assertLess(len(printed), 512)
+            self.assertIn("- Rule one.", (tmp / "new.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

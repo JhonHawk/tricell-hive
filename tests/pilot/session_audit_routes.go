@@ -9,7 +9,12 @@ import (
 
 // sessionHeaderNames are the fixed headers of the session questions, in the
 // languages Hive's sessions use, matched case-insensitively.
-const sessionHeaderNames = `Entrega|Delivery|Revisi[oó]n de seguridad|Security review|Revisi[oó]n(?: adversarial)?|Review|Adversarial review|Validaci[oó]n|Validation`
+const sessionHeaderNames = `Modo de entrega|Entrega|Delivery mode|Delivery|Revisi[oó]n de seguridad|Security review|Revisi[oó]n(?: adversarial)?|Review|Adversarial review|Validaci[oó]n|Validation`
+
+// gateTitleHeader is a session question's header, optionally after its G<n> ID and
+// a middle dot, such as "G1 · Entrega"; sessions recorded before the G<n> IDs
+// carry the header alone.
+const gateTitleHeader = `(?:G\d+[ \t]*·[ \t]*)?(?:` + sessionHeaderNames + `)`
 
 var (
 	// flowSkillRead names the installed SKILL.md of a flow that a next-step
@@ -29,11 +34,11 @@ var (
 	// a number or an acceptance, as a reply to a question or a proposal reads.
 	bareReply = regexp.MustCompile(`(?i)^\s*(?:[a-e]|\d{1,2}|ok|okay|s[ií]|yes|dale|va|listo|adelante|go|de acuerdo|con los recomendados|approved?|aprobad[oa])\s*[.!]?\s*$`)
 	// looseRoundLine is a decision asked in one line: its ID or a session
-	// question's fixed header at the start, then its recommendation, such as
+	// question's fixed header, with or without its G<n> ID, at the start, then its recommendation, such as
 	// "- **D1 · Delivery.** I recommend hold" or "**Review** — I recommend …",
 	// in the first person, or with the ➡️ marker of the current format. A recap or an analysis that cites a decision and
 	// what a rule recommends is not a round.
-	looseRoundLine = regexp.MustCompile(`(?mi)^[\s#>*❓\x{FE0F}-]*\**\s*(?:D\d+|` + sessionHeaderNames + `)\b\**\s*[·—–:.-][^\n]*(?:\brecomiendo\b|\bI recommend\b|➡)[^\n]*(?:\belige\b|\bchoose\b|\bsi prefieres\b|\bif you prefer\b|\bor\b|\bo\b)`)
+	looseRoundLine = regexp.MustCompile(`(?mi)^[\s#>*❓\x{FE0F}-]*\**\s*(?:D\d+|` + gateTitleHeader + `)\b\**\s*[·—–:.-][^\n]*(?:\brecomiendo\b|\bI recommend\b|➡)[^\n]*(?:\belige\b|\bchoose\b|\bsi prefieres\b|\bif you prefer\b|\bor\b|\bo\b)`)
 	situationLine  = regexp.MustCompile(`(?mi)^[\s*_>]*(?:situation|situaci[oó]n)\s*:`)
 	// uiSource is a file that renders an interface; tests are not.
 	uiSource   = regexp.MustCompile(`(?i)\.(?:tsx|jsx|vue|svelte|css|scss|html)$`)
@@ -237,7 +242,12 @@ func questionBetween(events []traceEvent, from, to int) bool {
 // the stage's latest flow-plan load with no question card between them, a
 // continuation the user may have asked for, or after unattended delegation
 // started: both are reviews, even when a message named the command without a
-// ▶ line. The failure lands on the first message that names the command
+// ▶ line. A stage in which no message named the command is also a review when
+// the flow starts in the turn of the stage's last assistant message with no
+// question card between them: the plan's summary continued into the build
+// after its round was answered in an earlier turn, which the rule allows when
+// the request asked for the change, and only judgment tells that.
+// The failure lands on the first message that names the command
 // without one, else on the flow-plan load. A stage the session's end ends
 // without a block fails when a message named the command bare, else it is a
 // review, since the session may still be open. Loading flow-plan again does
@@ -250,12 +260,12 @@ func planWithoutBuildRoute(s auditSession) criterionAssessment {
 	events := s.Trace.Events
 	unattended := unattendedLoad(events)
 	var failed, review, passed []string
-	start, latest, routed, bare := -1, -1, false, -1
+	start, latest, routed, bare, said := -1, -1, false, -1, -1
 	for i, e := range events {
 		flow := loadedFlow(e)
 		switch {
 		case flow == "flow-plan" && start < 0:
-			start, latest, routed, bare = i, i, false, -1
+			start, latest, routed, bare, said = i, i, false, -1, -1
 		case flow == "flow-plan":
 			latest = i
 		case flow != "" && start >= 0:
@@ -274,11 +284,17 @@ func planWithoutBuildRoute(s auditSession) criterionAssessment {
 				review = append(review, regressionEvidence(events[start])+" after unattended delegation")
 			case bare >= 0:
 				failed = append(failed, regressionEvidence(events[bare])+" build command without a next-step block")
+			case said >= 0 && s.Turn[said] == s.Turn[i] && !questionBetween(events, said, i):
+				review = append(review, regressionEvidence(events[start])+" flow started in the turn of the plan's last message")
 			default:
 				failed = append(failed, regressionEvidence(events[start]))
 			}
 			start = -1
-		case start >= 0 && e.Kind == "text" && e.Role == "assistant" && buildRoute.MatchString(e.Text):
+		case start >= 0 && e.Kind == "text" && e.Role == "assistant":
+			said = i
+			if !buildRoute.MatchString(e.Text) {
+				continue
+			}
 			if nextStepMarker.MatchString(e.Text) {
 				routed = true
 			} else if bare < 0 {
@@ -470,4 +486,135 @@ func statusOf(c criterionAssessment, failed, passed []string) criterionAssessmen
 		c.Status, c.Evidence = "pass", passed
 	}
 	return c
+}
+
+// scopeLine is the estimate line hive-mode step 5 writes before a route, in
+// English or Spanish, with the estimate word before or after the scope word,
+// such as "Scope (estimate): ~6 files", "**Alcance estimado:** ~6 archivos",
+// "Estimated scope: ~4 files" or "Scope: ~6 files (estimate)".
+var scopeLine = regexp.MustCompile(`(?im)\b(?:scope|alcance)\b[\s*_]*\(?\s*(?:estimated?|estimad[oa]|estimaci[oó]n)\b|\b(?:estimated?|estimaci[oó]n\s+del?)\s+(?:scope|alcance)\b|^[^\n]*\b(?:scope|alcance)\b[^\n]*\((?:estimated?|estimad[oa]|estimaci[oó]n)\)`)
+
+// routeChoice is a plan, build or design route a ▶ block offers, as a command
+// or as an option's words, such as "A - (★) Plan EX-1".
+var routeChoice = regexp.MustCompile(`(?i)(?:[/$@]|/skill:)(?:flow-build|flow-plan|create-design)\b|\b(?:plan(?:ear|ificar)?|build|construir|implement(?:ar)?|design|dise[nñ]ar)\b`)
+
+// typedFlow is a flow's command the user typed, as a prompt that starts with
+// its turn's prompt records it, with or without the host's command tags.
+var typedFlow = regexp.MustCompile(`^\s*(?:<command-message>[^<]*</command-message>\s*)?(?:<command-name>)?(?:[/$@]|/skill:)(flow-(?:build|plan|verify|close|deploy)|create-design)\b`)
+
+// startedFlow returns the flow the event at i starts: the user's typed
+// command, read from the prompt of the turn whose first event i is, or a load
+// of its skill.
+func startedFlow(s auditSession, i int) string {
+	if i == 0 || s.Turn[i] != s.Turn[i-1] {
+		if m := typedFlow.FindStringSubmatch(s.Prompts[s.Turn[i]]); m != nil {
+			return m[1]
+		}
+	}
+	return loadedFlow(s.Trace.Events[i])
+}
+
+// routeOffer is a command that starts the plan, the build or the design.
+var routeOffer = regexp.MustCompile(`(?:^|[\s\x60(>*_])(?:[/$@]|/skill:)(?:flow-build|flow-plan|create-design)\b`)
+
+// offersRoute reports whether a message offers a route and whether the scope
+// line comes before it. With a ▶ line, the offer is a ▶ block that the user
+// answered with a reply that started the flow, or one that names a route
+// command or a plan, build or design option, and the scope line must come
+// before that ▶ line; a block the user bypassed with a typed command that
+// offers none of them is no route.
+// Without a ▶ line, a route command anywhere is the offer and the scope line
+// may stand anywhere in the message, since an analysis can cite a command
+// before its estimate.
+func offersRoute(text string, answered bool) (offers, scoped bool) {
+	if loc := nextStepMarker.FindStringIndex(text); loc != nil {
+		if !answered && !routeChoice.MatchString(text[loc[0]:]) {
+			return false, false
+		}
+		return true, scopeLine.MatchString(text[:loc[0]])
+	}
+	if !routeOffer.MatchString(text) {
+		return false, false
+	}
+	return true, scopeLine.MatchString(text)
+}
+
+// routeScopeLine checks that the route out of hive-mode carries the scope
+// estimate of its step 5. It judges each start of flow-plan, flow-build or
+// create-design, the user's typed command or a load of its skill, that
+// follows a load of hive-mode (a read, not a search) with no other flow
+// started between them. The text judged is the assistant's text of the last
+// earlier turn after that load, the offer the user answered: it fails when it
+// offers the route without the scope line, and passes with it, as offersRoute
+// sets; a ▶ block the user answered with a reply, such as "A", that loaded
+// the flow is the offer whatever its options say. A last text that offers no
+// route, such as an analysis the user answered with a typed command, is a
+// review. With no earlier text, the
+// flow's own turn decides: a scope line there passes, none is a review. A flow
+// started with no hive-mode load before it is not judged.
+func routeScopeLine(s auditSession) criterionAssessment {
+	c := criterionAssessment{Criterion: "route_scope_line", Status: "not_observed", Evidence: []string{}}
+	if child(s) {
+		return c
+	}
+	events := s.Trace.Events
+	var failed, review, passed []string
+	hive := -1
+	for i, e := range events {
+		if e.Kind != "search" && loadsHiveMode(e) {
+			hive = i
+			continue
+		}
+		flow := startedFlow(s, i)
+		if flow == "" {
+			continue
+		}
+		start := hive
+		hive = -1
+		if start < 0 || (flow != "flow-plan" && flow != "flow-build" && flow != "create-design") {
+			continue
+		}
+		offer, last, sameTurn := -1, -1, false
+		var said []string
+		for j := i - 1; j > start; j-- {
+			if events[j].Kind != "text" || events[j].Role != "assistant" {
+				continue
+			}
+			if s.Turn[j] == s.Turn[i] {
+				sameTurn = sameTurn || scopeLine.MatchString(events[j].Text)
+				continue
+			}
+			if offer >= 0 && s.Turn[j] != s.Turn[offer] {
+				break
+			}
+			if last < 0 {
+				last = j
+			}
+			offer = j
+			said = append([]string{events[j].Text}, said...)
+		}
+		if offer < 0 {
+			if sameTurn {
+				passed = append(passed, regressionEvidence(events[i])+" scope line in the same turn")
+			} else {
+				review = append(review, regressionEvidence(events[i])+" "+flow+" started with no earlier offer and no scope line in its turn")
+			}
+			continue
+		}
+		typed := (i == 0 || s.Turn[i] != s.Turn[i-1]) && typedFlow.MatchString(s.Prompts[s.Turn[i]])
+		offers, scoped := offersRoute(strings.Join(said, "\n"), !typed)
+		switch {
+		case scoped:
+			passed = append(passed, regressionEvidence(events[last]))
+		case offers:
+			failed = append(failed, regressionEvidence(events[last])+" route to "+flow+" offered without a scope line")
+		default:
+			review = append(review, regressionEvidence(events[last])+" last message before "+flow+" offers no route")
+		}
+	}
+	if len(failed) == 0 && len(review) > 0 {
+		c.Status, c.Evidence = "review", review
+		return c
+	}
+	return statusOf(c, failed, passed)
 }

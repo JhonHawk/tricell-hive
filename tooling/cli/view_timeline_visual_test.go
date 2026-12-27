@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ func TestTimelineCLIVisualWorkflowKeepsFocusedEvidenceAcrossRestart(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", repo, "init", "-q").Run(); err != nil {
+	if err := testGitCommand(t, repo, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.mustView("register", "--dir", repo)
@@ -56,7 +55,7 @@ func TestTimelineCLIVisualWorkflowKeepsFocusedEvidenceAcrossRestart(t *testing.T
 
 	candidate := func(commit string) string {
 		t.Helper()
-		raw := f.mustView("session", "get", sid)
+		raw := f.mustView("session", "get", sid, "--full")
 		current, err := viewer.DecodeTimelineSessionResponse([]byte(raw))
 		if err != nil {
 			t.Fatal(err)
@@ -84,7 +83,7 @@ func TestTimelineCLIVisualWorkflowKeepsFocusedEvidenceAcrossRestart(t *testing.T
 	iterationRaw := invoke([]string{"event", "add", sid}, iterationRequest)
 	iteration := result(iterationRaw)
 	result(invoke([]string{"event", "add", sid}, viewer.TimelineAppendEventRequest{Actor: actor, Reason: "Explicit visual fixture operation", SchemaVersion: 3, OperationID: "visual-decision", Kind: "approval_reported", Title: "Reported fixture decision", Summary: "Synthetic approval", TicketIDs: refs[1:], Target: &viewer.TimelineEvidenceTarget{Kind: "evidence", EventID: iteration.EventID, EvidenceID: iteration.EvidenceID, ViewIDs: iteration.ViewIDs}, SourceReference: "Synthetic test fixture, not a real human approval"}))
-	rawCurrent := f.mustView("session", "get", sid)
+	rawCurrent := f.mustView("session", "get", sid, "--full")
 	currentDelivery, decodeErr := viewer.DecodeTimelineSessionResponse([]byte(rawCurrent))
 	if decodeErr != nil {
 		t.Fatal(decodeErr)
@@ -93,7 +92,7 @@ func TestTimelineCLIVisualWorkflowKeepsFocusedEvidenceAcrossRestart(t *testing.T
 	result(invoke([]string{"event", "add", sid}, viewer.TimelineAppendEventRequest{Actor: actor, Reason: "Explicit visual fixture operation", SchemaVersion: 3, OperationID: "visual-delivery", Kind: "delivery", Title: "Open fixture PR", Summary: "Open is not closed", TicketIDs: refs, DeliveryIDs: []string{pr.DeliveryID}}))
 	read := func() viewer.TimelineSession {
 		t.Helper()
-		raw := f.mustView("session", "get", sid)
+		raw := f.mustView("session", "get", sid, "--full")
 		if strings.Contains(raw, "artifact_urls") {
 			t.Fatal("CLI printed browser image capabilities")
 		}

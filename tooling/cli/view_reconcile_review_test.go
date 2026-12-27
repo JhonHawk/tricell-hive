@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -8,8 +11,6 @@ import (
 	"tricell-hive/tooling/viewer"
 )
 
-// Defect 2: a task that would be created with no title is skipped, not sent
-// invalid and counted.
 func TestReconcileSkipsACreateWithNoTitleAndCountsOnlySentTasks(t *testing.T) {
 	source := viewer.TimelineSource{ProjectRoot: "/p", Host: "claude-code", NativeSessionID: "s"}
 	at := time.Now().Add(-time.Minute)
@@ -26,8 +27,6 @@ func TestReconcileSkipsACreateWithNoTitleAndCountsOnlySentTasks(t *testing.T) {
 	}
 }
 
-// Finding 4: a line past the scanner's limit (a huge tool result) is skipped, and
-// the tasks after it are still read.
 func TestReadClaudeTasksSkipsOversizedLinesAndContinues(t *testing.T) {
 	huge := `{"type":"user","timestamp":"` + ts(-time.Hour) + `","message":{"content":"Task ` + strings.Repeat("x", 5<<20) + `"}}`
 	lines := []string{
@@ -38,7 +37,7 @@ func TestReadClaudeTasksSkipsOversizedLinesAndContinues(t *testing.T) {
 		toolResult(ts(-2*time.Minute), "toolu_2", "Task #2 created successfully: After"),
 		toolUse(ts(-time.Minute), "toolu_3", "TaskUpdate", `{"taskId":"2","status":"completed"}`),
 	}
-	got, err := readClaudeTasks(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	got, err := readClaudeTasks(strings.NewReader(strings.Join(lines, "\n")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +46,57 @@ func TestReadClaudeTasksSkipsOversizedLinesAndContinues(t *testing.T) {
 	}
 }
 
-// Finding 3: an update whose create was not read carries no title.
+func TestReadHostSessionFileTailSkipsPartialFirstLine(t *testing.T) {
+	home := t.TempDir()
+	kept := []string{
+		toolUse(ts(-2*time.Minute), "toolu_2", "TaskCreate", `{"subject":"Kept task"}`),
+		toolResult(ts(-time.Minute), "toolu_2", "Task #2 created successfully: Kept task"),
+	}
+	keptBytes := strings.Join(kept, "\n") + "\n"
+	prefix := strings.Repeat("x", 2048) + "\n"
+	path := claudeTranscript(t, home, "tail-skip", prefix+strings.TrimSuffix(keptBytes, "\n"))
+	limit := int64(len(keptBytes) + 64)
+	facts, err := readHostSessionFile("claude-code", path, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !facts.Partial {
+		t.Fatal("expected Partial to be true when transcript exceeds limit")
+	}
+	if len(facts.Tasks) != 1 || facts.Tasks[0].ID != "2" || facts.Tasks[0].Title != "Kept task" {
+		t.Fatalf("tasks = %+v, want only task 2", facts.Tasks)
+	}
+}
+
+type failingReaderAt struct{ err error }
+
+func (r failingReaderAt) ReadAt([]byte, int64) (int, error) { return 0, r.err }
+
+func TestReadClaudeTailReturnsAReadErrorWhileSkippingThePartialFirstLine(t *testing.T) {
+	diskErr := errors.New("input/output error")
+	tasks, partial, err := readClaudeTail(failingReaderAt{err: diskErr}, 4096, 1024)
+	if !errors.Is(err, diskErr) {
+		t.Fatalf("err = %v, want the read error %v", err, diskErr)
+	}
+	if !partial || len(tasks) != 0 {
+		t.Fatalf("partial = %v, tasks = %+v; want partial and no tasks", partial, tasks)
+	}
+}
+
+func TestReadHostSessionFileTailWithNoCompleteLineReadsNoTasks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tail-one-line.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 4096)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := readHostSessionFile("claude-code", path, 1024)
+	if err != nil {
+		t.Fatalf("err = %v, want nil when the window holds no newline", err)
+	}
+	if !facts.Partial || len(facts.Tasks) != 0 {
+		t.Fatalf("facts = %+v; want partial and no tasks", facts)
+	}
+}
+
 func TestReconcileSendsNoTitleForAnUpdateWhoseCreateWasNotSeen(t *testing.T) {
 	source := viewer.TimelineSource{ProjectRoot: "/p", Host: "claude-code", NativeSessionID: "s"}
 	at := time.Now().Add(-time.Minute)

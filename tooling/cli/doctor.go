@@ -177,6 +177,41 @@ type doctorSection struct {
 	// or outside Git; both fail the command only for an explicit --project
 	// (D10-A, D11-A), as does Err, which a failure to read or run git sets.
 	Blocking, Absent, Unchecked bool
+	// Healthy[i] is set by the producer of Lines[i] when that line reports
+	// nothing to act on, so the default text of hive doctor may leave it out.
+	// A line past the end of Healthy, or with a false mark, is shown.
+	Healthy []bool
+	// Advice[i] marks Lines[i] as guidance or context for the rows around it,
+	// not a status row: the default text prints it but does not count it.
+	Advice []bool
+}
+
+func (s *doctorSection) addAdvice(lines ...string) {
+	for _, l := range lines {
+		s.add(false, l)
+		for len(s.Advice) < len(s.Lines)-1 {
+			s.Advice = append(s.Advice, false)
+		}
+		s.Advice = append(s.Advice, true)
+	}
+}
+
+func (s doctorSection) adviceLine(i int) bool {
+	return i < len(s.Advice) && s.Advice[i]
+}
+
+func (s *doctorSection) add(healthy bool, lines ...string) {
+	for _, l := range lines {
+		s.Lines = append(s.Lines, l)
+		for len(s.Healthy) < len(s.Lines)-1 {
+			s.Healthy = append(s.Healthy, false)
+		}
+		s.Healthy = append(s.Healthy, healthy)
+	}
+}
+
+func (s doctorSection) healthyLine(i int) bool {
+	return i < len(s.Healthy) && s.Healthy[i]
 }
 
 // doctorReport holds the five sections in display order. Integrations and
@@ -226,7 +261,11 @@ func collectHostSections(o management.Options, deps doctorDeps) (clis, installat
 		o.Scope = "user"
 	}
 	st := loadDoctorState(o)
-	return cliSection(deps, st), installationSection(o, st), sessionsSection(deps, st)
+	cursorHome := ""
+	if cfg, _, err := management.NormalizeOptions(o); err == nil {
+		cursorHome = cfg.CursorHome
+	}
+	return cliSection(deps, st, cursorHome), installationSection(o, st), sessionsSection(deps, st)
 }
 
 // doctorState is what the three sections share: the registered CLIs, their
@@ -343,7 +382,7 @@ func editorOnly(lookPath func(string) (string, error), host string, detected boo
 	return err != nil
 }
 
-func cliSection(deps doctorDeps, st doctorState) doctorSection {
+func cliSection(deps doctorDeps, st doctorState, cursorHome string) doctorSection {
 	sec := doctorSection{Title: "CLIs"}
 	versions := make([]string, len(installerHosts))
 	detected := make([]bool, len(installerHosts))
@@ -394,6 +433,13 @@ func cliSection(deps doctorDeps, st doctorState) doctorSection {
 			parts = append(parts, versions[i])
 		}
 		sec.Lines = append(sec.Lines, strings.Join(parts, "  "))
+	}
+	for i, host := range installerHosts {
+		if host == "cursor" && detected[i] && !editorOnly(deps.lookPath, host, true) && cursorSwitchedToGrok(cursorHome, strings.TrimPrefix(versions[i], "CLI ")) {
+			sec.Lines = append(sec.Lines,
+				"cursor-agent runs Grok Build (cursor-agent update --channel grok): Hive",
+				"reaches it through the grok install; --channel cursor switches back.")
+		}
 	}
 	if st.err != nil {
 		sec.Err = unreadableStateText(st.stateDir, st.err)
@@ -457,7 +503,7 @@ func installationSection(o management.Options, st doctorState) doctorSection {
 		return sec
 	}
 	if len(st.registered) == 0 {
-		sec.Lines = []string{noHostsText}
+		sec.addAdvice(noHostsText)
 	}
 	// One row per distinct status and path, in the order each first appears:
 	// hosts that share a managed file report the same problem on the same path.
@@ -520,22 +566,22 @@ func installationSection(o management.Options, st doctorState) doctorSection {
 		for i, h := range p.hosts {
 			hosts[i] = sanitizeLine(h)
 		}
-		sec.Lines = append(sec.Lines,
+		sec.add(false,
 			fmt.Sprintf("%s  %s  %s", sanitizeLine(p.status), strings.Join(hosts, ", "), phrase),
 			"  "+sanitizeLine(p.path))
 	}
 	for _, hp := range hookProblems {
-		sec.Lines = append(sec.Lines, hp.lines()...)
+		sec.add(false, hp.lines()...)
 	}
 	if drift {
-		sec.Lines = append(sec.Lines, driftRepairText)
+		sec.addAdvice(driftRepairText)
 	}
 	if st.pending != management.PendingNone {
-		sec.Lines = append(sec.Lines, "An unfinished Hive operation is pending; "+recoverCommand(o, st)+" to finish it")
+		sec.addAdvice("An unfinished Hive operation is pending; " + recoverCommand(o, st) + " to finish it")
 	}
 	sec.Lines = append(sec.Lines, st.warn...)
 	if len(sec.Lines) == 0 {
-		sec.Lines = []string{"No problems found"}
+		sec.add(true, "No problems found")
 	}
 	return sec
 }
@@ -634,4 +680,67 @@ func doctorSectionsText(sections ...doctorSection) string {
 // renderDoctorText writes every section of the report.
 func renderDoctorText(report doctorReport, w io.Writer) {
 	fmt.Fprint(w, doctorSectionsText(report.CLIs, report.Installation, report.Sessions, report.Integrations, report.Project))
+}
+
+// doctorSummaryCap is the most bytes the default text of hive doctor prints.
+const doctorSummaryCap = 4096
+
+const doctorCapNotice = "… output stopped at the 4096-byte default; use hive doctor --full for the rest.\n"
+
+// doctorSummaryText is the default text of hive doctor, stopped at
+// doctorSummaryCap bytes on a line boundary with a line that names --full,
+// except under an explicit --project, whose section callers read whole.
+func doctorSummaryText(report doctorReport, wholeProject bool) string {
+	text := doctorSummarySections(report, wholeProject)
+	if wholeProject || len(text) <= doctorSummaryCap {
+		return text
+	}
+	cut := strings.LastIndex(text[:doctorSummaryCap-len(doctorCapNotice)], "\n") + 1
+	return text[:cut] + doctorCapNotice
+}
+
+// The CLIs section prints whole because it holds each CLI's detection, version and release.
+func doctorSummarySections(report doctorReport, wholeProject bool) string {
+	var b strings.Builder
+	b.WriteString(doctorSectionsText(report.CLIs))
+	prevSummaryOnly := false
+	for _, s := range []doctorSection{report.Installation, report.Sessions, report.Integrations, report.Project} {
+		if s.Title == "" {
+			continue
+		}
+		if s.Err == stateNotChecked || wholeProject && s.Title == report.Project.Title {
+			b.WriteString("\n" + doctorSectionsText(s))
+			prevSummaryOnly = false
+			continue
+		}
+		healthy, problems := 0, 0
+		shown := doctorSection{Err: s.Err}
+		for i, l := range s.Lines {
+			if !strings.HasPrefix(l, " ") && !s.adviceLine(i) {
+				if s.healthyLine(i) {
+					healthy++
+				} else {
+					problems++
+				}
+			}
+			if !s.healthyLine(i) {
+				shown.Lines = append(shown.Lines, l)
+			}
+		}
+		shown.Title = fmt.Sprintf("%s: %d ok", s.Title, healthy)
+		if problems > 0 {
+			shown.Title += fmt.Sprintf(", %d to review", problems)
+		}
+		if len(shown.Lines) == 0 && shown.Err == "" {
+			if !prevSummaryOnly {
+				b.WriteString("\n")
+			}
+			b.WriteString(shown.Title + "\n")
+			prevSummaryOnly = true
+			continue
+		}
+		b.WriteString("\n" + doctorSectionsText(shown))
+		prevSummaryOnly = false
+	}
+	return b.String()
 }

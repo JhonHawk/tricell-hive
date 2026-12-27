@@ -577,3 +577,31 @@ func replaceWithHardlink(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestV3RunSkipsItsPassesOnceCancelled(t *testing.T) {
+	s, _, _ := newV3Fixture(t)
+	// A pass that ran would fail here: the state marker is gone.
+	if err := os.Remove(filepath.Join(s.vdir, stateMarker)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.Run(ctx, RunOptions{}); err != nil {
+		t.Fatalf("Run after cancellation still ran a pass: %v", err)
+	}
+}
+
+func TestV3RunReportsTheStartupMaintenanceErrorOnceCancelled(t *testing.T) {
+	s, _, _ := newV3Fixture(t)
+	first := errors.New("first visibility maintenance failed")
+	s.timelineStartupMaintenanceError = first
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var reported error
+	if err := s.Run(ctx, RunOptions{OnError: func(err error) { reported = err }}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(reported, first) {
+		t.Fatalf("Run stopped before its passes without reporting Startup's maintenance error: %v", reported)
+	}
+}

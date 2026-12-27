@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	claudehost "tricell-hive/integrations/claude"
+	codexhost "tricell-hive/integrations/codex"
 	"tricell-hive/integrations/grok"
 	"tricell-hive/integrations/opencode"
 	"tricell-hive/integrations/pi"
@@ -143,6 +145,29 @@ func hiveCommands(t *testing.T, path string, wantWord string) map[string]string 
 	return out
 }
 
+// hiveMatcher returns the matcher of the group of Hive's `hook <word>` command
+// under event in a JSON hooks file, or "" when the group has none.
+func hiveMatcher(t *testing.T, path, word, event string) string {
+	t.Helper()
+	var doc struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(get(t, path)), &doc); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	for _, g := range doc.Hooks[event] {
+		if len(g.Hooks) == 1 && strings.Contains(g.Hooks[0].Command, " hook "+word+" "+event) {
+			return g.Matcher
+		}
+	}
+	return ""
+}
+
 func TestInstallRegistersAllSixHostsAndUninstallLeavesForeignHooksByteIdentical(t *testing.T) {
 	o, hp, originals := hooksSetup(t)
 	exe := suiteExecutable(t)
@@ -161,9 +186,10 @@ func TestInstallRegistersAllSixHostsAndUninstallLeavesForeignHooksByteIdentical(
 		t.Fatalf("host hook paths = %v", paths)
 	}
 
-	// Claude Code: seven events, explicit timeouts, the quoted command.
+	// Claude Code: eight events, explicit timeouts, the quoted command, and
+	// PreToolUse only for the question tool, beside the user's own PreToolUse.
 	claude := hiveCommands(t, hp.claude, "claude")
-	if len(claude) != 7 {
+	if len(claude) != 8 {
 		t.Fatalf("claude events = %v", claude)
 	}
 	if want := "'" + exe + "' hook claude SessionEnd"; claude["SessionEnd"] != want {
@@ -172,10 +198,20 @@ func TestInstallRegistersAllSixHostsAndUninstallLeavesForeignHooksByteIdentical(
 	if !strings.Contains(get(t, hp.claude), `"timeout": 5`) {
 		t.Fatal("entries need an explicit timeout")
 	}
-	// Codex: exactly four events, never Stop or SubagentStop, no trust entry.
+	if got := hiveMatcher(t, hp.claude, "claude", "PreToolUse"); got != claudehost.QuestionToolMatcher {
+		t.Fatalf("PreToolUse matcher = %q, want %q", got, claudehost.QuestionToolMatcher)
+	}
+	if !strings.Contains(get(t, hp.claude), `"command": "guard check-bash"`) {
+		t.Fatal("the user's own PreToolUse entry is gone")
+	}
+	// Codex: exactly five events, never Stop or SubagentStop, no trust entry,
+	// and PreToolUse only for the question tool.
 	codex := hiveCommands(t, hp.codex, "codex")
-	if len(codex) != 4 || codex["Stop"] != "" || codex["SubagentStop"] != "" {
+	if len(codex) != 5 || codex["Stop"] != "" || codex["SubagentStop"] != "" {
 		t.Fatalf("codex events = %v", codex)
+	}
+	if got := hiveMatcher(t, hp.codex, "codex", "PreToolUse"); got != codexhost.QuestionToolMatcher {
+		t.Fatalf("codex PreToolUse matcher = %q, want %q", got, codexhost.QuestionToolMatcher)
 	}
 	for _, path := range []string{hp.codex, filepath.Join(o.Home, ".codex", "config.toml")} {
 		if b, err := os.ReadFile(path); err == nil && strings.Contains(string(b), "trusted_hash") {
@@ -314,7 +350,7 @@ func TestUpdateRewritesEveryEntryWhenTheBinaryMoves(t *testing.T) {
 			t.Fatalf("%s still names the old binary:\n%s", path, body)
 		}
 	}
-	if n := len(hiveCommands(t, hp.claude, "claude")); n != 7 {
+	if n := len(hiveCommands(t, hp.claude, "claude")); n != 8 {
 		t.Fatalf("claude entries after the move = %d (duplicated?)", n)
 	}
 	apply(t, plan(t, "remove", o))
@@ -330,7 +366,7 @@ func TestRemoveOneHostLeavesTheOthersRegistered(t *testing.T) {
 	if get(t, hp.claude) != originals[hp.claude] {
 		t.Fatalf("claude settings not restored:\n%s", get(t, hp.claude))
 	}
-	if len(hiveCommands(t, hp.codex, "codex")) != 4 || len(hiveCommands(t, hp.cursor, "cursor")) != 4 {
+	if len(hiveCommands(t, hp.codex, "codex")) != 5 || len(hiveCommands(t, hp.cursor, "cursor")) != 4 {
 		t.Fatal("removing Claude Code touched the Codex or Cursor entries")
 	}
 	if _, err := os.Stat(hp.pi); err != nil {

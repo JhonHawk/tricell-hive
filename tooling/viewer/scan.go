@@ -19,17 +19,30 @@ type RunOptions struct {
 // Run validates stored work, catches up archival, then maintains it until cancellation.
 // API publication is the only ingestion path; no manifest scanner runs.
 func (s *Store) Run(ctx context.Context, o RunOptions) error {
+	report := func(err error) {
+		if err != nil && o.OnError != nil {
+			o.OnError(err)
+		}
+	}
+	// A server told to stop before a pass starts skips it: the server's lock
+	// is released once Run returns, and the next server runs its own. Startup's
+	// maintenance error is still reported.
+	if ctx.Err() != nil {
+		report(s.takeStartupMaintenanceError())
+		return nil
+	}
 	if err := s.startupInventory(); err != nil {
 		return err
 	}
+	pending := s.takeStartupMaintenanceError()
+	if ctx.Err() != nil {
+		report(pending)
+		return nil
+	}
 	s.mu.Lock()
-	pending := s.timelineStartupMaintenanceError
-	s.timelineStartupMaintenanceError = nil
 	err := errors.Join(pending, s.timelineMaintainLocked())
 	s.mu.Unlock()
-	if err != nil && o.OnError != nil {
-		o.OnError(err)
-	}
+	report(err)
 	interval := o.PollInterval
 	if interval <= 0 || interval > time.Minute {
 		interval = time.Minute
@@ -49,4 +62,12 @@ func (s *Store) Run(ctx context.Context, o RunOptions) error {
 			}
 		}
 	}
+}
+
+func (s *Store) takeStartupMaintenanceError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.timelineStartupMaintenanceError
+	s.timelineStartupMaintenanceError = nil
+	return err
 }

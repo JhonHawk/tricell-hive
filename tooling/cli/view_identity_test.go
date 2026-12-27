@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -317,6 +316,9 @@ func TestParseViewWorkCommandListNeedsNoIdentity(t *testing.T) {
 	if err != nil || c.Host != "" || c.NativeSessionID != "" {
 		t.Fatalf("list must keep working without identity: %+v, %v", c, err)
 	}
+	if full, err := parseViewWorkCommand([]string{"list", "--state-dir", t.TempDir(), "--project", root, "--full"}, strings.NewReader("")); err != nil || !full.Full || c.Full {
+		t.Fatalf("--full must select the whole binding only when given: %+v, %v", full, err)
+	}
 }
 
 func TestParseViewWorkCommandLocalActionsTakeNoIdentity(t *testing.T) {
@@ -451,6 +453,26 @@ func TestWorkOpenFixesCurrentWorkAndCloseReleasesIt(t *testing.T) {
 	if ids, _ = readCurrentWorks(f.stateDir, c.Host, c.NativeSessionID); len(ids) != 0 {
 		t.Fatalf("close must release the current work: %v", ids)
 	}
+	// Opening the closed work again, directly or from the queue, reaches it
+	// without making it current.
+	engineWorkOpen(t, c)
+	if ids, _ = readCurrentWorks(f.stateDir, c.Host, c.NativeSessionID); len(ids) != 0 {
+		t.Fatalf("reopening a closed work made it current: %v", ids)
+	}
+	f.mustView("stop")
+	if err = executeViewWork(c, &bytes.Buffer{}); err != nil {
+		t.Fatal("queued reopen:", err)
+	}
+	f.mustView("start")
+	next := c
+	next.Key, next.Change = "B", filepath.Join(c.Project, "B")
+	if err = os.Mkdir(next.Change, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := engineWorkOpen(t, next)
+	if ids, _ = readCurrentWorks(f.stateDir, c.Host, c.NativeSessionID); len(ids) != 1 || ids[0] != other.WorkID {
+		t.Fatalf("current works after the queued reopen of the closed work %s: %v, want only %s", opened.WorkID, ids, other.WorkID)
+	}
 }
 
 func TestWorkOpenRegistersTheProjectRoot(t *testing.T) {
@@ -459,7 +481,7 @@ func TestWorkOpenRegistersTheProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = exec.Command("git", "-C", root, "init", "-q").Run(); err != nil {
+	if err = testGitCommand(t, root, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
 	f.mustView("start") // the root is deliberately not registered

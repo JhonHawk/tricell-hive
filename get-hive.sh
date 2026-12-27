@@ -120,25 +120,122 @@ host_allowed() {
 }
 
 # Every request goes through this one helper so no call can miss a restriction.
-# -q must be the first argument so a user's ~/.curlrc is never read.
+# -q must be the first argument so a user's ~/.curlrc is never read. curl never
+# follows a redirect itself: request_chain checks each hop before requesting it.
+# --globoff keeps curl from expanding [..] and {..} in a redirect URL into
+# several requests, so the URL checked is the one requested.
 safe_curl() {
-  curl -q --fail --silent --show-error --location --max-redirs 5 \
-    --proto "$proto_restriction" --proto-redir "$proto_restriction" \
+  curl -q --fail --silent --show-error --globoff \
+    --proto "$proto_restriction" \
     --connect-timeout 20 "$@" </dev/null
 }
 
-# fetch URL OUTPUT LIMIT: download with every restriction, then check the final
-# host and the real size on disk (--max-filesize only sees a declared length).
+# redirect_has_userinfo HEADERS: succeed when a Location header in the file
+# curl --dump-header wrote names an authority with userinfo, or when that file
+# cannot be read. The raw header is read as well as %{redirect_url}, because
+# some curl builds drop userinfo from the URLs they report.
+redirect_has_userinfo() {
+  [ -r "$1" ] || return 0
+  carriage_return=$(printf '\r')
+  leading_blanks=$(printf ' \t\v\f\r')
+  while IFS= read -r header_line || [ -n "$header_line" ]; do
+    case $header_line in
+      [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:*) ;;
+      *) continue ;;
+    esac
+    location=${header_line#*:}
+    location=${location%"$carriage_return"}
+    while :; do
+      case $location in
+        ["$leading_blanks"]*) location=${location#?} ;;
+        *) break ;;
+      esac
+    done
+    scheme=${location%%:*}
+    case $scheme in
+      "$location"|[!A-Za-z]*|*[!0-9A-Za-z+.-]*)
+        case $location in
+          //*) authority=$location ;;
+          *) continue ;;
+        esac
+        ;;
+      *) authority=${location#*:} ;;
+    esac
+    while :; do
+      case $authority in
+        /*) authority=${authority#/} ;;
+        *) break ;;
+      esac
+    done
+    authority=${authority%%[/?#]*}
+    case $authority in
+      *@*) return 0 ;;
+    esac
+  done < "$1"
+  return 1
+}
+
+refuse_userinfo() {
+  printf 'get-hive: refusing a redirect whose URL carries a user name, which is not allowed\n' >&2
+  return 1
+}
+
+# request_chain URL OUTPUT HEADERS [CURL OPTIONS]: request URL and follow up to
+# five redirects one at a time. Before each request the URL's host must be
+# allowed, and a redirect is refused when its Location carries userinfo, so no
+# refused hop ever receives a request or credentials. Sets final_url to the URL
+# that answered 2xx; OUTPUT holds that response's body.
+request_chain() {
+  chain_url=$1
+  chain_out=$2
+  chain_headers=$3
+  shift 3
+  chain_redirects=0
+  while :; do
+    host_allowed "$chain_url" || {
+      chain_authority=${chain_url#*://}
+      chain_authority=${chain_authority%%[/?#]*}
+      case $chain_authority in
+        *@*) refuse_userinfo; return 1 ;;
+      esac
+      # The URL comes from the network: print it only up to its first
+      # character outside plain URL text, so no escape sequence reaches the terminal.
+      chain_shown=${chain_url%%[?#]*}
+      chain_shown=${chain_shown%%[!0-9A-Za-z:/._~%+-]*}
+      printf 'get-hive: refusing a redirect to a host that is not allowed: %s\n' "$chain_shown" >&2
+      return 1
+    }
+    chain_result=$(safe_curl "$@" --dump-header "$chain_headers" --output "$chain_out" \
+      --write-out '%{http_code} %{redirect_url}' "$chain_url") || return 1
+    chain_code=${chain_result%% *}
+    chain_next=${chain_result#* }
+    case $chain_code in
+      2??)
+        final_url=$chain_url
+        return 0
+        ;;
+      3??) ;;
+      *) return 1 ;;
+    esac
+    redirect_has_userinfo "$chain_headers" && { refuse_userinfo; return 1; }
+    [ -n "$chain_next" ] || return 1
+    chain_redirects=$((chain_redirects + 1))
+    if [ "$chain_redirects" -gt 5 ]; then
+      printf 'get-hive: refusing more than 5 redirects\n' >&2
+      return 1
+    fi
+    chain_url=$chain_next
+  done
+}
+
+# fetch URL OUTPUT LIMIT: download through request_chain, then check the real
+# size on disk (--max-filesize only sees a declared length).
 fetch() {
   fetch_url=$1
   fetch_out=$2
   fetch_limit=$3
-  final_url=$(safe_curl --max-time 600 --max-filesize "$fetch_limit" \
-    --output "$fetch_out" --write-out '%{url_effective}' "$fetch_url") || return 1
-  host_allowed "$final_url" || {
-    printf 'get-hive: refusing a redirect to a host that is not allowed: %s\n' "${final_url%%[?#]*}" >&2
-    return 1
-  }
+  request_chain "$fetch_url" "$fetch_out" "$fetch_out.headers" \
+    --max-time 600 --max-filesize "$fetch_limit" || return 1
   fetch_bytes=$(wc -c < "$fetch_out") || return 1
   fetch_bytes=$((fetch_bytes + 0))
   [ "$fetch_bytes" -le "$fetch_limit" ]
@@ -146,9 +243,9 @@ fetch() {
 
 # The latest release is where GitHub redirects /releases/latest to.
 latest_version() {
-  latest_url=$(safe_curl --head --max-time 60 \
-    --output /dev/null --write-out '%{url_effective}' "$repo_url/releases/latest") || return 1
-  host_allowed "$latest_url" || return 1
+  request_chain "$repo_url/releases/latest" /dev/null "$dl_dir/latest.headers" \
+    --head --max-time 60 || return 1
+  latest_url=$final_url
   tag_prefix="$repo_url/releases/tag/v"
   case $latest_url in
     "$tag_prefix"*) latest_found=${latest_url#"$tag_prefix"} ;;

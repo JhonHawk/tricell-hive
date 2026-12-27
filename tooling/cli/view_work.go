@@ -22,24 +22,35 @@ type viewWorkCommand struct {
 	Action                                       string
 	Options                                      management.Options
 	Project, Change, WorkID, Key, Title, Summary string
-	RequestID, Confirm                           string
-	Host, NativeSessionID                        string
-	Stage, State, Reason, PreviousStage          string
-	DocumentKey, Status                          string
-	Documents                                    []string
-	ExplicitDocuments                            bool
-	Outcome, Pending, ReconcileAction            string
-	PlanRevision                                 string
-	Cursor                                       string
-	Limit                                        int
-	IncludeArchived                              bool
-	Block                                        *viewer.TimelineBlock
-	Resolution, ReviewKind                       string
-	Tasks                                        []viewWorkTaskInput
-	Metadata                                     *viewWorkTaskMetadata
+	// CandidateRoot is the repository evidence and capture read their
+	// candidate from, fixed when the command is validated so a queued command
+	// replays with it.
+	CandidateRoot string
+	// CandidateBranch, CandidateBase and CandidateCommit are what evidence
+	// --candidate read from CandidateRoot when it was validated, so a queued
+	// command registers the candidate as it was then.
+	CandidateBranch, CandidateBase, CandidateCommit string
+	RequestID, Confirm                              string
+	Host, NativeSessionID                           string
+	Stage, State, Reason, PreviousStage             string
+	DocumentKey, Status                             string
+	Documents                                       []string
+	ExplicitDocuments                               bool
+	Outcome, Pending, ReconcileAction               string
+	PlanRevision                                    string
+	Cursor                                          string
+	Limit                                           int
+	IncludeArchived, Full                           bool
+	Block                                           *viewer.TimelineBlock
+	Resolution, ReviewKind                          string
+	Tasks                                           []viewWorkTaskInput
+	Metadata                                        *viewWorkTaskMetadata
 	// sync: the declared tasks and the outcome that closes the work.
 	SyncTasks    []viewWorkSyncTask
 	CloseOutcome string
+	// ClosureResult is the result a re-entry's close records in place of its
+	// reason, which says why the stage reopened rather than how the work ended.
+	ClosureResult string `json:"ClosureResult,omitempty"`
 	// evidence: one view with its captures and candidate.
 	ViewTitle, Candidate, Supersedes, Expected string
 	Viewport, Theme, Branch, Base              string
@@ -175,7 +186,7 @@ func parseViewWorkCommand(args []string, stdin io.Reader) (viewWorkCommand, erro
 		"capture":        "work-id project stage key title summary view-title image candidate branch base viewport theme",
 		"evidence":       "work-id stage reason view-title image step expected candidate supersedes viewport theme branch base",
 		"publish":        "project change work-id key title summary stage reason document-key status document explicit-documents",
-		"list":           "project include-archived limit cursor",
+		"list":           "project include-archived limit cursor full",
 		"show":           "work-id",
 		"stage":          "work-id stage state reason summary previous-stage",
 		"tasks register": "work-id json plan-revision reason",
@@ -224,6 +235,8 @@ func parseViewWorkCommand(args []string, stdin io.Reader) (viewWorkCommand, erro
 		switch name {
 		case "include-archived":
 			fs.BoolVar(&c.IncludeArchived, name, false, "")
+		case "full":
+			fs.BoolVar(&c.Full, name, false, "")
 		case "explicit-documents":
 			fs.BoolVar(&c.ExplicitDocuments, name, false, "")
 		case "limit":
@@ -455,13 +468,23 @@ func validateViewWorkCommand(c *viewWorkCommand, seen map[string]bool) error {
 			return workInput("close outcome must be completed or abandoned")
 		}
 	case "capture":
-		return validateViewWorkCapture(c)
+		if err := validateViewWorkCapture(c); err != nil {
+			return err
+		}
+		c.CandidateRoot = c.Project
+		return nil
 	case "evidence":
 		if err := required(c.Stage, c.ViewTitle); err != nil {
 			return err
 		}
 		if !validWorkStage(c.Stage) {
 			return workInput("invalid stage")
+		}
+		if p, err := defaultViewWorkProject(); err == nil {
+			c.CandidateRoot = p
+			if c.Candidate != "" {
+				readEvidenceCandidate(c)
+			}
 		}
 		return validateViewWorkEvidence(c)
 	case "tasks register":

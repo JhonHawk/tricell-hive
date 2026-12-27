@@ -464,6 +464,44 @@ func TestInstallRefusalReadsInPlainWords(t *testing.T) {
 	}
 }
 
+// TestCLIsViewNamesCursorSwitchedToGrok: a Cursor whose switch record is
+// active gets the note that Grok's install reaches it; the row stays installable.
+func TestCLIsViewNamesCursorSwitchedToGrok(t *testing.T) {
+	for _, switched := range []bool{true, false} {
+		t.Run(fmt.Sprint(switched), func(t *testing.T) {
+			home, stateDir := newHostsTestHome(t)
+			if switched {
+				path := filepath.Join(home, ".cursor", "grok-switch.json")
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(`{"provider":"cursor-cli","state":"active"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deps := defaultInstallDependencies(coreOnlyAdapterFactory)
+			deps.DiscoverHosts = func(o management.Options) ([]hostCandidate, error) {
+				return discoverInstallerHosts(o, func(name string) (string, error) {
+					if name == "cursor-agent" {
+						return "/fake/bin/" + name, nil
+					}
+					return "", errors.New("not found")
+				})
+			}
+			_, d := openHostsApp(t, home, stateDir, minimalTestSource(t), deps)
+			if rows := hostRows(d); len(rows) != 1 || rows[0].state != "detected" {
+				t.Fatalf("rows = %+v:\n%s", rows, d.screen())
+			}
+			if switched {
+				mustShowFlat(d, cursorSwitchedNote)
+			} else {
+				d.mustNotShow("Grok Build")
+			}
+			assertFits(t, d, 80, 24)
+		})
+	}
+}
+
 // TestCLIsViewEditorOnlyNoteFitsWithOtherNotes (K3): the editor-only note sits
 // under the table, before the pending-change line, and the screen still fits
 // 80x24 with every host listed.

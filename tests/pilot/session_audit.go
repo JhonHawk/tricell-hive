@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"tricell-hive/integrations/grok"
 )
 
 // Real-session audit: reads a transcript a host already wrote and runs the
@@ -28,7 +31,8 @@ type auditOptions struct {
 	Base string
 	// Cwd overrides the working directory read from the transcript (--cwd),
 	// for a session whose repository has moved since it ran.
-	Cwd string
+	Cwd  string
+	Full bool
 	// GrokSessionsRoot is the folder that holds Grok's project folders, where a
 	// child's usage.json is looked up (default ~/.grok/sessions).
 	GrokSessionsRoot string
@@ -46,17 +50,31 @@ type auditSession struct {
 	// Sidechain: a Claude Code child transcript, which holds only sidechain
 	// messages. Only the newer criteria skip it; the older ones keep judging it.
 	Sidechain bool
-	// QuestionOffered: the host listed its waiting question tool in a mode
-	// that allows it (Codex additional_tools in Default or Plan mode).
-	QuestionOffered bool
 	// Prompts holds, per turn, the text the user typed to open it (injected
 	// context excluded), so a criterion can tell a reply from a typed command.
-	Prompts     map[int]string
+	Prompts map[int]string
+	// PromptTimes holds, per turn, the time of the line that opened the turn,
+	// normalized to auditTimeLayout; a turn whose line has no time is absent.
+	PromptTimes map[int]string
+	// Notifications marks the turns a Claude Code task notification opened:
+	// the host's own message, which is neither a prompt nor an answer. The
+	// turns keep their numbers, so no criterion changes.
+	Notifications map[int]bool
+	// ChildDone maps the tool-use ID of a Claude Code background child to the
+	// line of the task notification that reported it back, whether the host
+	// wrote it as a prompt or as a queued_command attachment mid-turn.
+	ChildDone   map[string]int
 	First, Last string
 	Trace       traceReport
 	Turn        []int
+	// ResultsUnavailable says why the tool results of a Grok 2.x session could
+	// not be read; every criterion then reports not_observed.
+	ResultsUnavailable string
 	// Cost is the informational main-thread cost block; no criterion reads it.
 	Cost mainThreadCost
+	// HookContext holds what the host's hooks added to the model's context, in
+	// transcript order.
+	HookContext []hookContext
 }
 
 type auditReport struct {
@@ -70,6 +88,7 @@ type auditReport struct {
 	LastTimestamp   string                `json:"last_timestamp"`
 	Criteria        []criterionAssessment `json:"criteria"`
 	CardAnswers     cardAnswers           `json:"card_answers"`
+	GateAnswers     gateAnswers           `json:"gate_answers"`
 	MainThreadCost  mainThreadCost        `json:"main_thread_cost"`
 }
 
@@ -78,6 +97,16 @@ const auditTimeLayout = "2006-01-02T15:04:05.000Z"
 func validAuditHost(host string) bool { return host == "claude" || host == "codex" || host == "grok" }
 
 func readAuditFile(path string) ([]byte, error) {
+	if _, ok := grok.ParseAgentHostPath(path); ok {
+		// A Grok 2.x transcript is opened as its sidecar files are: no
+		// symlink, a regular file of the current user.
+		f, _, err := grok.OpenOwned(path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read session file: %w", err)
+		}
+		defer f.Close()
+		return io.ReadAll(f)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read session file: %w", err)
@@ -89,6 +118,46 @@ func auditScanner(data []byte) *bufio.Scanner {
 	scan := bufio.NewScanner(bytes.NewReader(data))
 	scan.Buffer(make([]byte, 65536), 64*1024*1024)
 	return scan
+}
+
+// normalizeAuditTime rewrites an RFC 3339 transcript time to auditTimeLayout in
+// UTC; it returns "" for an empty or unreadable time.
+func normalizeAuditTime(ts string) string {
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return ""
+	}
+	return t.UTC().Format(auditTimeLayout)
+}
+
+// epochAuditTime is normalizeAuditTime for the numeric epoch seconds of a Grok
+// 1.0.x line; zero means the line has none.
+func epochAuditTime(sec float64) string {
+	if sec <= 0 {
+		return ""
+	}
+	whole := math.Floor(sec)
+	return time.Unix(int64(whole), int64((sec-whole)*1e9)).UTC().Format(auditTimeLayout)
+}
+
+// stampEventTimes gives each event the time of its line in times, which maps a
+// transcript line number to its normalized time.
+func (s *auditSession) stampEventTimes(times map[int]string) {
+	for i := range s.Trace.Events {
+		s.Trace.Events[i].Time = times[s.Trace.Events[i].Line]
+	}
+}
+
+// setPromptTime records the time of the line that opened a turn, unless the
+// turn already has one or the line has none.
+func (s *auditSession) setPromptTime(turn int, ts string) {
+	if ts == "" || s.PromptTimes[turn] != "" {
+		return
+	}
+	if s.PromptTimes == nil {
+		s.PromptTimes = map[int]string{}
+	}
+	s.PromptTimes[turn] = ts
 }
 
 type timeRange struct{ first, last string }
@@ -123,6 +192,11 @@ func loadAuditSession(path, host string, opts auditOptions) (auditSession, error
 		s, err = loadCodexSession(data)
 		cost = codexCost(data)
 	default:
+		if p, ok := grok.ParseAgentHostPath(path); ok {
+			s, err = loadGrokAgentHostSession(data, p)
+			cost = grokAgentHostCost(data, p)
+			break
+		}
 		s, err = loadGrokSession(data, path)
 		cost = grokCost(data, path, opts.GrokSessionsRoot)
 	}
@@ -149,6 +223,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 	var starts []int
 	s.Prompts = map[int]string{}
 	var tr timeRange
+	times := map[int]string{}
 	sawMain, sawSide := false, false
 	line := 0
 	scan := auditScanner(data)
@@ -158,12 +233,29 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			Type, Timestamp, Cwd string
 			IsMeta, IsSidechain  bool
 			IsCompactSummary     bool
+			Origin               struct{ Kind string }
 			Message              struct{ Content json.RawMessage }
+			Attachment           struct {
+				Type, HookEvent string
+				Prompt, Content json.RawMessage
+			}
 		}
 		if json.Unmarshal(scan.Bytes(), &ev) != nil {
 			continue
 		}
+		if ev.Type == "attachment" && claudeHookContext(ev.Attachment.Type, ev.Attachment.HookEvent) {
+			s.HookContext = append(s.HookContext, hookContext{Line: line, Text: claudeAttachmentText(ev.Attachment.Content)})
+		}
+		if !ev.IsSidechain {
+			switch {
+			case ev.Type == "user":
+				s.noteChildDone(line, claudePromptText(ev.Message.Content))
+			case ev.Type == "attachment" && ev.Attachment.Type == "queued_command":
+				s.noteChildDone(line, claudePromptText(ev.Attachment.Prompt))
+			}
+		}
 		tr.add(ev.Timestamp)
+		times[line] = normalizeAuditTime(ev.Timestamp)
 		if s.Cwd == "" {
 			s.Cwd = ev.Cwd
 		}
@@ -174,6 +266,13 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 		if ev.Type == "user" && !ev.IsMeta && !ev.IsSidechain && !ev.IsCompactSummary && claudePromptContent(ev.Message.Content) {
 			starts = append(starts, line)
 			s.Prompts[len(starts)] = claudePromptText(ev.Message.Content)
+			s.setPromptTime(len(starts), times[line])
+			if hostMessage(ev.Origin.Kind, s.Prompts[len(starts)]) {
+				if s.Notifications == nil {
+					s.Notifications = map[int]bool{}
+				}
+				s.Notifications[len(starts)] = true
+			}
 		}
 	}
 	if err := scan.Err(); err != nil {
@@ -181,6 +280,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 	}
 	s.Sidechain = sawSide && !sawMain
 	s.First, s.Last = tr.first, tr.last
+	s.stampEventTimes(times)
 	s.Turn = make([]int, len(s.Trace.Events))
 	for i, e := range s.Trace.Events {
 		for _, st := range starts {
@@ -190,6 +290,41 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 		}
 	}
 	return s, nil
+}
+
+// claudeHookContext reports whether a Claude Code attachment records hook
+// output the model reads: the plain output of SessionStart or
+// UserPromptSubmit (hook_success), or any hook's additionalContext.
+func claudeHookContext(kind, event string) bool {
+	return kind == "hook_additional_context" || (kind == "hook_success" && (event == "SessionStart" || event == "UserPromptSubmit"))
+}
+
+// claudeAttachmentText returns a hook attachment's content, a string or a list
+// of strings.
+func claudeAttachmentText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []string
+	_ = json.Unmarshal(raw, &parts)
+	return strings.Join(parts, "\n")
+}
+
+// noteChildDone records the first notification line of each tool-use ID that a
+// task notification's text names.
+func (s *auditSession) noteChildDone(line int, text string) {
+	if !strings.Contains(text, "<task-notification>") {
+		return
+	}
+	for _, m := range notificationToolUse.FindAllStringSubmatch(text, -1) {
+		if s.ChildDone == nil {
+			s.ChildDone = map[string]int{}
+		}
+		if _, seen := s.ChildDone[m[1]]; !seen {
+			s.ChildDone[m[1]] = line
+		}
+	}
 }
 
 // claudePromptContent reports whether a user line's content is a typed prompt
@@ -214,6 +349,17 @@ func claudePromptContent(raw json.RawMessage) bool {
 	return false
 }
 
+// hostMessage reports whether a user line is something other than the user
+// typing: an origin kind that is not human (task-notification, peer,
+// coordinator), or, with no origin, a task notification's markup, as older
+// transcripts write it.
+func hostMessage(kind, text string) bool {
+	if kind != "" {
+		return kind != "human"
+	}
+	return strings.HasPrefix(strings.TrimSpace(text), "<task-notification>")
+}
+
 // claudePromptText returns the typed text of a user prompt's content.
 func claudePromptText(raw json.RawMessage) string {
 	var text string
@@ -236,11 +382,11 @@ func claudePromptText(raw json.RawMessage) string {
 // --- Codex rollout ---
 
 type codexBuilder struct {
-	s          auditSession
-	turn       int
-	msgSeq     int
-	toolListed bool
-	modeAllows bool
+	s      auditSession
+	turn   int
+	msgSeq int
+	// ts is the normalized time of the line being read.
+	ts string
 }
 
 func (b *codexBuilder) add(e traceEvent) {
@@ -253,6 +399,7 @@ func loadCodexSession(data []byte) (auditSession, error) {
 	b.s.Prompts = map[int]string{}
 	b.s.Trace = traceReport{Model: "not_observed", ModelAtInit: "not_observed"}
 	var tr timeRange
+	times := map[int]string{}
 	line := 0
 	sawMeta, sawContext := false, false
 	scan := auditScanner(data)
@@ -267,6 +414,8 @@ func loadCodexSession(data []byte) (auditSession, error) {
 			continue
 		}
 		tr.add(ev.Timestamp)
+		times[line] = normalizeAuditTime(ev.Timestamp)
+		b.ts = times[line]
 		p := ev.Payload
 		switch ev.Type {
 		case "session_meta":
@@ -282,10 +431,6 @@ func loadCodexSession(data []byte) (auditSession, error) {
 				sawContext = true
 				b.s.Model = str(p["model"])
 				b.s.ModelConfigured = b.s.Model != ""
-			}
-			// request_user_input says it is "only available in Default or Plan mode".
-			if mode := str(object(p["collaboration_mode"])["mode"]); mode == "default" || mode == "plan" {
-				b.modeAllows = true
 			}
 		case "event_msg":
 			switch str(p["type"]) {
@@ -304,17 +449,13 @@ func loadCodexSession(data []byte) (auditSession, error) {
 	if b.s.Model == "" {
 		b.s.Model = "not_observed"
 	}
-	b.s.QuestionOffered = b.toolListed && b.modeAllows
 	b.s.First, b.s.Last = tr.first, tr.last
+	b.s.stampEventTimes(times)
 	return b.s, nil
 }
 
 func (b *codexBuilder) codexItem(line int, p map[string]any) {
 	switch str(p["type"]) {
-	case "additional_tools":
-		if listsTool(p["tools"], "request_user_input") {
-			b.toolListed = true
-		}
 	case "message":
 		var parts []string
 		for _, raw := range list(p["content"]) {
@@ -327,7 +468,12 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 			// messages that open with markup or a heading; they are not typed.
 			if text := strings.TrimSpace(strings.Join(parts, "\n")); text != "" && !strings.HasPrefix(text, "<") && !strings.HasPrefix(text, "# ") {
 				b.s.Prompts[b.turn] = strings.TrimSpace(b.s.Prompts[b.turn] + "\n" + text)
+				b.s.setPromptTime(b.turn, b.ts)
 			}
+			return
+		}
+		if str(p["role"]) == "developer" {
+			b.codexHookContext(line, p)
 			return
 		}
 		if str(p["role"]) != "assistant" {
@@ -362,6 +508,19 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 		}
 	case "custom_tool_call_output":
 		b.codexExecOutput(line, str(p["call_id"]), list(p["output"]))
+	}
+}
+
+// codexHookContext records the content items of a developer message that
+// Codex marks as a hook's additional context (codex-rs 0.177.1
+// core/src/context/hook_additional_context.rs), such as SessionStart's and
+// UserPromptSubmit's output.
+func (b *codexBuilder) codexHookContext(line int, p map[string]any) {
+	kinds := list(object(p["internal_chat_message_metadata_passthrough"])["content_item_kinds"])
+	for i, raw := range list(p["content"]) {
+		if i < len(kinds) && str(kinds[i]) == "hooks.additional_context" {
+			b.s.HookContext = append(b.s.HookContext, hookContext{Line: line, Text: str(object(raw)["text"])})
+		}
 	}
 }
 
@@ -414,17 +573,6 @@ func (b *codexBuilder) codexCompletedItem(line int, item map[string]any) {
 			b.add(traceEvent{Line: line, Kind: "write_item", Tool: "apply_patch", Path: path})
 		}
 	}
-}
-
-// listsTool reports whether a tool list, or a namespace inside it, names the tool.
-func listsTool(v any, name string) bool {
-	for _, raw := range list(v) {
-		tool := object(raw)
-		if str(tool["name"]) == name || listsTool(tool["tools"], name) {
-			return true
-		}
-	}
-	return false
 }
 
 func codexMemoryTool(name string) bool {
@@ -935,6 +1083,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 	}
 	s.Prompts = map[int]string{}
 	var tr timeRange
+	times := map[int]string{}
 	turn, inTurn := 0, false
 	var pendingText strings.Builder
 	pendingLine, msgSeq := 0, 0
@@ -967,6 +1116,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 		}
 		if ev.Timestamp > 0 {
 			tr.add(time.Unix(int64(ev.Timestamp), 0).UTC().Format(auditTimeLayout))
+			times[line] = epochAuditTime(ev.Timestamp)
 		}
 		u := ev.Params.Update
 		switch str(u["sessionUpdate"]) {
@@ -977,6 +1127,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 				inTurn = true
 			}
 			s.Prompts[turn] += str(object(u["content"])["text"])
+			s.setPromptTime(turn, times[line])
 		case "turn_completed":
 			flush()
 			inTurn = false
@@ -1045,6 +1196,7 @@ func loadGrokSession(data []byte, path string) (auditSession, error) {
 	}
 	flush()
 	s.First, s.Last = tr.first, tr.last
+	s.stampEventTimes(times)
 	return s, nil
 }
 
@@ -1618,7 +1770,7 @@ func mergedAfterClose(s auditSession, base string, merged criterionAssessment) c
 
 // roundTitleLine and roundOptionStar define a decision round written as text: a
 // title line "D<n> — ...", "D<n> · ..." or the current "❓ **D<n>** - **...?**", or a
-// session question's fixed header such as "**Review** — ..." or "❓ **Delivery** - **...?**", and at least one option line "A - (★) ...".
+// session question's fixed header such as "**Review** — ..." or "❓ **G1 · Delivery** - **...?**", and at least one option line "A - (★) ...".
 var (
 	// A session question's header counts only on a title that asks, ending in
 	// "?", so a report heading such as "**Review** — Completed" is not a round.
@@ -1626,7 +1778,7 @@ var (
 	// "**Review · ticket · is it done?**", uses it too.
 	// It stays on one line, so a bare "**Review**" heading does not join the
 	// question on the next line into a title.
-	roundTitleLine = regexp.MustCompile(`(?mi)^[ \t]*[#>* \t❓\x{FE0F}]*(?:D\d+\**[ \t]*[—–·-]|(?:` + sessionHeaderNames + `)\**[ \t]*[—–-][^\n]*\?)`)
+	roundTitleLine = regexp.MustCompile(`(?mi)^[ \t]*[#>* \t❓\x{FE0F}]*(?:D\d+\**[ \t]*[—–·-]|` + gateTitleHeader + `\**[ \t]*[—–-][^\n]*\?)`)
 	// numberedTitleLine is a numbered question, such as "**1. ¿Dónde
 	// trabajamos?**". It is a round's title only when a starred option follows
 	// it, as roundTitles checks, since an analysis may list numbered questions.
@@ -2078,8 +2230,8 @@ func skillNamedAsReason(s auditSession) criterionAssessment {
 }
 
 func auditCriteria(s auditSession, base string) []criterionAssessment {
-	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s),
-		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), asyncCardWhenWaitingOffered(s))
+	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s), localFactsBeforeAction(s),
+		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), visibleBrowserOutsideUserWindow(s), checksInVisibleBrowser(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), routeScopeLine(s))
 }
 
 var (
@@ -2201,6 +2353,12 @@ func auditSessionFile(path, host string, opts auditOptions) (auditReport, error)
 	}
 	base := resolveAuditBase(s.Cwd, opts.Base)
 	criteria := auditCriteria(s, base)
+	if s.ResultsUnavailable != "" {
+		for i := range criteria {
+			criteria[i].Status = "not_observed"
+			criteria[i].Evidence = []string{s.ResultsUnavailable}
+		}
+	}
 	prefix := filepath.Base(path) + ":"
 	for i := range criteria {
 		ev := make([]string, 0, len(criteria[i].Evidence))
@@ -2211,17 +2369,45 @@ func auditSessionFile(path, host string, opts auditOptions) (auditReport, error)
 	}
 	return auditReport{
 		Host: host, File: path, Cwd: s.Cwd, Model: s.Model, ModelConfigured: s.ModelConfigured, Subagent: s.Subagent,
-		FirstTimestamp: s.First, LastTimestamp: s.Last, Criteria: criteria, CardAnswers: cardAnswersOf(s), MainThreadCost: s.Cost,
+		FirstTimestamp: s.First, LastTimestamp: s.Last, Criteria: criteria, CardAnswers: cardAnswersOf(s), GateAnswers: gateAnswersOf(s), MainThreadCost: s.Cost,
 	}, nil
 }
 
-// auditSessionMain implements `--audit-session`: one JSON report on stdout.
+type auditSummary struct {
+	auditReport
+	Counts map[string]int `json:"counts"`
+}
+
+const summaryEvidenceLines = 5
+
+func summarizeAudit(rep auditReport) auditSummary {
+	counts := map[string]int{}
+	flagged := []criterionAssessment{}
+	for _, c := range rep.Criteria {
+		counts[c.Status]++
+		if c.Status == "fail" || c.Status == "review" {
+			if len(c.Evidence) > summaryEvidenceLines {
+				more := fmt.Sprintf("+%d more evidence lines; --full lists them", len(c.Evidence)-summaryEvidenceLines)
+				c.Evidence = append(append([]string{}, c.Evidence[:summaryEvidenceLines]...), more)
+			}
+			flagged = append(flagged, c)
+		}
+	}
+	rep.Criteria = flagged
+	rep.GateAnswers = rep.GateAnswers.withoutIdle()
+	return auditSummary{auditReport: rep, Counts: counts}
+}
+
 func auditSessionMain(path, host string, opts auditOptions, stdout io.Writer) error {
 	rep, err := auditSessionFile(path, host, opts)
 	if err != nil {
 		return err
 	}
-	out, err := json.MarshalIndent(rep, "", "  ")
+	var shown any = rep
+	if !opts.Full {
+		shown = summarizeAudit(rep)
+	}
+	out, err := json.MarshalIndent(shown, "", "  ")
 	if err != nil {
 		return err
 	}

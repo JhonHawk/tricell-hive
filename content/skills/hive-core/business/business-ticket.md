@@ -10,9 +10,9 @@ The main thread writes the record's rules to the work's ticket at three moments,
 
 Write nothing when the work names no ticket or was abandoned; the close then lists the record's rules in its final report. An operational task writes as the global «Scope and authorization» sets. Make each write through the tracker's own CLI or tool, in the tracker that declares the ticket's key, and in each ticket when the work names more than one. A write has two parts.
 
-**The section.** Read the description right before the write. The section runs from one heading, `Business rules · <the work's name>`, written in the ticket's language, to its closing line, the same text followed by ` · end`. Leave every other character of the description as it was: never edit, reorder or delete its author's text, not even a sentence a rule cancels. With `python3`, save the description and the rendered section body to local files and run [business_rules.py](../../flow-plan/scripts/business_rules.py) `splice-description` (`python3 -I`; `--help` lists its arguments), then act on its result:
+**The section.** Read the description right before the write. The section runs from one heading, `Business rules · <the work's name>`, written in the ticket's language, to its closing line, the same text followed by ` · end`. Leave every other character of the description as it was: never edit, reorder or delete its author's text, not even a sentence a rule cancels. With `python3`, save the description and the rendered section body to files and run [business_rules.py](../../flow-plan/scripts/business_rules.py) `splice-description --out <file>` (`python3 -I`; `--help` lists its arguments), then act on its result:
 
-- `ok` and `changed`: write the output;
+- `ok` and `changed`: write the file;
 - `first_write`: also record the heading in a `ticket section:` line;
 - unchanged: skip the write;
 - `fallback_to_comment`: put the section in the comment and report it.

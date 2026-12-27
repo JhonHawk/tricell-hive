@@ -65,6 +65,11 @@ func TestMain(m *testing.M) {
 	// command line instead of the suite (view_command_test.go).
 	if os.Getenv("HIVE_VIEW_TEST_SERVE") == "1" {
 		durable.DisableForTests()
+		// A test that runs a command which writes hooks names the checked-in
+		// executable, as the suite below does.
+		if exe := os.Getenv("HIVE_TEST_EXECUTABLE"); exe != "" {
+			management.HiveExecutable = func() (string, error) { return exe, nil }
+		}
 		if err := run(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "hive:", err)
 			os.Exit(1)
@@ -352,7 +357,7 @@ func TestInstallCommandKeepsDryRunHint(t *testing.T) {
 	if err := installWithDependencies(args, strings.NewReader("y\n"), &out, true, dependencies); err != nil {
 		t.Fatalf("installWithDependencies: %v\noutput:\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "Use --dry-run to see the full file list before applying.") {
+	if !strings.Contains(out.String(), "Use --dry-run to preview changed files; --dry-run --full lists every path.") {
 		t.Fatalf("hive install lost its --dry-run hint: %s", out.String())
 	}
 }

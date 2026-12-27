@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,40 @@ func fakeHangingPi(t *testing.T) (pidFile string) {
 	piCommandTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { piCommandTimeout = old })
 	return pidFile
+}
+
+// timeOutHungPi runs attempt, one run of the fake pi that must time out, and
+// returns the PID of the descendant the fake pi recorded. The deadline starts
+// before pi does, so under load it can expire before the fake pi records its
+// descendant (#276); only that case runs again, with a longer deadline.
+func timeOutHungPi(t *testing.T, pidFile string, attempt func() error) int {
+	t.Helper()
+	const budget = 10 * time.Second
+	var spent time.Duration
+	for n := 1; ; n++ {
+		_ = os.Remove(pidFile)
+		_ = os.Remove(pidFile + ".tmp")
+		if err := attempt(); err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("want a timeout error, got %v", err)
+		}
+		spent += piCommandTimeout
+		_, err := os.Stat(pidFile)
+		if err == nil {
+			t.Logf("fake pi recorded its descendant on attempt %d, with a %s deadline", n, piCommandTimeout)
+			return readPID(t, pidFile)
+		}
+		if data, err := os.ReadFile(pidFile + ".tmp"); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				waitGone(t, pid)
+			}
+		}
+		next := 2 * piCommandTimeout
+		if !errors.Is(err, fs.ErrNotExist) || spent+next > budget {
+			t.Fatalf("fake pi did not start its descendant in %d attempts (%s of deadlines): %v", n, spent, err)
+		}
+		t.Logf("attempt %d: fake pi had not recorded its descendant within %s; retrying with %s", n, piCommandTimeout, next)
+		piCommandTimeout = next
+	}
 }
 
 func waitGone(t *testing.T, pid int) {
@@ -69,18 +104,18 @@ func readPID(t *testing.T, path string) int {
 
 func TestExecApplyPiTimesOutAndKillsDescendants(t *testing.T) {
 	pidFile := fakeHangingPi(t)
-	done := make(chan error, 1)
-	go func() { done <- execApplyPi(t.TempDir(), "install", "npm:pi-subagents") }()
-	var err error
-	select {
-	case err = <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("execApplyPi did not return after its timeout")
-	}
-	if err == nil || !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("want a timeout error, got %v", err)
-	}
-	waitGone(t, readPID(t, pidFile))
+	waitGone(t, timeOutHungPi(t, pidFile, func() error {
+		home := t.TempDir()
+		done := make(chan error, 1)
+		go func() { done <- execApplyPi(home, "install", "npm:pi-subagents") }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(piCommandTimeout + 10*time.Second):
+			t.Fatal("execApplyPi did not return after its timeout")
+			return nil
+		}
+	}))
 }
 
 func TestExecApplyPiInterruptKillsDescendants(t *testing.T) {
@@ -116,15 +151,16 @@ func TestExecApplyPiInterruptKillsDescendants(t *testing.T) {
 }
 
 func TestHungPiInstallLeavesRecoverableJournal(t *testing.T) {
-	o := setup(t)
-	o.Hosts = []string{"pi"}
 	pidFile := fakeHangingPi(t)
-	applyPiCmd = execApplyPi
-	_, err := (Engine{}).Apply(plan(t, "install", o))
-	if err == nil || !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("want a timeout error, got %v", err)
-	}
-	waitGone(t, readPID(t, pidFile))
+	var o Options
+	waitGone(t, timeOutHungPi(t, pidFile, func() error {
+		// A timed-out Apply leaves its journal behind, so each run starts afresh.
+		o = setup(t)
+		o.Hosts = []string{"pi"}
+		applyPiCmd = execApplyPi
+		_, err := (Engine{}).Apply(plan(t, "install", o))
+		return err
+	}))
 	applyPiCmd = stubApplyPi
 	piCalls = nil
 	if _, err := (Engine{}).Recover(o.StateDir); err != nil {

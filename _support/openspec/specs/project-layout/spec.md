@@ -2,7 +2,7 @@
 
 ## Purpose
 
-What the `project-layout` scripts and `workspace-repo` do: the read-only layout check, the placement planner, its apply and undo, and the workspace repository creation.
+What the `project-layout` scripts, `workspace-repo` and the `monorepo` plan script do: the read-only layout check, the placement planner, its apply and undo, the workspace repository creation, and the read-only plan of a conversion into a monorepo.
 
 ## Requirements
 
@@ -66,9 +66,25 @@ Git SHALL be initialized at a declared workspace root only through `workspace-re
 - **WHEN** the agent searches for a word that appears only in a child from the root
 - **THEN** the search finds it, and `git status` at the root lists no child content
 
+### Requirement: A monorepo conversion is planned without changing its origins
+
+The `monorepo` skill's plan script SHALL read each origin through local Git data and files only, never fetching, pushing or writing to an origin, and SHALL report for each repository its ecosystems, packages, publication signals, tags, branches other than the base, uncommitted work, submodules, Git LFS, CI files and the names, never the values, of the secrets its GitHub workflows use; across repositories it SHALL report the package names and tags found in two or more and the dependencies whose version ranges differ. It SHALL give the viability conditions as questions where its files cannot answer them and never declare the monorepo viable. With `--history keep` it SHALL print the import commands that move each repository under its directory with every tag prefixed `<name>-`; with `--history copy`, the extraction commands and one provenance line per repository. Its default output SHALL stay within 8 KB for six repositories of 300 tags and 40 branches each, and `--out` SHALL write the full detail as JSON.
+
+#### Scenario: Two repositories with the same tag
+
+- **GIVEN** two origins that both hold the tag `v1.0.0`
+- **WHEN** the plan runs with `--history keep` and its commands run in order into a monorepo with one commit
+- **THEN** the monorepo holds `<name>-v1.0.0` for each origin, `git log --follow` on a moved file lists the origin's commits, and neither origin changed
+
+#### Scenario: A package that publishes
+
+- **GIVEN** an origin whose `package.json` has a name and no `"private": true`
+- **WHEN** the plan runs
+- **THEN** the publication condition reads as failing with that package named, and the other two conditions are questions for the user
+
 ### Requirement: What project-layout moves gets the same destination on every run
 
-`project-layout` SHALL ship a placement planner that, without changing the tree, computes the destination of each script, code or infrastructure file and each legacy folder the check reports, from observable signals only (who cites the file and from where, its name, its extension and the folders the project already has) through rules in a fixed order with a closed vocabulary of destinations, and SHALL print the same plan for the same tree. The organize mode SHALL copy the planner's rows into its manifest instead of choosing destinations, and an item no rule places SHALL be a question for the user, never an invented destination.
+`project-layout` SHALL ship a placement planner that, without changing the tree, computes the destination of each script, code or infrastructure file and each legacy folder the check reports, from observable signals only (who cites the file and from where, its name, its extension and the folders the project already has) through rules in a fixed order with a closed vocabulary of destinations, and SHALL produce the same plan for the same tree, in full as the `--json` output and the `--out` file. Its default printed output SHALL be bounded: with `--out`, the count of rows per rule, the items for review and the path of the file; without it, a table cut at 40 rows per root that says how many rows it left out. The organize mode SHALL copy the planner's rows into its manifest instead of choosing destinations, and an item no rule places SHALL be a question for the user, never an invented destination.
 
 #### Scenario: The same evaluation twice
 
@@ -151,6 +167,12 @@ When the planner's plan is applied, each current reference to a moved path SHALL
 - **GIVEN** a working tree with another work's uncommitted edit in a file the plan rewrites
 - **WHEN** the plan is applied and then undone
 - **THEN** the tree's status and diff equal those before the apply, the other work's edit included
+
+#### Scenario: Undo that meets something created after the apply
+
+- **GIVEN** an applied plan and, after it, a file created at the old path of a moved row
+- **WHEN** the plan is undone, the file is removed, and the plan is undone again
+- **THEN** the first undo leaves that file, that row, any moved folder holding it and the references to its new path as they are, reports each of them, undoes every other step, marks them done in the undo record, keeps the record and exits non-zero; the second undo undoes only what is left, removes the record and exits zero
 
 ### Requirement: Legacy records leave the tree one item at a time
 

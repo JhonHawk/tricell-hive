@@ -83,7 +83,7 @@ func (q *queueCLI) journal() *viewWorkJournal {
 
 func (q *queueCLI) session(id string) viewer.TimelineSession {
 	q.t.Helper()
-	r, err := viewer.DecodeTimelineSessionResponse([]byte(q.f.mustView("session", "get", id)))
+	r, err := viewer.DecodeTimelineSessionResponse([]byte(q.f.mustView("session", "get", id, "--full")))
 	if err != nil {
 		q.t.Fatal(err)
 	}
@@ -292,6 +292,72 @@ func TestWorkQueueRejectsADeclarationTheStageMovedPast(t *testing.T) {
 	}
 }
 
+// A queued re-entry whose occurrence already exists when the queue is sent, as
+// after a process that died mid-declaration, goes on from it and closes the
+// work instead of being reported rejected.
+func TestWorkQueueRetriesAnInterruptedReentry(t *testing.T) {
+	const reviewT1 = `[{"key":"T1","state":"in_review"}]`
+	reopen := func(first string, extra ...string) []string {
+		return append([]string{"sync", "--stage", "build", "--state", "in_review", "--reason", "Re-open", "--previous-stage", first, "--tasks", "-"}, extra...)
+	}
+	for _, tc := range []struct {
+		name string
+		// interrupt leaves the queued declaration partly applied.
+		interrupt func(q *queueCLI, first string)
+	}{
+		{"queued after a partial write", func(q *queueCLI, first string) {
+			q.must(reviewT1, reopen(first)...)
+			q.f.mustView("stop")
+			decodeQueued(q.t, q.must(reviewT1, reopen(first, "--close", "completed")...))
+			q.f.mustView("start")
+		}},
+		{"killed while the close completes the occurrence", func(q *queueCLI, first string) {
+			q.f.mustView("stop")
+			decodeQueued(q.t, q.must(reviewT1, reopen(first, "--close", "completed")...))
+			q.f.mustView("start")
+			// The close's completion of the occurrence is the sixth request the
+			// declaration sends, after the occurrence's start and state and T1's
+			// moves; the check below fails when that count changes.
+			q.killed([]string{"HIVE_TEST_QUEUE_KILL_AT=6"}, "sync", "--stage", "build", "--state", "in_review", "--reason", "Declare")
+			j := q.journal()
+			if len(j.Queue) != 1 || j.Queue[0].State != "started" || len(j.Pending) != 1 {
+				q.t.Fatalf("after the kill: queue %d pending %d", len(j.Queue), len(j.Pending))
+			}
+			var context struct {
+				Command viewWorkCommand `json:"command"`
+			}
+			if err := json.Unmarshal(j.Pending[0].Context, &context); err != nil || context.Command.Action != "stage" || context.Command.State != "completed" {
+				q.t.Fatalf("the kill hit %+v (%v), want the occurrence's completion", context.Command, err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newQueueCLI(t)
+			workID := decodeSync(t, q.open("reentry-retry")).WorkID
+			q.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
+			first := workLifecycleStage(q.session(workID), "build").EventID
+			tc.interrupt(q, first)
+
+			out, err := q.run(reviewT1, append(reopen(first, "--close", "completed"), "--work-id", workID)...)
+			if err != nil {
+				t.Fatalf("the retried re-entry: %v", err)
+			}
+			r := decodeSync(t, out)
+			if r.Queue == nil || r.Queue.Sent != 1 || len(r.Queue.Rejected) != 0 || r.State != "closed" {
+				t.Fatalf("retry: %+v queue %+v", r, r.Queue)
+			}
+			work := q.session(workID)
+			stage := workLifecycleStage(work, "build")
+			if work.State != viewer.TimelineClosed || stageEvents(work, "build") != 2 || stage.RelatedEventID != first || stage.StageState != "completed" {
+				t.Fatalf("work %s, %d build occurrences, latest %+v", work.State, stageEvents(work, "build"), stage)
+			}
+			if j := q.journal(); len(j.Queue) != 0 || len(j.Pending) != 0 {
+				t.Fatalf("queue %d pending %d", len(j.Queue), len(j.Pending))
+			}
+		})
+	}
+}
+
 // queueChild is the process the tests kill or hold: it runs one command with a
 // checkpoint that kills it at the Nth transmitted request, or holds the work
 // lock until released.
@@ -312,17 +378,42 @@ func TestWorkQueueChild(t *testing.T) {
 		switch {
 		case point == "sent" && killAt > 0:
 			if sent++; sent == killAt {
-				syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+					panic(err)
+				}
+				// kill can return before the signal ends the process (another
+				// thread takes it), and the command would record the response.
+				// A raw read of a pipe this process never writes blocks this
+				// thread until the process ends.
+				var pipe [2]int
+				if err := syscall.Pipe(pipe[:]); err != nil {
+					panic(err)
+				}
+				for {
+					if _, err := syscall.Read(pipe[0], make([]byte, 1)); err != syscall.EINTR {
+						panic(fmt.Sprintf("SIGKILL did not end the process; the read returned %v", err))
+					}
+				}
 			}
 		case point == "locked" && hold != "":
-			os.WriteFile(filepath.Join(hold, "locked"), nil, 0600)
-			for n := 0; n < 600; n++ {
+			if err := os.WriteFile(filepath.Join(hold, "locked"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			// A release that never comes ends at the parent's deadline, which
+			// stops this child with SIGQUIT and a goroutine dump. The child's own
+			// limit, past that deadline and its WaitDelay, ends it when the
+			// parent died first and no one stops it.
+			limit, err := time.Parse(time.RFC3339Nano, os.Getenv("HIVE_TEST_QUEUE_LIMIT"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for time.Now().Before(limit) {
 				if _, err := os.Stat(filepath.Join(hold, "release")); err == nil {
 					return
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			t.Error("never released")
+			t.Fatal("never released")
 		}
 	}
 	var out bytes.Buffer
@@ -331,24 +422,38 @@ func TestWorkQueueChild(t *testing.T) {
 	}
 }
 
-func (q *queueCLI) child(env []string, args ...string) *exec.Cmd {
+// child returns the command and its context, whose error is set once the
+// child ran past its deadline.
+func (q *queueCLI) child(env []string, args ...string) (*exec.Cmd, context.Context) {
 	raw, _ := json.Marshal(q.args(args...))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	deadline := time.Now().Add(2 * time.Minute)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	q.t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkQueueChild$")
+	// At the deadline SIGQUIT dumps the child's goroutines; WaitDelay bounds the
+	// wait when it does not exit or a process it started holds its output.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGQUIT) }
+	cmd.WaitDelay = 10 * time.Second
 	// The fixture's serve switch would turn the test binary into the CLI.
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "HIVE_VIEW_TEST_SERVE=") {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(append(cmd.Env, "HIVE_TEST_QUEUE_ARGS="+string(raw)), env...)
-	return cmd
+	limit := deadline.Add(cmd.WaitDelay + 5*time.Second)
+	cmd.Env = append(append(cmd.Env, "HIVE_TEST_QUEUE_ARGS="+string(raw), "HIVE_TEST_QUEUE_LIMIT="+limit.Format(time.RFC3339Nano)), env...)
+	return cmd, ctx
 }
 
 func (q *queueCLI) killed(env []string, args ...string) {
 	q.t.Helper()
-	out, err := q.child(env, args...).CombinedOutput()
+	cmd, ctx := q.child(env, args...)
+	out, err := cmd.CombinedOutput()
+	// A child stopped at its deadline may still die of SIGKILL (after WaitDelay):
+	// that is not the checkpoint's kill.
+	if ctx.Err() != nil {
+		q.t.Fatalf("the process ran past its deadline: %v\n%s", err, out)
+	}
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		q.t.Fatalf("the process was not killed: %v\n%s", err, out)
@@ -393,26 +498,46 @@ func TestWorkLocksArePerWork(t *testing.T) {
 	a := decodeSync(t, q.open("work-a"))
 	b := decodeSync(t, q.open("work-b"))
 	hold := t.TempDir()
-	cmd := q.child([]string{"HIVE_TEST_QUEUE_HOLD=" + hold}, "sync", "--work-id", a.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Holding A")
+	cmd, ctx := q.child([]string{"HIVE_TEST_QUEUE_HOLD=" + hold}, "sync", "--work-id", a.WorkID, "--stage", "build", "--state", "in_progress", "--reason", "Holding A")
+	var holderOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &holderOut, &holderOut
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	var waitErr error
+	exited := make(chan struct{})
+	go func() { waitErr = cmd.Wait(); close(exited) }()
 	released := false
 	release := func() {
 		if !released {
 			released = true
-			os.WriteFile(filepath.Join(hold, "release"), nil, 0600)
+			if err := os.WriteFile(filepath.Join(hold, "release"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	defer release()
-	for n := 0; ; n++ {
+	// When the test fails, the child is released and awaited before the
+	// temporary folders it writes are removed, and its output is shown.
+	t.Cleanup(func() {
+		release()
+		<-exited
+		if t.Failed() {
+			t.Logf("holder: %v\n%s", waitErr, holderOut.String())
+		}
+	})
+	// A child that stalls before the lock ends at its deadline, so waiting for
+	// it to end covers both a crash and a stall.
+	for {
 		if _, err := os.Stat(filepath.Join(hold, "locked")); err == nil {
 			break
 		}
-		if n > 600 {
-			t.Fatal("the child never took the lock")
+		select {
+		case <-exited:
+			if ctx.Err() != nil {
+				t.Fatal("the child ran past its deadline before it took the lock")
+			}
+			t.Fatal("the child ended before it took the lock")
+		default:
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -426,8 +551,11 @@ func TestWorkLocksArePerWork(t *testing.T) {
 		t.Fatalf("the same work was not busy: %v", err)
 	}
 	release()
-	if err := <-done; err != nil {
-		t.Fatalf("the holder failed: %v", err)
+	<-exited
+	if ctx.Err() != nil {
+		t.Fatal("the holder ran past its deadline")
+	} else if waitErr != nil {
+		t.Fatal("the holder failed")
 	}
 	if stageEvents(q.session(a.WorkID), "build") != 1 || stageEvents(q.session(b.WorkID), "build") != 1 {
 		t.Fatal("a stage is missing")

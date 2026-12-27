@@ -11,14 +11,18 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 	"tricell-hive/integrations/target"
 	"tricell-hive/tooling/distribution"
 	"tricell-hive/tooling/management"
@@ -30,6 +34,7 @@ type updateFlags struct {
 	Rev, Source, Home, StateDir, Out, Version string
 	SourceMode                                bool
 	DryRun                                    bool
+	Full                                      bool
 	// WaitFloor asks the plan to set the Codex wait floor. It is not a command
 	// flag: update sets it after the operator accepts the offer.
 	WaitFloor bool
@@ -53,6 +58,7 @@ func parseUpdateFlags(args []string) (updateFlags, error) {
 	fs.StringVar(&f.StateDir, "state-dir", "", "state directory (default: user Application Support/tricell-hive)")
 	fs.BoolVar(&f.DryRun, "dry-run", false, "preview only; do not change anything")
 	fs.StringVar(&f.Out, "out", "", "save the plan to FILE instead of applying")
+	fs.BoolVar(&f.Full, "full", false, "with --dry-run, list every destination path instead of the files that change")
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -80,6 +86,27 @@ func parseUpdateFlags(args []string) (updateFlags, error) {
 	return f, nil
 }
 
+// updateSignalContext returns the context source update plans under, ended
+// by the signals that would otherwise stop hive: Ctrl-C, SIGTERM and the
+// SIGHUP of a closed terminal. Git runs in its own session (ownProcessGroup),
+// where none of them reaches it, so ending this context is what stops it.
+// SIGINT and SIGHUP are caught only when hive did not start with them
+// ignored, as nohup and a shell's background job do: Notify would otherwise
+// stop ignoring them. Tests replace it.
+var updateSignalContext = func() (context.Context, context.CancelFunc) {
+	sigs := []os.Signal{syscall.SIGTERM}
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+	return signal.NotifyContext(context.Background(), sigs...)
+}
+
+// errUpdateInterrupted is returned when a signal arrives while update plans:
+// it neither saves nor applies the plan, even once Git is done.
+var errUpdateInterrupted = errors.New("interrupted; nothing was saved or applied")
+
 // update implements `hive update`. It is testable with injected stdin,
 // stdout and an interactive flag, following how install (install.go) is
 // structured.
@@ -95,7 +122,14 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 		return updateRelease(f, in, out, interactive)
 	}
 	terminal := installTerminal{reader: bufio.NewReader(in), out: out, interactive: interactive}
-	p, sourceLine, unchanged, err := planUpdate(f)
+	// The signals are caught from planning until the plan is saved or
+	// applied, except at a prompt, where they end hive as usual.
+	sig, stopSignals := updateSignalContext()
+	defer func() { stopSignals() }()
+	p, sourceLine, unchanged, err := planUpdate(sig, f)
+	if sig.Err() != nil {
+		return errUpdateInterrupted
+	}
 	if err != nil {
 		return err
 	}
@@ -108,6 +142,7 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 	}
 	var preview onboardingPreview
 	if len(offers) > 0 {
+		stopSignals()
 		requests, ok, err := terminal.SelectProviders(offers)
 		if err != nil {
 			return err
@@ -116,19 +151,27 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 			fmt.Fprintln(out, "Cancelled. No changes applied.")
 			return nil
 		}
-		if p, unchanged, preview, err = finishUpdateChoice(f, p, unchanged, adapter, offers, requests); err != nil {
+		sig, stopSignals = updateSignalContext()
+		p, unchanged, preview, err = finishUpdateChoice(sig, f, p, unchanged, adapter, offers, requests)
+		if sig.Err() != nil {
+			return errUpdateInterrupted
+		}
+		if err != nil {
 			return err
 		}
 	}
 
 	// 6. Summarize, reusing the install summary with the chosen capabilities.
-	showInstallSummary(out, p, preview, f.DryRun, unchanged, true)
+	showInstallSummary(out, p, preview, f.DryRun, unchanged, true, f.Full)
 	fmt.Fprintln(out, sourceLine)
 
 	// 7. Apply or save.
 	if f.DryRun {
 		fmt.Fprintln(out, "Preview: installation was not changed.")
 		return nil
+	}
+	if sig.Err() != nil {
+		return errUpdateInterrupted
 	}
 	if f.Out != "" {
 		if err := management.SavePlan(f.Out, p); err != nil {
@@ -156,6 +199,7 @@ func update(args []string, in io.Reader, out io.Writer, interactive bool) error 
 	if !interactive {
 		return fmt.Errorf("an interactive terminal is required to confirm; use --dry-run to preview or --out FILE to save a plan for hive apply")
 	}
+	stopSignals()
 	decision, err := terminal.Confirm("Apply these changes?", false)
 	if err != nil {
 		return err
@@ -219,10 +263,10 @@ func detectUpdateOffers(p management.Plan, f updateFlags, interactive bool) (onb
 // config, so update asks for confirmation even if Hive's files are current.
 // Update applies the plan alone, so the preview keeps the capability's details
 // and drops any step.
-func finishUpdateChoice(f updateFlags, p management.Plan, unchanged bool, adapter onboardingAdapter, offers []providerOffer, requests []providerRequest) (management.Plan, bool, onboardingPreview, error) {
+func finishUpdateChoice(ctx context.Context, f updateFlags, p management.Plan, unchanged bool, adapter onboardingAdapter, offers []providerOffer, requests []providerRequest) (management.Plan, bool, onboardingPreview, error) {
 	if waitFloorChosen(offers, requests) {
 		f.WaitFloor, f.Rev = true, p.SourceCommit
-		rebuilt, _, same, err := planUpdate(f)
+		rebuilt, _, same, err := planUpdate(ctx, f)
 		if err != nil {
 			return p, unchanged, onboardingPreview{}, err
 		}
@@ -238,7 +282,7 @@ func finishUpdateChoice(f updateFlags, p management.Plan, unchanged bool, adapte
 // commit, extracts it and builds the install plan. It returns the plan, the
 // "Source commit" line the summary ends with, and whether the plan changes
 // nothing. It writes nothing.
-func planUpdate(f updateFlags) (p management.Plan, sourceLine string, unchanged bool, err error) {
+func planUpdate(ctx context.Context, f updateFlags) (p management.Plan, sourceLine string, unchanged bool, err error) {
 	// 1. Choose the CLIs before running Git, so a host-less home fails
 	// without extracting anything.
 	o := management.Options{Scope: "user", Home: f.Home, StateDir: f.StateDir, CodexWaitFloor: f.WaitFloor}
@@ -263,12 +307,14 @@ func planUpdate(f updateFlags) (p management.Plan, sourceLine string, unchanged 
 	if err != nil {
 		return management.Plan{}, "", false, fmt.Errorf("git not found in PATH; hive update needs Git and a checkout; the offline package installs with install.sh")
 	}
-	env, err := filteredGitEnv(gitPath)
+	gitCtx, cancel := context.WithTimeoutCause(ctx, updateGitTimeout, fmt.Errorf("git timed out after %s", updateGitTimeout))
+	defer cancel()
+	env, err := filteredGitEnv(gitCtx, gitPath)
 	if err != nil {
 		return management.Plan{}, "", false, err
 	}
 
-	commit, err := resolveCommit(gitPath, env, f.Source, f.Rev)
+	commit, err := resolveCommit(gitCtx, gitPath, env, f.Source, f.Rev)
 	if err != nil {
 		return management.Plan{}, "", false, err
 	}
@@ -276,7 +322,7 @@ func planUpdate(f updateFlags) (p management.Plan, sourceLine string, unchanged 
 	// 4–5. Extract the commit and plan from it. The plan freezes the source
 	// bytes, so the extraction is already gone before the summary and the
 	// confirmation prompt.
-	p, err = planFromCommit(gitPath, env, f.Source, commit, o)
+	p, err = planFromCommit(gitCtx, gitPath, env, f.Source, commit, o)
 	if err != nil {
 		return management.Plan{}, "", false, err
 	}
@@ -292,9 +338,9 @@ func planUpdate(f updateFlags) (p management.Plan, sourceLine string, unchanged 
 // planFromCommit extracts commit by its full hash into a private temporary
 // directory, builds the install plan from it, and removes the directory on
 // every return path before the caller shows or applies the plan.
-func planFromCommit(gitPath string, env []string, source, commit string, o management.Options) (management.Plan, error) {
+func planFromCommit(ctx context.Context, gitPath string, env []string, source, commit string, o management.Options) (management.Plan, error) {
 	prefix := "hive-" + shortHash(commit)
-	tarBytes, err := archiveGitCommit(gitPath, env, source, commit, prefix)
+	tarBytes, err := archiveGitCommit(ctx, gitPath, env, source, commit, prefix)
 	if err != nil {
 		return management.Plan{}, err
 	}
@@ -358,10 +404,16 @@ func reportApplyOutcome(out io.Writer, verb, result string, sessionNote bool) {
 // --local-env-vars`: GIT_DIR, GIT_OBJECT_DIRECTORY, GIT_CONFIG_PARAMETERS
 // and the rest). Inherited from a hook or another repository's script, they
 // would outrank the explicit -C source directory of every Git call here.
-func filteredGitEnv(gitPath string) ([]string, error) {
-	cmd := exec.Command(gitPath, "rev-parse", "--local-env-vars")
+func filteredGitEnv(ctx context.Context, gitPath string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, gitPath, "rev-parse", "--local-env-vars")
 	cmd.Dir = os.TempDir()
+	cmd.WaitDelay = gitReadWaitDelay
+	ownProcessGroup(cmd)
 	listed, err := cmd.Output()
+	killProcessGroup(cmd)
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("git rev-parse --local-env-vars: %w", err)
 	}
@@ -379,17 +431,55 @@ func filteredGitEnv(gitPath string) ([]string, error) {
 	return out, nil
 }
 
+// ownProcessGroup starts cmd in its own session, so the context's end kills
+// every process Git started and not only Git, as the agent-browser and pi
+// runners do; killProcessGroup, called once the command returns, stops any
+// process Git left behind.
+func ownProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+}
+
+func killProcessGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // ESRCH when nothing is left
+	}
+}
+
+// gitReadWaitDelay is how long a Git read waits, once its context ends or Git
+// exits, for a process Git started that still holds its pipes, before
+// closing them.
+const gitReadWaitDelay = time.Second
+
+// newGitReadCommand constructs a read-only Git invocation against dir that
+// disables repository-configured fsmonitor hooks, optional locks, and partial-
+// clone lazy fetches. Every Git read under tooling/cli routes through here.
+func newGitReadCommand(ctx context.Context, gitPath string, env []string, dir string, args ...string) *exec.Cmd {
+	full := make([]string, 0, len(args)+4)
+	full = append(full, "-c", "core.fsmonitor=false", "-C", dir)
+	full = append(full, args...)
+	cmd := exec.CommandContext(ctx, gitPath, full...)
+	cmd.Env = append(append([]string(nil), env...), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
+	cmd.WaitDelay = gitReadWaitDelay
+	return cmd
+}
+
 // resolveCommit resolves rev to its full commit hash inside source, without
 // ever passing the operator's revision to anything but rev-parse. The
 // ^{commit} suffix, together with the leading-dash rejection in update,
 // keeps rev from being read as an option even before Git parses it.
-func resolveCommit(gitPath string, env []string, source, rev string) (string, error) {
-	cmd := exec.Command(gitPath, "-C", source, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	cmd.Env = env
+func resolveCommit(ctx context.Context, gitPath string, env []string, source, rev string) (string, error) {
+	cmd := newGitReadCommand(ctx, gitPath, env, source, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	ownProcessGroup(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	killProcessGroup(cmd)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", context.Cause(ctx)
+		}
 		msg := fmt.Sprintf("%s is not a Git checkout, or %q is not a known commit", source, rev)
 		if detail := strings.TrimSpace(stderr.String()); detail != "" {
 			msg += ": " + detail
@@ -410,18 +500,28 @@ func shortHash(commit string) string {
 	return commit
 }
 
+// updateGitTimeout bounds every Git call of one source update, together;
+// tests lower it.
+var updateGitTimeout = 2 * time.Minute
+
 // archiveSizeLimit is the most bytes read from git archive; tests lower it.
 var archiveSizeLimit = distribution.MaxPackageBytes
 
-// archiveGitCommit runs `git archive` for the resolved commit hash (never
-// the operator's own revision text) and reads it with a limit one byte past
-// distribution.MaxPackageBytes, the same ceiling Extract enforces, so an
-// oversized archive is rejected before it is fully buffered. tar, not
+// archiveGitCommit runs `git archive` for the tree of the resolved commit
+// hash (never the operator's own revision text) and reads it with a limit one
+// byte past distribution.MaxPackageBytes, the same ceiling Extract enforces,
+// so an oversized archive is rejected before it is fully buffered. tar, not
 // tar.gz, is requested so no repository-configured compressor
-// (tar.tar.gz.command) ever runs.
-func archiveGitCommit(gitPath string, env []string, source, commit, prefix string) ([]byte, error) {
-	cmd := exec.Command(gitPath, "-C", source, "archive", "--format=tar", "--prefix="+prefix+"/", commit)
-	cmd.Env = env
+// (tar.tar.gz.command) ever runs. Git expands export-subst placeholders only
+// when it archives a commit, so archiving the tree leaves them as committed
+// and no placeholder can make Git run a program, such as gpg.program.
+func archiveGitCommit(ctx context.Context, gitPath string, env []string, source, commit, prefix string) ([]byte, error) {
+	overrides, err := filterOverrideArgs(ctx, gitPath, env, source)
+	if err != nil {
+		return nil, err
+	}
+	cmd := newGitReadCommand(ctx, gitPath, env, source, append(overrides, "archive", "--format=tar", "--prefix="+prefix+"/", commit+"^{tree}")...)
+	ownProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -429,9 +529,21 @@ func archiveGitCommit(gitPath string, env []string, source, commit, prefix strin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
 		return nil, err
 	}
+	defer killProcessGroup(cmd)
+	// A child of Git can keep the pipe open after Git is killed, so the read
+	// ends with the context rather than at the pipe's end of file.
+	stopClose := context.AfterFunc(ctx, func() { _ = stdout.Close() })
 	data, readErr := io.ReadAll(io.LimitReader(stdout, archiveSizeLimit+1))
+	stopClose()
+	if ctx.Err() != nil {
+		_ = cmd.Wait()
+		return nil, context.Cause(ctx)
+	}
 	if readErr != nil || int64(len(data)) > archiveSizeLimit {
 		// Git may still be writing into a pipe nobody reads any more; stop it
 		// so Wait returns instead of blocking forever.
@@ -443,17 +555,81 @@ func archiveGitCommit(gitPath string, env []string, source, commit, prefix strin
 		return nil, fmt.Errorf("archived commit exceeds the package size limit")
 	}
 	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
 		return nil, fmt.Errorf("git archive %s: %s", commit, strings.TrimSpace(stderr.String()))
 	}
 	return data, nil
+}
+
+// filterOverrideArgs returns the -c arguments that turn off every filter
+// driver the source's configuration defines. git archive runs a driver's
+// smudge or process command for each path .gitattributes assigns to it, so an
+// LFS or custom filter would execute during hive update; an empty command
+// makes Git apply no filter, and required=false keeps a required driver from
+// failing the archive. -c works on every Git version, unlike
+// GIT_CONFIG_COUNT (2.31), but splits its argument at the first "=", so a
+// driver whose name holds one cannot be turned off and fails the update. A
+// listing that fails, fills the read cap or holds a key outside the filter
+// section also fails the update, since a driver missed there would run.
+func filterOverrideArgs(ctx context.Context, gitPath string, env []string, source string) ([]string, error) {
+	cmd := newGitReadCommand(ctx, gitPath, env, source, "config", "--null", "--name-only", "--get-regexp", `^filter\.`)
+	ownProcessGroup(cmd)
+	out := &cappedBuffer{limit: gitMaxOutput}
+	var stderr bytes.Buffer
+	cmd.Stdout = out
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	killProcessGroup(cmd)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && out.buf.Len() == 0 {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("git config --get-regexp filter in %s: %v %s", source, err, strings.TrimSpace(stderr.String()))
+	}
+	if out.buf.Len() >= gitMaxOutput {
+		return nil, fmt.Errorf("git config in %s lists more than %d bytes of filter settings", source, gitMaxOutput)
+	}
+	listed := strings.TrimSuffix(out.buf.String(), "\x00")
+	if listed == "" {
+		return nil, nil
+	}
+	var overrides []string
+	seen := map[string]bool{}
+	for _, key := range strings.Split(listed, "\x00") {
+		rest, ok := strings.CutPrefix(key, "filter.")
+		if !ok {
+			return nil, fmt.Errorf("git config in %s listed %q outside the filter section", source, key)
+		}
+		dot := strings.LastIndex(rest, ".")
+		if dot < 0 || seen[rest[:dot]] {
+			continue
+		}
+		name := rest[:dot]
+		if strings.Contains(name, "=") {
+			return nil, fmt.Errorf("filter driver %q in the Git configuration of %s has \"=\" in its name, so hive update cannot turn it off; rename or remove it", name, source)
+		}
+		seen[name] = true
+		overrides = append(overrides,
+			"-c", "filter."+name+".smudge=",
+			"-c", "filter."+name+".process=",
+			"-c", "filter."+name+".required=false")
+	}
+	return overrides, nil
 }
 
 // adaptGitArchive turns raw `git archive --format=tar` output into the
 // gzip-compressed form distribution.Extract accepts. Extract itself is the
 // archive-extraction security boundary and is left unchanged; this adapter only normalizes the two ways
 // Git's own tar output differs from what Extract requires:
-//   - it drops the pax_global_header entry (tar.TypeXGlobalHeader) Git
-//     writes with the commit hash in its comment;
+//   - it drops a pax_global_header entry (tar.TypeXGlobalHeader), which Git
+//     writes with the commit hash only when it archives a commit, not the
+//     tree archiveGitCommit archives;
 //   - it strips the trailing slash Git gives every directory name, which
 //     Extract's archivePath rejects.
 //
@@ -595,22 +771,31 @@ func prepareReleaseUpdateContext(ctx context.Context, f updateFlags) (*releasePr
 	return &releasePreparation{packageFiles: files, plan: p, target: targetRelease, unchanged: unchanged}, nil
 }
 
-func releaseUpdateSummary(out io.Writer, r *releasePreparation) {
+func releaseUpdateSummary(out io.Writer, r *releasePreparation, dry, full bool) {
 	fmt.Fprintf(out, "Release: %s → %s\n", version.Current, r.target.ProductVersion)
 	if r.target.Downgrade {
 		fmt.Fprintln(out, "Explicit downgrade selected.")
 	}
 	fmt.Fprintf(out, "Hosts: %s\nPackage: %s\nCommand: %s → %s\n", strings.Join(r.plan.Hosts, ", "), r.plan.Package.PackageDirectory, r.plan.Command.Path, r.plan.Package.TargetExecutable.Path)
 	_, schema := management.UpdateStateVersions()
+	var config target.Config
 	if r.plan.CoreStateVersion == schema {
 		var core management.Plan
 		if json.Unmarshal(r.plan.CorePlan, &core) == nil {
-			showInstallSummary(out, core, onboardingPreview{}, false, r.unchanged, false)
+			config = core.Config
+			showInstallSummary(out, core, onboardingPreview{}, dry, r.unchanged, false, full)
 		}
 	}
 	fmt.Fprintf(out, "Frozen core plan: %s (%d destinations)\n", r.plan.CorePlanID, len(r.plan.Destinations))
+	paths := make([]string, 0, len(r.plan.Destinations))
 	for _, d := range r.plan.Destinations {
-		fmt.Fprintln(out, "  "+d.Path)
+		paths = append(paths, d.Path)
+	}
+	if !full {
+		paths = installRoots(paths, config)
+	}
+	for _, path := range paths {
+		fmt.Fprintln(out, "  "+path)
 	}
 }
 
@@ -725,7 +910,7 @@ func updateRelease(f updateFlags, in io.Reader, out io.Writer, interactive bool)
 		return err
 	}
 	defer r.packageFiles.Cleanup()
-	releaseUpdateSummary(out, r)
+	releaseUpdateSummary(out, r, f.DryRun, f.Full || !f.DryRun)
 	if f.DryRun {
 		fmt.Fprintln(out, "Preview: installation and package storage were not changed.")
 		return nil

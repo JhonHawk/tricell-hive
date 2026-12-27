@@ -186,6 +186,17 @@ func TestCatalogCursorSkipsHeaderAndTip(t *testing.T) {
 	}
 }
 
+func TestCatalogCursorSwitchedToGrokReadsGrokRows(t *testing.T) {
+	r := &recordingRunner{outputs: [][]byte{readCatalogSample(t, "cursor-grok")}}
+	got, err := listHostModels(context.Background(), "cursor", r.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"default", "grok-4.7", "grok-4.6"}; !reflect.DeepEqual(catalogIDs(got), want) {
+		t.Fatalf("ids = %v, want %v", catalogIDs(got), want)
+	}
+}
+
 func TestCatalogDoesNotOfferInvalidIDs(t *testing.T) {
 	out := "good/one\nbad;rm -rf\n$(touch x)\nspace id/x\n" + strings.Repeat("x", 300) + "\ngood/two\n"
 	r := &recordingRunner{outputs: [][]byte{[]byte(out)}}

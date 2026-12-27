@@ -36,9 +36,9 @@ read. Other references are read when their stated conditions apply. A file being
 installed, discovered,
 supplied to a model and followed are different things. Smaller global text does
 not prove smaller total context or improved reliability for any model family.
-The guidance is written for Claude Opus 5.5 and OpenAI gpt-6.2-sol, the writing target of the
+The guidance is written for Claude Opus 5.6 and OpenAI gpt-6.2-sol, the writing target of the
 [support floor](https://github.com/JhonHawk/tricell-hive/blob/master/_support/docs/harness-engineering/model-floor.md);
-failures observed one tier above (Fable 5.2, gpt-6.2-astra), one tier below (Sonnet 5.5, gpt-6.1-terra) and on Grok 4.7 also count toward corrections.
+failures observed one tier above (Fable 5.2, gpt-6.3-astra), one tier below (Sonnet 5.6, gpt-6.1-terra) and on Grok 4.7 also count toward corrections.
 
 ## Install
 
@@ -88,7 +88,7 @@ From a question to finished work, in order. You can start at any step that fits.
 5. [Verify](/flows/verify/) checks the candidate and integrates it; [Security review](/flows/security/) joins it when you accept the recommendation or ask for it.
 6. [Close](/flows/close/) records where the work ended and cleans up after it.
 
-[Deploy](/flows/deploy/) is a separate step after integration, when you ask to promote.
+[Deploy](/flows/deploy/) is a separate step after integration, when you ask to promote or the plan you approved reaches an environment.
 
 Work can loop back, and you can ask for a change at any step. The [changes and loops overview](/flows/overview/) shows, per flow, where the work iterates and where it returns.
 
@@ -98,18 +98,23 @@ The agent picks these up when the task calls for them.
 
 - [Shared rules](https://github.com/JhonHawk/tricell-hive/blob/master/content/guidance/global.md): the always-loaded guidance every flow relies on to ask you decisions, handle a change you request mid-work, ask before an effect beyond your machine, and read the repository's settings.
 - [git-workflow](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/git-workflow/SKILL.md): branches, worktrees, commits, pull requests and merges, done only when you allowed them.
-- [create-report](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-report/SKILL.md): a designed HTML report, comparison, explainer or deck.
+- [create-report](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-report/SKILL.md): a PDF laid out for its type, such as a quote, a status report or an architecture document, with your brand when it has one, or a designed HTML report, comparison, explainer or deck.
 - [create-report docs-site mode](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-report/references/docs-site.md): start, extend or audit a documentation site like this one.
 - [audit-harness](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-harness/SKILL.md): audit a project's agent instructions, skills and roles, ask what the findings need, and apply what you accept, including setting up the repository's `## Hive` section and its `## Skills` registry of the stack skills to read.
 - [audit-harness local instructions mode](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-harness/references/local-instructions.md): fill the project's `HIVE.local.md` and the machine file `~/.config/hive/HIVE.local.md` from what already worked in recent sessions, asking you which facts to keep, or prune it when it grows.
+- [audit-harness prose pruning mode](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-harness/references/prose.md): see which instruction and skill files your agents open, prune the prose by claim, and add a byte budget to CI so it stays pruned.
 - [hive-mode dependency-security playbook](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-mode/playbooks/dependency-security.md): find which of your repositories a published advisory or package compromise affects, with the evidence for each one; the fixes stay in each project's own session.
 - [audit-comments](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-comments/SKILL.md): remove a codebase's unneeded comments in batches, keep what they recorded in tickets and a decision record, and add a lint that rejects new ones.
 - [audit-issues](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-issues/SKILL.md): check the open tickets against the code, close the ones that no longer apply and group the related ones under a parent so they are fixed together.
 - [audit-tests](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-tests/SKILL.md): find which tests or CI jobs delay a green check, or prune duplicate tests while preserving proof of each behavior.
+- [deterministify](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/deterministify/SKILL.md): only when you type its command or name it, turn a repository's conventions into lint rules and tests that fail in seconds, on a branch of its own.
+- [jetbrains-inspect](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/jetbrains-inspect/SKILL.md): only when you type its command or name it, run the inspections of your JetBrains IDEs with no IDE window open and get a short summary of what they find.
+- [sharpen](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/sharpen/SKILL.md): only when you type its command or name it, get one task rewritten the way a top practitioner of its field would ask for it, before you send it.
 - [UI criteria](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/create-design/references/ui-criteria.md), a reference of Create design: detects a project's component library, its installed version and its customization layer, keeps them in a verified `DESIGN.md`, and gives design, build and review work measurable screen criteria that stay below the project's own design system.
 - [flow-verify walkthrough](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/ui/walkthrough.md): publishes UI captures and their iteration to the viewer and walks a built screen for you to validate, asking before it opens the viewer.
 - [project-layout](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/project-layout/SKILL.md): where a project's documentation, scripts and data belong, a check against it, and its cleanup or migration from a plan you confirm
 - [workspace-repo](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/workspace-repo/SKILL.md): turn a workspace of several repositories into a coordinator repository, only when you ask
+- [monorepo](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/monorepo/SKILL.md): convert several repositories into one monorepo, with or without their Git history, then join their workspaces and CI and retire the originals
 - [unattended-delegation](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/unattended-delegation/SKILL.md): let the agent keep working without you, within a goal and a deadline you set, on the work already running when you say you are leaving, or on the work you already routed, once each delivery and review value it needs is answered, when you go quiet. A message that tells it to continue, asks about the work, or adds a resource, feedback or a correction within the goal does not end that; changing the goal, the scope or an earlier answer, asking for other work or telling it to stop hands control back to you. When you delegate or say you are leaving before the delivery questions were asked, it asks them at once without stopping, and without your answers it stops at a verified local result. It says when it starts, and every message shows whether it is still active. It decides on its own, never does anything irreversible or destructive except spending you authorized in advance within a ceiling, and reports every decision at the end.
 - [audit-harness Engram workspace mode](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-harness/references/engram-workspace.md): give a workspace one Engram memory identity, only when you ask for it.
 

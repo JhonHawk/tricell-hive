@@ -1,0 +1,13 @@
+{
+  "tickets": {"source": "Tracker", "read": "2026-10-02", "items": [
+    {"id": "ABC-41", "done": true, "covers": "Covers: R1-R4"},
+    {"id": "ABC-42", "done": false, "covers": "Covers: R5-R7"},
+    {"id": "ABC-50", "done": false, "covers": "Covers: R10-R13, R16"},
+    {"id": "ABC-58", "done": false, "theme": "Notices and reports"}
+  ]},
+  "designs": {"source": "Design file", "read": "2026-10-02", "items": [
+    {"id": "Search and booking", "approved": true, "rules": "R1-R5"},
+    {"id": "My bookings", "approved": true, "rules": "R6, R7"},
+    {"id": "Tablet", "approved": false, "rules": "R10, R11, R14, R15"}
+  ]}
+}

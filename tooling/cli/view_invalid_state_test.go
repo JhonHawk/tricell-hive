@@ -47,7 +47,7 @@ func viewStateManifest(t *testing.T, state string) map[string]viewStateEvidence 
 	return out
 }
 func TestViewInvalidStateFailsBeforeStartupEffects(t *testing.T) {
-	for _, command := range []string{"start", "serve", "stop"} {
+	for _, command := range []string{"start", "serve", "stop", "restart"} {
 		for _, kind := range []string{"legacy", "provisional-v2", "marker-v1", "marker-v2", "unknown", "corrupt"} {
 			t.Run(command+"/"+kind, func(t *testing.T) {
 				state := t.TempDir()
@@ -74,12 +74,14 @@ func TestViewInvalidStateFailsBeforeStartupEffects(t *testing.T) {
 				before := viewStateManifest(t, state)
 				launched := false
 				var output bytes.Buffer
-				deps := viewDeps{launch: func([]string, string) (int, error) { launched = true; return 0, nil }}
+				deps := viewDeps{launch: func([]string, string, []byte) (int, error) { launched = true; return 0, nil }}
 				var err error
 				if command == "start" {
 					err = viewStart(newViewPaths(state), viewFlags{port: 0}, &output, deps)
 				} else if command == "stop" {
 					err = viewStop(newViewPaths(state), &output)
+				} else if command == "restart" {
+					err = viewRestart(newViewPaths(state), &output, deps)
 				} else {
 					err = viewServe(newViewPaths(state), viewFlags{port: 0}, &output)
 				}

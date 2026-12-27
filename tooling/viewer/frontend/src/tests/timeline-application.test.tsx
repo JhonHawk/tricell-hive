@@ -295,9 +295,11 @@ test("grouped navigation preserves selection, preferences, search and isolated f
   const a = structuredClone(timelineFixture),
     b = structuredClone(timelineFixture);
   a.session.project_key = "legacy-api";
+  a.session.project_name = "Integrations API";
   a.session.title = "Review integrations";
   b.session.viewer_session_id = "b".repeat(64);
   b.session.project_key = "legacy-workspace";
+  b.session.project_name = "Navigation workspace";
   b.session.title = "Audit navigation";
   let group = `explicit:${"c".repeat(64)}`;
   let broken = false;
@@ -416,6 +418,22 @@ test("grouped navigation preserves selection, preferences, search and isolated f
     controller.getSnapshot().selectedId,
     b.session.viewer_session_id,
   );
+  const context = container.querySelector("main > header");
+  assert.ok(context?.textContent?.includes("Navigation workspace"));
+  assert.ok(!context?.textContent?.includes("Integrations API"));
+  await act(async () => {
+    rows()
+      .find((row) => row.textContent?.includes("Review integrations"))
+      ?.click();
+    await settle();
+  });
+  assert.ok(context?.textContent?.includes("Integrations API"));
+  await act(async () => {
+    rows()
+      .find((row) => row.textContent?.includes("Audit navigation"))
+      ?.click();
+    await settle();
+  });
   const trigger = () =>
     nav()?.querySelector<HTMLButtonElement>(
       '[data-slot="collapsible-trigger"]',
@@ -496,6 +514,11 @@ test("grouped navigation preserves selection, preferences, search and isolated f
 });
 
 test("archive notifications expire without replay, restore their original work and clear on direct restoration", async (t) => {
+  const matchMedia = window.matchMedia;
+  t.mock.method(window, "matchMedia", (query: string) => ({
+    ...matchMedia(query),
+    matches: query === "(min-width: 64rem)",
+  }));
   const hidden = Object.getOwnPropertyDescriptor(document, "hidden");
   Object.defineProperty(document, "hidden", {
     configurable: true,
@@ -615,13 +638,8 @@ test("archive notifications expire without replay, restore their original work a
     );
   await run(() => root.render(<ViewerApplication controller={controller} />));
   const archivedAt = performance.now();
-  await run(() =>
-    controller.updateTimelineSession(
-      a.session.viewer_session_id,
-      { archived: true },
-      a.session.version,
-    ),
-  );
+  assert.equal(button("Archive").textContent, "Archive");
+  await run(() => button("Archive").click());
   await waitFor(() => notification() !== null);
   assert.ok(
     notification(),
@@ -648,14 +666,12 @@ test("archive notifications expire without replay, restore their original work a
     "polling and navigation do not replay an expired archive",
   );
 
-  await run(() =>
-    controller.updateTimelineSession(
-      b.session.viewer_session_id,
-      { archived: true },
-      b.session.version,
-    ),
+  await run(() => button("Archive").click());
+  const showArchived = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Show archived",
   );
-  await run(() => controller.setShowArchived(true));
+  assert.ok(showArchived);
+  await run(() => showArchived.click());
   await run(() => controller.select(a.session.viewer_session_id));
   b.session.version++;
   await waitFor(() => notification()?.textContent?.includes("Undo") === true);
@@ -681,20 +697,10 @@ test("archive notifications expire without replay, restore their original work a
   assert.equal(writes.at(-1)?.expectedVersion, b.session.version - 1);
   assert.equal(notification(), null);
 
-  await run(() =>
-    controller.updateTimelineSession(
-      b.session.viewer_session_id,
-      { archived: true },
-      b.session.version,
-    ),
-  );
-  await run(() =>
-    controller.updateTimelineSession(
-      b.session.viewer_session_id,
-      { archived: false },
-      b.session.version,
-    ),
-  );
+  await run(() => controller.select(b.session.viewer_session_id));
+  await run(() => button("Archive").click());
+  assert.equal(button("Restore").textContent, "Restore");
+  await run(() => button("Restore").click());
   await waitFor(() => notification() === null);
   assert.equal(
     notification(),

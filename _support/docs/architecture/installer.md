@@ -38,10 +38,16 @@ any download. `--help` prints its usage. It:
 1. Resolves the latest release from the `releases/latest` redirect, or uses
    `--version`.
 2. Downloads `hive-<version>-<os>-<arch>.tar.gz` and its `.sha256` file over
-   HTTPS. Every redirect hop must use HTTPS, and the final URL of each request
-   must be on `github.com` or a subdomain of `githubusercontent.com`; only the
-   final host is checked, not intermediate hops. The origin is fixed in the
-   script and no environment variable or argument changes it.
+   HTTPS. `curl` follows no redirect itself: the script requests one hop at a
+   time, at most 5 redirects, and checks each next URL before requesting it.
+   It must use HTTPS and be on `github.com` or a subdomain of
+   `githubusercontent.com`, and the hop's `Location` must carry no userinfo
+   (`user@host`), read both from the header `curl --dump-header` records and
+   from `%{redirect_url}`, since some `curl` builds drop userinfo from the URLs
+   they report. A refused hop never receives a request, so neither a disallowed
+   host nor userinfo sent as `Authorization: Basic` leaves the machine. The
+   origin is fixed in the script and no environment variable or argument
+   changes it.
 3. Verifies the checksum and rejects archive entries outside the package's
    single root directory or of a type other than directory or regular file.
 4. For a package with the update bootstrap, extracts to a private temporary
@@ -94,7 +100,7 @@ An interrupted installation is finished with `./install.sh` or `hive recover`.
 resources. It displays selected hosts, destinations and recovery journal location,
 then asks for one affirmative terminal confirmation. Cancellation, EOF and piped
 input cannot apply changes. `--dry-run` is read-only and works without a terminal
-when `--hosts` selects the hosts; choosing hosts interactively needs one.
+when `--hosts` selects the hosts; choosing hosts interactively needs one. It lists the destinations grouped by host root and the files whose content changes (at most 40); `--dry-run --full` lists every destination path.
 An already current installation exits without rewriting files or asking again.
 Hive installs no CLI executable except `agent-browser`, and only with consent (below); with consent it runs a host's own command that writes a host configuration file (`pi install`, `codex features enable`), and with consent it writes two keys of Codex's `config.toml` itself (the Codex wait floor, below), as [optional tool dependencies](tool-dependencies.md#boundaries) states. `--hosts` selects configuration consumers;
 shared legacy resources can require selecting additional consumers together.
@@ -169,8 +175,8 @@ only the recorded lines that still have their values, then deletes the backup
 Hive created after a clean revert. Lines that changed stay and are reported; a
 backup Hive created is kept, with a note, when the revert is not clean; a backup
 Hive did not create is kept without a note. An interrupted `plan remove` does not insert the
-lines again. `hive doctor` shows a `Codex wait floor` row with the file's state
-and whether the backup exists. Limitation: an older Hive binary that rewrites
+lines again. `hive doctor --full` shows a `Codex wait floor` row with the file's state
+and whether the backup exists (`hive doctor` prints the row only when the floor is not applied or Hive cannot edit the file). Limitation: an older Hive binary that rewrites
 Hive's state drops the record, and then `plan remove` leaves the lines in place.
 
 For install and committed-source update, a further case is Pi: when the Pi host is selected in a user-scope install and Pi's

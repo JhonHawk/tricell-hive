@@ -51,6 +51,10 @@ written in Hive's own words.
   the number. Each comes from pstack's principle skill of the same subject.
 - The TypeScript rules, from its `typescript-best-practices` skill.
 - The prose rules: pattern cutting and the layered technical-writing standard.
+- The prose pruning mode of the harness audit: inventory the agent prose,
+  classify each claim, move what can be enforced out of prose, and prune the
+  rest, from its `no-prose` skill. Hive adds the count of files sessions open
+  and a byte budget in CI.
 - The blast-radius check: the one fact the change is safe because of, proven by
   running real code.
 - The comment pass: remove narrating comments, test each comment kept, and offer
@@ -61,12 +65,21 @@ written in Hive's own words.
   evidence, and its pause field, from its `multi-phase-plan` and `pause-safely`
   playbooks.
 - The decision log of unattended delegation, from its `show-me-your-work` skill.
+- The `sharpen` skill: make one task deeper instead of bigger by naming what a
+  top practitioner would add, the raw sources, the methods and the outside
+  evidence before rewriting the request, from its skill of the same name.
 
 ## DESIGN.md
 
 The [DESIGN.md format](https://github.com/google-labs-code/design.md) from Google
 Labs (Apache-2.0) is the format of the design record that the UI criteria skill
 keeps for a project.
+
+## agent-harness
+
+[agent-harness](https://github.com/CodelyTV/agent-harness) by Codely (MIT) is the
+source of Hive's `deterministify` skill: its steps, references and wording are
+adapted, and the complete notice is in the skill's `references/license-codely.md`.
 
 ## Site foundations
 

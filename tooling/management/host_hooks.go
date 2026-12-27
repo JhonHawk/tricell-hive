@@ -251,6 +251,42 @@ func HostHookPaths(p Plan) []string {
 	return out
 }
 
+// HostHookChangedPaths returns the hook files p would write: the steps that
+// are not skipped and whose entries are missing or changed in the file or in
+// the state's record of them. Call it before Apply, like HostHookNotes.
+func HostHookChangedPaths(p Plan) ([]string, error) {
+	if len(p.HostHooks) == 0 {
+		return nil, nil
+	}
+	state, _, err := readState(p.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, st := range p.HostHooks {
+		if st.Skipped != "" {
+			continue
+		}
+		spec, ok := hostHookSpec(st.Host, p.Config)
+		if !ok {
+			return nil, fmt.Errorf("invalid host hooks step")
+		}
+		cur, err := readHookFile(st.Path)
+		if err != nil {
+			return nil, err
+		}
+		prior := priorHostHooks(state, st.Path)
+		res, err := editJSONHooks(cur.Data, cur.Exists, spec, p.Executable, prior)
+		if err != nil {
+			return nil, err
+		}
+		if res.Changed || prior == nil || !reflect.DeepEqual(*prior, mergeHostHooks(prior, res.Delta, st.Host)) {
+			out = append(out, st.Path)
+		}
+	}
+	return out, nil
+}
+
 // HostHookNotes returns what the user must still do or know after p is applied:
 // Codex skips a new or changed hook until the user approves it in /hooks, and
 // Cursor CLI's use of hooks.json is verified in the installed code only. It

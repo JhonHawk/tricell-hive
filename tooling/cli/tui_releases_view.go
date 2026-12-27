@@ -270,7 +270,7 @@ func (v *releasesView) choose() (tea.Cmd, action) {
 			return msg
 		}
 		var summary bytes.Buffer
-		showInstallSummary(&summary, plan, onboardingPreview{}, false, unchanged, false)
+		showInstallSummary(&summary, plan, onboardingPreview{}, false, unchanged, false, false)
 		msg.plan, msg.summary = plan, summary.String()
 		return msg
 	}, action{nav: navNone}

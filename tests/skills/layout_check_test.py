@@ -51,6 +51,17 @@ class CheckLayoutTest(unittest.TestCase):
             args += ["--root", str(root)]
         return subprocess.run([*args, *extra], text=True, capture_output=True)
 
+    def test_runs_no_repository_fsmonitor_command(self):
+        base = self.tmp()
+        repo = base / "repo"
+        clean_repo(repo)
+        marker = base / "ran"
+        hook = write(base, "fsmonitor.sh", f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        git(repo, "config", "core.fsmonitor", str(hook))
+        self.run_check(repo)
+        self.assertFalse(marker.exists())
+
     def tmp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)

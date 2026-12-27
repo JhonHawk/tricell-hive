@@ -10,6 +10,777 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
+### Changed
+
+- Hive's session hooks now put the text of `~/.config/hive/HIVE.local.md` and of
+  the repository's `HIVE.local.md` in the model's context, early in a session
+  and after a compaction, on Claude Code, Codex and Grok. Before, that depended
+  on the agent reading them. The text takes at most 8,000 bytes: a file that
+  does not fit, or that is a symbolic link, is named for the agent to read, and
+  one with a line that looks like a secret is named so the agent tells you. Run
+  `hive update` and restart open sessions; Codex may ask you to approve the
+  changed hook again in `/hooks` (#590).
+- Before sending an email or a chat message for you, the agent shows the
+  account, every recipient, the subject, the attachments and the full text, and
+  sends it only after your next message approves that preview.
+- The code review now depends on the change's risk. A risky change, or one that
+  changes behavior without adding or changing a test, gets a second,
+  independent review. Any other gets one, except a change you validate yourself
+  before it is published, since that check replaces the review. The review
+  question asks only which mechanism runs it.
+- The request to validate a screen, and its delivery report, list for each flow
+  the states and the actions off its intended path that the walk exercised, and
+  what it did not cover and why. The review of a risky change lists what depends
+  on each symbol it alters and names each dependent that no run reached.
+- A step of a screen counts as checked only with the input its users give, such
+  as clicks and typing, not with a script that runs in the page. After the steps
+  pass, the agent walks each changed flow again with at least two actions off
+  its intended path, such as cancelling or reloading midway.
+- A pull request fills the repository's template when it has one.
+- The names a diagram or a design document introduces, such as services, topics
+  and tables, are in English too, also in a document written for a customer. A
+  name that already exists in the customer's systems keeps its language.
+- When starting, serving or checking a project needs an environment variable, a
+  flag or two or more steps, the agent keeps them in a local script that checks
+  each precondition first and names what is missing. The line of
+  `HIVE.local.md` names that script.
+- A form may keep its submit control disabled until it is valid, as long as it
+  shows what enables it. Before, the UX review asked for an enabled one.
+- `create-design` lays out the crops of a screen's states in a grid below the
+  row of screens. In the row, a view with many dialogs grew ten dialogs wide.
+- A close takes less time and prints less. Its branch cleanup lists the remote's
+  branches once instead of once per merged pull request, and prints a summary of
+  about 20 lines instead of its whole result (`--json` prints it). The close no
+  longer offers again what the delivery report already offered.
+- The global guidance and the flow skills lost the claims that repeated the rule
+  of another file or that no failure, source or reason supported.
+- A plan now reaches the place where its result is real: the one you name, such
+  as QA or production, or the last place where a criterion has to be observed.
+  When that place comes after the merge, or a task touches a system outside the
+  repository, the plan holds a `## Route` with one line per step: its target,
+  the permission it uses, what is still unknown and its check. The agent
+  follows each step on paper against its real target before writing the tasks,
+  and asks everything the route needs from you in one round. A doubt that no
+  read settles gets a small trial while planning, with your permission and one
+  spending cap for all of them, or without asking when it spends nothing and
+  stays in a scratch folder. A ticket's text does not count as you naming a
+  place, and a plan that ends at the merge says that the change waits for the
+  grouped promotion.
+- On an approved route the agent stops for you only for one of six reasons,
+  which the question names, and takes every other choice with its recommended
+  option and lists it. An approved permission holds until the end point, for
+  each run of a rehearsal it names and for corrected versions in the
+  environments before production. A permission with warnings can be approved
+  keeping each warned effect for its moment. The agent adds no approval step of
+  its own to the scripts or workflows it writes.
+- `tasks.py status-set` now also checks a plan before `In build`. It refuses,
+  naming the line and what to write or ask, a permission without an answer, an
+  approved one without a route, an incomplete step and, with a route, a
+  prerequisite still open that you did not accept. A plan already in build
+  stops there once, to complete its route.
+- `--audit-gates` reports `after_build_start`: the questions asked while Build,
+  Verify or Deploy ran, and how many of them name no reason.
+- You can tell the agent how far to go without asking, such as "run every test
+  you need and leave me only the switch". It keeps your words with the plan and
+  holds them until that point, in every flow and after a compaction. A test, a
+  measurement or a diagnosis on the way is a progress line and no longer ends
+  the turn, also when it serves an approved task. Those words also approve the
+  exact versions of the steps before that point and putting them in place; in
+  production, only for a step checked to change nothing that serves users.
+  Spending without an amount, irreversible effects, wider access and production
+  changes still ask, a permission you refused stays refused, and a plain request
+  to fix or deploy grants none of this.
+- A question card that is still pending when the agent ends its turn is also
+  written in full in the last message, instead of a line that only names its ID.
+- When the agent leaves a plan in a file or in a side panel, such as the one
+  Claude Code opens, it still asks you the open decisions in the conversation,
+  in the question card or in the message.
+- In an environment before production, approving a scope and extending it now
+  also covers interruptions the work itself ends, test accounts and records it
+  creates, and the settings the project's promotion procedure turns on and off,
+  when they expose no data and do not affect production. A
+  permission given in the user's own words, such as "the promotion to QA is
+  approved", counts as that answer: the agent neither asks it again nor records
+  it narrower, and `tasks.py status-set "Ready for flow-build"` refuses an
+  approved scope without `growth: extend` or `growth: stop`. Production,
+  spending over the ceiling, irreversible effects, changes to data the work did
+  not create, data exposure and wider access still ask.
+- A project that requires approving the exact versions gets one question per
+  candidate, together with its activation. In any other, a later fix of the
+  same work reaches the environments before production under the same answer.
+- That a defect blocking authorized work could be fixed in another way is no
+  longer a reason to ask. A fix is still asked when it drops requested
+  behavior, weakens a protection, is not a small understood change, or changes
+  stored data or an outside contract, besides the cases that already asked.
+- Merging without `--admin` with an account that a ruleset allows to update
+  the branch no longer counts as bypassing a protection, when every other rule
+  of the branch is met.
+- Codex subagents that used GPT-6.2 Sol now use GPT-6.3 Astra. Each role
+  keeps its reasoning effort. Roles that use GPT-6.1 Terra or inherit the
+  session model are unchanged.
+- `go run ./tooling/checks full` runs the Go and the Python tests at the same
+  time, after `go vet`, and shows the output of each when it ends. When one
+  fails, the other still ends and shows its result.
+- The full suite and the `skills` group of `go run ./tooling/checks` open no
+  browser: they skip the tests of `create-report` that print with a real one.
+  Run those by hand, with `go run ./tooling/checks pdf`, when you change what
+  `create-report` prints. They open the browser once per test class, instead of
+  once for each print and each measurement: 21 times instead of 423.
+- Hive's guidance is now written for Claude Opus 5.6 and OpenAI gpt-6.2-sol,
+  since Claude Code resolves `opus` to Opus 5.6 and `sonnet` to Sonnet 5.6.
+  Failures observed on Opus 5.6 and Sonnet 5.6 now count toward corrections.
+  Those already counted on the 5.5 versions keep counting, and later ones
+  seen only on 5.5 do not.
+- The merge gate reads a pull request with one command,
+  `git_state.py merge-gate --pr N`, instead of a chain of `gh` and `git`
+  calls. It prints what holds the merge (a base that moved, a draft, a
+  conflict, a branch protection requirement, a requested reviewer, a person
+  without a standing approval), what needs a decision (a check that failed or
+  still runs, a workflow that waits for approval, an approval of an earlier
+  commit) and exits 0 only when it finds neither. It never merges; the merge
+  then names the commit the gate read.
+- The merge gate no longer holds a pull request because its base has commits
+  that change nothing, such as the merge commits earlier promotions left on an
+  environment branch. It now compares the files of GitHub's test merge with
+  those of the head, and holds only when they differ or GitHub requires the
+  head to contain the base. A promotion whose target does add changes asks
+  how to bring them back, instead of merging the target into the branch it
+  comes from.
+- A decision round goes through the host's question card or in the text, as
+  the model chooses, instead of through the card whenever one waits for the
+  answer. The card's template and the list of cases with no waiting card are
+  gone; the round's format, asking it once, never asking in prose and the
+  rule for a card that closes by itself stay. The hook that denies a card with
+  malformed option labels now states the label format in its denial instead
+  of citing a guidance section, and the session auditor no longer fails a
+  session for the channel it chose.
+- The effects round asks one scope permission per target instead of one
+  decision per class of effect. Its table names what the work does on that
+  target, the spending ceiling and how each change is reverted, with a warning
+  row for each production deployment, interruption of a component serving
+  users, irreversible effect, infrastructure replacement, change to data the
+  task did not create and account created in a shared environment that the
+  scope includes. The same answer says whether an effect the table does not
+  name extends the scope, when it acts on the same target, can be reverted,
+  exposes no data, widens no access and stays within the ceiling, or stops the
+  work, which asks for it once, with the remaining tasks that take it; a warned
+  case the table does not name always stops. An approved scope is not asked
+  again during the build or at `flow-deploy` step 4. A round of one decision
+  that follows another names the answer it waited on, `tasks.py status-set
+  "Ready for flow-build"` refuses a plan whose `## Effects` holds a scope left
+  unanswered, and `--audit-gates` reports `authorization_like` questions and
+  `single_decision_runs`.
+
+- The gate questions (delivery mode, code review, security review and
+  validation) carry their own ID, `G1`, `G2`… numbered through the session,
+  beside their header, such as `❓ **G1 · Delivery mode** - **How is this
+  change delivered?**`, so the user can cite an answer as `G1 B`; `D<n>`
+  stays for the work's decisions. The session auditor recognizes the new
+  title and replies that cite it.
+- A session stops or removes the containers it created once nothing uses
+  them, without waiting for a close, and a close removes them unless the user
+  asked to keep them; asking what is still running does not keep them. A
+  container is the work's own when the work created it, under a Compose
+  project name of its own or with `docker run`, and recorded it; the agent
+  labels each `docker run` with `hive.worktree`. Unfinished work keeps its
+  containers stopped. A volume goes only when its data came from the work's
+  own commands; any other is asked about. The rule lives in the new leaf
+  `hive-core/build/own-containers.md`.
+- A message that only signs off the current work, such as "es todo" or "es
+  todo por el momento", while no question awaits its answer, now starts its
+  close: the global guidance and the close
+  trigger said only an explicit request did, so the agent never reached the
+  rule that already counted a sign-off. Unfinished work keeps what it needs to
+  resume.
+- A stop where the user reviews a served web app offers **Open the browser**
+  in place of opening the viewer, in a terminal and with a host's browser
+  pane alike: one window per agent session at the screen to try, signed in
+  when the account allows it, whose page follows the window's size so the
+  user can resize it to check other widths. Once picked, the choice holds for
+  the session: each correction and each later stop reloads the window on the
+  latest view and says so before asking again. **Open signed in** is folded
+  into it, a native app's stop offers nothing, and the viewer opens only when
+  the user asks for it. The leaf `hive-core/ui/viewer-open.md` is now
+  `hive-core/ui/browser-open.md`.
+- Codex question cards keep Hive's option labels too. Hive registers a
+  `PreToolUse` hook for `request_user_input`: when an option lacks its `A - `
+  letter, or a single choice does not mark its first option alone with `(★)`,
+  the card goes back to the agent with how to fix it before you see it. Run
+  `hive update`, then approve the changed hook in Codex's `/hooks`; until then
+  Codex skips it.
+- A plan's external facts are measured by the main thread, with the command
+  and an excerpt of its output for each fact; they go to one read-only child
+  per system only when they need more than 5 large reads, and the main thread
+  takes a child's excerpt without running its command again. Two or more
+  systems no longer require a child each.
+- A rule annotation goes on the frame where the rule acts in each screen it
+  governs, such as the edit mode for the rule of Save, not on the screen's
+  default frame.
+- `create-design` draws prototype interactions only when the user asks for a
+  prototype, and only for the flows the user names, with dialogs and menus as
+  overlays and no full copies of region states; a later run removes copies and
+  overlays of flows the user did not name.
+- A design's settled business rules are now native Figma annotations on the
+  element they govern, which an agent reading the frame receives with it; the
+  rule card beside a screen keeps only rules still to decide, assumptions and
+  cancelled rules, with a white fill and a dashed border. States are drawn by
+  what they change: a full frame when the screen is rearranged, a crop of the
+  region when one region changes, and nothing but an annotation when only one
+  element changes; a form's invalid input frame becomes a crop of the form.
+- A design's rule cards group their rows by origin, rules still to decide
+  first, each with a number it keeps, then assumptions, decisions, the specification and
+  cancelled rules, under a line that counts them. Each row opens in bold with
+  the part of the screen it governs, and the origin no longer takes a line of
+  its own, so a card is shorter and shows first what the user must answer.
+- When a design run draws on, corrects or regroups a page, it rewrites in the
+  current format each rule card the work drew earlier in another one, and folds
+  a second card of the same screen into that screen's card.
+- A design's app section holds one child section per view of a module, or
+  per flow when its screens follow one another on one task, instead of rows
+  under a text label, so each view has a name in the layers panel. States and
+  variants share their screen's rule card and keep no empty card slot.
+  Sections take the fill the page's sections use, otherwise light gray with a
+  lighter child section, instead of the tool's white default, which hid white
+  frames.
+- Four rule leaves (waits, delegated tracker writes, plan record and plan
+  review) no longer carry the sessions, dates or issue number behind their
+  rules. Each rule and its reason are unchanged.
+- The close's branch cleanup no longer keeps a merged worktree only because
+  it holds ignored files the main checkout lacks. Flutter (Android, iOS and desktop), Gradle and
+  Storybook outputs join the build outputs that go with the worktree. Secrets
+  and local configuration (`.env*`, `local.properties`, files under
+  `_support/secrets/`), even inside a build folder, are copied first to the main checkout's
+  `_support/secrets/<branch>-<name>`, mode 0600, never over a different file.
+  Any other file still keeps the worktree, and the reason now names every
+  such file instead of the first one, so the close asks once.
+
+- Verify runs fewer passes before its reviews. The prose pass is gone, since
+  the prose rule already applies when a commit message, pull request text or
+  documentation is written. The blast-radius pass runs only for a risky
+  candidate or one that changes or deletes a symbol code outside the diff
+  uses. The naming-language pass runs before the reviews only when no
+  `hive-review-code` review runs; that review checks the names a change
+  introduces, and Verify acts on each one it reports.
+- On Claude Code, the implementation roles (`hive-build-frontend`,
+  `hive-build-mobile`, `hive-build-owner` and the new `hive-build-code`) run
+  on Opus at medium effort instead of Sonnet at medium effort, since Anthropic measured Opus 5.5 at
+  medium ahead of Sonnet 5.5 at high on CursorBench 4.0. Other hosts keep the same
+  model and effort. Research, ledger and end-to-end verification roles stay
+  on Sonnet at high effort.
+- Before an agent stops to wait for you, a child, CI or a deploy, it now does
+  or starts in the background the work that does not depend on that wait,
+  uses each child's result as it returns, runs a read-only step instead of
+  asking whether to, and says what remains of the work you asked for. A
+  delivery report lists each step you asked for that the delivery did not
+  make, such as a promotion to production. The session auditor gains
+  `idle_turn_with_child_running`, which lists the turns that end while a
+  background child runs.
+- A child may now make a batch of three or more tracker writes that the
+  main thread already decided, word for word: it decides nothing, writes
+  one item at a time and reads each back, stops at the first failed write or
+  read-back mismatch without retrying, and returns only each item's id and link, which the main thread
+  checks with one short read. create-issue's breakdown and audit-issues'
+  approved set use it, so the tracker's full responses (about 780 tokens
+  per Linear ticket in the sessions of #289) no longer stay in the main
+  thread. Reads by listing, and the writes another rule gives the main
+  thread, such as the moves of the work item's own ticket, stay out of it
+  (`hive-core/delegation/delegated-tracker-writes.md`).
+
+- The build runs to delivery past technical doubts it can check. Criterion e
+  of the questions leaf now sends a decision to the user only when it rests
+  on a fact that needs an access the agent lacks, a person, production or
+  spend; any other fact is verified first, and the other criteria still
+  apply. A decision whose options no consequence separates is taken and
+  listed instead of asked. The build ends its turn for the user's decisions
+  only once no remaining task can go on without them, and shows the
+  decisions it took without asking in the first message that ends a turn,
+  the delivery report included, under «What I decided».
+
+- The delivery report lists an acceptance criterion whose `Observed in:`
+  names a deployed environment where no functional walk of `flow-deploy`
+  ran as not verified among its omitted checks, with that environment and
+  the cause, no deploy walk ran, not among the criteria shown with
+  evidence. It is not pending work: that walk runs only when the project
+  declares it or the user asks, and a promotion not yet made is not
+  pending work either. Before, no rule placed such a criterion in the
+  report (#437).
+
+- `--audit-session`'s `review_rounds_per_candidate` counts the rounds of each
+  named branch, pull request or worktree apart, and reports a third round
+  that follows a user answer, a prompt or a question-card answer, as
+  `review` instead of `fail`. Sessions with two candidates, or whose extra
+  round the user asked for, had been reported as `fail`.
+
+- A finding of the code review is confirmed only when the main thread
+  reproduces it itself, or, for a contradiction between documents,
+  instructions or project rules, or between the code and a project rule or
+  standard, cites the conflicting sources; a
+  reproduction the reviewer reports is rerun, not taken as confirmation.
+  Only a confirmed code finding enters the round of fixes or the ticket
+  proposal, and the others are listed. Findings at a security boundary, on
+  stored data or on a contract, and unfixed blocking ones, are still asked
+  confirmed or not. Reason: each host runs its own review, and their
+  quality differs (#744).
+
+- `hive update --source` no longer expands `export-subst`: it archives the
+  source commit's tree, so `$Format:…$` placeholders stay as committed in what
+  it installs, with or without `--dry-run`. A fork whose content relies on
+  `export-subst` gets the placeholders literally. Reason: export-subst could
+  invoke gpg.program. `export-ignore` still applies.
+
+- `go run ./tooling/checks full` runs `go test ./...` with `HIVE_CHECKS_FULL=1`,
+  under which `TestAuditCommentsTemplate` fails, naming Node or the pinned
+  parsers and the `npm ci --ignore-scripts --prefix
+  tests/content/testdata/audit-comments` command, instead of skipping, so the
+  full check no longer passes without running it. A plain `go test ./...` still
+  skips it; `CONTRIBUTING.md` lists Node 24.11 and the parsers for the full check.
+
+- `TestLeavesAreLinkedWhereTheyApply` again fails when `flow-build`'s
+  `SKILL.md` stops linking `references/first-view.md`, through a row of its
+  link table instead of the phrase check removed for #588. The link is how a
+  build of a new or rearranged screen loads the first-view rule at its start
+  (84ea0449). The other files that link or name first-view are not pinned: the
+  rule loads from `flow-build` in a build that adds or rearranges a screen.
+
+- As a Hive term, «candidate» now names only the built change that verify and
+  deploy work on; plain-English uses and existing flags and fields keep the
+  word. The close report calls work repeated without becoming a mechanism a
+  repetition: section «Repetitions», memory topic `repetition/<tool>-<target>`
+  and the close reply «Turn a repetition into a mechanism». Records already
+  saved under `candidate/` still count and keep their key, and the
+  session-review rubric searches both prefixes; no record is migrated. A fact
+  or script every clone needs is named in the report's new «Every-clone facts
+  and scripts» part, which local-record and local-script point to, and
+  audit-harness's local-instructions mode calls the entries it proposes rows.
+- create-design draws one invalid input frame per form, plus a frame for each field whose value shows or hides other fields or changes the layout, and its rule cards leave off the field limits reused from the ticket, a spec, the storage or an existing field.
+- Viewer guidance keeps independent views or flows in separate capture
+  histories, even when they share a screen. When the browser can be inspected,
+  the agent checks access to the requested work before reporting it open.
+- `hive status`, `hive plan install|remove`, `hive releases` and the dry run of
+  `hive update` and `hive install` print a summary by default instead of output
+  that grows with the installation, so each stays under 8 KB (about 2,000
+  tokens). `status` prints a JSON object with per-host counts (`shared` for rows without a host) and the rows with a
+  problem; `plan` prints the targets whose content changes, at most 40, with the
+  voice change when there is one and the `Plan <id>` line; `releases` prints the
+  newest 10 and every release in use, with the total on stderr; the dry run groups destinations by host root
+  and lists the files that change. Migration: pass `--full` for the previous
+  output (`hive status --full` is still a JSON array and `hive releases --full`
+  lists every release; the `AGENTS.md` command that reads the deployed commit now
+  uses it). `plan --out` saves the same plan either way.
+- `hive view contract`, `hive view session get`, `hive view work list`,
+  `hive models` and `hive doctor` also print a summary by default, each under
+  8 KB (`doctor` under 4 KB). `view contract` prints the `--list` index and how
+  to ask for `--operation`, `--for`, `--section` and `--full`; `session get`
+  prints the header, the counts and the newest 10 events; `work list` items
+  keep `work_id`, `key`, `title`, `state`, `session_version`, the binding's
+  project and its state (`bound` or `missing`); `models` prints a line per host
+  with its inherited-role count and each override, applied or not; `doctor`
+  prints the CLIs section whole, a count of healthy entries per section and the
+  entries with a problem, and keeps the Project section whole with `--project`.
+  Migration: pass `--full` for the previous output (`view contract --full`,
+  `view session get <id> --full`, `view work list --full`, `models --full`,
+  `doctor --full`). Exit codes are unchanged. `session create` is unchanged.
+- Scripts the agent runs print a short default output and keep the full one
+  behind `--full`: `git_state.py` lists up to 20 commits ahead without author
+  emails and only failing checks and unanswered comment bodies, each cut at 1,200
+  characters, and only the reviews and comments that keep its output under
+  8 KB, the newest open ones first, with `<list>_omitted` counting the rest;
+  `extract_candidates.py` prints compact JSON with 25 rows per list;
+  `plan_layout.py plan --out` prints counts and review rows instead of the
+  table; `business_rules.py splice-description --out` leaves the description
+  in the file; `go run ./tests/pilot --audit-session` prints counts and only
+  the `fail` and `review` criteria. Pass `--full` to read the previous output
+  of `git_state.py`, `extract_candidates.py` and `--audit-session`; the full
+  output of `plan_layout.py` and `business_rules.py` is `--json` or the
+  `--out` file.
+  `AGENTS.md` now caps every such default at about 8 KB.
+- A defect fix now also looks for the same missing guard, limit or check in
+  the sibling fields, handlers and calls of the files it changes, such as the
+  other inputs of a form when one input lacked a length limit, and its report
+  says what it searched and how many instances it fixed or reported. Before,
+  it searched only the cause's literal values and callers.
+- A bug fix goes straight to the build when it is a small understood change,
+  even if it touches a contract; it goes to a plan only when something in how
+  to fix it is still for you to decide. A fix that changes stored data still
+  goes through the plan. During the fix, a contract change asks you to choose
+  between the cause and a workaround only when something outside the files
+  the work changes relies on that contract, such as other code or the
+  clients of a public API.
+- The session audit reports `route_scope_line`: whether the route from
+  research into a plan, a build or a design said its estimated scope before
+  you chose it. A next-step block you answered with a reply that started the
+  flow counts as that route whatever its options say.
+- A plan continues into the build in the same turn, with no command to type,
+  when your request asked for the change and named it, the plan came by Hive
+  mode, no round of the plan is waiting for your answer and no prerequisite is
+  missing; the summary says the build starts on its criteria and that a
+  correction stops it. A request for a plan, a plan command you typed with no
+  offer, or a message asking to stop before the build keeps the stop and the
+  command.
+- The plan now searches the name and callers of each contract, stored field,
+  symbol or rule text the change alters before writing its tasks, and records
+  each consumer it finds in a task's `Locations:`, or as read and unaffected
+  with its search command. It also records what `git worktree list` and
+  `git status` show, and turns a reviewer finding that names a failure the build
+  can introduce or a consumer the plan missed into a criterion, a `Locations:`
+  entry or a `Verification:` line.
+- The round of fixes now fixes every confirmed finding that names a concrete
+  failure scenario, or the project standard it violates, when the fix stays in
+  files the change already changed and adds no task, dependency or effect,
+  whatever its priority; findings from a bot after the push follow the same
+  rule. Each finding the round does not fix ends in one destination: asked on
+  its own in the cases that always asked, the one ticket proposal, or discarded
+  with its reason when it is unconfirmed or has no failure scenario. The
+  report no longer lists pending findings and counts them by destination,
+  saying that none is open when none is asked or proposed.
+- The review of a fix reports only regressions: defects the fix introduced,
+  with a failure scenario, in its diff and the callers of what changed. A
+  confirmed regression gets a local fix with its test, and nothing else that
+  review returns is fixed, proposed or reviewed again, so the findings are
+  finished without a further review to say so. A security finding with a
+  failure scenario, a P0 or an exposed secret is still escalated at once.
+- The session audit's `plan_without_build_route` gives `review` instead of
+  `fail` when another flow starts in the turn of the plan stage's last
+  assistant message, with no question card between them and no message
+  naming the build command: the continuation into the build that the rule
+  allows when the request asked for the change. `flow_entered_without_route`
+  is unchanged.
+- `create-prd` prints a requirement document as two PDFs instead of one long
+  copy of its Markdown. The first groups the rules by theme and opens with what
+  is left to decide; it can add a page with what each area still owes, by theme.
+  The second holds the annexes: the codes of the rules that wait for each area,
+  when that page is there, the cancelled rules, the source of each rule and the
+  version history. No rule is left out of the two, and the address of a link
+  prints after its text. Pages are Letter, or A4 on request. The Markdown does
+  not change; its themes live in a `<name>.themes.json` beside it.
+- `create-report` limits its rule against HTML status updates and handoffs to
+  the chat: asking how the work is going is still answered as text. A status or
+  delivery report you ask for as a document, or to give to someone, is now a
+  printed PDF.
+
+### Added
+
+- `go run ./tooling/refresh` brings a maintainer's local installation to the
+  landed base of a checkout. Without arguments it lists the commits the
+  installed binary and the deployed content lack; with `--apply <commit>` it
+  rebuilds the binary, moves it into place and deploys the content, and refuses
+  when the base moved since the list.
+- The `sharpen` skill, which runs only when you type its command or name it.
+  It makes one task deeper instead of bigger before you send it: what a top
+  practitioner of the task's field would do that you did not ask for, the raw
+  sources they would start from, the methods and tools they would use, and
+  what evidence beyond you and the agent would show the result right. Then it
+  rewrites your request to ask for that, with each choice an experiment can
+  settle tried with your approval and each preference left to you. It changes
+  no file and starts none of the work. The idea comes from pstack's skill of
+  the same name.
+
+- The `jetbrains-inspect` skill, which runs only when you type its command or
+  name it. It runs the code inspections of the JetBrains IDEs installed on a
+  Mac, such as WebStorm or GoLand, with no IDE window open and a temporary copy
+  of the IDE's settings. IntelliJ IDEA, Android Studio, GoLand and PyCharm open
+  a copy-on-write clone of the repository. WebStorm and DataGrip open a project
+  generated in the temporary folder, which reads the repository and leaves out
+  the folders Git ignores (except `node_modules`), the secrets folders and the
+  `.env*` and credential files. Neither the repository nor the IDE keeps any
+  trace. Its script picks one installed IDE per technology of the uncommitted
+  changes or of a named folder; with neither, it lists the folders it can
+  inspect and the skill asks which. It prints a summary of at most 8 KB, which
+  counts and leaves out the findings in files Git ignores, with the full report
+  in a folder it names. Its own profile turns off grammar and spelling checks
+  unless the project has one.
+- `git_state.py commit` refuses a new file that Git ignores, even one already
+  forced into the index, or that lies in `_support/workspace/`,
+  `_support/evidence/` or a top-level `evidence/` folder that no `.gitignore`
+  negation un-ignores, and says where such work material stays. Edits and
+  deletions of files the repository already holds still pass. The `git-commit`
+  leaf adds that no ignored path is staged, such as with `git add -f`.
+- The session auditor gains two criteria for the browser windows a session
+  shows. `visible_browser_outside_user_window` fails an `agent-browser`
+  window opened on a session other than the user's `tryit-` one, a
+  Playwright launch with a window, and a child's brief that tells it to open
+  one. `checks_in_visible_browser` fails a capture or a viewport or device
+  setting sent to a visible window, the user's included.
+- A `monorepo` skill converts several repositories into one monorepo. Its
+  script, `monorepo.py plan`, reads each origin without changing it and
+  reports its ecosystems, packages, publication signals, tags, branches,
+  uncommitted work, submodules, LFS, CI files and the secret names its CI
+  uses, plus the package names, tags and dependency ranges that collide
+  between repositories, the viability conditions it can answer, and the
+  import commands: with Git history (`git filter-repo`, every tag prefixed
+  `<name>-`) or as a copy with provenance. Its references set the import,
+  the workspaces of pnpm, npm, Yarn, Go, uv and Dart/Flutter, CI by path
+  with one aggregate required check, and the retirement of the origins,
+  each effect on them asked in the effects round. The viability test of
+  `project-layout/references/migrate.md` drops its fourth condition, that
+  consolidating need no merge of Git history, since importing the history
+  is now a choice of each conversion.
+
+- A Go rule, `hive-core/principles/go.md`, read before writing or reviewing
+  `.go` code. It holds only judgment that the compiler, `go vet`, `gofmt`
+  and staticcheck cannot check (error context and `%w`, sentinels or error
+  types, interfaces declared by their consumer, context and goroutine
+  ownership, zero values, generics after the second type). A repository's
+  linter and formatter configuration and contributing docs win over it, and
+  so do the rules of its `CODING_STANDARDS.md` when it has one.
+  The principles index and `hive-typescript` link it, and it keeps the same
+  4,000-byte budget as `hive-typescript` (#553).
+
+- `hive view restart` restarts the local viewer on the same port and state
+  directory with the same access token, so tabs already open keep working
+  without `hive view open`; `hive view stop` followed by `hive view start`
+  still issues a new token. The viewer page retries a read that cannot reach
+  the server for about four seconds before reporting it unreachable, and drops
+  its token only on a 403 (#356).
+
+- The status report of `hive-mode` (its ticket-status playbook) shows a
+  stability line from the new `stability.py`: over the last 90 days of the base
+  branch, how many integrations were reverted after merge and how many fix
+  integrations reworked files another integration changed up to 7 days earlier,
+  beside the same share for the previous 90 days. A merge, a squashed pull
+  request or a run of direct commits pushed together counts as one integration.
+  It reads only local Git history. Reverts whose target had not reached the
+  base before their own integration, or that name no commit Git can find, are
+  counted apart. `--full` lists each pair.
+- `go run ./tests/pilot --audit-session` reports `gate_answers`: per kind of
+  stop (delivery, review, security review, validation, effects, findings,
+  decision, route, other), how many questions were asked, answered with an
+  option and answered with the recommended one, and how long the user waited,
+  counting question cards and the rounds and next-step blocks written in text.
+  A wait is null when the transcript has no time per line, and `all_stops`
+  counts each stop once. Grok 2.x transcripts carry no time per line, so their
+  waits are always null, and Grok card answers are not read: they show as
+  `answers_unread`, not as zero answers. `--audit-gates --host <host> <sessions…>` sums the
+  sessions into one table (`--full` adds a row per session). `card_answers`
+  stays as it was.
+- The `audit-harness` skill has a prose pruning mode. It counts which guidance files Claude Code and Codex
+  sessions opened (`guidance_reads.py`, over the new shared
+  `transcripts.py`), classifies each claim of the agent prose, offers a pruning
+  run as a costed effect and, through the new `budget` outcome, writes a byte
+  budget with a CI step (`prose-budget.sh`, pasted inline) so the prose does not
+  grow back. The skeleton that `audit-comments`, `audit-tests` and this mode share
+  now lives in the `cleanup-audit` rule leaf, and the `hive-write-ledger` role
+  serves the prose lanes too.
+- The desktop viewer puts capture previews first and marks the current
+  revision for each view or flow. Reviewers can keep an older capture open
+  during updates and manage archived work from labeled controls.
+- Form validation: a plan now settles each form field's limits (required,
+  type, maximum length of every text, range and order between related fields),
+  the server enforces the same values and names the field in its validation
+  error, and the UX review judges five new measured checks of a form, such as
+  an error shown at its field and a connection message only when no response
+  arrived.
+- The `deterministify` skill, adapted from Codely's agent-harness (MIT):
+  only when you type its command or name it, it turns a repository's written
+  and mined conventions into lint rules and tests with a baseline that only
+  shrinks. It works on a branch of its own and makes one local commit per
+  convention without asking the delivery question, even under `hold`; it
+  pushes nothing.
+- Claude Code question cards keep Hive's option labels. A user-scope install
+  registers a `PreToolUse` hook for the question tool: when an option lacks its
+  `A - ` letter, or a single choice does not mark its first option alone with
+  `(★)`, the card is sent back to the agent with how to fix it before you see it.
+  Run `hive update` and restart open sessions. Grok runs the same entry for its
+  `ask_user_question`; that it denies there is not measured yet.
+- `create-report` prints a quote, a short commercial proposal, a status or
+  delivery report, an architecture document or an audit report as a PDF laid out
+  for its type. It asks in one round for what is missing, and writes no PDF while
+  a check of the printed result fails.
+  You get the PDF, its content file, a message to send with it, the figures and
+  dates in it that no source says, with where they come from, and the figures,
+  codes and dates of the sources that it leaves out. When it cites the rules of a
+  requirement document, you also get the ones that do not exist or were
+  cancelled. It uses a Chromium-family browser already installed (131 or later
+  for the page footer) and installs nothing. Pages are Letter, or A4 on request.
+- Brand profiles for those documents. A profile in `~/.config/hive/brands/`,
+  saved only when you accept it, puts your logo and colors on them. Without
+  one, a document prints in neutral colors with the issuer's name.
+
+### Removed
+
+- `hive-build-backend`, `hive-build-infra` and `hive-write-tests`, merged
+  into the new role `hive-build-code`, which writes server code, tests, CI
+  and infrastructure configuration with every step of the three. An update
+  removes the three roles from every host. Migration: a brief or project
+  file that names one of them names `hive-build-code` instead; a model
+  override set with `hive models set` on one of them no longer applies, so
+  set it again on `hive-build-code`; the `ops` group of `hive models` no
+  longer exists, so `--group ops` is refused.
+- `create-prd`'s `scripts/render_pdf.py`, replaced by
+  `create-report`'s `scripts/print_prd.py`, which takes the same Markdown file
+  and the same `--browser`. Migration: `--out` now names a folder, since it
+  writes two PDFs, and the page is Letter unless `--paper a4` is given.
+
+### Fixed
+
+- `hive view work` follows one session through several folders of the same
+  project, such as a checkout and its worktrees. Opening a work again from a
+  second folder used to leave a step that nothing could settle, and two of them
+  blocked every new publication on the machine. The journal it writes has a new
+  version that `hive` 0.10.2 and earlier cannot read (#698).
+- The viewer's page is built with vite 8.3.8 and Rolldown 1.2.19, past
+  CVE-2026-140097. The defect is in vite's development server, which an
+  installed Hive does not run (#798).
+- `git_state.py commit` makes the first commit of a new repository: it
+  scanned the paths against `HEAD`, which does not exist before that commit,
+  so it failed instead of committing.
+- `git_state.py commit` reads an added line that starts with `++` as content
+  instead of a file header, and refuses the commit when gitleaks times out or
+  exits with an error, which it used to count as a clean scan.
+- `git_state.py commit` scans for secrets what it adds to a file without a text
+  diff, such as an image, a PDF or a path marked `-diff` in `.gitattributes`. It
+  used to commit such a file without scanning it.
+- `git_state.py commit` commits a new file with an accent or a quote in its name,
+  which used to fail with `pathspec … did not match any files`.
+- `git_state.py` and the `project-layout` planner read the history right when
+  `log.showSignature` is on. They used to take what gpg prints for part of a
+  commit or for the date of a folder.
+- The guidance no longer mentions sbx sandboxes: the plan copy for a sandbox
+  is gone from the plan record, the child brief and git-workflow.
+- The close's branch cleanup no longer keeps a worktree only because Docker
+  Desktop's VM still holds files a container once mounted from it: that VM
+  keeps them open until Docker Desktop restarts. A worktree that a container,
+  running or stopped, mounts stays pending as `container mounts worktree:
+  <names>`, since Docker recreates a deleted mount source when the container
+  starts, and the close asks whether to recreate a container the work did not
+  start from the main checkout. A worktree another process holds is kept as
+  before, and the reason now names each process and its ID.
+- `hive view stop` and `hive view restart` no longer signal the process ID in
+  `server.json`, which another process could reuse between the health check
+  and the signal. They ask the viewer to stop through `POST /api/shutdown`,
+  authenticated by the viewer token without a browser origin and naming that
+  process ID, so a server that replaced it refuses; when the request fails,
+  nothing is signalled. A viewer started by an earlier binary, which does not
+  announce the endpoint, still gets SIGTERM (#356).
+- `hive update --source` archives the commit without running the filter
+  drivers, such as Git LFS, that the checkout's `.gitattributes` and Git
+  configuration name, so no smudge or process command from the checkout runs
+  and a failing required filter no longer stops the update. Its Git calls now
+  stop after 2 minutes with `git timed out after 2m0s` instead of blocking.
+- Printing a requirement document no longer reports a complete PDF as a failure
+  under load. Headless Chrome made its own requests to Google hosts
+  during a render, and its shutdown then waited on the network until Chrome's
+  10-second teardown watchdog killed it with exit 2. The browser now sends
+  every request to a closed local port and runs with component updates off, so
+  it reaches no remote host unless a managed browser policy sets its proxy; a
+  test reads the browser's network log and fails on any remote contact.
+- `hive view work reconcile` reports `session_file_unreadable` when reading the
+  tail of a Claude Code transcript larger than the read limit fails while it
+  skips the cut first line, instead of reporting the session reconciled with no
+  tasks. A tail with no complete line still reads as no tasks. The test that
+  rejects unbounded line reads now also scans `integrations/` and rejects
+  `ReadString` as well as `ReadBytes`; the installer's interactive prompt,
+  which reads what a person types, is its one named exception.
+- `project-layout` undo no longer stops with a traceback, nor moves a row back
+  over or into what was created at its old path after apply. A move it cannot
+  reverse, a folder it cannot recreate and a rewritten file it cannot write are
+  reported as conflicts, the undo record is kept, and the rest is undone. A
+  folder holding a row that stays, and the references to its new path, stay
+  with it. The record marks each step undone, so running undo again once the
+  conflict is cleared finishes only what is left, and the summary counts only
+  what was undone.
+- The Pi timeout tests and the `get-hive.sh` signal tests no longer fail under
+  the load of the full `go test ./...`. The Pi tests run again with a longer
+  deadline, up to 9.3 s in all, only when `child.pid` is missing after the
+  timeout; the fake `mv` of the signal tests waits for a release file instead of
+  exiting after a fixed second (#276).
+- The `hive doctor` project test that checks the repository's files are left
+  unchanged no longer fails under load. The test repositories of `tooling/cli`
+  and `tests/pilot` turn off Git's automatic maintenance, which a commit (and,
+  in `tests/pilot`, a push to a fixture remote) started in the background and
+  which kept writing under `.git` while a test compared or removed the files,
+  and their git no longer reads the developer's global Git configuration.
+- The `hive view work` tests that kill a command mid-send no longer fail under
+  load. Their test child sends `SIGKILL` to itself, which on macOS can return
+  before the process ends, and the child went on to record the viewer's
+  response; the child now blocks until the signal ends it. A child stopped at
+  its deadline no longer counts as killed. `hive view work` itself is
+  unchanged: its publisher journal was already written before each request.
+- `get-hive.sh` refuses a redirect whose URL carries userinfo (`user@host`) on
+  any hop, also on Linux, where curl 8.5 drops it from the final URL the script
+  checked, and in an intermediate hop, which no `curl` reported. It now follows
+  redirects one at a time and checks each hop's `Location` (HTTPS, an allowed
+  host, no userinfo) before requesting it, at most 5 redirects, so a refused
+  hop, including a disallowed host in the middle of the chain, never receives
+  a request, nor userinfo sent as `Authorization: Basic` (#543).
+- `hive view work sync` rejects a declaration that names a withdrawn task
+  (`task_not_found`) or a task with no segment in the declared stage
+  (`task_segment_not_found`) before it writes anything; it used to write the
+  stage first.
+- `hive view work sync` runs every step of a declaration first on a copy of the
+  work in memory, with the checks the real step runs, and writes nothing when
+  one rejects it. A blocked task moved without a resolution, a segment assigned
+  to another producer (`segment_assignee_required`), a new task in a work with a
+  plan (`confirmed_plan_revision_required`), the 100-task limit, and a stage end
+  rejected with `lead_required`, `stage_start_required`,
+  `previous_stage_only_for_reentry` or `active_stage_required` used to arrive
+  after the stage, new tasks or earlier task moves were written; each keeps its
+  code. A new task declared in a stage whose latest occurrence is finished,
+  without `--previous-stage`, is now rejected with `active_stage_required`
+  instead of being registered and failing the read-back with
+  `readback_mismatch`. Rules only the viewer server applies, such as
+  `reentry_binding_required` and event capacity, are still checked when the step
+  is sent.
+- `hive view work sync` with `--previous-stage`, a state that does not end the
+  stage and `--close` now writes the new occurrence and completes it as it closes
+  the work. It used to write the new occurrence and the task moves and then fail
+  at the close with `previous_stage_only_for_reentry`, leaving the occurrence
+  open: such a work is finished with `hive view work close`.
+- Retrying a `hive view work sync --previous-stage <id> --close` whose process
+  died after it wrote the new occurrence now goes on from that occurrence and
+  closes the work, from the command line and from the queue. The retry used to
+  fail with `previous_stage_only_for_reentry`, or with
+  `explicit_stage_predecessor_required` once the close had completed the
+  occurrence, and the queue dropped it as rejected, so the work never closed.
+- Retrying a `hive view work stage --previous-stage <id> --state in_progress`
+  whose process died after it wrote the new occurrence now answers `unchanged`
+  while the latest occurrence follows `<id>`, is in progress and keeps the
+  declared summary, whichever session wrote that occurrence. It used to fail with `previous_stage_only_for_reentry`. The
+  retry is still rejected when that occurrence is in another state or ended,
+  when another occurrence followed it, or when its summary differs.
+- Retrying a `hive view work sync --previous-stage <id>` whose new occurrence
+  is still active is now rejected with `previous_stage_only_for_reentry`, and
+  writes nothing, when its `--summary` differs from the summary that
+  occurrence holds, such as one edited after the first run, as
+  `hive view work stage` does. It used to answer `updated` and write the
+  declared `--summary` over the occurrence's. A retry without `--summary`, or
+  with the summary the occurrence holds, still goes on from that occurrence.
+- Retrying a `hive view work sync --previous-stage <id>` whose new occurrence
+  already ended in the declared state is also rejected with
+  `previous_stage_only_for_reentry`, and writes nothing, when its `--summary`
+  differs from the summary that occurrence holds. It used to fail with
+  `stage_start_required`. A session that is not the lead gets the rejection it
+  got before, such as `lead_required`. As before, a queued `sync` rejected when
+  sent sends none of its steps, its tasks and `--close` included: declare again
+  what still applies.
+- The close of a `hive view work sync` with `--previous-stage` records
+  `Work completed` or `Work abandoned` as the closure's summary and result,
+  instead of the declaration's `--reason`, which says why the stage reopened.
+  Every other `sync --close` still records its `--reason`.
+- `project-layout` undo no longer leaves an empty folder behind when a plan moved
+  a folder and another row into a new subfolder of its destination: the folder
+  apply created is removed wherever undoing the outer move carried it.
+- The scripts that read an audited project's Git state (`local_instructions.py`,
+  `check_layout.py`, `plan_layout.py`) no longer run a command the project's
+  `core.fsmonitor` setting names, and the prose budget check rejects a budget of
+  16 or more digits instead of passing the file.
+- The `project-layout` planner no longer rewrites a path written after a git
+  ref (`archive/<tag>:<path>` or `<commit>:<path>`). Replanning after a
+  citation was repointed to the archive tag turned it into a path the tag does
+  not hold; `verify` still reads those paths to report a ref that holds nothing.
+- Grok Build 2.x (the unified channel) keeps its sessions under
+  `~/.grok/agent-host/`, which Hive did not read. The harness audit and
+  `hive time` now read those sessions next to the 1.0.x ones; `hive time` reports
+  `partial` for a 2.x session, since it records no time per tool call, and the
+  audit needs the `sqlite3` command to read tool results. The viewer finds a 2.x
+  session by its ID. Grok's read-whole hook now also matches `Read`, the file tool
+  of the Cursor preset (run `hive update` and restart Grok sessions). When
+  `cursor-agent` runs Grok Build (`cursor-agent update --channel grok`),
+  `hive doctor` and the CLIs view say so and that Hive reaches it through the Grok
+  install, and the Cursor model list shows Grok's models.
+
 ## [0.10.2] - 2026-12-03
 
 ### Changed

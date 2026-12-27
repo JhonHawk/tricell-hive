@@ -1,12 +1,10 @@
 # How a message ends
 
-Read before ending a message that reports, hands over or closes, or offering a single action. The action is one that changes no repository file.
-
-Each row below ends a message differently. Every message that closes work ends with the waiting line, whichever row it takes.
+Read before ending a message that reports, hands over or closes, or offering a single action.
 
 | Way of ending | It ends with |
 | --- | --- |
-| Analysis, explanation, review or diagnosis the user asked for without asking for a change | Its findings, then [the reply block](#the-reply-block); it recommends no flow the user did not ask for, and when the findings confirm a defect in the current project, one reply fixes it. |
+| Analysis, explanation, review or diagnosis the user asked for without asking for a change, not one made on the way to approved work or an objective, which [waits](../build/background-wait.md#the-users-objective) covers | Its findings, then [the reply block](#the-reply-block); it recommends no flow the user did not ask for, and when the findings confirm a defect in the current project, one reply fixes it. |
 | Assessment of a ticket the user picked for research | When the findings confirm work the ticket asks for, [the next-step block](#the-next-step-block) toward `flow-plan`, or `flow-build` for a small understood change ([proportionality](../plan/proportionality.md)), unless the design stage of [hive-mode](../../hive-mode/SKILL.md) sends it to its own block; otherwise as the first row. |
 | Hand-over to another flow | [The next-step block](#the-next-step-block). |
 | Explicit close | The report, then [the close footer](#the-close-footer), then the waiting line of [questions](questions.md) «Format». |
@@ -48,7 +46,7 @@ Command syntax by host, for the next-step block: `/flow-x` in Claude Code, Grok,
 
 Offer a flow's command only when the next step needs that flow's procedure: an investigation, a design in Figma, a plan, a requested close, or a change to the repository's files with its delivery. No flow needs a ticket: when the work has none, the command's argument is a short description of the work or its plan file, never a placeholder, and a ticket is proposed only as [scope changes](../plan/scope-changes.md) sets.
 
-A reply to this block or a typed command starts the named flow. Exceptions: [same-turn continuations](#same-turn-continuations) and fixes sent by a findings round or the close footer. Use the question tool for decisions inside a flow: scope, design, delivery, review, validation and findings.
+A reply to this block or a typed command starts the named flow. Exceptions: [same-turn continuations](#same-turn-continuations) and fixes sent by a findings round or the close footer.
 
 Add compacting first as one of the block's replies in two cases:
 
@@ -74,12 +72,14 @@ B - <reply>
 <waiting line>
 ```
 
-It recommends closing, unless an open finding is P1 or higher or a plan is in progress (continue it); with no item pending and neither case, the heading is **▶ D<n> — Closed**, with no reason or `(★)`, or **▶ Closed** alone when no reply applies. Its replies, each only when it applies:
+It leaves out, except **Close**, each reply the delivery report or a findings round offered.
+
+It recommends closing, unless an open finding it still offers is P1 or higher or a plan is in progress (continue it); with no item pending and neither case, the heading is **▶ D<n> — Closed**, with no reason or `(★)`, or **▶ Closed** alone when no reply applies. Its replies, each only when it applies:
 
 - **Close:** runs only the identified work's pending close items, as [close modes](../close/close-modes.md) sets.
 - **Resolve findings now**, naming them, such as "resolve H2 and H3 in this branch": they enter `flow-build` on the work's branch, with its checks and the review [review findings](../review/review-findings.md) «Fixing findings after the round» sets, or `flow-plan` when the fix is not a small understood change.
-- **See the findings**, only while a finding the sorting of [review findings](../review/review-findings.md) leaves to the user has no answer, with their count and highest severity: it shows the table and the round of [findings at the close](../close/close-report.md#findings-at-the-close).
-- **Turn a candidate into a mechanism**, naming it, only for a candidate whose record counts two sessions or more; it enters `flow-build` as **Resolve findings now** does.
+- **See the findings**, only while a finding [review findings](../review/review-findings.md) asks on its own or puts in the ticket proposal has no answer, with their count and highest severity: it shows the table and the round of [findings at the close](../close/close-report.md#findings-at-the-close).
+- **Turn a repetition into a mechanism**, naming it, only for a repetition whose record counts two sessions or more; it enters `flow-build` as **Resolve findings now** does.
 - **Find the next ticket**, run only when the user picks it, as [Find the next ticket](../../hive-mode/playbooks/ticket-status.md#find-the-next-ticket) sets.
 - **Continue** with what remains, such as the next phase of a plan in progress.
 - **Offer a `create-report` page**, as [close report](../close/close-report.md#close-report) sets.
@@ -92,7 +92,8 @@ These routes and an explicit [E2E grant](../../flow-build/references/e2e-coordin
 - Research into `flow-build`, when the user's own request asked for a change and named it with its target, not whether or how to make one, and research finds it a small understood change ([proportionality](../plan/proportionality.md)), unless it recommends the create-design stage for a new screen.
 - Research into create-design, for a request whose deliverable is the design, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
 - Research into [create-prd](../../create-prd/SKILL.md), for a request whose deliverable is a requirement document, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
+- Each step of an approved [route](../../flow-plan/references/route.md), through verify, deploy and the tasks of the next step, until its end point; a route not yet approved starts no build.
 - Build into verify, as [flow-build](../../flow-build/SKILL.md) step 5 sets.
-- Plan into build, after the plan's summary, when the user's own message asked beforehand to build after the plan without stopping, or [unattended delegation](../../unattended-delegation/SKILL.md) is active and its objective reaches the build.
+- Plan into build, after the plan's summary, when [unattended delegation](../../unattended-delegation/SKILL.md) is active and its objective reaches the build, or when no round of the plan is unanswered, no prerequisite is missing but those the user accepted starting without, no message of the user asked to stop before the build, and either the user's own message asked beforehand to build after the plan, or the work's request asked for a change as the «Research into `flow-build`» line tests it and the plan came by hive-mode's route, not from a request for a plan or a `flow-plan` command no block offered. The summary then says that the build starts on its criteria and that a correction stops it.
 
 Typing a flow's command loads that skill whole for that flow, and a flow or skill entered by continuation is read whole before its first step.

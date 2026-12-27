@@ -259,7 +259,7 @@ func TestStateWithHostHooksIsNewerThanVersion6AndV6Migrates(t *testing.T) {
 	if got.Version != stateVersion || len(got.HostHooks) != len(st.HostHooks) {
 		t.Fatalf("migrated state: version %d, %d host hook records", got.Version, len(got.HostHooks))
 	}
-	if len(hiveCommands(t, hp.claude, "claude")) != 7 {
+	if len(hiveCommands(t, hp.claude, "claude")) != 8 {
 		t.Fatal("the migration changed the hook entries")
 	}
 }

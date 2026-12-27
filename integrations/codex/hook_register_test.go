@@ -13,7 +13,7 @@ func TestSessionEventsFileNeverRegistersTheStopEvents(t *testing.T) {
 	if f.Path != filepath.Join(home, ".codex", "hooks.json") || f.Word != "codex" || f.Flat {
 		t.Fatalf("file = %+v", f)
 	}
-	want := map[string]bool{"SessionStart": true, "UserPromptSubmit": true, "SubagentStart": true, "SessionEnd": true}
+	want := map[string]bool{"SessionStart": true, "UserPromptSubmit": true, "SubagentStart": true, "SessionEnd": true, "PreToolUse": true}
 	if len(f.Events) != len(want) {
 		t.Fatalf("events = %v", f.Events)
 	}

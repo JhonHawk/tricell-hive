@@ -1,9 +1,9 @@
 ---
 name: "hive-build-mobile"
 description: "Implement mobile app changes in the repository's existing stack, such as Flutter, Expo or React Native, Kotlin Multiplatform, native Android or native iOS, and verify them on the device or emulator the brief assigns. Use for mobile screens, platform code and shared mobile logic whose interface is settled."
-model_profile: "execution"
+model_profile: "reasoning"
 access_profile: "implement"
-effort_claude: "medium"
+effort: "medium"
 ---
 
 # hive-build-mobile

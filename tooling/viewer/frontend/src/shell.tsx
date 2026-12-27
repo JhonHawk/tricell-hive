@@ -423,15 +423,17 @@ function Navigation({
         <SidebarGroup>
           <div className="flex items-center justify-between gap-2">
             <SidebarGroupLabel>{copy.projects}</SidebarGroupLabel>
-            <ActionButton
-              label={showArchived ? copy.hideArchived : copy.showArchived}
-              variant="ghost"
-              aria-pressed={Boolean(showArchived)}
-              disabled={!onShowArchivedChange}
-              onClick={() => onShowArchivedChange?.(!showArchived)}
-            >
-              <Archive aria-hidden />
-            </ActionButton>
+            <div className="lg:hidden">
+              <ActionButton
+                label={showArchived ? copy.hideArchived : copy.showArchived}
+                variant="ghost"
+                aria-pressed={Boolean(showArchived)}
+                disabled={!onShowArchivedChange}
+                onClick={() => onShowArchivedChange?.(!showArchived)}
+              >
+                <Archive aria-hidden />
+              </ActionButton>
+            </div>
           </div>
           <SidebarGroupContent>
             <div className="flex flex-col gap-2 p-2">
@@ -443,6 +445,18 @@ function Navigation({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="hidden self-start lg:inline-flex"
+                aria-pressed={Boolean(showArchived)}
+                disabled={!onShowArchivedChange}
+                onClick={() => onShowArchivedChange?.(!showArchived)}
+              >
+                <Archive aria-hidden />
+                {showArchived ? copy.hideArchived : copy.showArchived}
+              </Button>
               {query && !normal.length && (
                 <div role="status" className="flex flex-col items-start gap-2">
                   <p className="text-sm text-muted-foreground">{t.noMatches}</p>
@@ -594,6 +608,7 @@ export function ViewerShell({
 }: ViewerShellProps) {
   const selected =
     sessions.find((session) => session.id === selectedId) ?? selectedSession;
+  const PageTitle = sessionHeader ? "span" : "h1";
   const [preferences, setPreferences] = useState(readNavigationPreferences);
   const previousDestination = useRef<{ id?: string; key?: string }>({});
   useLayoutEffect(() => {
@@ -703,12 +718,25 @@ export function ViewerShell({
         <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 md:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <SidebarTrigger type="button" aria-label={copy.navigation} />
-            {/* Without a session header, the page title is the only heading. */}
-            {sessionHeader ? (
-              <span className="font-medium">{copy.walkthroughs}</span>
-            ) : (
-              <h1 className="font-medium">{copy.walkthroughs}</h1>
-            )}
+            <PageTitle className="min-w-0 font-medium">
+              <span className={selected ? "lg:hidden" : undefined}>
+                {copy.walkthroughs}
+              </span>
+              {selected && (
+                <span className="hidden min-w-0 items-center gap-2 lg:flex">
+                  <span className="font-normal text-muted-foreground">
+                    {copy.projects}
+                  </span>
+                  <ChevronRight
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span className="truncate" title={selected.project}>
+                    {selected.project}
+                  </span>
+                </span>
+              )}
+            </PageTitle>
           </div>
           <Badge variant="outline">{copy.readOnly}</Badge>
         </header>

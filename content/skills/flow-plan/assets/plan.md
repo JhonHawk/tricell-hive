@@ -1,12 +1,12 @@
 # <TICKET, or the work name without a ticket> — <one-line title>
 
-<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**` and `**Risk:**`, and the headings `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
+<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**`, `**Risk:**` and `**Execution:**`, and the headings `## Prerequisites`, `## Route`, `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
 
 | Field | Value |
 | --- | --- |
 | Status | <Draft · Ready for flow-build · In build · Completed> |
 | Tracker | <ticket link · state · priority · related tickets, or none> |
-| Git | <repository, base branch and commit, proposed branch> |
+| Git | <repository, base branch and commit, proposed branch; the worktrees, the branch and the changes not of this work that `git worktree list` and `git status` showed, with the date> |
 | Playbook | <the playbook `hive-mode` opened, such as bugfix or feature, or none> |
 
 ## Decisions
@@ -30,7 +30,7 @@ rule: <the rule> · screen <name, or none> · <status> · found by <drawer | rev
 
 ## Objective
 
-<What happens today, and what happens when the change is done.>
+<What happens today, and what happens when the change is done. Any objective the user stated, quoted, or the answer that approved the route, with its date, as the waits leaf sets.>
 
 ## Scope and acceptance
 
@@ -43,15 +43,28 @@ rule: <the rule> · screen <name, or none> · <status> · found by <drawer | rev
 
 ## Prerequisites
 
-<!-- What the build needs from outside the repository, such as an API key, an account, an access grant or data. Never write a secret's value: name where it is stored. When there are none, keep only the next line. -->
+<!-- What the build needs from outside the repository, such as an API key, an account, an access grant or data. Never write a secret's value: name where it is stored. With a route, `accepted:` and the ID of the user's answer, such as `D4`, marks one they chose to start without. When there are none, keep only the next line. -->
 
 None: the build needs nothing from outside the repository.
 
 - [ ] <what is needed> · owner: <who provides it> · needed by: <T<n>>
 
+## Route
+
+<!-- Only when the route reference of flow-plan applies; delete the section otherwise. Keep this heading and the field names in English: `scripts/tasks.py status-set` reads them. -->
+
+**End point:** <where the result is real, with the observation that shows it>
+
+- [ ] S1 — <the state once it is done> · on: <target> · permission: <none, or delivery and each scope of ## Effects by name, separated by commas> · unknown: <none, settled <date>, or T<n>> · check: <the observation that shows it, with the limit it accepts>
+- After: <environment after the end point> · needs: <key, quota, migration, or nothing>
+
 ## Verified context
 
 <What was read and observed before planning, with paths, commits and dates.>
+
+<!-- One line per consumer of a contract, stored field, symbol or rule text the change alters that was read and is unaffected, as flow-plan step 1 sets; an affected consumer goes in a task's `Locations:` instead. -->
+
+- <consumer, as path:line> · <the search command that found it> · read, unaffected · <date>
 
 <!-- Only when the approach reads or changes an external system: one line per external fact, as the external-facts leaf sets; a fact no read-only read could show is written as not measured, with the task that meets it first. -->
 
@@ -63,11 +76,11 @@ None: the build needs nothing from outside the repository.
 
 ## Effects
 
-<!-- One line per class of effect asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per class. -->
+<!-- One line per scope asked in the plan's effects round. Keep this heading in English: flow-deploy looks for it. When the plan foresees no effect on an external system, keep only the `None:` line; otherwise delete it and keep one line per scope. Keep `warnings:`, `growth:` with `extend` or `stop`, `held:` with the warned effects the user keeps for their moment, and `answer:` with `approved`, `refused`, `delegated` (only under unattended delegation) or `unanswered`, in English: `scripts/tasks.py status-set` reads them. -->
 
 None: the tasks take no effect on an external system.
 
-- <class of effect> · target: <account, repository or environment> · ceiling: <amount, or 0> · tasks: <T<n>> · answer: <approved, refused or unanswered, with the decision ID and letter when answered>
+- <scope> · target: <account, repository or environment> · includes: <kinds of action> · warnings: <each warned effect, or none> · held: <none, or each warned effect held> · ceiling: <amount, or 0> · growth: <extend or stop> · tasks: <T<n>> · answer: <approved, refused, delegated or unanswered, with the gate ID and letter when answered>
 
 ## Delivery
 
@@ -81,11 +94,11 @@ None: the tasks take no effect on an external system.
 
 **Decisions.** <Each design decision with its options, the one chosen and why. Contracts, data shapes, components and how they connect.>
 
-**UI.** <Only for a change to a screen: the pattern, where each action goes and its weight, the states (loading, empty, error, permissions) and an ASCII sketch of the region, or the record of its approved example.>
+**UI.** <Only for a change to a screen: the pattern, where each action goes and its weight, the states (loading, empty, error, permissions, invalid input), each field's limits and an ASCII sketch of the region, or the record of its approved example.>
 
 **Copy.** <Only when the change adds or changes text people read: each text, in every language the product ships.>
 
-**Impact.** <What uses what changes, found by searching its literal values and callers, and whether it touches production.>
+**Impact.** <Whether the change touches production and who it reaches; what uses what changes is in `## Verified context` and the tasks' `Locations:`.>
 
 **Recovery.** <How to undo the change, and what cannot be undone.>
 
@@ -130,7 +143,7 @@ None: the tasks take no effect on an external system.
 | Tests of each task | When the task closes, locally | The task's command passes | Covered by the implementation |
 | Full suite | Right before each push, locally (at the end under `hold`) | <command> | Covered by the implementation |
 | UI check | Final candidate, locally | <viewports, themes, reviewer> | Covered by the implementation |
-| Code review | Final candidate, before the push or the validation stop | <mechanism> | The review answer |
+| Code review | Final candidate, before the push or the validation stop | <mechanism, and its depth: none, one or two reviews> | The review answer |
 
 <The human walk, when the delivery stops for validation: the stack to serve, the account, and the steps.>
 

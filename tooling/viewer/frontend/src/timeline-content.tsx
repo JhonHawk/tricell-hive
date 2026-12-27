@@ -10,6 +10,7 @@ import {
   Flag,
   GitBranch,
   GitPullRequest,
+  History,
   Images,
   MessageCircle,
   MessageSquare,
@@ -19,7 +20,13 @@ import {
   Smartphone,
   X,
 } from "lucide-react";
-import { type ComponentType, type ReactNode, useRef, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Alert,
   AlertAction,
@@ -52,17 +59,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  isSafeTimelineArtifactURL,
-  type TimelineArtifact,
-  type TimelineEvent,
-  type TimelineEventKind,
-  type TimelineImageRef,
-  type TimelineSessionResponse,
-  type TimelineView,
+import type {
+  TimelineEvent,
+  TimelineEventKind,
+  TimelineSessionResponse,
+  TimelineView,
 } from "./timeline-contract";
 import {
   localViewerLabel,
@@ -76,6 +87,11 @@ import {
   type TimelineDocumentLoader,
   TimelineDocuments,
 } from "./timeline-documents";
+import {
+  EvidenceSummary,
+  evidenceCopy,
+  viewCaptures,
+} from "./timeline-evidence";
 import {
   distinctCaptions,
   eventBodyTexts,
@@ -95,6 +111,25 @@ import {
   TimelineWaitRow,
   timelineStateColor,
 } from "./timeline-tasks";
+
+import {
+  projectViewRevisions,
+  type ViewRevision,
+  viewRevisionKey,
+  viewRevisionTitle,
+} from "./timeline-view-revisions";
+
+const desktopQuery = "(min-width: 64rem)";
+
+function subscribeDesktop(change: () => void) {
+  const query = window.matchMedia(desktopQuery);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+
+function isDesktop() {
+  return window.matchMedia(desktopQuery).matches;
+}
 
 const icons: Record<
   TimelineEventKind,
@@ -122,7 +157,8 @@ type Snapshot = {
   candidates: TimelineSessionResponse["session"]["candidates"];
   event: TimelineEvent;
   view: TimelineView;
-  images: { ref: TimelineImageRef; artifact: TimelineArtifact; url: string }[];
+  images: ReturnType<typeof viewCaptures>;
+  revision?: { key: string; number: number; title: string };
   mode: "instructions" | "images";
   index: number;
 };
@@ -159,7 +195,14 @@ export function TimelineContent({
   defaultExpandedTaskIDs = [],
 }: TimelineContentProps) {
   const { session } = data;
-  const panel = useTimelinePanel({ data, lang, loadDocument, onRetry });
+  const timelineJump = useRef<HTMLButtonElement>(null);
+  const panel = useTimelinePanel({
+    data,
+    lang,
+    loadDocument,
+    onRetry,
+    fallbackFocus: timelineJump,
+  });
   const openDetail: NonNullable<TimelineContentProps["onOpenDetail"]> = (
     target,
     trigger,
@@ -168,9 +211,14 @@ export function TimelineContent({
     panel.openDetail(target, trigger);
   };
   const t = timelineCopy(lang);
+  const copy = evidenceCopy(lang);
+  const desktop = useSyncExternalStore(subscribeDesktop, isDesktop);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const captureScroll = useRef<HTMLDivElement>(null);
+  const galleryClose = useRef<HTMLButtonElement>(null);
+  const timelineHeading = useRef<HTMLHeadingElement>(null);
+  const [imageSize, setImageSize] = useState<{ url: string; label: string }>();
   const previousCapture = useRef<HTMLButtonElement>(null);
   const nextCapture = useRef<HTMLButtonElement>(null);
   const events = [...session.events].sort((a, b) => a.sequence - b.sequence);
@@ -178,47 +226,86 @@ export function TimelineContent({
   const [expandedStages, setExpandedStages] = useState<Record<string, boolean>>(
     {},
   );
+  const revisions = projectViewRevisions(events);
+  const currentStage = groups.find(
+    ({ stage }) =>
+      stage &&
+      !stage.withdrawn &&
+      stage.event_id === session.current_stage_event_id,
+  )?.stage;
+  const evidenceStage =
+    currentStage ??
+    groups.filter(({ stage }) => stage && !stage.withdrawn).at(-1)?.stage;
   const open = (
     event: TimelineEvent,
     view: TimelineView,
     mode: Snapshot["mode"],
     index: number,
-    trigger: HTMLElement,
+    trigger?: HTMLElement,
   ) => {
-    const images = view.image_refs.flatMap((ref) => {
-      const artifact = session.artifacts.find(
-        (a) => a.artifact_id === ref.artifact_id,
-      );
-      const url = data.artifact_urls?.[ref.artifact_id];
-      return artifact &&
-        isSafeTimelineArtifactURL(url, session.viewer_session_id)
-        ? [
-            {
-              ref: { ...ref },
-              artifact: { ...artifact },
-              url,
-            },
-          ]
-        : [];
-    });
-    returnFocus.current = trigger;
+    const key = viewRevisionKey(event, view);
+    const revision = key ? revisions.revisionByKey.get(key) : undefined;
+    if (trigger) returnFocus.current = trigger;
+    setImageSize(undefined);
     setSnapshot({
       sessionID: session.viewer_session_id,
       sessionVersion: session.version,
       candidates: structuredClone(session.candidates),
       event: { ...event },
       view: { ...view, steps: [...view.steps] },
-      images,
+      images: structuredClone(viewCaptures(data, view)),
+      revision: revision
+        ? {
+            key: revision.key,
+            number: revision.number,
+            title: viewRevisionTitle(revision),
+          }
+        : undefined,
       mode,
       index,
     });
   };
-  const isUpdated =
+  const desktopGallery = desktop && snapshot?.mode === "images";
+  const legacyUpdate =
+    !desktopGallery &&
     snapshot &&
     (snapshot.sessionID !== session.viewer_session_id ||
       snapshot.sessionVersion !== session.version);
+  const galleryChain =
+    snapshot?.revision && snapshot.sessionID === session.viewer_session_id
+      ? revisions.chainByKey.get(snapshot.revision.key)
+      : undefined;
+  const currentRevision = galleryChain?.current;
+  const successor =
+    currentRevision &&
+    snapshot?.revision &&
+    currentRevision.number > snapshot.revision.number
+      ? currentRevision
+      : undefined;
   const selected = snapshot?.images[snapshot.index];
+  const switchGalleryRevision = (revision: ViewRevision) => {
+    const previousArtifact = selected?.artifact.artifact_id;
+    const retainedIndex = previousArtifact
+      ? viewCaptures(data, revision.view).findIndex(
+          ({ artifact }) => artifact.artifact_id === previousArtifact,
+        )
+      : -1;
+    open(revision.event, revision.view, "images", Math.max(retainedIndex, 0));
+  };
+  const goToTimeline = (id?: string) => {
+    const node = id
+      ? document.getElementById(`timeline-event-${id}`)
+      : timelineHeading.current;
+    if (!node) return;
+    const canvas = node.closest<HTMLElement>('[data-slot="viewer-canvas"]');
+    if (canvas)
+      canvas.scrollTop +=
+        node.getBoundingClientRect().top - canvas.getBoundingClientRect().top;
+    node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+  };
   const move = (direction: number) => {
+    if (!snapshot || snapshot.images.length < 2) return;
     if (captureScroll.current?.contains(document.activeElement)) {
       const control = direction < 0 ? previousCapture : nextCapture;
       control.current?.focus({ preventScroll: true });
@@ -391,15 +478,19 @@ export function TimelineContent({
             )}
           {!event.withdrawn &&
             event.views?.map((view) => {
-              const newer = events.find(
-                (e) =>
-                  !e.withdrawn &&
-                  e.views?.some(
-                    (v) =>
-                      v.supersedes?.event_id === event.event_id &&
-                      v.supersedes.evidence_id === event.evidence_id &&
-                      v.supersedes.view_id === view.view_id,
-                  ),
+              const key = viewRevisionKey(event, view);
+              const chain = key ? revisions.chainByKey.get(key) : undefined;
+              const later =
+                chain?.revisions[
+                  chain.revisions.findIndex(
+                    (revision) => revision.key === key,
+                  ) + 1
+                ];
+              const newer = later?.event;
+              const captures = viewCaptures(data, view);
+              const captionLabels = distinctCaptions(
+                view.image_refs.map((ref) => ref.caption),
+                t.captures,
               );
               return (
                 <section
@@ -429,18 +520,12 @@ export function TimelineContent({
                     )}
                   </div>
                   <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-                    {view.image_refs.map((ref) => {
-                      const artifact = session.artifacts.find(
-                        (a) => a.artifact_id === ref.artifact_id,
+                    {view.image_refs.map((ref, index) => {
+                      const validIndex = captures.findIndex(
+                        (capture) => capture.ref === ref,
                       );
-                      const url = data.artifact_urls?.[ref.artifact_id];
-                      if (
-                        !artifact ||
-                        !isSafeTimelineArtifactURL(
-                          url,
-                          session.viewer_session_id,
-                        )
-                      )
+                      const capture = captures[validIndex];
+                      if (!capture)
                         return (
                           <p
                             key={ref.artifact_id}
@@ -449,18 +534,7 @@ export function TimelineContent({
                             {ref.caption} · {t.unavailable}
                           </p>
                         );
-                      const validIndex = view.image_refs
-                        .slice(0, view.image_refs.indexOf(ref))
-                        .filter(
-                          (r) =>
-                            session.artifacts.some(
-                              (a) => a.artifact_id === r.artifact_id,
-                            ) &&
-                            isSafeTimelineArtifactURL(
-                              data.artifact_urls?.[r.artifact_id],
-                              session.viewer_session_id,
-                            ),
-                        ).length;
+                      const { artifact, url } = capture;
                       return (
                         <figure
                           key={ref.artifact_id}
@@ -471,7 +545,7 @@ export function TimelineContent({
                             alt={
                               ref.alt ||
                               ref.caption ||
-                              `${t.captures} ${view.image_refs.indexOf(ref) + 1}`
+                              `${t.captures} ${index + 1}`
                             }
                             label={`${t.captures}: ${view.title} · ${ref.caption}`}
                             onOpen={(trigger) =>
@@ -492,16 +566,10 @@ export function TimelineContent({
                             <span
                               className="truncate"
                               title={
-                                ref.caption ||
-                                `${t.captures} ${view.image_refs.indexOf(ref) + 1}`
+                                ref.caption || `${t.captures} ${index + 1}`
                               }
                             >
-                              {
-                                distinctCaptions(
-                                  view.image_refs.map((r) => r.caption),
-                                  t.captures,
-                                )[view.image_refs.indexOf(ref)]
-                              }
+                              {captionLabels[index]}
                             </span>
                           </figcaption>
                         </figure>
@@ -595,49 +663,72 @@ export function TimelineContent({
     );
   };
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-6 pb-8">
-      <div
-        role="toolbar"
-        aria-label={t.timelineActions}
-        className="flex flex-wrap items-center gap-2"
-      >
-        <TimelineTaskRegistry
-          session={session}
+    <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-6 pb-8 lg:max-w-5xl">
+      {desktop && (!loading || events.length > 0) && (
+        <EvidenceSummary
+          stage={evidenceStage}
+          chains={revisions.chains}
+          data={data}
           lang={lang}
           onRetry={onRetry}
-          loading={loading}
-          error={error}
+          goToStage={() => goToTimeline(evidenceStage?.event_id)}
+          onOpen={(revision, index, trigger) =>
+            open(revision.event, revision.view, "images", index, trigger)
+          }
+          onOpenDocument={panel.openSummaryDocument}
         />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="self-start"
-          disabled={!events.length}
-          onClick={() => {
-            const visible = [
-              ...document.querySelectorAll<HTMLElement>("[data-event-id]"),
-            ].filter((node) => !node.closest("[hidden]"));
-            const node = session.current_stage_event_id
-              ? document.getElementById(
-                  `timeline-event-${session.current_stage_event_id}`,
-                )
-              : visible.at(-1);
-            const canvas = node?.closest<HTMLElement>(
-              '[data-slot="viewer-canvas"]',
-            );
-            if (node && canvas)
-              canvas.scrollTop +=
-                node.getBoundingClientRect().top -
-                canvas.getBoundingClientRect().top;
-            if (node) {
-              node.tabIndex = -1;
-              node.focus({ preventScroll: true });
-            }
-          }}
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2
+          ref={timelineHeading}
+          className="sr-only lg:not-sr-only lg:text-lg lg:font-semibold"
         >
-          {t.goCurrent}
-        </Button>
+          {t.timeline}
+        </h2>
+        <div
+          role="toolbar"
+          aria-label={t.timelineActions}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <TimelineTaskRegistry
+            session={session}
+            lang={lang}
+            onRetry={onRetry}
+            loading={loading}
+            error={error}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-start"
+            ref={timelineJump}
+            disabled={!events.length}
+            onClick={() => {
+              const visible = [
+                ...document.querySelectorAll<HTMLElement>("[data-event-id]"),
+              ].filter((node) => !node.closest("[hidden]"));
+              const node = session.current_stage_event_id
+                ? document.getElementById(
+                    `timeline-event-${session.current_stage_event_id}`,
+                  )
+                : visible.at(-1);
+              const canvas = node?.closest<HTMLElement>(
+                '[data-slot="viewer-canvas"]',
+              );
+              if (node && canvas)
+                canvas.scrollTop +=
+                  node.getBoundingClientRect().top -
+                  canvas.getBoundingClientRect().top;
+              if (node) {
+                node.tabIndex = -1;
+                node.focus({ preventScroll: true });
+              }
+            }}
+          >
+            {t.goCurrent}
+          </Button>
+        </div>
       </div>
       {error && (
         <Alert variant="destructive">
@@ -667,7 +758,6 @@ export function TimelineContent({
           </Button>
         </div>
       )}
-      <h2 className="sr-only">{t.timeline}</h2>
       <Timeline value={0} role="region" aria-label={t.timeline}>
         <TimelineItem
           step={1}
@@ -804,13 +894,24 @@ export function TimelineContent({
         }}
       >
         <DialogContent
-          finalFocus={returnFocus}
+          finalFocus={() =>
+            returnFocus.current?.isConnected
+              ? returnFocus.current
+              : (timelineJump.current ?? true)
+          }
           style={{
             width: "calc(100vw - 2rem)",
             maxWidth: snapshot?.mode === "images" ? "72rem" : "40rem",
           }}
           onKeyDown={(e) => {
-            if (snapshot?.mode !== "images") return;
+            if (
+              snapshot?.mode !== "images" ||
+              (e.target instanceof Element &&
+                e.target.closest(
+                  '[role="menu"], [aria-expanded="true"][aria-haspopup="menu"]',
+                ))
+            )
+              return;
             if (e.key === "ArrowRight") {
               e.preventDefault();
               move(1);
@@ -821,13 +922,132 @@ export function TimelineContent({
             }
           }}
         >
-          <DialogHeader>
-            <DialogTitle>{snapshot?.view.title}</DialogTitle>
-            <DialogDescription className="whitespace-pre-line">
-              {snapshot && timelineEventTitle(snapshot.event, lang)}
-            </DialogDescription>
-          </DialogHeader>
-          {isUpdated && (
+          <div
+            className={
+              desktopGallery
+                ? "flex flex-wrap items-start justify-between gap-2"
+                : undefined
+            }
+          >
+            <DialogHeader>
+              <DialogTitle
+                className={
+                  desktopGallery
+                    ? "flex min-w-0 items-center gap-2 lg:text-xl lg:font-semibold"
+                    : undefined
+                }
+              >
+                {desktopGallery && (
+                  <Images className="size-4 shrink-0" aria-hidden />
+                )}
+                {desktopGallery
+                  ? (snapshot?.revision?.title ?? snapshot?.view.title)
+                  : snapshot?.view.title}
+              </DialogTitle>
+              <DialogDescription
+                render={<div />}
+                aria-live={desktopGallery ? "polite" : undefined}
+                className={
+                  desktopGallery
+                    ? "flex flex-wrap items-center gap-2 text-xs"
+                    : "whitespace-pre-line"
+                }
+              >
+                {desktopGallery && snapshot?.revision ? (
+                  <>
+                    {snapshot.event.title !== snapshot.revision.title &&
+                      snapshot.event.title !== snapshot.view.title && (
+                        <span>{snapshot.event.title}</span>
+                      )}
+                    {successor ? (
+                      <>
+                        <Badge variant="outline">
+                          {copy.viewing} v{snapshot.revision.number} ·{" "}
+                          {copy.superseded}
+                        </Badge>
+                        <Badge variant="success-light">
+                          {copy.current} v{successor.number}
+                        </Badge>
+                      </>
+                    ) : currentRevision ? (
+                      <Badge variant="success-light">
+                        {copy.current} v{snapshot.revision.number}
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline">
+                        {copy.viewing} v{snapshot.revision.number}
+                      </Badge>
+                    )}
+                    {snapshot.revision.number === 1 && !successor && (
+                      <span>{copy.first}</span>
+                    )}
+                    <span>{timelineDate(snapshot.event.created_at, lang)}</span>
+                  </>
+                ) : (
+                  snapshot && timelineEventTitle(snapshot.event, lang)
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            {desktopGallery && (
+              <div className="flex flex-wrap items-center gap-2">
+                {successor && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      galleryClose.current?.focus({ preventScroll: true });
+                      switchGalleryRevision(successor);
+                    }}
+                  >
+                    {copy.showCurrent}
+                  </Button>
+                )}
+                {galleryChain && galleryChain.revisions.length > 1 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button type="button" variant="outline" size="sm" />
+                      }
+                    >
+                      <History aria-hidden />
+                      {copy.changeVersion}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuRadioGroup
+                        value={snapshot.revision?.key}
+                        onValueChange={(key) => {
+                          const revision = galleryChain.revisions.find(
+                            (item) => item.key === key,
+                          );
+                          if (revision) switchGalleryRevision(revision);
+                        }}
+                      >
+                        {[...galleryChain.revisions]
+                          .reverse()
+                          .map((revision) => (
+                            <DropdownMenuRadioItem
+                              key={revision.key}
+                              value={revision.key}
+                              closeOnClick
+                            >
+                              {revision.key === galleryChain.current.key
+                                ? copy.current
+                                : copy.superseded}{" "}
+                              v{revision.number}
+                            </DropdownMenuRadioItem>
+                          ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                <DialogCancel ref={galleryClose} variant="outline" size="sm">
+                  <X aria-hidden />
+                  {t.close}
+                </DialogCancel>
+              </div>
+            )}
+          </div>
+          {legacyUpdate && (
             <Alert variant="info">
               <AlertDescription>{t.updateAvailable}</AlertDescription>
             </Alert>
@@ -867,10 +1087,22 @@ export function TimelineContent({
                 label={t.imageFailed}
                 retryLabel={t.retry}
                 onRetry={onRetry}
-                className="mx-auto min-h-[min(8rem,25dvh)] max-w-full object-contain"
+                className={
+                  desktopGallery
+                    ? "mx-auto max-h-[65dvh] max-w-full object-contain"
+                    : "mx-auto min-h-[min(8rem,25dvh)] max-w-full object-contain"
+                }
+                onDimensions={
+                  desktopGallery
+                    ? (label) => setImageSize({ url: selected.url, label })
+                    : undefined
+                }
               />
               <p className="text-sm">{selected.ref.caption}</p>
               <p className="text-xs text-muted-foreground">
+                {desktopGallery &&
+                  imageSize?.url === selected.url &&
+                  `${imageSize.label} · `}
                 {t[selected.artifact.viewport]} · {t[selected.artifact.theme]} ·{" "}
                 {t.captured}:{" "}
                 {timelineDate(selected.artifact.captured_at, lang)} ·{" "}
@@ -894,18 +1126,23 @@ export function TimelineContent({
             <p className="text-sm text-muted-foreground">{t.unavailable}</p>
           )}
           <DialogFooter>
-            {snapshot?.mode === "images" && snapshot.images.length > 0 ? (
+            {desktopGallery && snapshot.images.length === 1 ? (
+              <span aria-live="polite" className="text-xs tabular-nums">
+                {snapshot.index + 1} / {snapshot.images.length}
+              </span>
+            ) : snapshot?.mode === "images" && snapshot.images.length > 0 ? (
               <div className="flex items-center gap-2">
                 <Button
                   ref={previousCapture}
                   type="button"
                   variant="outline"
-                  size="icon-sm"
+                  size={desktopGallery ? "sm" : "icon-sm"}
                   aria-label={t.previous}
                   disabled={snapshot.images.length < 2}
                   onClick={() => move(-1)}
                 >
                   <ChevronLeft aria-hidden />
+                  {desktopGallery && copy.previous}
                 </Button>
                 <span aria-live="polite" className="text-xs tabular-nums">
                   {snapshot.index + 1} / {snapshot.images.length}
@@ -914,19 +1151,22 @@ export function TimelineContent({
                   ref={nextCapture}
                   type="button"
                   variant="outline"
-                  size="icon-sm"
+                  size={desktopGallery ? "sm" : "icon-sm"}
                   aria-label={t.next}
                   disabled={snapshot.images.length < 2}
                   onClick={() => move(1)}
                 >
+                  {desktopGallery && copy.next}
                   <ChevronRight aria-hidden />
                 </Button>
               </div>
             ) : null}
-            <DialogCancel variant="outline" size="sm">
-              <X aria-hidden />
-              {t.close}
-            </DialogCancel>
+            {!desktopGallery && (
+              <DialogCancel variant="outline" size="sm">
+                <X aria-hidden />
+                {t.close}
+              </DialogCancel>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

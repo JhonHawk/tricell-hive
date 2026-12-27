@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	claudehost "tricell-hive/integrations/claude"
 	"tricell-hive/integrations/hostevent"
+	"tricell-hive/integrations/target"
 )
 
 const hookTestExe = "/opt/hive/bin/hive"
@@ -40,6 +42,14 @@ const thirdPartySettings = `{
       {
         "hooks": [
           { "type": "command", "command": "rex notify prompt" }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "guard check-bash" }
         ]
       }
     ],
@@ -391,5 +401,49 @@ func TestUndoRemovesDuplicateAndStaleHiveEntries(t *testing.T) {
 	}
 	if !json.Valid(un.Data) {
 		t.Fatalf("invalid JSON:\n%s", un.Data)
+	}
+}
+
+// An install made before PreToolUse existed gains it, with its matcher, on the
+// next update; the user's own PreToolUse entry stays, and the uninstall of both
+// installs gives back the original bytes.
+func TestUpdateAddsTheQuestionToolEntryToAnOlderInstall(t *testing.T) {
+	older := claudeSpec()
+	current := claudehost.SessionEventsFile(target.Config{ClaudeHome: "/home/u/.claude"})
+	first := mustEdit(t, thirdPartySettings, true, older, nil)
+	firstRec := rec(older, first.Delta)
+	second := mustEdit(t, string(first.Data), true, current, &firstRec)
+	if !second.Changed {
+		t.Fatal("the update added nothing")
+	}
+	if got := countHive(t, second.Data, current); got != len(current.Events) {
+		t.Fatalf("hive entries = %d, want %d\n%s", got, len(current.Events), second.Data)
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(second.Data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	matchers := map[string]string{}
+	for _, g := range doc.Hooks["PreToolUse"] {
+		matchers[g.Hooks[0].Command] = g.Matcher
+	}
+	if len(matchers) != 2 || matchers["guard check-bash"] != "Bash" {
+		t.Fatalf("PreToolUse groups = %v", matchers)
+	}
+	for cmd, m := range matchers {
+		if cmd != "guard check-bash" && m != claudehost.QuestionToolMatcher {
+			t.Fatalf("Hive's PreToolUse matcher = %q", m)
+		}
+	}
+	all := mergeHostHooks(&firstRec, second.Delta, current.Word)
+	if un := undoJSONHooks(second.Data, current, all); un.Skipped != "" || string(un.Data) != thirdPartySettings {
+		t.Fatalf("uninstall differs (skipped %q):\n%s", un.Skipped, un.Data)
 	}
 }

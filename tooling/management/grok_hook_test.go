@@ -110,7 +110,7 @@ func TestGrokHookInstallWritesAndRecordsTheFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(get(t, grokHookPath(o))), &f); err != nil {
 		t.Fatalf("hook is not JSON: %v", err)
 	}
-	if len(f.Hooks.PreToolUse) != 1 || f.Hooks.PreToolUse[0].Matcher != "read_file" || len(f.Hooks.PreToolUse[0].Hooks) != 1 {
+	if len(f.Hooks.PreToolUse) != 1 || f.Hooks.PreToolUse[0].Matcher != "read_file|Read" || len(f.Hooks.PreToolUse[0].Hooks) != 1 {
 		t.Fatalf("hook groups: %+v", f.Hooks.PreToolUse)
 	}
 	want := "'" + exe + "' grok-hook read-whole --skills '" + filepath.Join(o.Home, ".agents", "skills") + "'"

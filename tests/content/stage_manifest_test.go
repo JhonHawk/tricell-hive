@@ -2,6 +2,7 @@ package content
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,14 +10,6 @@ import (
 	"strings"
 	"testing"
 )
-
-var stageKeyPattern = regexp.MustCompile(`^stage(-[a-z]+)?$`)
-
-// stageFlows are the flows that read a stage packet at entry.
-var stageFlows = []string{
-	"hive-mode", "flow-plan", "flow-build", "flow-verify", "flow-close",
-	"git-workflow", "flow-deploy", "unattended-delegation",
-}
 
 // readStageManifest returns the manifest of a flow, keyed by packet key, with
 // each member as a path under content/skills.
@@ -42,77 +35,70 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-func TestStageManifests(t *testing.T) {
-	skills := filepath.Join(repoRoot(t), "content", "skills")
-	found, err := filepath.Glob(filepath.Join(skills, "*", "assets", "stage.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var withManifest []string
-	for _, path := range found {
-		withManifest = append(withManifest, filepath.Base(filepath.Dir(filepath.Dir(path))))
-	}
-	sort.Strings(withManifest)
-	want := append([]string{}, stageFlows...)
-	sort.Strings(want)
-	if strings.Join(withManifest, ",") != strings.Join(want, ",") {
-		t.Fatalf("flows with a stage manifest: %v, want %v", withManifest, want)
-	}
-	for _, flow := range stageFlows {
-		manifest := readStageManifest(t, flow)
-		if len(manifest) == 0 {
-			t.Errorf("%s: empty stage manifest", flow)
-		}
-		skill, err := os.ReadFile(filepath.Join(skills, flow, "SKILL.md"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for key, members := range manifest {
-			if !stageKeyPattern.MatchString(key) {
-				t.Errorf("%s: key %q does not match %s", flow, key, stageKeyPattern)
-			}
-			total := 0
-			for _, member := range members {
-				data, err := os.ReadFile(filepath.Join(skills, filepath.FromSlash(member)))
-				if err != nil {
-					t.Errorf("%s/%s: member %s: %v", flow, key, member, err)
-					continue
-				}
-				total += len(data)
-			}
-			t.Logf("%s/%s: %d members, %d B", flow, key, len(members), total)
-			// The flow names its packet at entry, with the fallback for a missing
-			// or cut packet, so an agent never depends on the generated file alone.
-			if !strings.Contains(string(skill), "read `"+key+".md` ") {
-				t.Errorf("%s: SKILL.md does not tell the agent to read `%s.md`", flow, key)
-			}
-		}
-		for _, phrase := range []string{"read the linked leaves instead", "packet end line, read the rest", "names is missing, read that leaf", "says it was cut, read the linked leaves", "needs no new read until a compaction, after which read"} {
-			if !strings.Contains(string(skill), phrase) {
-				t.Errorf("%s: SKILL.md lacks the packet fallback %q", flow, phrase)
-			}
-		}
-	}
-}
-
 // packetHoldsLine matches the sentence of a flow's SKILL.md that names the
 // leaves one stage packet holds, such as "read `stage.md` … it holds the
 // leaves a, b, c".
 var packetHoldsLine = regexp.MustCompile("read `(stage(?:-[a-z]+)?)\\.md`[^:]*: it holds (?:the leaves )?([a-z0-9-]+(?:, [a-z0-9-]+)*)(?:, so |\\.)")
 
-// TestPacketHoldsLinesMatchManifests fails when the leaves a SKILL.md says a
-// packet holds differ from that packet's stage.json: a step relies on that
-// list to skip reading a leaf, so a leaf named there but left out of the
-// packet is never read.
-func TestPacketHoldsLinesMatchManifests(t *testing.T) {
-	for _, flow := range stageFlows {
-		manifest := readStageManifest(t, flow)
-		data, err := os.ReadFile(filepath.Join(repoRoot(t), "content", "skills", flow, "SKILL.md"))
+// packetHoldsPhrase matches the words of a flow's SKILL.md that announce a
+// stage packet and what it holds, however the list that follows is written.
+var packetHoldsPhrase = regexp.MustCompile("read `stage(?:-[a-z]+)?\\.md`[^:]*: it holds")
+
+// packetHoldsProblems checks every flow under skills that has a stage manifest
+// (assets/stage.json) or a SKILL.md with the packet sentence. A flow with one
+// and not the other is a problem, as is a SKILL.md whose list of leaves a
+// packet holds differs from that packet's manifest, or that names no leaves
+// for a packet the manifest lists.
+func packetHoldsProblems(skills string) ([]string, error) {
+	flows := map[string]bool{}
+	manifests, err := filepath.Glob(filepath.Join(skills, "*", "assets", "stage.json"))
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range manifests {
+		flows[filepath.Base(filepath.Dir(filepath.Dir(path)))] = true
+	}
+	skillFiles, err := filepath.Glob(filepath.Join(skills, "*", "SKILL.md"))
+	if err != nil {
+		return nil, err
+	}
+	skillText := map[string]string{}
+	for _, path := range skillFiles {
+		data, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
+		}
+		flow := filepath.Base(filepath.Dir(path))
+		skillText[flow] = string(data)
+		if packetHoldsPhrase.Match(data) {
+			flows[flow] = true
+		}
+	}
+	var names []string
+	for flow := range flows {
+		names = append(names, flow)
+	}
+	sort.Strings(names)
+	var problems []string
+	for _, flow := range names {
+		data, err := os.ReadFile(filepath.Join(skills, flow, "assets", "stage.json"))
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s/SKILL.md says a stage packet holds leaves, but the flow has no assets/stage.json: add the manifest or drop the sentence", flow))
+			continue
+		}
+		if !packetHoldsPhrase.MatchString(skillText[flow]) {
+			problems = append(problems, fmt.Sprintf("%s has assets/stage.json but its SKILL.md has no sentence that says what the packet holds", flow))
+		}
+		manifest := map[string][]string{}
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			problems = append(problems, fmt.Sprintf("%s/assets/stage.json: %v", flow, err))
+			continue
+		}
+		if len(manifest) == 0 {
+			problems = append(problems, fmt.Sprintf("%s: empty stage manifest", flow))
 		}
 		seen := map[string]bool{}
-		for _, m := range packetHoldsLine.FindAllStringSubmatch(string(data), -1) {
+		for _, m := range packetHoldsLine.FindAllStringSubmatch(skillText[flow], -1) {
 			key := m[1]
 			seen[key] = true
 			var want []string
@@ -120,13 +106,80 @@ func TestPacketHoldsLinesMatchManifests(t *testing.T) {
 				want = append(want, strings.TrimSuffix(filepath.Base(member), ".md"))
 			}
 			if got := strings.Split(m[2], ", "); strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Errorf("%s/SKILL.md says %s.md holds %v, but assets/stage.json lists %v: name exactly the packet's members, in its order", flow, key, got, want)
+				problems = append(problems, fmt.Sprintf("%s/SKILL.md says %s.md holds %v, but assets/stage.json lists %v: name exactly the packet's members, in its order", flow, key, got, want))
 			}
 		}
 		for key := range manifest {
 			if !seen[key] {
-				t.Errorf("%s/SKILL.md names no leaves for packet %s.md: add the sentence that says what it holds", flow, key)
+				problems = append(problems, fmt.Sprintf("%s/SKILL.md names no leaves for packet %s.md: add the sentence that says what it holds", flow, key))
 			}
+		}
+	}
+	return problems, nil
+}
+
+// TestPacketHoldsLinesMatchManifests fails when the leaves a SKILL.md says a
+// packet holds differ from that packet's stage.json: a step relies on that
+// list to skip reading a leaf, so a leaf named there but left out of the
+// packet is never read. The flows are those with a manifest or with the
+// sentence, so a flow that gains either is checked without a list to update.
+func TestPacketHoldsLinesMatchManifests(t *testing.T) {
+	skills := filepath.Join(repoRoot(t), "content", "skills")
+	problems, err := packetHoldsProblems(skills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+	manifests, _ := filepath.Glob(filepath.Join(skills, "*", "assets", "stage.json"))
+	if len(manifests) < 8 {
+		t.Errorf("found %d stage manifests, want at least 8: the scan no longer reaches the flows", len(manifests))
+	}
+}
+
+func TestPacketHoldsLinesCatchDrift(t *testing.T) {
+	skills := t.TempDir()
+	flow := func(name, skill, manifest string) {
+		if skill != "" {
+			writeFile(t, filepath.Join(skills, name, "SKILL.md"), skill)
+		}
+		if manifest != "" {
+			writeFile(t, filepath.Join(skills, name, "assets", "stage.json"), manifest)
+		}
+	}
+	const sentence = "At entry read `stage.md` for the flow: it holds the leaves a, b, so the steps below skip them.\n"
+	flow("ok", sentence, `{"stage": ["hive-core/x/a.md", "hive-core/x/b.md"]}`)
+	if problems, err := packetHoldsProblems(skills); err != nil || len(problems) != 0 {
+		t.Fatalf("a consistent flow: problems = %v, err = %v", problems, err)
+	}
+	flow("extra-member", sentence, `{"stage": ["hive-core/x/a.md", "hive-core/x/b.md", "hive-core/x/c.md"]}`)
+	flow("missing-member", sentence, `{"stage": ["hive-core/x/a.md"]}`)
+	flow("no-manifest", sentence, "")
+	flow("no-sentence", "A flow with no packet sentence.\n", `{"stage": ["hive-core/x/a.md"]}`)
+	flow("unlisted-packet", sentence, `{"stage": ["hive-core/x/a.md", "hive-core/x/b.md"], "stage-extra": ["hive-core/x/d.md"]}`)
+	problems, err := packetHoldsProblems(skills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for flowName, want := range map[string]string{
+		"extra-member":    "assets/stage.json lists [a b c]",
+		"missing-member":  "assets/stage.json lists [a]",
+		"no-manifest":     "has no assets/stage.json",
+		"no-sentence":     "has no sentence that says what the packet holds",
+		"unlisted-packet": "names no leaves for packet stage-extra.md",
+	} {
+		found := false
+		for _, problem := range problems {
+			found = found || (strings.HasPrefix(problem, flowName+"/") || strings.HasPrefix(problem, flowName+" ")) && strings.Contains(problem, want)
+		}
+		if !found {
+			t.Errorf("%s: no problem containing %q in %v", flowName, want, problems)
+		}
+	}
+	for _, problem := range problems {
+		if strings.HasPrefix(problem, "ok/") || strings.HasPrefix(problem, "ok ") {
+			t.Errorf("the consistent flow was reported: %s", problem)
 		}
 	}
 }

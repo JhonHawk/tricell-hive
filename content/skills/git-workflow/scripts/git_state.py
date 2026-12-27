@@ -3,7 +3,8 @@
 
 Usage:
   python3 -I git_state.py --base BRANCH [--repo DIR] [--remote NAME] [--fetch]
-                          [--pr N | --no-pr] [--since ISO-8601] [--timeout SECONDS]
+                          [--pr N | --no-pr] [--since ISO-8601] [--timeout SECONDS] [--full]
+  python3 -I git_state.py merge-gate --pr N [--repo DIR] [--remote NAME] [--timeout SECONDS]
 
 Read-only: it changes nothing but the remote-tracking refs that --fetch
 updates. It reports facts and decides nothing: which commits belong to the
@@ -11,12 +12,37 @@ work, which reviewer is a bot and whether a thread still applies stay with the
 git-workflow skill. Each review and comment carries `on_head` (its commit is
 the pull request's head) and `after_since` (later than --since).
 
+By default the JSON is a summary: at most 20 commits (12-character SHA, subject,
+author name); only the checks that are not `success`, with `checks_count`; no
+body for an inline comment whose thread the pull request's author answered
+last, unless it is later than --since (`bodies_omitted` counts them), and other
+bodies cut at 1,200 characters; and only the reviews and comments that fit in
+what the other fields leave of 8,192 bytes, at least one: those later than
+--since first, then those with text by someone other than the pull request's
+author, newest first (`<list>_omitted` counts the rest of each list). --full
+prints every field.
+
 Exit status: 0 when every source answered, 1 when one failed (its field holds
 `error`; the others are kept), 2 on invalid usage or when DIR is not a Git
 repository.
+
+`merge-gate` reads one pull request from GitHub, changes nothing and never
+merges. It prints one JSON line: `repo` and `head` (what it read),
+`base_current` (the head contains the live base branch, or merging the two
+leaves the head's files as they are and GitHub does not require the head to
+contain it; null while GitHub's test merge is not of both), `holds` (what
+stops the merge), `to_check` (what needs a decision, such as a check that failed or
+still runs, a workflow that waits for approval or an approval of an earlier
+commit),
+`pending_bots` (bots asked for a review, which hold nothing), `auto_merge` and
+the counts of checks, reviews and comments. `verdict` is `clear`, `hold`, `check` or, when a
+source failed, `unknown` with its `errors`. The merge-gate rule decides what a
+grant or a delivery mode lifts. Exit status: 0 only for `clear`, 3 for `hold`
+or `check`, 1 for `unknown`, 2 on invalid usage.
 """
 
 import argparse
+import codecs
 import json
 import os
 import re
@@ -31,6 +57,20 @@ FETCH_TIMEOUT = 60
 COMMAND_TIMEOUT = 20
 MAX_OUTPUT = 8 * 1024 * 1024
 MAX_COMMITS = 200
+SUMMARY_COMMITS = 20
+SHA_LENGTH = 12
+BODY_LIMIT = 1200
+SUMMARY_CAP = 8192
+SUMMARY_MARGIN = 256
+COMMENT_LISTS = ("reviews", "review_comments", "comments")
+GATE_NAMES = 10
+GATE_NAME_LENGTH = 60
+PASSED_CHECKS = ("success", "neutral", "skipped")
+FILE_SCAN_OVERLAP = 4096
+EMPTY_TREE = {
+    "sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "sha256": "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+}
 
 SAFE_ENV = {
     "GIT_OPTIONAL_LOCKS": "0",
@@ -52,6 +92,7 @@ class Runner:
     def __init__(self, cap):
         self.cap = cap
         self.env = None
+        self.truncated = False
 
     def environment(self, git):
         if self.env is None:
@@ -90,6 +131,7 @@ class Runner:
                 pass
             proc.communicate()
             return None, "", f"{os.path.basename(argv[0])} {argv[1] if len(argv) > 1 else ''} timed out after {limit:g}s".replace("  ", " ")
+        self.truncated = len(out) > MAX_OUTPUT
         out = out[:MAX_OUTPUT].decode("utf-8", "replace")
         err = err[:4096].decode("utf-8", "replace").strip()
         return proc.returncode, out, err
@@ -107,7 +149,8 @@ class State:
 
     def git_run(self, *args, timeout=COMMAND_TIMEOUT):
         env = self.runner.environment(self.git)
-        argv = [self.git, "-C", self.args.repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args]
+        argv = [self.git, "-C", self.args.repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                "-c", "log.showSignature=false", *args]
         return self.runner.run(argv, timeout, env)
 
     def git_out(self, *args):
@@ -240,21 +283,24 @@ class State:
         except ValueError:
             raise ApiError(f"gh api {path} returned no JSON")
 
+    def github_repo(self):
+        """The remote's owner and name; sets the host gh_api calls."""
+        if not self.gh:
+            raise ApiError("gh not found")
+        code, url, err = self.git_run("remote", "get-url", self.args.remote)
+        if code != 0:
+            raise ApiError(err or "no remote")
+        slug = parse_remote(url.strip())
+        if not slug:
+            raise ApiError(f"remote {self.args.remote} is not a GitHub repository")
+        self.host, owner, name = slug
+        return owner, name
+
     def pr_state(self, git):
         pr = {"available": False, "reason": None}
-        if not self.gh:
-            pr["reason"] = "gh not found"
-            self.failed = True
-            return pr
-        code, url, err = self.git_run("remote", "get-url", self.args.remote)
-        slug = parse_remote(url.strip()) if code == 0 else None
-        if not slug:
-            pr["reason"] = f"remote {self.args.remote} is not a GitHub repository" if code == 0 else (err or "no remote")
-            self.failed = True
-            return pr
-        self.host, owner, name = slug
-        repo = f"repos/{owner}/{name}"
         try:
+            owner, name = self.github_repo()
+            repo = f"repos/{owner}/{name}"
             if self.args.pr is not None:
                 data = self.gh_api(f"{repo}/pulls/{self.args.pr}")
             else:
@@ -273,6 +319,7 @@ class State:
 
         head = data.get("head", {}).get("sha")
         pr.update(available=True, number=data.get("number"), state=data.get("state"),
+                  author=(data.get("user") or {}).get("login"),
                   merged=bool(data.get("merged_at")), head_ref_oid=head,
                   head_matches_local=head is not None and head == git["head"],
                   head_matches_pushed=head is not None and head == git["pushed_head"])
@@ -306,6 +353,125 @@ class State:
                       "conclusion": s.get("state")} for s in page.get("statuses", [])]
         return runs
 
+    def merge_gate(self):
+        number = self.args.pr
+        gate = {"pr": number, "verdict": "unknown", "holds": [], "to_check": [], "errors": []}
+        try:
+            owner, name = self.github_repo()
+            gate["repo"] = f"{owner}/{name}"
+            repo = f"repos/{owner}/{name}"
+            pr = self.gh_api(f"{repo}/pulls/{number}")
+        except ApiError as exc:
+            gate["errors"].append(f"pull request: {exc}")
+            return gate
+        head, base = pr["head"]["sha"], pr["base"]["ref"]
+        gate.update(head=head, base=base, auto_merge=pr.get("auto_merge") is not None)
+        if pr["state"] != "open":
+            gate["holds"].append("already merged" if pr.get("merged_at") else "closed")
+            gate["verdict"] = "hold"
+            return gate
+
+        # The second page of a comparison leaves out its files and patches.
+        compared = self.collect(lambda: self.gh_api(
+            f"{repo}/compare/{quote(base)}...{head}?per_page=1&page=2"))
+        checks = self.collect(lambda: self.checks(repo, head))
+        suites = self.collect(lambda: self.suites_without_runs(repo, head))
+        reviews, review_comments, comments = (
+            self.collect(lambda path=path: flatten(self.gh_api(f"{repo}/{path}?per_page=100", paginate=True)))
+            for path in (f"pulls/{number}/reviews", f"pulls/{number}/comments", f"issues/{number}/comments"))
+        if pr.get("mergeable") is None:
+            # GitHub computes it after the first read asks for it.
+            again = self.collect(lambda: self.gh_api(f"{repo}/pulls/{number}"))
+            if "error" not in again and again["head"]["sha"] == head:
+                pr = again
+        for source, value in (("base comparison", compared), ("checks", checks), ("check suites", suites),
+                              ("reviews", reviews),
+                              ("review comments", review_comments), ("comments", comments)):
+            if isinstance(value, dict) and "error" in value:
+                gate["errors"].append(f"{source}: {value['error']}")
+            elif source not in ("base comparison", "check suites"):
+                gate[source.replace(" ", "_") + "_count"] = len(value)
+
+        holds, to_check = gate["holds"], gate["to_check"]
+        if "error" not in compared:
+            behind = compared["behind_by"]
+            if behind == 0:
+                current = True
+            elif pr.get("mergeable") is False or pr.get("mergeable_state") == "behind":
+                current = False
+            else:
+                current = self.collect(
+                    lambda: self.merge_keeps_head_files(repo, pr, compared["base_commit"]["sha"], head))
+            if isinstance(current, dict):
+                gate["errors"].append(f"test merge: {current['error']}")
+            else:
+                gate["base_current"] = current
+                if current is None:
+                    to_check.append(f"base: {behind} commits of {base} are missing from the head and GitHub has "
+                                    "no test merge of both yet; run it again, or compare the trees with git")
+                elif not current:
+                    holds.append(f"base: {behind} commits of {base} are missing from the head")
+        if pr.get("draft"):
+            holds.append("draft")
+        if pr.get("mergeable") is False:
+            holds.append("conflicts with the base")
+        elif pr.get("mergeable") is None:
+            to_check.append("GitHub is still computing conflicts; run it again")
+        if pr.get("mergeable_state") == "blocked":
+            holds.append("blocked by a branch protection or ruleset requirement")
+        if isinstance(checks, list):
+            pending = [c["name"] for c in checks if c["status"] != "completed"]
+            failed = [c["name"] for c in checks if c["status"] == "completed" and c["conclusion"] not in PASSED_CHECKS]
+            if pending:
+                to_check.append(f"checks running: {name_list(pending)}")
+            if failed:
+                to_check.append(f"checks failed: {name_list(failed)}")
+            if not checks:
+                to_check.append("no check reported on the head")
+        if isinstance(suites, list) and suites:
+            to_check.append(f"check suites that ran nothing: {name_list(suites)}")
+        requested = pr.get("requested_reviewers") or []
+        people = [r["login"] for r in requested if r.get("type") != "Bot"]
+        teams = [t["slug"] for t in pr.get("requested_teams") or []]
+        gate["pending_bots"] = [r["login"] for r in requested if r.get("type") == "Bot"][:GATE_NAMES]
+        if people:
+            holds.append(f"review requested from: {name_list(people)}")
+        if teams:
+            holds.append(f"review requested from teams: {name_list(teams)}")
+        if isinstance(reviews, list):
+            unapproved, earlier = human_approvals(reviews, (pr.get("user") or {}).get("login"), head)
+            if unapproved:
+                holds.append(f"reviewed without a standing approval: {name_list(unapproved)}")
+            if earlier:
+                to_check.append(f"approved an earlier commit: {name_list(earlier)}")
+        merge_state = pr.get("mergeable_state")
+        if not holds and not to_check and merge_state not in ("clean", "has_hooks"):
+            to_check.append(f"GitHub reports the merge state {merge_state}")
+        gate["verdict"] = ("unknown" if gate["errors"] else "hold" if holds else "check" if to_check else "clear")
+        return gate
+
+    def merge_keeps_head_files(self, repo, pr, base_head, head):
+        """Whether GitHub's test merge of the live base and the head has the
+        head's tree, so the checks that passed on the head cover the result;
+        None when GitHub has no test merge of those two commits."""
+        if not pr.get("merge_commit_sha"):
+            return None
+        merge = self.gh_api(f"{repo}/git/commits/{pr['merge_commit_sha']}")
+        # GitHub can still name the test merge of an earlier base or head.
+        if [parent["sha"] for parent in merge["parents"]] != [base_head, head]:
+            return None
+        return merge["tree"]["sha"] == self.gh_api(f"{repo}/git/commits/{head}")["tree"]["sha"]
+
+    def suites_without_runs(self, repo, head):
+        """The check suites that ended with no check run and did not pass, such
+        as a fork's workflows that wait for a maintainer's approval."""
+        found = []
+        for page in self.gh_api(f"{repo}/commits/{head}/check-suites?per_page=100", paginate=True):
+            found += [f"{(s.get('app') or {}).get('slug')} ({s.get('conclusion')})" for s in page.get("check_suites", [])
+                      if s.get("status") == "completed" and not s.get("latest_check_runs_count")
+                      and s.get("conclusion") not in PASSED_CHECKS]
+        return found
+
     def collect(self, read):
         try:
             return read()
@@ -338,11 +504,149 @@ def flatten(pages):
     return items
 
 
+def name_list(names):
+    """Names other people chose, cut and without control or direction marks."""
+    names = sorted({"".join(c if c.isprintable() else "?" for c in str(n))[:GATE_NAME_LENGTH] for n in names})
+    more = f" and {len(names) - GATE_NAMES} more" if len(names) > GATE_NAMES else ""
+    return ", ".join(names[:GATE_NAMES]) + more
+
+
+def human_approvals(reviews, author, head):
+    """The people whose latest review other than a comment is not an approval,
+    and those whose approval is of a commit other than the head."""
+    latest = {}
+    for review in reviews:
+        user = review.get("user") or {}
+        login = user.get("login")
+        if login is None:
+            # Nobody can review again from a deleted account, so only the
+            # changes it requested count, until someone dismisses them.
+            if review["state"] == "CHANGES_REQUESTED":
+                latest[f"a deleted account (review {review.get('id')})"] = review
+            continue
+        # A pending review is an unsent draft that only its writer sees.
+        if user.get("type") == "Bot" or login == author or review["state"] == "PENDING":
+            continue
+        latest.setdefault(login, None)
+        if review["state"] != "COMMENTED":
+            latest[login] = review
+    unapproved = [login for login, r in latest.items() if r is None or r["state"] != "APPROVED"]
+    earlier = [login for login, r in latest.items()
+               if r is not None and r["state"] == "APPROVED" and r.get("commit_id") != head]
+    return unapproved, earlier
+
+
 def item_facts(item):
     user = item.get("user") or {}
     return {"id": item.get("id"), "user": user.get("login"), "user_type": user.get("type"),
             "created_at": item.get("created_at") or item.get("submitted_at"),
             "updated_at": item.get("updated_at"), "url": item.get("html_url"), "body": item.get("body")}
+
+
+def answered_roots(comments, author):
+    """Ids of the review threads whose latest reply is by the pull request
+    author and newer than the root: the agent answered them."""
+    if not isinstance(comments, list) or not author:
+        return set()
+    by_id = {c.get("id"): c for c in comments}
+    latest = {}
+    for c in comments:
+        root = c.get("in_reply_to_id")
+        if root is None or root not in by_id:
+            continue
+        stamp = parse_time(c.get("created_at")) if c.get("created_at") else None
+        if stamp and (root not in latest or stamp > latest[root][0]):
+            latest[root] = (stamp, c.get("user"))
+    answered = set()
+    for root, (stamp, user) in latest.items():
+        created = by_id[root].get("created_at")
+        if user == author and created and stamp > parse_time(created):
+            answered.add(root)
+    return answered
+
+
+def summarize(result):
+    """The default output: the same fields, with the commit list, the passing
+    checks and the bodies of settled comments cut down."""
+    out = dict(result)
+    commits = out.get("commits_ahead")
+    if isinstance(commits, list):
+        shown = [{"sha": c["sha"][:SHA_LENGTH], "subject": c["subject"],
+                  "author": c["author"].split(" <", 1)[0]} for c in commits[:SUMMARY_COMMITS]]
+        out["commits_ahead"] = shown
+        out["commits_ahead_truncated"] = (out.get("ahead") or 0) > len(shown)
+    pr = out.get("pr")
+    if not isinstance(pr, dict):
+        return out
+    pr = dict(pr)
+    checks = pr.get("checks")
+    if isinstance(checks, list):
+        pr["checks_count"] = len(checks)
+        pr["checks"] = [c for c in checks if c.get("conclusion") != "success"]
+    answered = answered_roots(pr.get("review_comments"), pr.get("author"))
+    omitted = 0
+    for key in COMMENT_LISTS:
+        items = pr.get(key)
+        if not isinstance(items, list):
+            continue
+        kept = []
+        for item in items:
+            if key == "review_comments" and item.get("after_since") is not True and item.get("id") in answered:
+                item = {k: v for k, v in item.items() if k != "body"}
+                omitted += 1
+            elif isinstance(item.get("body"), str) and len(item["body"]) > BODY_LIMIT:
+                n = len(item["body"])
+                item = dict(item, body=f"{item['body'][:BODY_LIMIT]}... [cut, {n} chars; --full for all]")
+            kept.append(item)
+        pr[key] = kept
+    if omitted:
+        pr["bodies_omitted"] = omitted
+    out["pr"] = pr
+    rest = dict(pr, **{key: [] for key in COMMENT_LISTS if isinstance(pr.get(key), list)})
+    cap_comments(pr, SUMMARY_CAP - SUMMARY_MARGIN - json_size(dict(out, pr=rest)))
+    return out
+
+
+def json_size(value):
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def cap_comments(pr, budget):
+    """Keep the reviews and comments that fit `budget` bytes, at least one,
+    choosing first those later than --since, then those with text by someone
+    other than the pull request's author, then the author's, then those
+    without text, newest first within each; each list keeps its order and
+    `<list>_omitted` counts the rest."""
+    entries = []
+    for key in COMMENT_LISTS:
+        items = pr.get(key)
+        if isinstance(items, list):
+            entries += [(key, n, item) for n, item in enumerate(items)]
+
+    def tier(item):
+        has_text = isinstance(item.get("body"), str) and item["body"] != ""
+        if item.get("after_since") is True:
+            return 0
+        if has_text and item.get("user") != pr.get("author"):
+            return 1
+        return 2 if has_text else 3
+
+    entries.sort(key=lambda e: str(e[2].get("created_at") or ""), reverse=True)
+    entries.sort(key=lambda e: tier(e[2]))
+    used, kept = 0, set()
+    for key, n, item in entries:
+        size = json_size(item) + 1
+        if kept and used + size > budget:
+            continue
+        used += size
+        kept.add((key, n))
+    for key in COMMENT_LISTS:
+        items = pr.get(key)
+        if not isinstance(items, list):
+            continue
+        pr[key] = [item for n, item in enumerate(items) if (key, n) in kept]
+        if len(pr[key]) < len(items):
+            pr[f"{key}_omitted"] = len(items) - len(pr[key])
 
 
 ZONE = re.compile(r"([zZ]|[+-]\d{2}:?\d{2})$")
@@ -414,46 +718,144 @@ def is_likely_secret_value(val):
 FORBIDDEN_COMMIT_FLAGS = {"-a", "-A", "--all", "--no-verify", "-n", "--amend"}
 
 
-def scan_diff_secrets(diff_text):
-    findings = []
-    current_file = "<diff>"
-    added_by_file = {}
-    for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            current_file = line[6:]
-            continue
-        if not line.startswith("+") or line.startswith("+++"):
-            continue
-        added = line[1:]
-        added_by_file.setdefault(current_file, []).append(added)
-        matched = False
-        for label, pattern in SECRET_PATTERNS:
-            if pattern.search(added):
-                findings.append({"path": current_file, "rule": label})
-                matched = True
-                break
-        if not matched:
-            for m in SECRET_ASSIGNMENT_RE.finditer(added):
-                if is_likely_secret_value(m.group(2)):
-                    findings.append({"path": current_file, "rule": "secret-assignment"})
-                    break
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
+
+def scan_line_secret(text):
+    for label, pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            return label
+    for m in SECRET_ASSIGNMENT_RE.finditer(text):
+        if is_likely_secret_value(m.group(2)):
+            return "secret-assignment"
+    return None
+
+
+def gitleaks_findings(path, content):
+    """What gitleaks says of some bytes. It skips those that start as an archive, a font or a database does, so a line goes before them."""
     gitleaks = shutil.which("gitleaks")
-    if gitleaks and not findings and added_by_file:
-        for path, added_lines in added_by_file.items():
-            try:
-                proc = subprocess.run(
-                    [gitleaks, "stdin", "--no-banner", "--exit-code", "1", "--redact=100"],
-                    input="\n".join(added_lines) + "\n",
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
-                if proc.returncode == 1:
-                    findings.append({"path": path, "rule": "gitleaks"})
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-    return findings
+    if not gitleaks:
+        return []
+    try:
+        code = subprocess.run(
+            [gitleaks, "stdin", "--no-banner", "--exit-code", "1", "--redact=100"],
+            input=b"\n" + content, capture_output=True, timeout=COMMAND_TIMEOUT,
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        code = None
+    return [] if code == 0 else [{"path": path, "rule": "gitleaks" if code == 1 else "gitleaks-failed"}]
+
+
+def scan_file_secrets(abs_path, rel_path):
+    """Scan a whole file by parts that overlap: a binary one whose diff is too large."""
+    before = b""
+    try:
+        with open(abs_path, "rb") as fh:
+            while part := fh.read(MAX_OUTPUT):
+                content = before + part
+                for line in content.split(b"\n"):
+                    rule = scan_line_secret(line.decode("utf-8", "replace"))
+                    if rule:
+                        return [{"path": rel_path, "rule": rule}]
+                findings = gitleaks_findings(rel_path, content)
+                if findings:
+                    return findings
+                before = content[-FILE_SCAN_OVERLAP:]
+    except FileNotFoundError:
+        pass
+    return []
+
+
+def scan_diff_secrets(path, diff_text):
+    """Scan the lines that the diff of one path adds."""
+    findings, added_lines = [], []
+    old_left = new_left = 0
+    for line in diff_text.split("\n"):
+        if old_left <= 0 and new_left <= 0:
+            hunk = HUNK_HEADER_RE.match(line)
+            if hunk:
+                old_left = int(hunk.group(1) or "1")
+                new_left = int(hunk.group(2) or "1")
+            continue
+        if line.startswith("\\"):
+            continue
+        if line == "" or line.startswith(" "):
+            old_left -= 1
+            new_left -= 1
+        elif line.startswith("-"):
+            old_left -= 1
+        elif line.startswith("+"):
+            new_left -= 1
+        else:
+            old_left = new_left = -1
+        if old_left < 0 or new_left < 0:
+            findings.append({"path": path, "rule": "diff-unparsed"})
+            old_left = new_left = 0
+            continue
+        if not line.startswith("+"):
+            continue
+        added_lines.append(line[1:])
+        rule = scan_line_secret(line[1:])
+        if rule:
+            findings.append({"path": path, "rule": rule})
+    if old_left > 0 or new_left > 0:
+        findings.append({"path": path, "rule": "diff-unparsed"})
+    if findings or not added_lines:
+        return findings
+    return gitleaks_findings(path, ("\n".join(added_lines) + "\n").encode("utf-8", "replace"))
+
+
+WORK_MATERIAL = re.compile(r"(?:^|/)_support/(?:workspace|evidence)/|^evidence/")
+
+
+def work_material_refusals(state, top, paths):
+    def git_top(*args):
+        env = state.runner.environment(state.git)
+        return state.runner.run([state.git, "-C", top, *args], COMMAND_TIMEOUT, env)
+
+    on_disk = [p for p in paths if os.path.lexists(os.path.join(top, p))]
+    if not on_disk:
+        return []
+    known = set()
+    code, _, _ = git_top("rev-parse", "--verify", "--quiet", "HEAD")
+    if code == 0:
+        code, out, err = git_top("ls-tree", "-z", "--name-only", "HEAD", "--", *on_disk)
+        if code != 0:
+            return [f"cannot read HEAD: {err}"]
+        known = {p for p in out.split("\0") if p}
+    new = [p for p in on_disk if p not in known]
+    if not new:
+        return []
+    def ancestors(path):
+        parts = path.split("/")
+        return ["/".join(parts[:i]) for i in range(len(parts), 0, -1)]
+
+    candidates = dict.fromkeys(a for path in new for a in ancestors(path))
+    code, out, err = git_top("check-ignore", "-v", "--no-index", "--", *candidates)
+    if code not in (0, 1):
+        return [f"git check-ignore failed: {err}"]
+    rules = {}
+    for line in out.splitlines():
+        rule, _, matched = line.partition("\t")
+        if len(matched) > 1 and matched[0] == matched[-1] == '"':
+            matched = codecs.escape_decode(matched[1:-1].encode())[0].decode("utf-8", "replace")
+        found = re.match(r"(.*?):(\d+):(.*)", rule)
+        if found:
+            rules[matched] = (found.group(3), rule)
+    refusals = []
+    for path in new:
+        pattern, rule = rules.get(path, ("", ""))
+        if rule and not pattern.startswith("!"):
+            refusals.append(f"{path} is ignored by {rule}")
+            continue
+        match = WORK_MATERIAL.search(path)
+        if not match:
+            continue
+        folder = path[:match.end() - 1]
+        inside = [a for a in ancestors(path) if a == folder or a.startswith(folder + "/")]
+        if not any(rules.get(a, ("", ""))[0].startswith("!") for a in inside):
+            refusals.append(f"{path} lies in a work-material folder")
+    return refusals
 
 
 def run_commit(argv):
@@ -513,15 +915,27 @@ def run_commit(argv):
             return 2
         norm_paths.append(rel)
 
-    staged_before_out, err = state.git_out("diff", "--cached", "--name-only")
+    refusals = work_material_refusals(state, real_top, norm_paths)
+    if refusals:
+        for reason in refusals:
+            print(f"git_state.py commit: {reason}", file=sys.stderr)
+        print(
+            "git_state.py commit: work material, such as captures and evidence, stays unversioned in "
+            "_support/workspace/<date>-<work>/ (project-layout); to version such a file, the project "
+            "first un-ignores its folder in .gitignore with a ! pattern",
+            file=sys.stderr,
+        )
+        return 2
+
+    staged_before_out, err = state.git_out("diff", "--cached", "--name-only", "-z")
     if staged_before_out is None:
         print(f"git_state.py commit: cannot read staged index: {err}", file=sys.stderr)
         return 2
-    staged_before = [line for line in staged_before_out.splitlines() if line]
+    staged_before = [name for name in staged_before_out.split("\0") if name]
     expected_preserved = sorted(set(staged_before) - set(norm_paths))
 
-    untracked_out, _ = state.git_out("ls-files", "--others", "--exclude-standard", "--", *norm_paths)
-    untracked_targets = [line for line in (untracked_out or "").splitlines() if line]
+    untracked_out, _ = state.git_out("ls-files", "-z", "--others", "--exclude-standard", "--", *norm_paths)
+    untracked_targets = [name for name in (untracked_out or "").split("\0") if name]
     committed = False
     try:
         if untracked_targets:
@@ -530,11 +944,42 @@ def run_commit(argv):
                 print(f"git_state.py commit: git add -N failed: {add_err}", file=sys.stderr)
                 return 1
 
-        code, diff_out, diff_err = state.git_run("diff", "HEAD", "--", *norm_paths)
-        if code != 0:
-            print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
-            return 1
-        findings = scan_diff_secrets(diff_out)
+        head, _ = state.git_out("rev-parse", "--verify", "--quiet", "HEAD")
+        if head is None:
+            fmt, _ = state.git_out("rev-parse", "--show-object-format")
+            head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
+        findings = []
+        for path in norm_paths:
+            code, numstat, diff_err = state.git_run(
+                "diff", "--numstat", "--no-ext-diff", "--no-textconv", head, "--", path,
+            )
+            if code != 0:
+                print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
+                return 1
+            binary = numstat.startswith("-\t-\t")
+            whole = os.path.join(real_top, path)
+            fits = not binary or not os.path.isfile(whole) or os.path.getsize(whole) <= MAX_OUTPUT
+            if fits:
+                code, diff_out, diff_err = state.git_run(
+                    "-c", "diff.suppressBlankEmpty=false",
+                    "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+                    "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
+                )
+                if code != 0:
+                    print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
+                    return 1
+                fits = not state.runner.truncated
+            if fits:
+                findings += scan_diff_secrets(path, diff_out)
+            elif binary:
+                findings += scan_file_secrets(whole, path)
+            else:
+                print(
+                    f"git_state.py commit: the diff of {path} exceeds {MAX_OUTPUT} bytes, "
+                    "too large to scan for secrets whole; scan and commit it another way",
+                    file=sys.stderr,
+                )
+                return 1
         if findings:
             print(
                 json.dumps(
@@ -564,8 +1009,8 @@ def run_commit(argv):
         if untracked_targets and not committed:
             state.git_run("reset", "-q", "--", *untracked_targets)
 
-    staged_after_out, _ = state.git_out("diff", "--cached", "--name-only")
-    staged_after = sorted(line for line in (staged_after_out or "").splitlines() if line)
+    staged_after_out, _ = state.git_out("diff", "--cached", "--name-only", "-z")
+    staged_after = sorted(name for name in (staged_after_out or "").split("\0") if name)
     sha, _ = state.git_out("rev-parse", "HEAD")
     ok = staged_after == expected_preserved
     result = {
@@ -579,6 +1024,29 @@ def run_commit(argv):
         result["error"] = f"staged index mismatch: expected {expected_preserved}, got {staged_after}"
     print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))
     return 0 if ok else 1
+
+
+def run_merge_gate(argv):
+    parser = argparse.ArgumentParser(prog="git_state.py merge-gate",
+                                     description="Print what holds a pull request's merge, as one JSON line.")
+    parser.add_argument("--pr", type=int, required=True, help="pull request number")
+    parser.add_argument("--repo", default=".", help="repository directory (default: current)")
+    parser.add_argument("--remote", default="origin")
+    parser.add_argument("--timeout", type=float, help="cap every command at this many seconds")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return 2 if exc.code else 0
+    if args.pr <= 0 or not valid_name(args.remote) or (args.timeout is not None and args.timeout <= 0):
+        print("git_state.py merge-gate: --pr and --timeout must be positive and --remote a plain name", file=sys.stderr)
+        return 2
+    state = State(args)
+    if not state.git:
+        print("git_state.py: git not found", file=sys.stderr)
+        return 2
+    gate = state.merge_gate()
+    print(json.dumps(gate, separators=(",", ":"), ensure_ascii=False))
+    return {"clear": 0, "unknown": 1}.get(gate["verdict"], 3)
 
 
 def extract_commit_argv(argv):
@@ -597,6 +1065,8 @@ def main(argv=None):
     commit_argv = extract_commit_argv(raw_argv)
     if commit_argv is not None:
         return run_commit(commit_argv)
+    if raw_argv[:1] == ["merge-gate"]:
+        return run_merge_gate(raw_argv[1:])
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True, help="base branch name, such as development")
@@ -608,6 +1078,7 @@ def main(argv=None):
     group.add_argument("--no-pr", action="store_true", help="skip the pull-request read")
     parser.add_argument("--since", help="push time, ISO-8601; without a zone it is local time")
     parser.add_argument("--timeout", type=float, help="cap every command at this many seconds")
+    parser.add_argument("--full", action="store_true", help="print every field instead of the summary")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -642,6 +1113,8 @@ def main(argv=None):
     result = dict(git)
     if not args.no_pr:
         result["pr"] = state.pr_state(git)
+    if not args.full:
+        result = summarize(result)
     print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))
     return 1 if state.failed else 0
 

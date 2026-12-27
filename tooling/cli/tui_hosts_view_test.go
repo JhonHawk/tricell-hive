@@ -200,7 +200,7 @@ func seedLegacyCodex(t *testing.T, home string) {
 func statusFields(t *testing.T, home, stateDir, hosts string) map[string][3]string {
 	t.Helper()
 	out := captureStdout(t, func() {
-		args := []string{"status", "--scope", "user", "--home", home, "--state-dir", stateDir, "--hosts", hosts}
+		args := []string{"status", "--scope", "user", "--home", home, "--state-dir", stateDir, "--hosts", hosts, "--full"}
 		if err := run(args); err != nil {
 			t.Fatalf("hive status: %v", err)
 		}

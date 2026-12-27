@@ -1,0 +1,8 @@
+claude  3 roles: 2 inherit from the release, 1 overridden
+  plain-role  model syn-claude-override  effort high
+  retired-role: not applied: role not in the installed release
+codex  3 roles: 3 inherit from the release, 0 overridden
+grok  3 roles: 3 inherit from the release, 0 overridden
+opencode  3 roles: 3 inherit from the release, 0 overridden
+pi  3 roles: 3 inherit from the release, 0 overridden
+hive models --full prints the table of every role

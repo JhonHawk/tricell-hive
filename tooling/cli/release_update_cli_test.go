@@ -184,6 +184,9 @@ func TestReleaseUpdateCLI(t *testing.T) {
 			if !strings.Contains(out.String(), "1.0.0 → 1.2.3") {
 				t.Fatal(out.String())
 			}
+			if tc.name == "preview" && !strings.Contains(out.String(), "Files that change (") {
+				t.Fatalf("release dry run lists no changed files:\n%s", out.String())
+			}
 		})
 	}
 

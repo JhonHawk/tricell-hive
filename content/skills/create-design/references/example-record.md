@@ -10,7 +10,7 @@ While drawing, list each business rule the frames show that step 2's sources do 
 
 Write in `examples.md`, created with the inventory in the work's folder under `_support/workspace/`, placed as [layout](../../project-layout/references/layout.md) sets:
 
-- the tool, the file's location, each frame's node, and the identifiers of the components and variables this work created;
+- the tool, the file's location, each frame's node, each prototype overlay as [draw](draw.md#prototype) sets, and the identifiers of the components and variables this work created;
 - the path of each frame's local image in that folder's `images/`;
 - one status line per screen of the work, `drawn, under review` or `stopped by <the rule>`;
 - apart from those, one `rule:` line per rule, `proposed`, `assumption` or `scope`, found by the drawer or the reviewer;
@@ -21,4 +21,4 @@ The location and the nodes are the record: the image is a local copy, read again
 
 ## The review
 
-Have one `hive-review-ux` child review the frames against the request, the siblings, the recorded decisions and their alignment, briefed as [frame review brief](frame-review-brief.md) sets. The reviewer lists apart the rules it found unsettled: check each one the record lacks against step 2's sources and the siblings and their code, drop those they settle, and record the rest, found by the reviewer, as the drawer's rules above, a `scope` one stopping its screen. Fix the findings that hold as step 5 sets for a correction, then draw the rule cards beside the frames as [rule cards](rule-cards.md) sets, have only the corrected frames and the cards reviewed again once, and set each status line that reads `drawn, under review` to `drawn, pending the user's approval`. Name in step 6's message the findings that remain, the checks the review reports as not run and a verdict still not passed.
+Have one `hive-review-ux` child review the frames against the request, the siblings, the recorded decisions and their alignment, briefed as [frame review brief](frame-review-brief.md) sets. The reviewer lists apart the rules it found unsettled: check each one the record lacks against step 2's sources and the siblings and their code, drop those they settle, and record the rest, found by the reviewer, as the drawer's rules above, a `scope` one stopping its screen. Fix the findings that hold as step 5 sets for a correction, then write the annotations and draw the rule cards as [rule cards](rule-cards.md) sets, have only the corrected frames, the annotations and the cards reviewed again once, and set each status line that reads `drawn, under review` to `drawn, pending the user's approval`. Name in step 6's message the findings that remain, the checks the review reports as not run and a verdict still not passed.

@@ -5,16 +5,22 @@ package main
 // tells which host really ran it, records the session map, and reports the
 // event to the viewer or queues it. It never fails: hosts read a non-zero exit,
 // and some read stdout, as a verdict or as model context, so every error and
-// panic ends in exit 0. It prints nothing, with two exceptions. Antigravity's
+// panic ends in exit 0. It prints nothing, with three exceptions. Antigravity's
 // contract wants a JSON object from every hook: there every path, errors
 // included, prints the smallest object its event accepts (antigravityReply).
 // Codex adds what SessionStart prints to the model's developer context: there
 // the main session's start prints Hive's entry (codex.DeveloperContext).
+// PreToolUse runs only for the question tool (Claude Code's AskUserQuestion,
+// Grok's ask_user_question, Codex's request_user_input): a card whose option labels leave the format of
+// the questions leaf gets a deny decision whose reason tells the model how to
+// fix it (cardFormatDenial). Every other PreToolUse prints nothing and, like
+// the denial, sends no viewer event.
 //
 // The host named on the command line is only a hint: Grok and Cursor CLI also
 // run the hooks registered in Claude Code's settings, with their own payloads.
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -79,8 +85,9 @@ func antigravityReply(args []string) string {
 }
 
 // runHook never returns an error and writes nothing to stderr. It writes nothing
-// to stdout either, except the reply Antigravity's contract requires and the
-// developer context of a Codex session's start.
+// to stdout either, except the reply Antigravity's contract requires, the
+// developer context of a Codex session's start and the denial of a question
+// card out of format.
 func runHook(args []string, stdin io.Reader) {
 	reply := antigravityReply(args)
 	defer func() {
@@ -127,6 +134,36 @@ func runHook(args []string, stdin io.Reader) {
 	case <-hookAfter(hookBudget):
 		run.finish() // the budget ended: what is not delivered stays queued
 	}
+}
+
+// cardFormatDenial returns the PreToolUse decision that denies a question card
+// whose option labels leave the format, or "" to let the call run. A payload
+// it cannot read lets the call run: an error here must never stop a question.
+func cardFormatDenial(payload map[string]any) string {
+	switch hostevent.Str(payload, "tool_name", "toolName") {
+	case "AskUserQuestion", "ask_user_question", codex.QuestionToolMatcher:
+	default:
+		return ""
+	}
+	problem := hostevent.CardFormatProblem(payload)
+	if problem == "" {
+		return ""
+	}
+	// The reason says the user never saw the card: a model that reads the
+	// denial as the user's rejection would drop the round instead of asking it.
+	reason := hostevent.CardFormatDenialPrefix + problem + ". The user has not seen this card and gave no answer: " +
+		"this denial is the host's required response. Fix the option labels: each opens with its own capital letter, " +
+		"a space, a dash and a space, such as \"A - (★) Keep\" and \"B - Drop\", and a single choice marks its " +
+		"first option alone with \"(★)\" right after the dash. Then ask the same card again now, with the same IDs."
+	out, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName":            "PreToolUse",
+		"permissionDecision":       "deny",
+		"permissionDecisionReason": reason,
+	}})
+	if err != nil {
+		return ""
+	}
+	return string(out)
 }
 
 // canonicalHookHost maps the host word on the command line to the viewer's host.
@@ -199,13 +236,41 @@ func processHook(opts hookOptions, hint, event string, stdin io.Reader, deps vie
 		return
 	}
 	host := detectHookHost(hint, payload, deps.getenv)
+	if text := claudeLocalFacts(opts, host, event, payload, deps.getenv); text != "" {
+		// Printed before any viewer work, like Codex's entry below.
+		_, _ = io.WriteString(os.Stdout, text)
+	}
 	if host == codex.HookHost {
 		// Printed before any viewer work, and from the home alone, so neither a
 		// slow viewer nor a state folder that cannot be resolved costs the session
 		// its developer context.
-		if text := codex.DeveloperContext(event, payload, codexSkillsDir(opts.home)); text != "" {
+		text := codex.DeveloperContext(event, payload, codexSkillsDir(opts.home))
+		if pointer := codexCompactPointer(opts, host, event, payload, deps.getenv); pointer != "" && len(text)+len(pointer) <= codex.DeveloperContextLimit {
+			if text != "" && !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			text += pointer
+		}
+		text += codexLocalFacts(opts, host, event, payload, deps.getenv, hookNow())
+		if text != "" {
 			_, _ = io.WriteString(os.Stdout, text)
 		}
+	}
+	if host == grok.HookHost {
+		switch hostevent.Normalize(event) {
+		case "posttooluse", "postcompact":
+			if reply := grokLocalFacts(opts, event, payload, deps.getenv, hookNow()); reply != "" {
+				_, _ = io.WriteString(os.Stdout, reply)
+			}
+			return
+		}
+	}
+	if strings.EqualFold(event, "PreToolUse") {
+		// Decided before any viewer work, which a tool call does not need.
+		if reply := cardFormatDenial(payload); reply != "" {
+			_, _ = io.WriteString(os.Stdout, reply+"\n")
+		}
+		return
 	}
 	events := translateHook(host, hostevent.Input{Event: event, Payload: payload, Getenv: deps.getenv})
 	if len(events) == 0 {

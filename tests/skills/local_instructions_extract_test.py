@@ -164,14 +164,31 @@ class ExtractCandidatesTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_script(self, *roots):
+    def run_script(self, *roots, extra=("--full",)):
         roots = roots or (self.root,)
         result = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), *[a for r in roots for a in ("--root", r)], "--days", "30",
-             "--claude-home", str(self.claude), "--codex-home", str(self.codex)],
+             "--claude-home", str(self.claude), "--codex-home", str(self.codex), *extra],
             capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout, json.loads(result.stdout)
+
+    def test_default_output_is_compact_and_capped_at_realistic_volume(self):
+        busy = Path(self.tmp.name) / "claude/projects/-work-shop"
+        (busy / "busy.jsonl").write_text(claude_session(self.root, "busy", [
+            (f"make target-{n:03d} --jobs 4 --keep-going --output-sync=target", False, "ok") for n in range(80)]))
+
+        raw, out = self.run_script(extra=())
+        self.assertLessEqual(len(raw.encode()), 8192)
+        self.assertNotIn("\n ", raw, "compact JSON carries no indentation")
+        self.assertTrue({"commands", "missing", "ports", "cloud", "hosts"} <= set(out))
+        self.assertEqual(len(out["commands"]), 25)
+        self.assertGreater(out["omitted"]["commands"], 0)
+
+        raw_full, full = self.run_script()
+        self.assertIn("\n ", raw_full)
+        self.assertEqual(len(full["commands"]), 60)
+        self.assertEqual(len(self.run_script(extra=("--full", "--limit", "7"))[1]["commands"]), 7)
 
     def test_output_holds_no_secret_value(self):
         raw, _ = self.run_script()

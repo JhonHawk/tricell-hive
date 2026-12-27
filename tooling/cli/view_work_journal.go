@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -59,10 +60,73 @@ type viewWorkJournal struct {
 	// was unavailable; a journal written before them has neither.
 	Queue   []*viewWorkQueued `json:"queue,omitempty"`
 	Aliases []viewWorkAlias   `json:"aliases,omitempty"`
+	// Roots holds each source from which the viewer resolved a native
+	// session's create to a work it had created from another root of the same
+	// project; a journal written before them has none.
+	Roots []viewWorkRoot `json:"roots,omitempty"`
+}
+
+type viewWorkRoot struct {
+	WorkID string                `json:"work_id"`
+	Source viewer.TimelineSource `json:"source"`
+}
+
+func (j *viewWorkJournal) confirmRoot(workID string, source viewer.TimelineSource) {
+	if !j.rootConfirmed(workID, source) {
+		j.Roots = append(j.Roots, viewWorkRoot{WorkID: workID, Source: source})
+	}
+}
+
+func (j *viewWorkJournal) rootConfirmed(workID string, source viewer.TimelineSource) bool {
+	for _, r := range j.Roots {
+		if r.WorkID == workID && r.Source == source {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneRoots forgets a work the viewer no longer has: the roots confirmed for
+// it, and its confirmed history, whose create responses those roots vouch
+// for and which compaction drops in time anyway. Rejected evidence stays, and
+// nothing goes while an intent of the work is pending. It reports whether it
+// dropped anything.
+func (j *viewWorkJournal) pruneRoots(workID string) bool {
+	for _, i := range j.Pending {
+		if i.WorkID == workID {
+			return false
+		}
+	}
+	history := []*viewWorkIntent{}
+	needed := map[viewer.TimelineSource]bool{}
+	for _, i := range j.History {
+		if i.WorkID != workID || i.State != "confirmed" {
+			history = append(history, i)
+			needed[i.Source] = needed[i.Source] || i.WorkID == workID
+		}
+	}
+	var roots []viewWorkRoot
+	for _, r := range j.Roots {
+		if r.WorkID != workID || needed[r.Source] {
+			roots = append(roots, r)
+		}
+	}
+	pruned := len(roots) != len(j.Roots) || len(history) != len(j.History)
+	j.Roots, j.History = roots, history
+	return pruned
+}
+
+func (j *viewWorkJournal) closedHere(workID string) bool {
+	for _, i := range j.History {
+		if i.WorkID == workID && i.Action == "close" && i.State == "confirmed" {
+			return true
+		}
+	}
+	return false
 }
 
 func newWorkJournal() *viewWorkJournal {
-	return &viewWorkJournal{SchemaVersion: 1, Bindings: []viewWorkBinding{}, Pending: []*viewWorkIntent{}, History: []*viewWorkIntent{}}
+	return &viewWorkJournal{SchemaVersion: workJournalVersion, Bindings: []viewWorkBinding{}, Pending: []*viewWorkIntent{}, History: []*viewWorkIntent{}}
 }
 func workID(prefix string) string {
 	b := make([]byte, 16)
@@ -71,6 +135,11 @@ func workID(prefix string) string {
 	}
 	return prefix + hex.EncodeToString(b)
 }
+
+// workJournalVersion is the journal format this binary writes; it reads every
+// earlier one, since each version only adds fields.
+const workJournalVersion = 2
+
 func workStateError(code string) error {
 	return &viewWorkError{Code: code, Next: "preserve publisher state and resolve the reported condition before retrying"}
 }
@@ -173,10 +242,16 @@ func readWorkJournalChecked(dir string, validate bool) (*viewWorkJournal, error)
 	if err != nil {
 		return nil, err
 	}
+	var head struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	if json.Unmarshal(raw, &head) == nil && head.SchemaVersion > workJournalVersion {
+		return nil, &viewWorkError{Code: "journal_newer", Field: fmt.Sprintf("journal %d, binary %d", head.SchemaVersion, workJournalVersion), Next: "update hive to the version that wrote this journal; it is left unchanged"}
+	}
 	j := &viewWorkJournal{}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(j) != nil || dec.Decode(new(any)) != io.EOF || j.SchemaVersion != 1 || j.Bindings == nil || j.Pending == nil || j.History == nil {
+	if dec.Decode(j) != nil || dec.Decode(new(any)) != io.EOF || j.SchemaVersion < 1 || j.Bindings == nil || j.Pending == nil || j.History == nil {
 		return nil, workStateError("invalid_journal")
 	}
 	for n, i := range j.History {
@@ -210,6 +285,7 @@ func writeWorkJournal(dir string, j *viewWorkJournal) error {
 	// is the sole active/archive classification commit; an orphan file from an
 	// interrupted archive is never treated as archived without that index entry.
 	disk := *j
+	disk.SchemaVersion = workJournalVersion
 	disk.History = append([]*viewWorkIntent{}, j.History...)
 	for n, i := range disk.History {
 		if i.State != "archived_rejected" {
@@ -281,7 +357,7 @@ func writePrivateWorkFile(dir, path string, raw []byte) error {
 }
 func definitiveWorkRejection(code string) bool {
 	switch code {
-	case "version_conflict", "session_version_conflict", "event_version_conflict", "current_predecessor_required", "predecessor_conflict", "work_closed", "session_closed", "session_deleted", "not_found", "forbidden", "producer_required", "lead_required":
+	case "project_mismatch", "version_conflict", "session_version_conflict", "event_version_conflict", "current_predecessor_required", "predecessor_conflict", "work_closed", "session_closed", "session_deleted", "not_found", "forbidden", "producer_required", "lead_required":
 		return true
 	// Explicit v3 validation/authority/precondition responses reject the write
 	// before a receipt is committed. Keep this finite: transport failures,
@@ -406,7 +482,7 @@ const workConfirmedHistoryLimit = 256
 const workConfirmedHistoryBytes = 1 << 20
 
 func (j *viewWorkJournal) compactConfirmedHistory() {
-	count, size := 0, 0
+	count, size, closes := 0, 0, 0
 	keep := make([]bool, len(j.History))
 	for n := len(j.History) - 1; n >= 0; n-- {
 		i := j.History[n]
@@ -419,6 +495,14 @@ func (j *viewWorkJournal) compactConfirmedHistory() {
 			keep[n] = true
 			count++
 			size += len(raw)
+			continue
+		}
+		// An offline reopen reads a work's confirmed close to keep it from
+		// becoming current, so a close past the budget stays as that alone.
+		if i.Action == "close" && closes < workConfirmedHistoryLimit {
+			j.History[n] = &viewWorkIntent{ID: i.ID, WorkID: i.WorkID, Source: i.Source, Action: i.Action, State: i.State, Steps: []viewWorkStep{}}
+			keep[n] = true
+			closes++
 		}
 	}
 	history := j.History[:0]
@@ -461,10 +545,10 @@ func validateWorkJournal(j *viewWorkJournal) error {
 				return bad()
 			}
 		}
-		if bindings[identity+b.WorkID] || dirs[identity+b.Change] {
+		if bindings[identity+"\x00"+b.WorkID+"\x00"+b.Project] || dirs[identity+b.Change] {
 			return bad()
 		}
-		bindings[identity+b.WorkID] = true
+		bindings[identity+"\x00"+b.WorkID+"\x00"+b.Project] = true
 		dirs[identity+b.Change] = true
 		for _, p := range b.Previous {
 			if !validWorkStoredPath(p) || b.Reason == "" {
@@ -474,6 +558,13 @@ func validateWorkJournal(j *viewWorkJournal) error {
 	}
 	if err := validateWorkQueue(j); err != nil {
 		return err
+	}
+	roots := map[viewWorkRoot]bool{}
+	for _, r := range j.Roots {
+		if !viewTimelineSessionID.MatchString(r.WorkID) || !validateWorkSource(r.Source) || roots[r] {
+			return bad()
+		}
+		roots[r] = true
 	}
 	ids := map[string]bool{}
 	for setIndex, set := range [][]*viewWorkIntent{j.Pending, j.History} {
@@ -498,7 +589,7 @@ func validateWorkJournal(j *viewWorkJournal) error {
 				}
 			}
 			for _, step := range i.Steps {
-				if err := validateWorkStoredStep(i, step); err != nil {
+				if err := validateWorkStoredStep(i, step, j); err != nil {
 					return err
 				}
 			}
@@ -556,7 +647,7 @@ func workStoredCreateResponse(raw []byte) ([]byte, error) {
 	return normalized, nil
 }
 
-func validateWorkStoredStep(i *viewWorkIntent, s viewWorkStep) error {
+func validateWorkStoredStep(i *viewWorkIntent, s viewWorkStep, j *viewWorkJournal) error {
 	bad := func() error { return workStateError("invalid_journal") }
 	operation := ""
 	path := s.Path
@@ -610,7 +701,7 @@ func validateWorkStoredStep(i *viewWorkIntent, s viewWorkStep) error {
 				return bad()
 			}
 			r, err := viewer.DecodeTimelineSessionResponse(normalized)
-			if err != nil || r.Session.ViewerSessionID != i.WorkID || r.Session.Source != i.Source {
+			if err != nil || r.Session.ViewerSessionID != i.WorkID || r.Session.Source != i.Source && !(r.Session.Source.Host == i.Source.Host && r.Session.Source.NativeSessionID == i.Source.NativeSessionID && j.rootConfirmed(i.WorkID, i.Source)) {
 				return bad()
 			}
 		} else {
@@ -764,7 +855,7 @@ func validateWorkIntentContext(i *viewWorkIntent) error {
 		}
 		command = c.Command
 		if c.FirstStep != nil {
-			if err := validateWorkStoredStep(i, *c.FirstStep); err != nil {
+			if err := validateWorkStoredStep(i, *c.FirstStep, &viewWorkJournal{}); err != nil {
 				return err
 			}
 		}

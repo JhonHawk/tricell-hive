@@ -38,10 +38,11 @@ type openSession struct {
 
 // hostSessions is what checking one CLI (claude or grok) found.
 type hostSessions struct {
-	host  string
-	lines []string
-	live  int // open sessions whose process is alive
-	stale int // of those, the ones that started before the installed release
+	host    string
+	lines   []string
+	healthy []bool
+	live    int // open sessions whose process is alive
+	stale   int // of those, the ones that started before the installed release
 	// checked is false when the sessions could not be read, or could be read but
 	// not compared with the release time; the summary then names the host.
 	checked bool
@@ -78,7 +79,7 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 		return sec
 	}
 	if len(st.registered) == 0 {
-		sec.Lines = []string{noHostsText}
+		sec.addAdvice(noHostsText)
 		return sec
 	}
 	home, err := deps.userHome()
@@ -88,6 +89,7 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 	var (
 		checks   []hostSessions
 		lines    []string
+		healthy  []bool
 		estimate bool
 	)
 	for _, host := range installerHosts {
@@ -99,6 +101,7 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 			if err != nil {
 				checks = append(checks, hostSessions{host: host})
 				lines = append(lines, fmt.Sprintf("Session check unavailable for %s: no home directory", host))
+				healthy = append(healthy, false)
 				continue
 			}
 			ref, hasRef := st.released[st.hostInstallation(host).Release]
@@ -106,12 +109,19 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 			checks = append(checks, res)
 			estimate = estimate || res.compared
 			lines = append(lines, res.lines...)
+			healthy = append(healthy, res.healthy...)
 		case "opencode":
 			lines = append(lines, "opencode: reloads its instructions on the next message; start a new session for role or skill changes")
+			healthy = append(healthy, false)
 		}
 	}
+	allChecked, stale := true, 0
+	for _, c := range checks {
+		allChecked = allChecked && c.checked
+		stale += c.stale
+	}
 	if summary := sessionsSummary(checks); summary != "" {
-		sec.Lines = append(sec.Lines, summary)
+		sec.add(allChecked && stale == 0, summary)
 	}
 	var unseen []string
 	for _, host := range unseenHosts {
@@ -120,11 +130,13 @@ func sessionsSection(deps doctorDeps, st doctorState) doctorSection {
 		}
 	}
 	if len(unseen) > 0 {
-		sec.Lines = append(sec.Lines, "Hive cannot see "+listWords(unseen, "or")+" sessions; restart them after each update.")
+		sec.add(false, "Hive cannot see "+listWords(unseen, "or")+" sessions; restart them after each update.")
 	}
-	sec.Lines = append(sec.Lines, lines...)
+	for i, l := range lines {
+		sec.add(healthy[i], l)
+	}
 	if estimate {
-		sec.Lines = append(sec.Lines, "Restart marks are estimates: they compare each start time with when the installed release was last written.")
+		sec.add(stale == 0, "Restart marks are estimates: they compare each start time with when the installed release was last written.")
 	}
 	return sec
 }
@@ -183,7 +195,7 @@ func checkHostSessions(deps doctorDeps, host, home string, ref time.Time, hasRef
 		sessions, err = readGrokSessions(deps, home)
 	}
 	if err != nil {
-		res.lines = []string{fmt.Sprintf("Session check unavailable for %s: %s", host, sanitizeLine(err.Error()))}
+		res.add(false, fmt.Sprintf("Session check unavailable for %s: %s", host, sanitizeLine(err.Error())))
 		return res
 	}
 	var live []openSession
@@ -196,7 +208,7 @@ func checkHostSessions(deps doctorDeps, host, home string, ref time.Time, hasRef
 	res.live = len(live)
 	if len(live) == 0 {
 		res.checked = true
-		res.lines = []string{host + ": no open sessions"}
+		res.add(true, host+": no open sessions")
 		return res
 	}
 	res.compared = hasRef
@@ -214,24 +226,32 @@ func checkHostSessions(deps doctorDeps, host, home string, ref time.Time, hasRef
 	default:
 		count += fmt.Sprintf(", %d to restart", res.stale)
 	}
-	res.lines = []string{count}
+	res.add(hasRef && res.stale == 0, count)
 	if !hasRef {
-		res.lines = append(res.lines, "  The installed release's write time is unknown, so sessions are not compared with it.")
+		res.add(false, "  The installed release's write time is unknown, so sessions are not compared with it.")
 	}
 	now := deps.now()
 	for _, s := range live {
-		res.lines = append(res.lines,
+		upToDate := hasRef && !s.Started.Before(ref)
+		res.add(upToDate,
 			fmt.Sprintf("  pid %d  started %s (%s)", s.PID, s.Started.UTC().Format("2006-01-02 15:04 UTC"), age(now.Sub(s.Started))),
 			"    "+sanitizeLine(s.CWD))
 		switch {
 		case !hasRef:
 		case s.Started.Before(ref):
-			res.lines = append(res.lines, "    "+staleSessionMark)
+			res.add(false, "    "+staleSessionMark)
 		default:
-			res.lines = append(res.lines, "    up to date")
+			res.add(true, "    up to date")
 		}
 	}
 	return res
+}
+
+func (h *hostSessions) add(healthy bool, lines ...string) {
+	for _, l := range lines {
+		h.lines = append(h.lines, l)
+		h.healthy = append(h.healthy, healthy)
+	}
 }
 
 func plural(n int, one, many string) string {

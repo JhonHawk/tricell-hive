@@ -20,6 +20,7 @@ import (
 var updateModelsGolden = flag.Bool("update-models-golden", false, "rewrite testdata/models_text.golden")
 
 const modelsGoldenPath = "testdata/models_text.golden"
+const modelsSummaryGoldenPath = "testdata/models_summary.golden"
 
 // modelsEnv is a synthetic home with the synthetic agent roles installed on
 // five CLIs.
@@ -56,7 +57,7 @@ func (e modelsEnv) common() []string {
 func TestModelsCommandWithoutOverridesPrintsTheBaseText(t *testing.T) {
 	e := newModelsEnv(t)
 	var out bytes.Buffer
-	if err := runModels(e.common(), &out); err != nil {
+	if err := runModels(append(e.common(), "--full"), &out); err != nil {
 		t.Fatal(err)
 	}
 	if *updateModelsGolden {
@@ -146,7 +147,7 @@ func (e modelsEnv) write(sub string, interactive bool, answers string, args ...s
 func (e modelsEnv) modelsText(t *testing.T) string {
 	t.Helper()
 	var out bytes.Buffer
-	if err := runModels(e.common(), &out); err != nil {
+	if err := runModels(append(e.common(), "--full"), &out); err != nil {
 		t.Fatal(err)
 	}
 	return out.String()
@@ -523,5 +524,43 @@ func TestModelsCommandStateOnlySetDoesNotAskToOpenNewSessions(t *testing.T) {
 	out, err = e.write("set", true, "y\n", "--host", "claude", "--role", "plain-role", "--effort", "max")
 	if err != nil || !strings.Contains(out, "Open new CLI sessions.") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestModelsCommandDefaultSummarizesHostsAndListsEveryOverride(t *testing.T) {
+	e := newModelsEnv(t)
+	if out, err := e.write("set", true, "y\n", "--host", "claude", "--role", "plain-role", "--model", "syn-claude-override", "--effort", "high"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var st management.State
+	if err := json.Unmarshal([]byte(e.state(t)), &st); err != nil {
+		t.Fatal(err)
+	}
+	st.ModelOverrides["claude"]["retired-role"] = management.ModelOverride{Model: "x"}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.stateDir, "state.json"), append(b, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runModels(e.common(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if *updateModelsGolden {
+		if err := os.WriteFile(modelsSummaryGoldenPath, out.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(modelsSummaryGoldenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), want) {
+		t.Fatalf("default hive models changed:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if out.Len() > defaultOutputCap || strings.Contains(out.String(), "Profile") {
+		t.Fatalf("default models is not a summary (%d bytes):\n%s", out.Len(), out.String())
 	}
 }

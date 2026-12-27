@@ -12,5 +12,14 @@ overrides:
   undici@>=8.0.0 <8.12.2: 8.12.2
   source-map-js@>=1.0.0 <1.2.2: 1.2.2
   zod@>=4.0.0 <4.6.6: 4.6.7
+  # CVE-2026-140097 (GHSA-p4f5-76q4-ffq7): vite 8.3.7 and later depend on the fixed Rolldown (>=1.2.18).
+  astro>vite: 8.3.8
+  rolldown@>=1.0.0 <1.2.18: 1.2.19
   # starlight-ion-theme declares @iconify/tools but never imports it; dropping it removes extract-zip, which has no fix.
   starlight-ion-theme@2.4.1>@iconify/tools: '-'
+# rolldown 1.2.19's wasm binding brings @emnapi 2.0.0-beta.2, which pnpm would pick for
+# @astrojs/astro2tsx's optional peer, crashing astro check; give it the stable runtime instead.
+packageExtensions:
+  '@astrojs/astro2tsx@0.1.2':
+    dependencies:
+      '@emnapi/runtime': 1.11.3

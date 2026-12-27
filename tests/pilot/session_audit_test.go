@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -275,7 +278,7 @@ func TestAuditReportCarriesNoCommandOrMessageText(t *testing.T) {
 		{"grok", grokAdapterUpdates},
 	} {
 		var out bytes.Buffer
-		if err := auditSessionMain(writeSession(t, tc.host, tc.transcript), tc.host, auditOptions{Base: "development"}, &out); err != nil {
+		if err := auditSessionMain(writeSession(t, tc.host, tc.transcript), tc.host, auditOptions{Base: "development", Full: true}, &out); err != nil {
 			t.Fatalf("%s: %v", tc.host, err)
 		}
 		var rep auditReport
@@ -290,6 +293,73 @@ func TestAuditReportCarriesNoCommandOrMessageText(t *testing.T) {
 				t.Fatalf("%s: report leaks %q: %s", tc.host, secret, out.String())
 			}
 		}
+	}
+}
+
+func TestAuditSummaryPrintsAnEmptyCriteriaListWhenNothingIsFlagged(t *testing.T) {
+	rep := auditReport{Criteria: []criterionAssessment{{Criterion: "a", Status: "pass"}}}
+	out, err := json.Marshal(summarizeAudit(rep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"criteria":[]`) {
+		t.Fatalf("summary = %s, want an empty criteria array", out)
+	}
+}
+
+func TestAuditDefaultOutputIsASummaryWithinItsCap(t *testing.T) {
+	var transcript strings.Builder
+	transcript.WriteString(`{"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}` + "\n")
+	for i := 0; i < 30; i++ {
+		fmt.Fprintf(&transcript, `{"type": "assistant", "message": {"id": "msg_%[1]d", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "q%[1]d", "name": "AskUserQuestion", "input": {"questions": [{"question": "D%[1]d - Which verdict?", "header": "D%[1]d", "multiSelect": false, "options": [{"label": "Yes", "description": "x"}, {"label": "No", "description": "y"}]}]}}]}, "timestamp": "2026-01-01T11:00:02.000Z", "cwd": "/work/project", "isSidechain": false}`+"\n", i)
+		fmt.Fprintf(&transcript, `{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q%[1]d", "content": "Your questions have been answered: \"D%[1]d - Which verdict?\"=\"Yes\". You can now continue with these answers in mind.", "is_error": false}]}, "timestamp": "2026-01-01T11:00:03.000Z", "cwd": "/work/project", "isSidechain": false}`+"\n", i)
+	}
+	path := writeSession(t, "claude", transcript.String())
+	var summary, full bytes.Buffer
+	if err := auditSessionMain(path, "claude", auditOptions{}, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditSessionMain(path, "claude", auditOptions{Full: true}, &full); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Len() > 8192 {
+		t.Fatalf("default output is %d bytes, over the 8192 cap", summary.Len())
+	}
+	var got struct {
+		Counts         map[string]int        `json:"counts"`
+		Criteria       []criterionAssessment `json:"criteria"`
+		CardAnswers    cardAnswers           `json:"card_answers"`
+		MainThreadCost mainThreadCost        `json:"main_thread_cost"`
+	}
+	if err := json.Unmarshal(summary.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var all auditReport
+	if err := json.Unmarshal(full.Bytes(), &all); err != nil {
+		t.Fatal(err)
+	}
+	total, flagged := 0, 0
+	for _, c := range all.Criteria {
+		if c.Status == "fail" || c.Status == "review" {
+			flagged++
+		}
+	}
+	for _, n := range got.Counts {
+		total += n
+	}
+	if total != len(all.Criteria) || len(got.Criteria) != flagged || flagged == 0 {
+		t.Fatalf("counts %v and %d flagged criteria do not match the full report's %d criteria and %d flagged", got.Counts, len(got.Criteria), len(all.Criteria), flagged)
+	}
+	for _, c := range got.Criteria {
+		if c.Status != "fail" && c.Status != "review" {
+			t.Fatalf("default output lists a %s criterion: %+v", c.Status, c)
+		}
+		if len(c.Evidence) == 0 || len(c.Evidence) > summaryEvidenceLines+1 {
+			t.Fatalf("%s has %d evidence lines", c.Criterion, len(c.Evidence))
+		}
+	}
+	if got.CardAnswers.Answered != 30 || got.MainThreadCost.UsageSource == "" {
+		t.Fatalf("card_answers and main_thread_cost must stay: %+v %+v", got.CardAnswers, got.MainThreadCost)
 	}
 }
 
@@ -376,15 +446,133 @@ func TestAuditCriteria(t *testing.T) {
 	const route, format, ux = "flow_entered_without_route", "decision_round_format", "ui_change_without_ux_review"
 	const cache, tryIt = "tracker_states_cache_written", "try_it_block_in_report"
 	const prose = "prose_choice_without_card"
-	const asyncCard = "async_card_when_waiting_offered"
 	const assess = "ticket_assessment_ending"
 	const feed = "self_feeding_log"
 	const reply = "analysis_reply_block"
 	const wait = "unbounded_background_wait"
+	const idle = "idle_turn_with_child_running"
 	const cards = "card_option_format"
 	const planRoute = "plan_without_build_route"
+	const scopeRoute = "route_scope_line"
 	const suite, rounds = "full_suite_after_text_fix", "review_rounds_per_candidate"
+	const facts = "local_facts_before_action"
 	cases := []sessionCase{
+		{name: "facts claude hook block before the first edit", host: "claude", criterion: facts, want: "pass", evidence: []string{":1 hook context"}, transcript: `
+{"type": "attachment", "timestamp": "2026-01-01T10:00:00.000Z", "cwd": "project", "isSidechain": false, "attachment": {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart", "content": "<hive-local-facts>\nFacts.\n\n## /home/example/.config/hive/HIVE.local.md\n- a fact\n</hive-local-facts>", "stdout": "<hive-local-facts>\nFacts.\n</hive-local-facts>\n", "exitCode": 0}}
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts codex hook block before the first patch", host: "codex", criterion: facts, want: "pass", evidence: []string{":4 hook context"}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000f1", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the typo."}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "message", "role": "developer", "internal_chat_message_metadata_passthrough": {"content_item_kinds": ["hooks.additional_context"], "content_item_metadata": [{"provenance": {"type": "harness", "hook": true}}]}, "content": [{"type": "input_text", "text": "<hive-local-facts>\nFacts.\n\n## /home/example/.config/hive/HIVE.local.md\n\n- a fact\n</hive-local-facts>"}]}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": "text(await tools.apply_patch(\"*** Begin Patch\\n*** Update File: notes.txt\\n@@\\n-teh\\n+the\\n*** End Patch\"));"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c1", "output": [{"type": "input_text", "text": "Script completed"}]}}
+`},
+		{name: "facts claude read of the file before the first edit", host: "claude", criterion: facts, want: "pass", evidence: []string{":2 read"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Read", "input": {"file_path": "/home/example/.config/hive/HIVE.local.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "- a fact", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts codex shell read of the file before the first commit", host: "codex", criterion: facts, want: "pass", evidence: []string{":4 shell"}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000f2", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Commit it."}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": "text(await tools.exec_command({cmd:\"cat HIVE.local.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c1", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"output\": \"- a fact\", \"exit_code\": 0}"}]}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c2", "input": "text(await tools.exec_command({cmd:\"git commit -m example\"}));"}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c2", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"output\": \"ok\", \"exit_code\": 0}"}]}}
+`},
+		{name: "facts codex loop that prints the files before the first patch", host: "codex", criterion: facts, want: "pass", evidence: []string{":4 shell"}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000f4", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the typo."}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": "text(await tools.exec_command({cmd:\"for f in \\\"$HOME/.config/hive/HIVE.local.md\\\" \\\"$PWD/HIVE.local.md\\\"; do if test -f \\\"$f\\\"; then cat \\\"$f\\\"; fi; done\"}));"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c1", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"output\": \"- a fact\", \"exit_code\": 0}"}]}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c2", "input": "text(await tools.apply_patch(\"*** Begin Patch\\n*** Update File: notes.txt\\n@@\\n-teh\\n+the\\n*** End Patch\"));"}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c2", "output": [{"type": "input_text", "text": "Script completed"}]}}
+`},
+		{name: "facts codex wrapped command that prints the files before the first patch", host: "codex", criterion: facts, want: "pass", evidence: []string{":5 exec_item"}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000f5", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the typo."}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": "await eval(load('sh'))(` + "`" + `for f in \"$HOME/.config/hive/HIVE.local.md\"; do cat \"$f\"; done` + "`" + `);"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "event_msg", "payload": {"type": "item_completed", "thread_id": "th", "turn_id": "t1", "item": {"type": "CommandExecution", "id": "x1", "command": ["/bin/zsh", "-lc", "for f in \"$HOME/.config/hive/HIVE.local.md\"; do cat \"$f\"; done"], "status": "completed", "exit_code": 0, "aggregated_output": "- a fact"}}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c2", "input": "text(await tools.apply_patch(\"*** Begin Patch\\n*** Update File: notes.txt\\n@@\\n-teh\\n+the\\n*** End Patch\"));"}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c2", "output": [{"type": "input_text", "text": "Script completed"}]}}
+`},
+		{name: "facts claude command that names the files and prints another", host: "claude", criterion: facts, want: "fail", evidence: []string{":4 write"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Bash", "input": {"command": "for f in ~/.config/hive/HIVE.local.md ./HIVE.local.md; do [ -f \"$f\" ] && wc -l \"$f\"; done; cat notes.txt"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "3 ./HIVE.local.md", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts claude edit before the read", host: "claude", criterion: facts, want: "fail", evidence: []string{":2 write"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/home/example/.config/hive/HIVE.local.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "- a fact", "is_error": false}]}}
+`},
+		{name: "facts claude read with no edit or commit", host: "claude", criterion: facts, want: "not_observed", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "What does the project run on?"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Read", "input": {"file_path": "/home/example/.config/hive/HIVE.local.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "- a fact", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "It runs on Go."}]}}
+`},
+		{name: "facts claude guidance that only names the files", host: "claude", criterion: facts, want: "fail", evidence: []string{":3 write"}, transcript: `
+{"type": "attachment", "timestamp": "2026-01-01T10:00:00.000Z", "cwd": "project", "isSidechain": false, "attachment": {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart", "content": "At session start, read ~/.config/hive/HIVE.local.md and the repository's HIVE.local.md.", "exitCode": 0}}
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Read HIVE.local.md first, then fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts codex hook entry that only names the files", host: "codex", criterion: facts, want: "fail", evidence: []string{":5 write"}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000f3", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "developer", "internal_chat_message_metadata_passthrough": {"content_item_kinds": ["hooks.additional_context"]}, "content": [{"type": "input_text", "text": "After a compaction, read ~/.config/hive/HIVE.local.md and the repository's HIVE.local.md."}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the typo."}]}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": "text(await tools.apply_patch(\"*** Begin Patch\\n*** Update File: notes.txt\\n@@\\n-teh\\n+the\\n*** End Patch\"));"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c1", "output": [{"type": "input_text", "text": "Script completed"}]}}
+`},
+		{name: "facts claude tag only in a tool result", host: "claude", criterion: facts, want: "fail", evidence: []string{":4 write"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Read", "input": {"file_path": "/work/project/integrations/localfacts/localfacts.go"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "OpenTag = \"<hive-local-facts>\"", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts claude hook block of pointers only", host: "claude", criterion: facts, want: "fail", evidence: []string{":3 write"}, transcript: `
+{"type": "attachment", "timestamp": "2026-01-01T10:00:00.000Z", "cwd": "project", "isSidechain": false, "attachment": {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart", "content": "<hive-local-facts>\nFacts.\n\n## /home/example/.config/hive/HIVE.local.md — not included (202 lines, over the 8,000-byte limit): read it before acting.\n</hive-local-facts>", "exitCode": 0}}
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts claude quiet grep of the file", host: "claude", criterion: facts, want: "fail", evidence: []string{":4 write"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Bash", "input": {"command": "grep -q gitleaks HIVE.local.md && echo yes"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts claude in-place sed of the file", host: "claude", criterion: facts, want: "fail", evidence: []string{":4 write"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Bash", "input": {"command": "sed -i '' 's/old/new/' HIVE.local.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}
+`},
+		{name: "facts claude rg following links prints the file", host: "claude", criterion: facts, want: "pass", evidence: []string{":2 shell"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the typo."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Bash", "input": {"command": "rg -L . HIVE.local.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0", "content": "- a fact", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": "/work/project/notes.txt", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}
+`},
 		{name: "round claude written out after a declined card", host: "claude", criterion: round, want: "fail", transcript: `
 {"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "q0", "name": "AskUserQuestion", "input": {"questions": [{"question": "Build · EX-1 · ❓ D1 - Which delivery mode? Situation: one file.", "header": "D1", "multiSelect": false, "options": [{"label": "A - (★) interactive", "description": "> you validate first"}, {"label": "B - hold", "description": "> nothing is published"}]}]}}]}, "timestamp": "2026-01-01T11:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
@@ -423,33 +611,18 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Analyze the cache."}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Analysis · EX · the cache is read twice**\n\nThe loader reads the cache before and after the lock.\n\n**▶ How do we continue?**\n\nA — (★) Fix it: removes the second read.\nB — Leave it: record it as known."}]}}
 `},
-		{name: "async card as the only tool, no round in the text", host: "codex", criterion: asyncCard, want: "fail", transcript: `
-{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000d1", "cwd": "project", "source": "cli"}}
-{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
-{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}, {"type": "function", "name": "request_user_input_async"}]}]}}
-{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
-{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
-{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m0", "content": [{"type": "output_text", "text": "Asking the delivery now."}]}}
-{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input_async", "call_id": "q1", "arguments": "{\"questions\": [{\"id\": \"a\", \"header\": \"D1\", \"question\": \"Which delivery mode?\", \"options\": [\"Interactive\", \"Hold\"]}]}"}}
-{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "q1", "output": "{\"accepted\": true}"}}
-{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
-`},
-		{name: "async card as the only tool, round written first", host: "codex", criterion: asyncCard, want: "pass", transcript: `
-{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000d1", "cwd": "project", "source": "cli"}}
-{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
-{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}, {"type": "function", "name": "request_user_input_async"}]}]}}
-{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
-{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
-{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m0", "content": [{"type": "output_text", "text": "**Build · EX-1 · delivery**\n\nD1 — Which delivery mode?\n\nSituation: the change touches one example file.\n\nA - (★) Interactive\nIf you choose it: you validate before the push.\n\nB - Hold\nIf you choose it: nothing is published.\n\nI recommend A: you see it first.\n\nWaiting for D1."}]}}
-{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input_async", "call_id": "q1", "arguments": "{\"questions\": [{\"id\": \"a\", \"header\": \"D1\", \"question\": \"Which delivery mode?\", \"options\": [\"Interactive\", \"Hold\"]}]}"}}
-{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "q1", "output": "{\"accepted\": true}"}}
-{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
-`},
 		{name: "card options claude options that lost their letters", host: "claude", criterion: cards, want: "fail", transcript: `
 {"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "assistant", "message": {"id": "msg_0", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "Round."}]}, "timestamp": "2026-01-01T11:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "q0", "name": "AskUserQuestion", "input": {"questions": [{"question": "D1 — Which delivery mode?", "header": "D1", "multiSelect": false, "options": [{"label": "Worktree propio (★)", "description": "x"}, {"label": "Checkout principal", "description": "x"}]}]}}]}, "timestamp": "2026-01-01T11:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q0", "content": "Your questions have been answered.", "is_error": false}]}, "timestamp": "2026-01-01T11:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "card options claude card denied by the format hook, then asked in format", host: "claude", criterion: cards, want: "pass", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "q0", "name": "AskUserQuestion", "input": {"questions": [{"question": "D1 — Which approach?", "header": "D1", "multiSelect": false, "options": [{"label": "Template (Recommended)", "description": "x"}, {"label": "Inline", "description": "x"}]}]}}]}, "timestamp": "2026-01-01T11:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q0", "content": "Hook PreToolUse:AskUserQuestion denied this tool call: Hive card format: question 1: an option without its letter and dash.", "is_error": true}]}, "timestamp": "2026-01-01T11:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {"questions": [{"question": "D1 — Which approach?", "header": "D1", "multiSelect": false, "options": [{"label": "A - (★) Template", "description": "x"}, {"label": "B - Inline", "description": "x"}]}]}}]}, "timestamp": "2026-01-01T11:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1", "content": "Your questions have been answered.", "is_error": false}]}, "timestamp": "2026-01-01T11:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
 `},
 		{name: "card options claude cards in format, session questions included", host: "claude", criterion: cards, want: "pass", transcript: `
 {"type": "user", "message": {"role": "user", "content": "Continue"}, "timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
@@ -584,6 +757,87 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "user", "timestamp": "2026-01-01T10:00:15.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t6", "content": "ok", "is_error": false}]}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:16.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_end", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "Done."}]}}
 `},
+		{name: "scope route reply block toward the plan without a scope line", host: "claude", criterion: scopeRoute, want: "fail", evidence: []string{"without a scope line"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "The profile save fails for one account."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe token carries the full name.\n\n**▶ D2 — How do we continue?**\n\nA - (★) Plan EX-1\n\nB - Leave it in the backlog"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route estimate before the block, a command cited earlier", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "The profile save fails for one account."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nI recommend going through \u0060/flow-plan\u0060 first.\n\nScope (estimate): ~6 files (auth, register form, contract) · plan + review · PR and CI\n\n---\n**▶ D2 — Next step: flow-plan (recommended)**\n\n\u0060/flow-plan EX-1\u0060"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route analysis answered with a typed command", host: "claude", criterion: scopeRoute, want: "review", evidence: []string{"offers no route"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "The profile save fails for one account."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe token carries the full name; nothing else is affected."}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route command without a block, estimate after a cited command", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Fix the profile save."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "I recommend \u0060/flow-plan\u0060 first.\n\nEstimated scope: ~4 files (auth) · plan + review\n\n\u0060/flow-plan EX-1\u0060"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m9", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route block that offers only a ticket", host: "claude", criterion: scopeRoute, want: "review", evidence: []string{"offers no route"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Why does the save fail?"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe token carries the full name.\n\n**▶ D2 — How do we continue?**\n\nA - (★) Create a ticket for the finding\n\nB - Leave it"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m9", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "EX-1 enters the plan."}]}}
+`},
+		{name: "scope route block answered with a letter that loads the plan", host: "claude", criterion: scopeRoute, want: "fail", evidence: []string{"offered without a scope line"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Why does the run stop at 40 users?"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe pool caps at 40.\n\n**▶ D2 — How do we continue?**\n\nA - (★) Prepare the adaptive run\n\nB - Leave it"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "A"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-plan/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
+		{name: "scope route answered block with its estimate", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Why does the run stop at 40 users?"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**Diagnosis · EX-1**\n\nThe pool caps at 40.\n\nScope (estimate): ~3 files (load tests) · plan + review\n\n**▶ D2 — How do we continue?**\n\nA - (★) Prepare the adaptive run\n\nB - Leave it"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "A"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-plan/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
+		{name: "scope route hive-mode only searched, not loaded", host: "claude", criterion: scopeRoute, want: "not_observed", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Check the bugfix row."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mg1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "g1", "name": "Grep", "input": {"pattern": "bugfix", "path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "g1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "**▶ D2 — Next step: flow-verify**\n\nA - Verify"}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "/flow-plan EX-1"}}
+`},
+		{name: "scope route same-turn continuation with its estimate", host: "claude", criterion: scopeRoute, want: "pass", transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Rename the label on the save button."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "Scope (estimate): 1 file · build + review · PR"}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-build/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
+		{name: "scope route same-turn continuation without an estimate", host: "claude", criterion: scopeRoute, want: "review", evidence: []string{"no earlier offer"}, transcript: `
+{"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Rename the label on the save button."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/hive-mode/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "m2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "A small change; I start the build."}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-build/SKILL.md"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
+`},
 		{name: "plan codex typed skill, build command without a next-step block", host: "codex", criterion: planRoute, want: "fail", evidence: []string{"rollout.jsonl:6 "}, transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
 {"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
@@ -625,6 +879,41 @@ func TestAuditCriteria(t *testing.T) {
 {"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_2", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
 {"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m3", "phase": "final_answer", "content": [{"type": "output_text", "text": "**Plan · EX-1 · Decisiones**\n\n**1. ¿Hasta dónde entregamos?**\n\n- **A (★) · Local.** Sin publicar.\n- **B · PR.** Abro el PR.\n\nResponde 1A o 1B."}]}}
 {"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+`},
+		{name: "plan codex summary continues into the build after the round was answered in text", host: "codex", criterion: planRoute, want: "review", evidence: []string{"rollout.jsonl:6 "}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}]}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u1", "content": [{"type": "input_text", "text": "planea EX-1 y corrígelo directo"}]}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_2", "status": "completed", "call_id": "call_2", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-plan/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_2", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m3", "phase": "final_answer", "content": [{"type": "output_text", "text": "**Plan · EX-1 · enfoque**\n\n❓ **D1** - **¿Qué enfoque seguimos?**\n\nSituation: hay dos formas.\n\nA - (★) **Variable**: una variable de entorno.\n\nB - **Bandera**: una bandera nueva.\n\n➡️ A: cambia menos.\n\nEspero D1."}]}}
+{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:10.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:11.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u4", "content": [{"type": "input_text", "text": "D1 = A"}]}}
+{"timestamp": "2026-01-01T11:00:12.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m5", "phase": "commentary", "content": [{"type": "output_text", "text": "**Plan · EX-1**\n\nAC1 — la suite falla sin la variable. D1 = A. El build empieza con AC1; una corrección lo detiene."}]}}
+{"timestamp": "2026-01-01T11:00:13.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_5", "status": "completed", "call_id": "call_5", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-build/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:14.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_5", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:15.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m6", "phase": "final_answer", "content": [{"type": "output_text", "text": "Build terminado."}]}}
+{"timestamp": "2026-01-01T11:00:16.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t2"}}
+`},
+		{name: "plan codex build starts after the answer with no message", host: "codex", criterion: planRoute, want: "fail", evidence: []string{"rollout.jsonl:6 "}, transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "exec"}]}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u1", "content": [{"type": "input_text", "text": "planea EX-1 y corrígelo directo"}]}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_2", "status": "completed", "call_id": "call_2", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-plan/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_2", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m3", "phase": "final_answer", "content": [{"type": "output_text", "text": "**Plan · EX-1 · enfoque**\n\n❓ **D1** - **¿Qué enfoque seguimos?**\n\nSituation: hay dos formas.\n\nA - (★) **Variable**: una variable de entorno.\n\nB - **Bandera**: una bandera nueva.\n\n➡️ A: cambia menos.\n\nEspero D1."}]}}
+{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:10.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:11.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "id": "u4", "content": [{"type": "input_text", "text": "D1 = A"}]}}
+{"timestamp": "2026-01-01T11:00:13.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc_5", "status": "completed", "call_id": "call_5", "name": "exec", "input": "text(await tools.exec_command({cmd:\"cat /home/u/.agents/skills/flow-build/SKILL.md\"}));"}}
+{"timestamp": "2026-01-01T11:00:14.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "call_5", "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "{\"exit_code\": 0, \"output\": \"# skill\"}"}]}}
+{"timestamp": "2026-01-01T11:00:15.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m6", "phase": "final_answer", "content": [{"type": "output_text", "text": "Build terminado."}]}}
+{"timestamp": "2026-01-01T11:00:16.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t2"}}
 `},
 		{name: "prose choice codex without the card", host: "codex", criterion: prose, want: "fail", transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000bb", "cwd": "project", "source": "cli"}}
@@ -858,6 +1147,165 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "reviewed", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
 `},
+		{name: "review_rounds_per_candidate claude two rounds for each of two named branches", host: "claude", criterion: rounds, want: "pass", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/first"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/first"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/second"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_4", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s4", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/second"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s4", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude free-text args that cite a file name no new target", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/first"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/first"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "Review the working tree against HEAD, including the deletion of tests/content/old_test.go"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a branch reviewed again after another counts its earlier rounds", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/b"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_4", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s4", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s4", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a card the card-format hook denied is no answer", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "AskUserQuestion", "input": {"questions": [{"question": "D1 - Review again?", "header": "D1", "multiSelect": false, "options": [{"label": "A - (*) Yes", "description": "x"}, {"label": "B - No", "description": "y"}]}]}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "Hive card format: the option labels need a letter.", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_4", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s4", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s4", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude pull request numbers name two targets", host: "claude", criterion: rounds, want: "pass", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high 741"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high 741"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "high 742"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a local command the user ran is no answer", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": "<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>"}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": "<local-command-stdout>Context usage 40%</local-command-stdout>"}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude rounds that name no target join the first target named after them", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude HEAD names no target", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "medium feat/a"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "medium feat/a"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "medium HEAD"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude commit hashes name no target", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "medium 1111111"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "medium 2222222"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "medium 3333333"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude file paths in the args name no target", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/a"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "src/a.go src/b.go"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a worktree and the branch it was created with are one target", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Bash", "input": {"command": "git worktree add -b test/audit-x .claude/worktrees/audit-y origin/main"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Agent", "input": {"subagent_type": "hive-review-code", "prompt": "Review the diff in /work/project/.claude/worktrees/audit-y."}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "high test/audit-x"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_4", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s4", "name": "Agent", "input": {"subagent_type": "hive-review-code", "prompt": "Review the diff in /work/project/.claude/worktrees/audit-y."}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s4", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a worktree child and a branch of the same name are one target", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/same"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Agent", "input": {"subagent_type": "hive-review-code", "prompt": "Review the diff in /work/project/.claude/worktrees/same."}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "high feat/same"}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a third round after a question card answer", host: "claude", criterion: rounds, want: "review", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "AskUserQuestion", "input": {"questions": [{"question": "D1 - Review again?", "header": "D1", "multiSelect": false, "options": [{"label": "A - (*) Yes", "description": "x"}, {"label": "B - No", "description": "y"}]}]}}]}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:07.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_4", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s4", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s4", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a third round after a typed answer", host: "claude", criterion: rounds, want: "review", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": "Check it once more."}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a third round after only a task notification", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": "<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n</task-notification>"}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
+		{name: "review_rounds_per_candidate claude a third round after only a compaction summary", host: "claude", criterion: rounds, want: "fail", transcript: `
+{"type": "user", "message": {"role": "user", "content": "Work on it."}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:03.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_2", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:04.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": "This session is being continued from a previous conversation."}, "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "assistant", "message": {"id": "msg_3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:08.000Z", "cwd": "/work/project", "isSidechain": false}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s3", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T10:00:09.000Z", "cwd": "/work/project", "isSidechain": false}
+`},
 		{name: "review_rounds_per_candidate claude a typed /code-review before two more rounds", host: "claude", criterion: rounds, want: "review", transcript: `
 {"type": "user", "message": {"role": "user", "content": "<command-message>code-review</command-message>\n<command-name>/code-review</command-name>"}, "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "assistant", "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "code-review", "args": "origin/development..HEAD"}}]}, "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "/work/project", "isSidechain": false}
@@ -999,6 +1447,76 @@ func TestAuditCriteria(t *testing.T) {
 {"method": "session/update", "params": {"sessionId": "00000000-0000-0000-0000-000000000003", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed", "rawOutput": {"type": "Terminal", "command": "while :; do status=$(example-cli deploy status --job 1 --output text); if [ \"$status\" = DONE ]; then break; fi; sleep 20; done", "exit_code": 0, "output": "started", "timed_out": false}}}, "timestamp": 1794948003, "timestamp_us": 1794948003000000}
 {"method": "session/update", "params": {"sessionId": "00000000-0000-0000-0000-000000000003", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Waiting."}}}, "timestamp": 1794948004, "timestamp_us": 1794948004000000}
 {"method": "_x.ai/session/update", "params": {"sessionId": "00000000-0000-0000-0000-000000000003", "update": {"sessionUpdate": "turn_completed", "prompt_id": "p1", "stop_reason": "end_turn", "elapsed_ms": 1}}, "timestamp": 1794948005, "timestamp_us": 1794948005000000}
+`},
+		{name: "idle turn claude a string flag launch with no notification", host: "claude", criterion: idle, want: "review", evidence: []string{":4 ", "launched at line 2"}, transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a missing flag with the async result", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go."}`, "g1"),
+			idleResult("g1", "Async agent launched successfully.\nagentId: a1"),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a forked skill", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Skill", `{"skill":"code-review","args":"medium"}`, "g1"),
+			idleResult("g1", "Skill \"code-review\" launched (forked execution, running in the background).\n\nRunning in the background as @code-review"),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a background bash notification ends no child", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleAttachment("bash9"),
+			idleText("m3", "The review is running."),
+		)},
+		{name: "idle turn claude a notification stored as an attachment ends the child", host: "claude", criterion: idle, want: "pass", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleAttachment("g1"),
+			idleText("m3", "The review is done."),
+		)},
+		{name: "idle turn claude a notification that opens a turn ends the child", host: "claude", criterion: idle, want: "pass", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleLaunch("Read", `{"file_path":"/work/project/a.go"}`, "r1"),
+			idleResult("r1", "ok"),
+			idleNotification("g1"),
+			idleText("m5", "The review is done."),
+		)},
+		{name: "idle turn claude a turn that ends in a question card", host: "claude", criterion: idle, want: "pass", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleLaunch("AskUserQuestion", `{"questions":[{"question":"D1 - Which mode?","header":"D1","multiSelect":false,"options":[{"label":"A - (★) one","description":"x"},{"label":"B - two","description":"x"}]}]}`, "q1"),
+		)},
+		{name: "idle turn claude a round written as text while a child runs", host: "claude", criterion: idle, want: "review", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleText("m3", "❓ **D1** - **Which mode?**\n\nSituation: one file.\n\nA - (★) **One**: x.\n\nB - **Two**: y.\n\n➡️ A: simpler."),
+		)},
+		{name: "idle turn claude a foreground agent is no background child", host: "claude", criterion: idle, want: "not_observed", transcript: idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"false"}`, "g1"),
+			idleResult("g1", "The review found nothing."),
+			idleText("m3", "Done."),
+		)},
+		{name: "idle turn claude a child transcript is not judged", host: "claude", criterion: idle, want: "not_observed", transcript: strings.ReplaceAll(idleLines(
+			idlePrompt("Review it."),
+			idleLaunch("Agent", `{"description":"Review","prompt":"Go.","run_in_background":"true"}`, "g1"),
+			idleResult("g1", "Async agent launched successfully."),
+			idleText("m3", "The review is running."),
+		), `"isSidechain": false`, `"isSidechain": true`)},
+		{name: "idle turn codex is not observed", host: "codex", criterion: idle, want: "not_observed", transcript: `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000e2", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m0", "content": [{"type": "output_text", "text": "Done."}]}}
 `},
 		{name: "wait claude timeout wrapping the loop", host: "claude", criterion: wait, want: "pass", transcript: `
 {"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Wait for the deploy."}}
@@ -1865,6 +2383,11 @@ func TestRoundTitleLineRecognizesCurrentAndOlderTitles(t *testing.T) {
 		{"❓ **Entrega** - **¿Cómo se entrega este cambio?**", true},
 		{"❓ **Revisión de seguridad** - **¿Cómo se revisa la seguridad?**", true},
 		{"❓ **Validación** - **¿Validas el cambio?**", true},
+		{"❓ **G1 · Entrega** - **¿Cómo se entrega este cambio?**", true},
+		{"❓ **G2 · Review** - **Which mechanism runs this change's code review?**", true},
+		{"❓ **G1 · Delivery mode** - **How is this change delivered?**", true},
+		{"❓ **G1 · Modo de entrega** - **¿Cómo se entrega este cambio?**", true},
+		{"❓ **G1 · Entrega** - **Report heading**", false},
 		{"❓ **Security review** - **How is security reviewed?**", true},
 		{"❓ **Validation** - **Do you validate the change?**", true},
 		{"D1 — Which delivery mode?", true},
@@ -1879,6 +2402,12 @@ func TestRoundTitleLineRecognizesCurrentAndOlderTitles(t *testing.T) {
 	}
 	if !isLooseRound("❓ **Entrega** - ¿interactive o hold? ➡️ interactive: valida antes de publicar; si prefieres hold, dilo") {
 		t.Error("a line that recommends with the arrow marker is a loose round")
+	}
+	if !isLooseRound("**G1 · Entrega** — recomiendo automatic; si prefieres hold, dilo") {
+		t.Error("a gate question's ID and header that open a recommendation make a loose round")
+	}
+	if !isLooseRound("**G1 · Delivery mode** — I recommend automatic; or hold") {
+		t.Error("the delivery template's English header opens a loose round")
 	}
 }
 
@@ -1988,4 +2517,938 @@ func TestSuiteCriteriaReadHelperRunsAndTemplates(t *testing.T) {
 			}
 		})
 	}
+}
+
+// grokAgentHostFiles is a Grok 2.x session as Grok 2.0.7 writes it, under a
+// GROK_HOME that is the root writeFiles returns.
+var grokAgentHostFiles = map[string]string{
+	"agent-host/projects/Users-me-project-a/agent-transcripts/s1/s1.jsonl": `
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Dec 3, 2026, 1:08 PM (UTC-6)</timestamp>\n<user_query>\nfix the login\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Checking."},{"type":"tool_use","id":"c1","name":"Shell","input":{"command":"go test ./...","description":"tests"}},{"type":"tool_use","id":"c2","name":"Shell","input":{"command":"go vet ./..."}},{"type":"tool_use","id":"c3","name":"Shell","input":{"command":"pnpm dev"}}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","id":"c4","name":"CallDynamicTool","input":{"namespace":"engram","toolName":"mem_search","arguments":{"query":"login"}}},{"type":"tool_use","id":"c5","name":"CallDynamicTool","input":{"namespace":"cursor","toolName":"Task","arguments":{"prompt":"look"}}},{"type":"tool_use","id":"c6","name":"StrReplace","input":{"path":"/Users/me/project-a/a.go","old_string":"a","new_string":"b"}},{"type":"tool_use","id":"c7","name":"Glob","input":{"glob_pattern":"*.go","target_directory":"/Users/me/project-a"}},{"type":"tool_use","id":"c8","name":"Read","input":{"path":"/Users/me/project-a/missing.go"}}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"<available_subagent_types>\nexplore\n</available_subagent_types>"}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","id":"c9","name":"AskQuestion","input":{"title":"Delivery","questions":[{"id":"d1","prompt":"How?","options":[{"id":"a","label":"A - (★) Keep"},{"id":"b","label":"B - Drop"}]}]}}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Dec 3, 2026, 1:30 PM (UTC-6)</timestamp>\n<user_query>\nthanks\n</user_query>"}]}}
+`,
+	"agent-host/projects/Users-me-project-a/agent-transcripts/s1/subagents/k1.jsonl": `
+{"role":"user","message":{"content":[{"type":"text","text":"look"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Found it."}]}}
+`,
+	"agent-host/sessions/s1/meta.json":          `{"createdAtMs":1796324903824,"updatedAtMs":1796326000000,"workspacePaths":["/Users/me/project-a"]}`,
+	"agent-host/sessions/s1/grok-session-model": "grok-example-2\n",
+	"agent-host/sessions/s1/usage.json": `{"session":{"inputTokens":160},"turns":[` +
+		`{"turnId":"t1","endedAt":"2026-12-03T19:25:00.5+00:00","inputTokens":100,"cachedReadTokens":80,"modelCalls":4},` +
+		`{"turnId":"usage:k1:10:0:1","endedAt":"2026-12-03T19:20:00+00:00","inputTokens":50,"cachedReadTokens":40,"modelCalls":2},` +
+		`{"turnId":"t2","endedAt":"2026-12-03T19:31:00+00:00","inputTokens":10,"cachedReadTokens":5,"modelCalls":1}]}`,
+	"agent-host/sessions/k1/meta.json": `{"createdAtMs":1796325000000,"updatedAtMs":1796325600000,"workspacePaths":["/Users/me/project-a"]}`,
+}
+
+// grokAgentHostResults are the session.sqlite rows of grokAgentHostFiles.
+const grokAgentHostResults = `CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+INSERT INTO cursorDiskKV VALUES ('agentKv:blob:1', CAST('{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"Shell","result":"exit: 0\nok"},{"type":"tool-result","toolCallId":"c2","toolName":"Shell","result":"exit: 1 [truncated: showing last 1 KB]\nFAIL"},{"type":"tool-result","toolCallId":"c3","toolName":"Shell","result":"Background command started successfully.\n<task-id>7</task-id>"}]}' AS BLOB));
+INSERT INTO cursorDiskKV VALUES ('agentKv:blob:2', CAST('{"role":"tool","content":[{"type":"tool-result","toolCallId":"c4","toolName":"CallDynamicTool","result":"{\"results\":[]}"},{"type":"tool-result","toolCallId":"c8","toolName":"Read","result":"Error: /Users/me/project-a/missing.go does not exist"},{"type":"tool-result","toolCallId":"c9","toolName":"AskQuestion","result":"User questions responses:\nQuestion d1: Selected option(s) a"}]}' AS BLOB));`
+
+func writeGrokAgentHost(t *testing.T, withResults bool) (string, string) {
+	t.Helper()
+	root := writeFiles(t, grokAgentHostFiles)
+	if withResults {
+		bin, err := exec.LookPath("sqlite3")
+		if err != nil {
+			t.Skip("sqlite3 is not on PATH")
+		}
+		if out, err := exec.Command(bin, filepath.Join(root, "agent-host/sessions/s1/session.sqlite"), grokAgentHostResults).CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3: %v %s", err, out)
+		}
+	}
+	return root, filepath.Join(root, "agent-host/projects/Users-me-project-a/agent-transcripts/s1/s1.jsonl")
+}
+
+// TestAuditGrokAgentHostRefusesASymlinkedTranscript: the audit opens a 2.x
+// transcript as Grok's reader opens its sidecars, never through a symlink.
+func TestAuditGrokAgentHostRefusesASymlinkedTranscript(t *testing.T) {
+	root, path := writeGrokAgentHost(t, false)
+	real := filepath.Join(root, "elsewhere.jsonl")
+	if err := os.Rename(path, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadAuditSession(path, "grok", auditOptions{}); err == nil {
+		t.Fatal("a symlinked transcript was audited")
+	}
+}
+
+func TestAuditGrokAgentHostSession(t *testing.T) {
+	root, path := writeGrokAgentHost(t, true)
+	s, err := loadAuditSession(path, "grok", auditOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Cwd != "/Users/me/project-a" || s.Model != "grok-example-2" || !s.ModelConfigured || s.Subagent || s.ResultsUnavailable != "" {
+		t.Fatalf("session = cwd %q model %q configured %v subagent %v unavailable %q", s.Cwd, s.Model, s.ModelConfigured, s.Subagent, s.ResultsUnavailable)
+	}
+	if s.First != "2026-12-03T19:08:00.000Z" || s.Last != "2026-12-03T19:31:00.000Z" {
+		t.Fatalf("times = %s .. %s", s.First, s.Last)
+	}
+	if len(s.Prompts) != 2 || s.Prompts[1] != "fix the login" || s.Prompts[2] != "thanks" {
+		t.Fatalf("prompts = %v (the injected block opens no turn)", s.Prompts)
+	}
+	shells := eventsOf(s, "shell")
+	if len(shells) != 3 || shells[0].Command != "go test ./..." || shells[0].Success == nil || !*shells[0].Success ||
+		shells[1].Success == nil || *shells[1].Success || shells[2].Success != nil {
+		t.Fatalf("shell events = %+v", shells)
+	}
+	byTool := map[string]traceEvent{}
+	for _, e := range s.Trace.Events {
+		if e.Kind != "tool_result" && e.Kind != "text" {
+			byTool[e.Tool] = e
+		}
+	}
+	if e := byTool["mem_search"]; e.Kind != "tool" || !e.Memory || string(e.Input) != `{"query":"login"}` {
+		t.Fatalf("engram call = %+v", e)
+	}
+	if e := byTool["Task"]; e.Memory {
+		t.Fatalf("cursor/Task is not memory: %+v", e)
+	}
+	if byTool["StrReplace"].Kind != "write" || byTool["StrReplace"].Path != "/Users/me/project-a/a.go" || byTool["Glob"].Kind != "search" {
+		t.Fatalf("write and search kinds = %+v %+v", byTool["StrReplace"], byTool["Glob"])
+	}
+	if e := byTool["Read"]; e.Kind != "read" || e.Success == nil || *e.Success {
+		t.Fatalf("failed read = %+v", e)
+	}
+	questions := eventsOf(s, "question")
+	if len(questions) != 1 || questions[0].Success == nil || !*questions[0].Success {
+		t.Fatalf("question = %+v", questions)
+	}
+	if text, ok := cardResult(s.Trace.Events, indexOf(s, questions[0].ID)); !ok || !strings.HasPrefix(text, "User questions responses:") {
+		t.Fatalf("card result = %q %v", text, ok)
+	}
+	if s.Cost.UsageSource != "per_turn" || s.Cost.InputTokens != 110 || s.Cost.CachedTokens != 85 || s.Cost.ModelCalls != 5 || s.Cost.ToolCalls != 9 {
+		t.Fatalf("cost = %+v (the child's folded turn is left out)", s.Cost)
+	}
+	if turnOf(t, s, indexOf(s, "c9")) != 1 {
+		t.Fatalf("the question is in turn %d", turnOf(t, s, indexOf(s, "c9")))
+	}
+
+	child, err := loadAuditSession(filepath.Join(root, "agent-host/projects/Users-me-project-a/agent-transcripts/s1/subagents/k1.jsonl"), "grok", auditOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !child.Subagent || child.Cwd != "/Users/me/project-a" || child.First != "2026-12-03T19:10:00.000Z" || child.Last != "2026-12-03T19:20:00.000Z" || child.Cost.UsageSource != "none" {
+		t.Fatalf("child = subagent %v cwd %q times %s..%s usage %s", child.Subagent, child.Cwd, child.First, child.Last, child.Cost.UsageSource)
+	}
+}
+
+func TestAuditGrokAgentHostWithoutResults(t *testing.T) {
+	_, path := writeGrokAgentHost(t, false)
+	rep, err := auditSessionFile(path, "grok", auditOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Cwd != "/Users/me/project-a" || rep.Model != "grok-example-2" || rep.FirstTimestamp != "2026-12-03T19:08:00.000Z" {
+		t.Fatalf("report = %+v", rep)
+	}
+	for _, c := range rep.Criteria {
+		if c.Status != "not_observed" || len(c.Evidence) != 1 || !strings.Contains(c.Evidence[0], "tool results unavailable") {
+			t.Fatalf("criterion %s = %s %v", c.Criterion, c.Status, c.Evidence)
+		}
+	}
+}
+
+func indexOf(s auditSession, id string) int {
+	for i, e := range s.Trace.Events {
+		if e.ID == id && e.Kind != "tool_result" {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestAuditEventAndPromptTimes covers the time each loader attaches to its
+// events and turn prompts: normalized to auditTimeLayout, taken from the line
+// that produced the event, and absent when the transcript has none.
+func TestAuditEventAndPromptTimes(t *testing.T) {
+	t.Run("claude", func(t *testing.T) {
+		s := loadSession(t, "claude", auditOptions{}, `
+{"type":"user","message":{"role":"user","content":"Continue"},"timestamp":"2026-01-01T11:00:01+01:00","cwd":"/work/project"}
+{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Hello"}]},"timestamp":"2026-01-01T10:00:05.5Z","cwd":"/work/project"}
+{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"No time"}]},"cwd":"/work/project"}
+{"type":"user","message":{"role":"user","content":"Next"},"timestamp":"2026-01-01T10:01:00.000Z","cwd":"/work/project"}
+`)
+		if got := s.PromptTimes[1]; got != "2026-01-01T10:00:01.000Z" {
+			t.Fatalf("prompt 1 time = %q, want the offset time in UTC", got)
+		}
+		if got := s.PromptTimes[2]; got != "2026-01-01T10:01:00.000Z" {
+			t.Fatalf("prompt 2 time = %q", got)
+		}
+		texts := assistantTexts(s)
+		if len(texts) != 2 || texts[0].Time != "2026-01-01T10:00:05.500Z" || texts[1].Time != "" {
+			t.Fatalf("assistant texts = %+v", texts)
+		}
+	})
+	t.Run("codex", func(t *testing.T) {
+		s := loadSession(t, "codex", auditOptions{}, `
+{"timestamp":"2026-01-01T11:00:01.000Z","type":"session_meta","payload":{"id":"x","cwd":"project","source":"cli"}}
+{"timestamp":"2026-01-01T11:00:02.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"timestamp":"2026-01-01T11:00:03.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"do it"}]}}
+{"timestamp":"2026-01-01T11:00:04.250Z","type":"response_item","payload":{"type":"message","role":"assistant","id":"a1","content":[{"type":"output_text","text":"Done"}]}}
+`)
+		if got := s.PromptTimes[1]; got != "2026-01-01T11:00:03.000Z" {
+			t.Fatalf("prompt time = %q", got)
+		}
+		texts := assistantTexts(s)
+		if len(texts) != 1 || texts[0].Time != "2026-01-01T11:00:04.250Z" {
+			t.Fatalf("assistant texts = %+v", texts)
+		}
+	})
+	t.Run("grok numeric epoch", func(t *testing.T) {
+		s := loadSession(t, "grok", auditOptions{}, `
+{"method":"session/update","params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"x"}}},"timestamp":1794948001.5}
+{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hi"}}},"timestamp":1794948002}
+{"method":"session/update","params":{"update":{"sessionUpdate":"turn_completed"}}}
+`)
+		if got, want := s.PromptTimes[1], time.Unix(1794948001, 5e8).UTC().Format(auditTimeLayout); got != want {
+			t.Fatalf("prompt time = %q, want %q", got, want)
+		}
+		texts := assistantTexts(s)
+		if len(texts) != 1 || texts[0].Time != time.Unix(1794948002, 0).UTC().Format(auditTimeLayout) {
+			t.Fatalf("assistant texts = %+v", texts)
+		}
+	})
+	t.Run("grok agent host", func(t *testing.T) {
+		_, path := writeGrokAgentHost(t, true)
+		s, err := loadAuditSession(path, "grok", auditOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.PromptTimes[1] == "" || s.PromptTimes[1] != s.First {
+			t.Fatalf("prompt 1 time = %q, first = %q", s.PromptTimes[1], s.First)
+		}
+		for _, e := range s.Trace.Events {
+			if e.Time != "" {
+				t.Fatalf("a 2.x transcript has no line times, got %q on %+v", e.Time, e)
+			}
+		}
+	})
+}
+
+// gateTranscript builds a Claude Code transcript line by line for the gate
+// tests; an empty time leaves the line without one.
+type gateTranscript struct {
+	b strings.Builder
+	n int
+}
+
+func (g *gateTranscript) line(v map[string]any) {
+	out, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	g.b.Write(out)
+	g.b.WriteByte('\n')
+}
+
+func (g *gateTranscript) stamp(v map[string]any, ts string) map[string]any {
+	v["cwd"], v["isSidechain"] = "/work/project", false
+	if ts != "" {
+		v["timestamp"] = "2026-01-01T" + ts + "Z"
+	}
+	return v
+}
+
+func (g *gateTranscript) user(ts, text string) *gateTranscript {
+	g.line(g.stamp(map[string]any{"type": "user", "origin": map[string]any{"kind": "human"}, "message": map[string]any{"role": "user", "content": text}}, ts))
+	return g
+}
+
+func (g *gateTranscript) notification(ts, text string) *gateTranscript {
+	g.line(g.stamp(map[string]any{"type": "user", "origin": map[string]any{"kind": "task-notification"}, "message": map[string]any{"role": "user", "content": text}}, ts))
+	return g
+}
+
+func (g *gateTranscript) text(ts, text string) *gateTranscript {
+	g.n++
+	g.line(g.stamp(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("m%d", g.n), "role": "assistant", "model": "claude-example-1", "content": []any{map[string]any{"type": "text", "text": text}}}}, ts))
+	return g
+}
+
+// gateQ is one question of a card with its option labels.
+func gateQ(question, header string, labels ...string) map[string]any {
+	var options []any
+	for _, l := range labels {
+		options = append(options, map[string]any{"label": l, "description": "d"})
+	}
+	return map[string]any{"question": question, "header": header, "multiSelect": false, "options": options}
+}
+
+func (g *gateTranscript) card(ts, id string, questions ...map[string]any) *gateTranscript {
+	g.n++
+	var qs []any
+	for _, q := range questions {
+		qs = append(qs, q)
+	}
+	g.line(g.stamp(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("m%d", g.n), "role": "assistant", "model": "claude-example-1", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": "AskUserQuestion", "input": map[string]any{"questions": qs}}}}}, ts))
+	return g
+}
+
+// answer closes a card; each pair is a question and the label chosen for it.
+func (g *gateTranscript) answer(ts, id string, pairs ...string) *gateTranscript {
+	var parts []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		parts = append(parts, fmt.Sprintf("%q=%q", pairs[i], pairs[i+1]))
+	}
+	content := "Your questions have been answered: " + strings.Join(parts, ", ") + ". You can now continue with these answers in mind."
+	g.line(g.stamp(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": false}}}}, ts))
+	return g
+}
+
+func (g *gateTranscript) String() string { return g.b.String() }
+
+// wantGate checks one kind's counts, written asked/answered/recommended/stops/waits.
+func wantGate(t *testing.T, got gateAnswers, kind, want string) {
+	t.Helper()
+	c := got[kind]
+	if have := fmt.Sprintf("%d/%d/%d/%d/%d", c.Asked, c.Answered, c.Recommended, c.Stops, c.WaitsObserved); have != want {
+		t.Fatalf("%s = %s, want %s (%+v)", kind, have, want, c)
+	}
+}
+
+func wantWait(t *testing.T, c gateCount, total, max float64) {
+	t.Helper()
+	if c.WaitSeconds == nil || c.MaxWaitSeconds == nil || *c.WaitSeconds != total || *c.MaxWaitSeconds != max {
+		t.Fatalf("waits = %v/%v, want %v/%v", c.WaitSeconds, c.MaxWaitSeconds, total, max)
+	}
+}
+
+func gateRound(id, title string) string {
+	return fmt.Sprintf("**Plan · example · 1 of 2**\n\n%s **%s** - **Which way?**\n\nSituation: a fact.\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", id, title)
+}
+
+func TestAuditGateAnswers(t *testing.T) {
+	t.Run("a card of two questions is one stop with one wait", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			card("11:00:10.000", "c1", gateQ("Plan · ❓ D3 - Which way?", "D3", "A - (★) One", "B - Two"), gateQ("Plan · ❓ D4 - Which size?", "D4", "A - (★) Big", "B - Small")).
+			answer("11:00:40.000", "c1", "Plan · ❓ D3 - Which way?", "A - (★) One", "Plan · ❓ D4 - Which size?", "B - Small")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "2/2/1/1/1")
+		wantWait(t, got["decision"], 30, 30)
+		wantGate(t, got, gateAllStops, "2/2/1/1/1")
+		wantGate(t, got, "other", "0/0/0/0/0")
+	})
+	t.Run("every kind is read from its title in English and Spanish", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		titles := []struct{ kind, title string }{
+			{"delivery", "Modo de entrega"}, {"review", "Revisión adversarial"}, {"security_review", "Security review"},
+			{"validation", "Validación"}, {"effects", "Efectos"}, {"findings", "H1"}, {"decision", "D1"},
+			{"delivery", "Delivery mode"}, {"review", "Review"},
+		}
+		for i, tc := range titles {
+			id, q := fmt.Sprintf("c%d", i), "Plan · ❓ "+tc.title+" - Which way?"
+			g.card("11:01:0"+fmt.Sprint(i)+".000", id, gateQ(q, "x", "A - (★) One", "B - Two")).answer("11:02:0"+fmt.Sprint(i)+".000", id, q, "A - (★) One")
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		for kind, want := range map[string]string{"delivery": "2/2/2/2/2", "review": "2/2/2/2/2", "security_review": "1/1/1/1/1", "validation": "1/1/1/1/1", "effects": "1/1/1/1/1", "findings": "1/1/1/1/1", "decision": "1/1/1/1/1", "route": "0/0/0/0/0"} {
+			wantGate(t, got, kind, want)
+		}
+		wantGate(t, got, gateAllStops, "9/9/9/9/9")
+	})
+	t.Run("the options decide only a stop with no title of its own", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		cards := []struct {
+			header string
+			labels []string
+		}{
+			{"x", []string{"A - (★) interactive", "B - automatic"}},
+			{"x", []string{"A - (★) Native: /code-review", "B - Other"}},
+			{"x", []string{"A - (★) hive-review-security too", "B - No"}},
+			{"x", []string{"A - (★) Fix it", "B - Leave it"}},
+			{"D1", []string{"A - (★) interactive", "B - automatic"}},
+		}
+		for i, c := range cards {
+			id, q := fmt.Sprintf("c%d", i), fmt.Sprintf("Question %d?", i)
+			g.card("11:01:0"+fmt.Sprint(i)+".000", id, gateQ(q, c.header, c.labels...)).answer("11:02:0"+fmt.Sprint(i)+".000", id, q, c.labels[0])
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		for kind, want := range map[string]string{"delivery": "1/1/1/1/1", "review": "1/1/1/1/1", "security_review": "1/1/1/1/1", "other": "1/1/1/1/1", "decision": "1/1/1/1/1"} {
+			wantGate(t, got, kind, want)
+		}
+	})
+	t.Run("a card nobody answered is asked and not answered", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			card("11:00:10.000", "c1", gateQ("Plan · ❓ D1 - Which way?", "D1", "A - (★) One", "B - Two")).
+			answer("11:00:20.000", "c1", "Plan · ❓ D1 - Which way?", "something else entirely")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "1/0/0/1/1")
+	})
+	t.Run("text rounds are answered by the next typed message", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).
+			user("11:05:10.000", "B").
+			text("11:05:20.000", "**▶ D2 — How do we continue?**\n\nA - (★) Plan it\n\nB - Leave it").
+			user("11:07:20.000", "a").
+			text("11:07:30.000", "Findings\n\n❓ **H1** - **Found a thing**\n\nA - Fix now\n\nB - Ticket")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "1/1/0/1/1")
+		wantWait(t, got["decision"], 300, 300)
+		wantGate(t, got, "route", "1/1/1/1/1")
+		wantWait(t, got["route"], 120, 120)
+		wantGate(t, got, "findings", "1/0/0/1/0")
+		if got["findings"].WaitSeconds != nil {
+			t.Fatalf("a stop nobody answered has no wait: %+v", got["findings"])
+		}
+		wantGate(t, got, gateAllStops, "3/2/1/3/2")
+		wantWait(t, got[gateAllStops], 420, 300)
+	})
+	t.Run("an arrow or a question mark mark inside a paragraph opens no stop", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", "The block opens with ▶ and a title with ❓ **D1** - in prose, and A - (★) is no option.\n\nA - (★) one\n\nB - two").
+			user("11:00:30.000", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, gateAllStops, "0/0/0/0/0")
+	})
+	t.Run("a task notification is neither an answer nor a prompt", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).
+			notification("11:00:20.000", "<task-notification>done</task-notification>").
+			user("11:01:10.000", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "1/1/1/1/1")
+		wantWait(t, got["decision"], 60, 60)
+	})
+	t.Run("one reply answers several questions of a message in order", func(t *testing.T) {
+		round := gateRound("❓", "D3") + "\n\n---\n\n" + gateRound("❓", "D4")
+		for reply, want := range map[string]string{"B, A": "2/2/1/1/1", "D3 B y D4 A": "2/2/1/1/1", "ok": "2/2/2/1/1", "B": "2/0/0/1/1", "A, then B but later": "2/0/0/1/1"} {
+			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", round).user("11:00:20.000", reply)
+			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "decision", want)
+		}
+	})
+	t.Run("a reply that cites gate IDs answers each gate question by its ID", func(t *testing.T) {
+		round := gateRound("❓", "G1 · Entrega") + "\n\n---\n\n" + gateRound("❓", "G2 · Revisión")
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", round).user("11:00:20.000", "G2 A y G1 B")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "delivery", "1/1/0/1/1")
+		wantGate(t, got, "review", "1/1/1/1/1")
+	})
+	t.Run("a transcript with no times leaves the waits unobserved and null", func(t *testing.T) {
+		g := (&gateTranscript{}).user("", "Continue").text("", gateRound("❓", "D1")).user("", "A")
+		rep := auditTranscript(t, "claude", auditOptions{}, g.String())
+		wantGate(t, rep.GateAnswers, "decision", "1/1/1/1/0")
+		out, err := json.Marshal(rep.GateAnswers["decision"])
+		if err != nil || !strings.Contains(string(out), `"wait_seconds":null`) || !strings.Contains(string(out), `"max_wait_seconds":null`) {
+			t.Fatalf("decision = %s, %v", out, err)
+		}
+	})
+	t.Run("a subagent transcript asks nobody", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", gateRound("❓", "D1"))
+		s := loadSession(t, "claude", auditOptions{}, g.String())
+		s.Subagent = true
+		wantGate(t, gateAnswersOf(s), gateAllStops, "0/0/0/0/0")
+	})
+	t.Run("codex cards count with the time of the call and its output", func(t *testing.T) {
+		rep := auditTranscript(t, "codex", auditOptions{}, `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000bb", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "additional_tools", "id": "at1", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "tools": [{"type": "function", "name": "request_user_input"}]}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input", "call_id": "q1", "arguments": "{\"questions\": [{\"id\": \"a\", \"header\": \"Delivery\", \"question\": \"How is it delivered?\", \"options\": [{\"label\": \"A - (Recommended) interactive\", \"description\": \"x\"}, {\"label\": \"B - hold\", \"description\": \"y\"}]}]}"}}
+{"timestamp": "2026-01-01T11:00:38.500Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "q1", "output": "{\"answers\": {\"a\": {\"answers\": [\"A - (Recommended) interactive\"]}}}"}}
+{"timestamp": "2026-01-01T11:00:39.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+`)
+		wantGate(t, rep.GateAnswers, "delivery", "1/1/1/1/1")
+		wantWait(t, rep.GateAnswers["delivery"], 31.5, 31.5)
+	})
+}
+
+// gateAsk is a text round of one question with its own wording.
+func gateAsk(title, question string) string {
+	return fmt.Sprintf("❓ **%s** - **%s**\n\nSituation: a fact.\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", title, question)
+}
+
+func TestAuditGateScopeAndDripMeasures(t *testing.T) {
+	t.Run("the scope permission header is an effects stop in English and Spanish", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateAsk("G3 · Scope permission", "Do you approve this work's effects on the staging account?")).
+			user("11:01:10.000", "A").
+			text("11:01:20.000", gateAsk("G4 · Permiso de ámbito", "¿Apruebas los efectos de este trabajo en la cuenta de pruebas?")).
+			user("11:02:20.000", "B")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "effects", "2/2/1/2/2")
+		wantGate(t, got, "decision", "0/0/0/0/0")
+		wantGate(t, got, gateAuthorizationLike, "0/0/0/0/0")
+	})
+	t.Run("a decision that opens by asking for authorization is also counted apart", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateAsk("D3", "¿Autorizas el acceso temporal al servidor?")).
+			user("11:01:10.000", "A").
+			text("11:01:20.000", gateAsk("D4", "¿Cómo administramos las direcciones autorizadas?")).
+			user("11:02:20.000", "A").
+			card("11:03:00.000", "c1", gateQ("Build · ❓ D5 - Do you authorize the restart? Situation: a fact.", "D5", "A - (★) Yes", "B - No")).
+			answer("11:03:30.000", "c1", "Build · ❓ D5 - Do you authorize the restart? Situation: a fact.", "B - No")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "3/3/2/3/3")
+		wantGate(t, got, gateAuthorizationLike, "2/2/1/2/2")
+		wantWait(t, got[gateAuthorizationLike], 90, 60)
+		wantGate(t, got, gateAllStops, "3/3/2/3/3")
+	})
+	t.Run("three turns in a row that each end in one decision are a run", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		for i := 1; i <= 4; i++ {
+			g.text(fmt.Sprintf("11:0%d:10.000", i), gateAsk(fmt.Sprintf("D%d", i), "Which way?")).user(fmt.Sprintf("11:0%d:40.000", i), "A")
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		if c := got[gateSingleDecisionRuns]; c.Runs != 1 || c.Stops != 4 || c.WaitsObserved != 4 {
+			t.Fatalf("single_decision_runs = %+v, want 1 run of 4 stops with their waits", c)
+		}
+		wantWait(t, got[gateSingleDecisionRuns], 120, 30)
+	})
+	t.Run("one-question cards in a row are a run inside one turn, and a header in either Spanish wording is an effects stop", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		for i, title := range []string{"D1", "G2 · Permiso de alcance", "D3"} {
+			id, q := fmt.Sprintf("c%d", i), "Build · ❓ "+title+" - Which way? Situation: a fact."
+			g.card(fmt.Sprintf("11:0%d:00.000", i+1), id, gateQ(q, "x", "A - (★) One", "B - Two")).answer(fmt.Sprintf("11:0%d:30.000", i+1), id, q, "A - (★) One")
+		}
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "effects", "1/1/1/1/1")
+		if c := got[gateSingleDecisionRuns]; c.Runs != 1 || c.Stops != 3 {
+			t.Fatalf("single_decision_runs = %+v, want 1 run of 3 stops", c)
+		}
+	})
+	t.Run("two such turns, a round of two decisions or a turn that asks nothing make no run", func(t *testing.T) {
+		two := gateAsk("D3", "Which way?") + "\n\n---\n\n" + gateAsk("D4", "Which size?")
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:01:00.000", gateAsk("D1", "Which way?")).user("11:01:30.000", "A").
+			text("11:02:00.000", gateAsk("D2", "Which way?")).user("11:02:30.000", "A").
+			text("11:03:00.000", two).user("11:03:30.000", "A, A").
+			text("11:04:00.000", gateAsk("D5", "Which way?")).user("11:04:30.000", "A").
+			text("11:05:00.000", gateAsk("D6", "Which way?")).user("11:05:30.000", "A").
+			text("11:06:00.000", "Done with that part.").user("11:06:30.000", "Continue").
+			text("11:07:00.000", gateAsk("D7", "Which way?")).user("11:07:30.000", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		if c := got[gateSingleDecisionRuns]; c.Runs != 0 || c.Stops != 0 {
+			t.Fatalf("single_decision_runs = %+v, want none", c)
+		}
+		wantGate(t, got, "decision", "7/7/7/6/6")
+	})
+	t.Run("the report prints both measures", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue")
+		for i := 1; i <= 3; i++ {
+			g.text(fmt.Sprintf("11:0%d:10.000", i), gateAsk(fmt.Sprintf("D%d", i), "¿Autorizas el acceso temporal?")).user(fmt.Sprintf("11:0%d:40.000", i), "A")
+		}
+		root := writeFiles(t, map[string]string{"s1/session.jsonl": g.String()})
+		var out bytes.Buffer
+		if err := auditGatesMain("claude", []string{filepath.Join(root, "s1", "session.jsonl")}, auditOptions{}, false, &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"authorization_like      3      3        3           3      3       90.0      30.0", "single_decision_runs: 1 run of 3 or more stops in a row that each ask one decision or scope permission · 3 stops · 90.0 s waiting"} {
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("report lacks %q:\n%s", want, out.String())
+			}
+		}
+	})
+}
+
+// call writes a call of a tool with its input and an empty result.
+func (g *gateTranscript) call(ts, id, tool string, input map[string]any) *gateTranscript {
+	g.n++
+	g.line(g.stamp(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("m%d", g.n), "role": "assistant", "model": "claude-example-1", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": tool, "input": input}}}}, ts))
+	g.line(g.stamp(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": false}}}}, ts))
+	return g
+}
+
+// gateReasoned is a text round whose Situation opens as given.
+func gateReasoned(id, situation string) string {
+	return fmt.Sprintf("❓ **%s** - **Which way?**\n\nSituation: %s\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", id, situation)
+}
+
+func TestAuditGateAfterBuildStart(t *testing.T) {
+	// want is written stops/questions/questions that name no reason.
+	check := func(t *testing.T, host, transcript, want string) {
+		t.Helper()
+		c := auditTranscript(t, host, auditOptions{}, transcript).GateAnswers[gateAfterBuildStart]
+		if have := fmt.Sprintf("%d/%d/%d", c.Stops, c.Asked, c.WithoutReason); have != want {
+			t.Fatalf("%s = %s, want %s", gateAfterBuildStart, have, want)
+		}
+	}
+	skill := func(name string) map[string]any { return map[string]any{"skill": name} }
+	read := func(path string) map[string]any { return map[string]any{"file_path": path} }
+	shell := func(command string) map[string]any { return map[string]any{"command": command} }
+	const skills = "/home/example/.agents/skills/"
+
+	t.Run("a question counts while build, verify or deploy is the last flow loaded", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, prompt string
+			load         func(g *gateTranscript)
+			want         string
+		}{
+			{"no flow", "Continue", func(g *gateTranscript) {}, "0/0/0"},
+			{"build", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-build")) }, "1/1/1"},
+			{"verify", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-verify")) }, "1/1/1"},
+			{"deploy", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-deploy")) }, "1/1/1"},
+			{"plan", "Continue", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-plan")) }, "0/0/0"},
+			{"typed command", "<command-message>flow-build</command-message>\n<command-name>/flow-build</command-name>\n<command-args>x</command-args>", func(g *gateTranscript) {}, "1/1/1"},
+			{"a skill that is no flow", "/flow-build x", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("git-workflow")) }, "1/1/1"},
+			{"a plan after the build", "/flow-build x", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Skill", skill("flow-plan")) }, "0/0/0"},
+			{"the close after the build", "/flow-build x", func(g *gateTranscript) { g.call("11:00:01.000", "s1", "Read", read(skills+"flow-close/SKILL.md")) }, "0/0/0"},
+			{"a stage packet read", "Continue", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Read", read(skills+"flow-verify/stage-entry.md"))
+			}, "1/1/1"},
+			{"a shell read", "Continue", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Bash", shell("cat "+skills+"flow-build/SKILL.md"))
+			}, "1/1/1"},
+			{"a shell search", "Continue", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Bash", shell("rg -n stop "+skills+"flow-build/SKILL.md"))
+			}, "0/0/0"},
+			{"a plan that consults the deploy", "/flow-plan x", func(g *gateTranscript) {
+				g.call("11:00:01.000", "s1", "Read", read(skills+"flow-deploy/SKILL.md"))
+			}, "0/0/0"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := (&gateTranscript{}).user("11:00:00.000", tc.prompt)
+				tc.load(g)
+				g.text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A")
+				check(t, "claude", g.String(), tc.want)
+			})
+		}
+	})
+	t.Run("a question asked before the build is not counted with one asked after", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A").
+			call("11:00:30.000", "s1", "Skill", skill("flow-build")).
+			text("11:00:40.000", gateRound("❓", "D2")).user("11:00:50.000", "A")
+		check(t, "claude", g.String(), "1/1/1")
+	})
+	t.Run("validations, findings and next-step blocks are left out", func(t *testing.T) {
+		finding := "❓ **H1** - **Found a thing**\n\nA - Fix now\n\nB - Ticket"
+		g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+			text("11:00:10.000", gateRound("❓", "G3 · Validation")).user("11:00:20.000", "A").
+			text("11:00:30.000", finding).user("11:00:40.000", "A").
+			text("11:00:50.000", "**▶ D2 — Next step**\n\nA - (★) Close: `/flow-close`").user("11:01:00.000", "A")
+		check(t, "claude", g.String(), "0/0/0")
+		g.text("11:01:10.000", finding+"\n\n---\n\n"+gateRound("❓", "D3")).user("11:01:20.000", "A, A")
+		check(t, "claude", g.String(), "1/1/1")
+	})
+	t.Run("a new request in reply to a next-step block ends the flow", func(t *testing.T) {
+		nextStep := "**▶ D2 — Next step: build (recommended)**\n\n`/flow-build fix the export`\n\nA - Fix the import first"
+		for _, tc := range []struct {
+			name, reply string
+			load        bool
+			want        string
+		}{
+			{"a new request", "The report shows the wrong month, look at it", false, "0/0/0"},
+			{"an option of the block", "A", false, "1/1/1"},
+			{"an acceptance of the block", "ok", false, "1/1/1"},
+			{"the command of the block", "/flow-build fix the export", false, "1/1/1"},
+			{"a new request that loads a build", "The report shows the wrong month, look at it", true, "1/1/1"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+					text("11:00:10.000", nextStep).user("11:00:20.000", tc.reply)
+				if tc.load {
+					g.text("11:00:30.000", gateRound("❓", "D3")).user("11:00:40.000", "A").
+						call("11:00:50.000", "s1", "Skill", skill("flow-build"))
+				}
+				g.text("11:01:00.000", gateRound("❓", "D4")).user("11:01:10.000", "A")
+				check(t, "claude", g.String(), tc.want)
+			})
+		}
+		t.Run("codex", func(t *testing.T) {
+			check(t, "codex", `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000ee", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "$flow-build x"}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a1", "content": [{"type": "output_text", "text": `+strconv.Quote(nextStep)+`}]}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "The report shows the wrong month, look at it"}]}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a2", "content": [{"type": "output_text", "text": `+strconv.Quote(gateRound("❓", "D3"))+`}]}}
+`, "0/0/0")
+		})
+	})
+	t.Run("a question names its reason where its Situation opens", func(t *testing.T) {
+		for situation, want := range map[string]string{
+			"Reason 4: only you can sign in there.":      "1/1/0",
+			"Motivo 2: el plan no nombra este dato.":     "1/1/0",
+			"**Reason 1**: no approved scope covers it.": "1/1/0",
+			"a fact.":                            "1/1/1",
+			"Reason 7: there is no such reason.": "1/1/1",
+			"we do not know the reason 3 of them failed.": "1/1/1",
+		} {
+			g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+				text("11:00:10.000", gateReasoned("D1", situation)).user("11:00:20.000", "A")
+			check(t, "claude", g.String(), want)
+		}
+		spanish := strings.Replace(gateReasoned("D1", "Motivo 2: el plan no nombra este dato."), "Situation:", "Situación:", 1)
+		check(t, "claude", (&gateTranscript{}).user("11:00:00.000", "/flow-build x").text("11:00:10.000", spanish).String(), "1/1/0")
+	})
+	t.Run("each question of a card names its own reason", func(t *testing.T) {
+		one, two := "❓ D1 - Which way? Situation: Reason 4: only you can sign in there.", "❓ D2 - Which size? Situation: a fact."
+		g := (&gateTranscript{}).user("11:00:00.000", "/flow-build x").
+			card("11:00:10.000", "c1", gateQ(one, "D1", "A - (★) One", "B - Two"), gateQ(two, "D2", "A - (★) Big", "B - Small")).
+			answer("11:00:40.000", "c1", one, "A - (★) One", two, "B - Small")
+		check(t, "claude", g.String(), "1/2/1")
+	})
+	t.Run("codex", func(t *testing.T) {
+		round := func(id, situation string) string { return strconv.Quote(gateReasoned(id, situation)) }
+		check(t, "codex", `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000dd", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a1", "content": [{"type": "output_text", "text": `+round("D1", "a fact.")+`}]}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "A, with $flow-build"}, {"type": "skill", "name": "flow-build"}]}}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a2", "content": [{"type": "output_text", "text": `+round("D2", "Motivo 4: solo tú puedes entrar.")+`}]}}
+{"timestamp": "2026-01-01T11:00:08.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t3"}}
+{"timestamp": "2026-01-01T11:00:09.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "x1", "input": "await tools.exec_command({cmd: \"sed -n '1,200p' /home/example/.agents/skills/flow-deploy/SKILL.md\"})"}}
+{"timestamp": "2026-01-01T11:00:10.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a3", "content": [{"type": "output_text", "text": `+round("D3", "a fact.")+`}]}}
+{"timestamp": "2026-01-01T11:00:11.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t4"}}
+{"timestamp": "2026-01-01T11:00:12.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "$flow-plan the next one"}]}}
+{"timestamp": "2026-01-01T11:00:13.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a4", "content": [{"type": "output_text", "text": `+round("D4", "a fact.")+`}]}}
+`, "2/2/1")
+	})
+}
+
+func TestAuditGateAnswersAppearInBothViews(t *testing.T) {
+	g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", gateRound("❓", "D1")).user("11:00:20.000", "A")
+	path := writeSession(t, "claude", g.String())
+	for _, full := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := auditSessionMain(path, "claude", auditOptions{Full: full}, &out); err != nil {
+			t.Fatal(err)
+		}
+		var v struct {
+			GateAnswers gateAnswers `json:"gate_answers"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		wantGate(t, v.GateAnswers, "decision", "1/1/1/1/1")
+		wantGate(t, v.GateAnswers, gateAllStops, "1/1/1/1/1")
+		if _, idle := v.GateAnswers["effects"]; idle == !full {
+			t.Fatalf("full=%v: an idle kind must show only with --full", full)
+		}
+	}
+}
+
+func TestAuditGatesSumsSessionsWithinItsCap(t *testing.T) {
+	files := map[string]string{"bad/session.jsonl.zst": "not json at all\n"}
+	for i := 0; i < 200; i++ {
+		g := (&gateTranscript{}).user("11:00:00.000", "/flow-build add the gate").
+			text("11:00:10.000", gateRound("❓", "D1")).user("11:01:10.000", "A").
+			card("11:02:00.000", "c1", gateQ("Plan · ❓ Modo de entrega - Which?", "x", "A - (★) interactive", "B - hold")).
+			answer("11:02:30.000", "c1", "Plan · ❓ Modo de entrega - Which?", "B - hold")
+		files[fmt.Sprintf("s%03d/session.jsonl", i)] = g.String()
+	}
+	root := writeFiles(t, files)
+	var paths []string
+	for rel := range files {
+		paths = append(paths, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	sort.Strings(paths)
+	var out bytes.Buffer
+	if err := auditGatesMain("claude", paths, auditOptions{}, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() > 8192 {
+		t.Fatalf("default output is %d bytes, over the 8192 cap", out.Len())
+	}
+	rows := map[string]string{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if f := strings.Fields(line); len(f) == 8 {
+			rows[f[0]] = strings.Join(f, " ")
+		}
+	}
+	for kind, want := range map[string]string{
+		"decision":   "decision 200 200 200 200 200 12000.0 60.0",
+		"delivery":   "delivery 200 200 200 0 200 6000.0 30.0",
+		gateAllStops: "all_stops 400 400 400 200 400 18000.0 60.0",
+
+		gateAfterBuildStart: "after_build_start 400 400 400 200 400 18000.0 60.0",
+	} {
+		if rows[kind] != want {
+			t.Fatalf("row %s = %q, want %q:\n%s", kind, rows[kind], want, out.String())
+		}
+	}
+	if !strings.Contains(out.String(), "400 of 400 name no reason to stop") {
+		t.Fatalf("output lacks the questions without a reason:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "200 of 201 sessions read · 1 skipped") {
+		t.Fatalf("output lacks the skipped count:\n%s", out.String())
+	}
+	var full bytes.Buffer
+	if err := auditGatesMain("claude", paths, auditOptions{}, true, &full); err != nil {
+		t.Fatal(err)
+	}
+	if rows := strings.Count(full.String(), "session.jsonl"); rows != 201 {
+		t.Fatalf("--full lists %d session names, want 200 rows and 1 skipped", rows)
+	}
+	if err := auditGatesMain("claude", nil, auditOptions{}, false, &out); err == nil {
+		t.Fatal("no session path must be refused")
+	}
+}
+
+// userFrom writes a user line with the given origin kind; an empty kind
+// leaves the origin out, as older transcripts do.
+func (g *gateTranscript) userFrom(ts, kind, text string) *gateTranscript {
+	v := g.stamp(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}}, ts)
+	if kind != "" {
+		v["origin"] = map[string]any{"kind": kind}
+	}
+	g.line(v)
+	return g
+}
+
+// tool writes a call of an ordinary tool and its result.
+func (g *gateTranscript) tool(ts, id string) *gateTranscript {
+	g.n++
+	g.line(g.stamp(map[string]any{"type": "assistant", "message": map[string]any{"id": fmt.Sprintf("m%d", g.n), "role": "assistant", "model": "claude-example-1", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": "true"}}}}}, ts))
+	g.line(g.stamp(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": false}}}}, ts))
+	return g
+}
+
+func gateRoundWith(id, options string) string {
+	return fmt.Sprintf("❓ **%s** - **Which way?**\n\nSituation: a fact.\n\n%s", id, options)
+}
+
+func TestAuditGateAnswersReviewFixes(t *testing.T) {
+	nextStep := "---\n**▶ D2 — Next step: build (recommended)**\n\nThe fix is understood.\n\n`/flow-build fix the thing`\n\nA - Keep investigating"
+	t.Run("accepting or typing the recommended next step counts as recommended", func(t *testing.T) {
+		for reply, want := range map[string]string{
+			"ok":                        "1/1/1/1/1",
+			"dale":                      "1/1/1/1/1",
+			"/flow-build fix the thing": "1/1/1/1/1",
+			"<command-message>flow-build</command-message>\n<command-name>/flow-build</command-name>\n<command-args>fix it</command-args>": "1/1/1/1/1",
+			"A":                         "1/1/0/1/1",
+			"/flow-plan something else": "1/0/0/1/1",
+		} {
+			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", nextStep).user("11:00:20.000", reply)
+			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "route", want)
+		}
+	})
+	t.Run("a typed command of an option answers with that option", func(t *testing.T) {
+		alternative := "---\n**▶ D2 — Next step: plan (recommended)**\n\n`/flow-plan add the gate`\n\nA - Build it directly: `/flow-build add the gate`"
+		starred := "---\n**▶ D3 — Close (recommended)**\n\nA - (★) Close: `/flow-close`\n\nB - Fix H2 first: `/flow-build fix H2`"
+		linked := "---\n**▶ D4 — Next step: plan (recommended)**\n\nSee [build](../skills/flow-build/SKILL.md).\n\n`/flow-plan add the gate`\n\nA - Keep investigating"
+		for _, c := range []struct{ block, reply, want string }{
+			{alternative, "/flow-build add the gate", "1/1/0/1/1"},
+			{alternative, "/flow-plan add the gate", "1/1/1/1/1"},
+			{starred, "/flow-build fix H2", "1/1/0/1/1"},
+			{starred, "/flow-close", "1/1/1/1/1"},
+			{linked, "/flow-build add the gate", "1/0/0/1/1"},
+			{"---\n**▶ D5 — Next step: build (recommended)**\n\n`/flow-build add the gate`\n\nA - Build only the API: `/flow-build add the gate API`", "/flow-build add the gate", "1/1/1/1/1"},
+			{"---\n**▶ D6 — Next step: build (recommended)**\n\n`/flow-build add the gate`\n\nA - Build only the API: `/flow-build add the gate API`", "/flow-build add the gate API", "1/1/0/1/1"},
+			{"---\n**▶ D7 — Next step**\n\nA - (★) Fix H1: `/flow-build fix H1`\n\nB - Fix H2: `/flow-build fix H2`", "/flow-build fix H2", "1/1/0/1/1"},
+			{"---\n**▶ D8 — Next step**\n\nA - (★) Fix H1: `/flow-build fix H1`\n\nB - Fix H2: `/flow-build fix H2`", "<command-message>flow-build</command-message>\n<command-name>/flow-build</command-name>\n<command-args>fix H1</command-args>", "1/1/1/1/1"},
+			{"---\n**▶ D9 — Next step: plan (recommended)**\n\n**/flow-plan add the gate**\n\nA - Keep investigating", "/flow-plan add the gate", "1/1/1/1/1"},
+		} {
+			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", c.block).user("11:00:20.000", c.reply)
+			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "route", c.want)
+		}
+	})
+	t.Run("a message another party wrote is not the answer", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).
+			userFrom("11:00:20.000", "peer", "A").
+			userFrom("11:00:30.000", "coordinator", "A").
+			userFrom("11:00:40.000", "", "<task-notification>done</task-notification>").
+			userFrom("11:01:10.000", "", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "decision", "1/1/1/1/1")
+		wantWait(t, got["decision"], 60, 60)
+	})
+	t.Run("letters with an ID answer the block of that ID", func(t *testing.T) {
+		round := gateRoundWith("D1", "A - (★) **One**: e\n\nB - **Two**: e") + "\n\n---\n\n" + gateRoundWith("D2", "A - **One**: e\n\nB - (★) **Two**: e")
+		for reply, want := range map[string]string{"D2 B, D1 A": "2/2/2/1/1", "D1 A": "2/1/1/1/1", "D2 A": "2/1/0/1/1", "B, A": "2/2/0/1/1", "A, B": "2/2/2/1/1"} {
+			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", round).user("11:00:20.000", reply)
+			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, "decision", want)
+		}
+	})
+	t.Run("a question the turn goes on after is no stop", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", gateRound("❓", "D1")).
+			tool("11:00:12.000", "t1").
+			text("11:00:14.000", "Done.").
+			user("11:00:30.000", "A")
+		wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, gateAllStops, "0/0/0/0/0")
+	})
+	t.Run("a title with a hyphen inside keeps its whole name", func(t *testing.T) {
+		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
+			text("11:00:10.000", "❓ **Pre-merge validation** — **Ok?**\n\nA - (★) **Yes**: e\n\nB - **No**: e").
+			user("11:00:20.000", "A")
+		got := auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers
+		wantGate(t, got, "validation", "1/1/1/1/1")
+		wantGate(t, got, "other", "0/0/0/0/0")
+	})
+	t.Run("a next-step block that asks nothing is no stop", func(t *testing.T) {
+		for _, closed := range []string{"Report.\n\n---\n**▶ Closed**", "Report.\n\n---\n**▶ D5 — Closed**\n\nNothing pending."} {
+			g := (&gateTranscript{}).user("11:00:00.000", "Continue").text("11:00:10.000", closed).user("11:00:20.000", "ok")
+			wantGate(t, auditTranscript(t, "claude", auditOptions{}, g.String()).GateAnswers, gateAllStops, "0/0/0/0/0")
+		}
+	})
+	t.Run("a codex round followed by an async card is still a stop", func(t *testing.T) {
+		rep := auditTranscript(t, "codex", auditOptions{}, `
+{"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000cc", "cwd": "project", "source": "cli"}}
+{"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
+{"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Continue"}]}}
+{"timestamp": "2026-01-01T11:00:06.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "a1", "content": [{"type": "output_text", "text": "❓ **D1** - **Which way?**\n\nA - (★) **One**: e\n\nB - **Two**: e"}]}}
+{"timestamp": "2026-01-01T11:00:07.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "request_user_input_async", "call_id": "q1", "arguments": "{\"questions\": [{\"id\": \"a\", \"header\": \"D1\", \"question\": \"Which way?\", \"options\": [\"One\", \"Two\"]}]}"}}
+{"timestamp": "2026-01-01T11:00:08.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "q1", "output": "{\"status\": \"queued\"}"}}
+{"timestamp": "2026-01-01T11:00:09.000Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}}
+{"timestamp": "2026-01-01T11:00:10.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}}
+{"timestamp": "2026-01-01T11:00:36.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "A"}]}}
+`)
+		wantGate(t, rep.GateAnswers, "decision", "1/1/1/1/1")
+	})
+	t.Run("a grok card answer is not observed instead of zero", func(t *testing.T) {
+		_, path := writeGrokAgentHost(t, true)
+		s, err := loadAuditSession(path, "grok", auditOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := gateAnswersOf(s)
+		if got[gateAllStops].Asked == 0 || got[gateAllStops].AnswersUnread != got[gateAllStops].Asked || got[gateAllStops].Answered != 0 {
+			t.Fatalf("all_stops = %+v, want every question's answer unread", got[gateAllStops])
+		}
+		var row bytes.Buffer
+		gateRow(&row, "x", got[gateAllStops])
+		if !strings.Contains(row.String(), "0+?") {
+			t.Fatalf("row = %q", row.String())
+		}
+	})
+}
+
+// The idle-turn transcripts: one JSON line per helper, numbered from 1.
+const idleTail = `"timestamp": "2026-01-01T11:00:01.000Z", "cwd": "/work/project", "isSidechain": false`
+
+func idleLines(lines ...string) string { return "\n" + strings.Join(lines, "\n") + "\n" }
+
+func idlePrompt(text string) string {
+	return `{"type": "user", "message": {"role": "user", "content": ` + strconv.Quote(text) + `}, ` + idleTail + `}`
+}
+
+func idleLaunch(tool, input, id string) string {
+	return `{"type": "assistant", "message": {"id": "m_` + id + `", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "` + id + `", "name": "` + tool + `", "input": ` + input + `}]}, ` + idleTail + `}`
+}
+
+func idleResult(id, text string) string {
+	return `{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "` + id + `", "content": ` + strconv.Quote(text) + `, "is_error": false}]}, ` + idleTail + `}`
+}
+
+func idleText(id, text string) string {
+	return `{"type": "assistant", "message": {"id": "` + id + `", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": ` + strconv.Quote(text) + `}]}, ` + idleTail + `}`
+}
+
+func idleNotificationText(toolUseID string) string {
+	return "<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>" + toolUseID + "</tool-use-id>\n<status>completed</status>\n</task-notification>"
+}
+
+// idleNotification is a notification that opens its own turn.
+func idleNotification(toolUseID string) string {
+	return `{"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": ` + strconv.Quote(idleNotificationText(toolUseID)) + `}, ` + idleTail + `}`
+}
+
+// idleAttachment is a notification that arrives in the middle of a turn.
+func idleAttachment(toolUseID string) string {
+	return `{"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": ` + strconv.Quote(idleNotificationText(toolUseID)) + `}, ` + idleTail + `}`
 }

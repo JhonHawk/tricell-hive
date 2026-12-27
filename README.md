@@ -46,10 +46,11 @@ leaf of a commit, a ticket move or a question card was read before that action.
 Code principles follow the same pattern: the hidden
 [principles index](content/skills/hive-core/principles/index.md) lists each
 principle with the moment it applies, and the visible
-[`hive-typescript`](content/skills/hive-typescript/SKILL.md) skill covers `.ts` and `.tsx` files; the agent reads it when its description or the index sends it there, not automatically.
-The guidance is written for Claude Opus 5.5 and OpenAI gpt-6.2-sol, the writing target of the
+[`hive-typescript`](content/skills/hive-typescript/SKILL.md) skill covers `.ts` and `.tsx` files, and the
+[Go principle](content/skills/hive-core/principles/go.md) covers `.go` files; the agent reads each when a description or the index sends it there, not automatically.
+The guidance is written for Claude Opus 5.6 and OpenAI gpt-6.2-sol, the writing target of the
 [support floor](_support/docs/harness-engineering/model-floor.md); failures observed one tier above
-(Fable 5.2, gpt-6.2-astra), one tier below (Sonnet 5.5, gpt-6.1-terra) and on Grok 4.7 also count toward corrections.
+(Fable 5.2, gpt-6.3-astra), one tier below (Sonnet 5.6, gpt-6.1-terra) and on Grok 4.7 also count toward corrections.
 
 OpenCode V2 also receives an **optional, inactive context loader** at user scope in
 `<OpenCodeHome>/hive/context-loader/{index.js,context-loader.json}`, outside
@@ -69,7 +70,7 @@ Use it to investigate an uncertain request, plan a consequential change, or carr
 an understood task through implementation and verification—with clear boundaries
 between what was requested, what was authorized, and what was demonstrated.
 
-> **Version 0.10.2 · the unslop writing skill, UX review fixes by impact, neighbor tickets checked before planning, and checks that run once before each push**
+> **Version 0.11.0 · PDFs laid out for each type of document, plans that reach the environment you name, a code review by the change's risk, and four new skills**
 > Each release sets [VERSION](VERSION) to its product version; between releases,
 > `development` carries `dev`. Packages for macOS Apple
 > Silicon and Linux arm64/amd64 are published on
@@ -110,14 +111,16 @@ It asks which hosts to install and confirms before it writes.
 
 - **Preview first:** append `-s -- --dry-run`. No host changes; the package is
   still downloaded; behavior depends on the selected package version.
-- **Pick a release or hosts:** append `-s -- --version 0.10.2 --hosts claude,codex`.
+- **Pick a release or hosts:** append `-s -- --version 0.11.0 --hosts claude,codex`.
 - **Afterwards:** packages with the new update protocol register
   `~/.local/bin/hive` as the stable command. The installer does not edit `PATH`
   or overwrite an unowned file there. Older packages print their versioned path.
 - **Requirements:** `curl`, `tar`, `gzip`, and `shasum` or `sha256sum`. Some skills
   also run bundled scripts with `python3` (3.7 or later), such as the change
   folder checks and the Git-state and task-progress helpers; the last two fall
-  back to the commands they replace when `python3` is missing.
+  back to the commands they replace when `python3` is missing. Printing a
+  document as PDF also needs a Chromium-family browser already installed,
+  version 131 or later.
 
 The [installer contract](_support/docs/architecture/installer.md#one-line-installation)
 lists what the script checks.
@@ -169,7 +172,7 @@ From the checkout root, with **Go 1.27.4 or later** as declared in [go.mod](go.m
 # manager refuses it.
 go build -o ~/bin/hive ./tooling/cli
 # Preview the destinations, then install with terminal confirmation.
-~/bin/hive install --hosts codex --dry-run
+~/bin/hive install --hosts codex --dry-run   # destinations and files that change; add --full for every path
 ~/bin/hive install --hosts codex
 ```
 
@@ -196,7 +199,7 @@ it shows; and the Codex question card (`codex-question-card`), which an
 interactive install with the Codex host offers selected by default when the
 installed Codex supports it (0.163.0 or later) and, after you consent, enables with `codex features enable
 default_mode_request_user_input`, Codex's own command, making the waiting card
-available in Default mode, where Hive asks each round of decisions through it (uncheck it,
+available in Default mode, where Hive can ask a round of decisions through it (uncheck it,
 or type `none`, to skip it; `codex features disable default_mode_request_user_input` turns it
 off). The Codex wait floor (`codex-wait-floor`) is the fourth: an interactive
 install or a committed-source `hive update` with the Codex host offers it, selected by default, while
@@ -240,10 +243,10 @@ not prove that a particular session loaded the content or followed it.
 | --- | --- | --- |
 | Claude Code | User and project | Native instructions, skills, and rendered roles. A project's `CLAUDE.md` must import `@AGENTS.md`. |
 | Codex | User and project | Native instructions, shared skills, and rendered roles. |
-| Grok Build | User | Claude instruction compatibility must be enabled, or the install reports a conflict. Role selection varies by version. Hive adds a `read_file` hook, `~/.grok/hooks/hive-read-whole-references.json`, so skill references are read whole; it runs the `hive` binary that installed it, so restart Grok sessions after installing. A second file, `hive-session-events.json`, reports session events to the viewer. |
+| Grok Build | User | Claude instruction compatibility must be enabled, or the install reports a conflict. Role selection varies by version. Hive adds a `read_file|Read` hook (`Read` is the file tool of the Cursor preset in Grok 2.x), `~/.grok/hooks/hive-read-whole-references.json`, so skill references are read whole; it runs the `hive` binary that installed it, so restart Grok sessions after installing. A second file, `hive-session-events.json`, reports session events to the viewer and, with the first tool call of a session, adds your `HIVE.local.md` facts to the agent's context. The audit, `hive time` and the viewer read both session layouts: 1.0.x (stable channel, `~/.grok/sessions/`) and 2.x (unified channel, `~/.grok/agent-host/`); for 2.x the audit needs the `sqlite3` command and `hive time` reports `partial`. |
 | Pi | User | Delegated roles need pi-subagents (installed through npm as described above). Roles run on the session's model by default; set others with `hive models set`. Honors `PI_CODING_AGENT_DIR`. |
 | OpenCode V2 | User | Needs your own model providers. Roles run on the session's model and effort by default; set others with `hive models set`. |
-| Cursor CLI | User | Loads no global instruction file; each repository needs a pointer line (below). Cursor CLI 2026.10.22 loads no user-level subagents, only those in the repository's `.cursor/agents`, `.claude/agents` and `.grok/agents`, so Hive's user-level roles run as generic agents that receive the role's instructions. |
+| Cursor CLI | User | Loads no global instruction file; each repository needs a pointer line (below). Cursor CLI 2026.10.22 loads no user-level subagents, only those in the repository's `.cursor/agents`, `.claude/agents` and `.grok/agents`, so Hive's user-level roles run as generic agents that receive the role's instructions. `cursor-agent update --channel grok` makes `cursor-agent` run Grok Build's binary (back with `--channel cursor`); that binary reads `.md` rules in `.cursor/rules`, not `.mdc`, so `hive.mdc` does not reach it, and `hive doctor` and the CLIs view say Hive reaches it through the Grok install. |
 | Antigravity | User | The `agy` CLI (1.5.2 observed) and the Antigravity App (2.29 observed), which share `~/.gemini/config`; the IDE extensions are not covered. `agy` truncates every rule file at 24,000 bytes, global ones included (observed 2026-11-06), so Hive writes the guidance as always-on parts `~/.gemini/config/rules/hive-NN.md` of at most 22,000 bytes each. Roles are `~/.gemini/config/agents/<role>.md` and run on the session's model; `agy` has no read-only field, so read-only roles rely on their instructions, and `hive models set` offers `inherit`, `flash_lite`, `flash` and `pro` with no effort. Hive does not write `~/.gemini/GEMINI.md`. Hive cannot read `agy`'s native history, and `agy` keeps its own memory ("Knowledge"). |
 
 Only Claude Code and Codex support `--scope project`; the other five reject it.
@@ -251,6 +254,7 @@ Project scope writes inside one repository:
 
 ```sh
 ./bin/hive plan install --hosts codex,claude --scope project --root /absolute/project --out /absolute/plan.json
+# prints the targets that change; add --full for the managed text before and after
 ./bin/hive apply --plan /absolute/plan.json
 ```
 
@@ -276,6 +280,12 @@ Your own rules for every project, which the personal rules mode of
 `~/.cursor/rules/personal-rules.mdc`. That pointer names only `hive.mdc`, so a
 repository outside your home folder does not load them.
 
+If you switch `cursor-agent` to Grok Build (`cursor-agent update --channel grok`), it runs Grok's
+binary: it reads plain `.md` files in `.cursor/rules`, never `.mdc`, so the files above do
+not reach it. Hive's Grok install covers that session instead. Documented at
+[docs.grok.com](https://docs.grok.com/build/features/project-rules) (read 2026-12-04); Hive
+detects the switch from `~/.cursor/grok-switch.json` or from the version line.
+
 See [native destinations](_support/docs/architecture/deployment-manager.md#content-and-native-destinations)
 and [agent delivery](_support/docs/architecture/agent-delivery.md) for documented
 versions and observations. [Role profiles](integrations/agent-profiles.json)
@@ -297,7 +307,7 @@ already occupies the stable path, the installer stops: preserve it and resolve
 the collision before retrying. Thereafter:
 
 ```sh
-hive update --dry-run
+hive update --dry-run          # destinations and files that change; add --full for every path
 hive update
 hive update --version X.Y.Z   # exact compatible version, including an explicit downgrade
 hive update --out /absolute/update-plan.json
@@ -319,7 +329,7 @@ content only and does not replace the manager; rebuild it separately when needed
 A `dev` binary refuses a bare `hive update`.
 
 ```sh
-hive update --source . --dry-run
+hive update --source . --dry-run   # add --full to list every path
 hive update --source .
 hive update --rev <commit>  # uses the current checkout
 ```
@@ -335,16 +345,16 @@ diagnostics, and `models` reports effective role configuration. Installed files,
 discovered roles, and a successful model task are different kinds of evidence.
 
 ```sh
-hive status --hosts codex --scope user
-hive doctor
-hive models
+hive status --hosts codex --scope user   # per-host counts and problem rows; --full lists every row
+hive doctor    # CLIs, then a count per section and its problems; --full prints every line
+hive models    # per-host counts and overrides; --full prints every role
 ```
 
 `hive time` prints, as JSON, the current agent session's active time, the time
 it spent waiting for you and on remote CI, and that time converted for a
 ticket's worklog; the agents use it to record the time worked on Jira tickets.
 
-**Releases.** `hive releases` lists the release snapshots Hive keeps.
+**Releases.** `hive releases` lists the newest 10 release snapshots Hive keeps plus every one still in use, and prints the total on stderr; `hive releases --full` lists them all.
 
 **Recover.** An interrupted operation blocks further plans until recovery runs:
 
@@ -400,7 +410,7 @@ flowchart TD
     Build -->|Mechanical change| Delivery["Delivery"]
     Verify --> Delivery
     Delivery -.->|User requests close| Close["flow-close"]
-    Verify -->|Promotion requested| Deploy["flow-deploy"]
+    Verify -->|Promotion requested or in the approved plan| Deploy["flow-deploy"]
 
     Build -.->|scope grows| Plan
     Deploy -.->|defect| Build
@@ -449,13 +459,15 @@ lists where each flow loops.
   or refreshes `DESIGN.md`. It does not publish to the viewer.
 - [Plan](https://hive.tricell.tech/flows/plan/) ([skill](content/skills/flow-plan/SKILL.md)) settles the how: it presents two or
   three approaches before the tasks, resolves the decisions that are yours, and
-  defines contracts, verifiable tasks, and acceptance criteria.
+  defines contracts, verifiable tasks, and acceptance criteria. It plans as far as the
+  place where the result is real, such as QA, and asks in one round for what it needs
+  from you to get there.
 - [Build](https://hive.tricell.tech/flows/build/) ([skill](content/skills/flow-build/SKILL.md)) reconciles current state and
   implements authorized work. It ends at a built candidate and hands it to Verify.
 - [Verify](https://hive.tricell.tech/flows/verify/) ([skill](content/skills/flow-verify/SKILL.md)) checks the candidate at a level
   your delivery, review and UI answers and your request set: affected tests, runtime and UI
-  checks, the full suite and the code review every change that is not mechanical
-  gets, a security review recommended when the change touches a security
+  checks, the full suite, a code review scaled by the change's risk (two independent
+  reviews for a risky change, none where you validate it yourself), a security review recommended when the change touches a security
   boundary, and your validation through a walkthrough, and then integrates it.
   The checks that always run for each kind of change hold in every delivery
   mode, and the final report ends with how to try the change yourself.
@@ -516,6 +528,7 @@ the service explicitly:
 hive view start      # 127.0.0.1:4483, or a free port if that port is busy
 hive view open
 hive view status     # service status without its access token
+hive view restart    # same port and access token: open tabs keep working
 hive view stop
 ```
 
@@ -526,7 +539,7 @@ it opens the work and stage when needed, links the current commit and numbers
 each later capture of the same title as `SCREEN · #N`, superseding the previous
 one. Plan and Hive mode publish nothing, and a flow without captures creates no
 work. A stable key and retained work ID keep two works separate within one
-native session; `work list` lists them. The binary still offers stage, task,
+native session; `work list` lists them with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
 evidence and Markdown publication (`work open|sync|evidence|tasks|publish`) as
 advanced operations, described by `hive view work contract`.
 Everything the browser manages also has a command: `hive view work rename`,
@@ -543,7 +556,7 @@ files stay in the repository.
 
 #### Host hooks
 
-A user-scope install also registers a `hive hook` command in each host (silent, except on Antigravity, which requires a JSON reply on every run, and when a Codex session starts, is cleared or is compacted, where it prints Hive's message formats as developer context),
+A user-scope install also registers a `hive hook` command in each host (silent, except on Antigravity, which requires a JSON reply on every run, when a Codex session starts, is cleared or is compacted, where it prints Hive's message formats as developer context, and when a Claude Code question card's options leave Hive's card format, where it denies the card and tells the model how to fix it),
 which reports the session's start, activity and end, and where the host has one
 its native task list, to the viewer. The viewer shows them as *From host*, apart
 from what the agent publishes, and they never start or complete a stage, approve
@@ -551,8 +564,8 @@ anything or close a work.
 
 | Host | Registered in | Notes |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | Includes native task created/completed. Held back in a folder you have not trusted. |
-| Codex | `~/.codex/hooks.json` | Hive does not write Codex's trust: approve the hook in `/hooks`, and again after an update that changes it, which `hive update` and `hive apply` say. |
+| Claude Code | `~/.claude/settings.json` | Includes native task created/completed, and a `PreToolUse` entry for the question tool that denies a card out of format. Held back in a folder you have not trusted. |
+| Codex | `~/.codex/hooks.json` | Includes a `PreToolUse` entry for `request_user_input` that denies a card out of format. Hive does not write Codex's trust: approve the hook in `/hooks`, and again after an update that changes it, which `hive update` and `hive apply` say. |
 | Grok Build | `~/.grok/hooks/hive-session-events.json` | Restart open sessions. |
 | Cursor CLI | `~/.cursor/hooks.json` | Verified only in the installed code. |
 | OpenCode V2 | `~/.config/opencode/plugins/hive-events.js` | Event plugin; the context loader stays inactive. |
@@ -564,10 +577,11 @@ other tools' hooks byte-identical and removes only its own on uninstall. Hosts
 read hooks at session start, so restart open sessions after installing.
 
 The server keeps running until you stop it. The agent registers the project and
-publishes through the versioned API. `hive view contract` prints the offline
-commands, schemas, limits and examples as compact JSON; `--for FLOW` prints one
+publishes through the versioned API. `hive view contract` prints an index of the
+operations with how to ask for each part; `--full` prints the offline commands,
+schemas, limits and examples as compact JSON (about 125 KB); `--for FLOW` prints one
 flow's brief (research, plan, build, verify, delivery, close, collab or local), `--list`
-names every operation with its flows, `--section rules` prints the shared rules,
+names every operation with its flows (the default), `--section rules` prints the shared rules,
 and `--operation NAME` narrows to one operation.
 JSON inputs use `--json FILE` or `--json -`. The
 [walkthrough reference](content/skills/hive-core/ui/walkthrough.md) owns the agent's

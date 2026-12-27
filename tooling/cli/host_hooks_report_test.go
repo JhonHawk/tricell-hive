@@ -37,7 +37,7 @@ func TestInstallSummaryListsTheSixHookTargetsInADryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	showInstallSummary(&out, p, onboardingPreview{}, true, false, true)
+	showInstallSummary(&out, p, onboardingPreview{}, true, false, true, true)
 	for _, path := range hookTargets(env.home) {
 		if !strings.Contains(out.String(), path) {
 			t.Errorf("the dry-run summary does not list %s:\n%s", path, out.String())
@@ -99,7 +99,7 @@ func TestDoctorAndStatusShowTheHookEntriesPerHost(t *testing.T) {
 		}
 		return out
 	}
-	if n := len(rows()); n != 7+4+4 {
+	if n := len(rows()); n != 8+5+4 {
 		t.Fatalf("hook entry rows = %d", n)
 	}
 	text := sectionText(installationSection(o, loadDoctorState(o)))

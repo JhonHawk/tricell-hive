@@ -8,32 +8,62 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"tricell-hive/integrations/secretline"
 )
 
 // Tests of the Project section: validation of the `## Hive` section of the
 // repository's AGENTS.md. Repositories are real `git init` results in
 // t.TempDir(); nothing here reads the developer's repositories.
 
-// gitIn runs git in dir with the inherited repository variables removed, so a
-// test started from a Git hook still builds its own repository.
-func gitIn(t *testing.T, dir string, args ...string) string {
+// testGitCommand builds git in dir for a test repository: the inherited
+// repository variables are removed, so a test started from a Git hook still
+// builds its own repository; the developer's global and system configuration
+// are not read; the identity is fixed. Automatic maintenance is off: the
+// maintenance a commit starts in the background (`git maintenance run --auto`
+// since Git 2.29, `git gc --auto` before it) keeps writing under .git after the
+// command returns, which a test comparing or removing the files would race.
+func testGitCommand(t *testing.T, dir string, args ...string) *exec.Cmd {
 	t.Helper()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git is not installed")
 	}
-	env, err := filteredGitEnv(gitPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(gitPath, append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(env,
+	cmd := exec.Command(gitPath, slices.Concat([]string{"-C", dir, "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args)...)
+	cmd.Env = append(testGitEnv(t, gitPath),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	return cmd
+}
+
+// testGitEnvs keeps filteredGitEnv's result per git binary and process
+// environment, so a test's git command starts one process instead of two.
+var testGitEnvs sync.Map
+
+func testGitEnv(t *testing.T, gitPath string) []string {
+	t.Helper()
+	key := gitPath + "\x00" + strings.Join(os.Environ(), "\x00")
+	if env, ok := testGitEnvs.Load(key); ok {
+		return slices.Clone(env.([]string))
+	}
+	env, err := filteredGitEnv(t.Context(), gitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testGitEnvs.Store(key, env)
+	return slices.Clone(env)
+}
+
+// gitIn runs git in dir as testGitCommand builds it and returns its trimmed
+// standard output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := testGitCommand(t, dir, args...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
@@ -747,7 +777,7 @@ func TestDoctorProjectLocalInstructionsAndSecrets(t *testing.T) {
 			"- Daemons in Library/LaunchDaemons/ServiceAgents · 2026-11-16",
 			"- Registry https://npm.corp.example:8080/packages/@scope/pkg · 2026-11-16",
 		} {
-			if containsSecretToken(benign) {
+			if secretline.Contains(benign) {
 				t.Fatalf("benign operational entry flagged as secret: %s", benign)
 			}
 		}
@@ -757,7 +787,7 @@ func TestDoctorProjectLocalInstructionsAndSecrets(t *testing.T) {
 			"- API https://svc:Zq8vR2mX4pL9tK7wN3s@api.internal/v1 · 2026-11-16",
 			"- DB ssh://deploy:Zq8@vR2mX4pL9tK7wN3s@db.internal · 2026-11-16",
 		} {
-			if !containsSecretToken(secret) {
+			if !secretline.Contains(secret) {
 				t.Fatalf("bare secret not flagged: %s", secret)
 			}
 		}
@@ -845,4 +875,20 @@ func TestDoctorProjectWorkspaceCoordinatorRepository(t *testing.T) {
 		t.Fatalf("coordinator repository has blocking findings:\n%s", text)
 	}
 	mustContain(t, text, "Delivery: direct-base")
+}
+
+// Reads never fetch: a partial clone missing an object fails instead of running
+// the remote settings of the repository it reads.
+func TestGitRunnerDisablesLazyFetch(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in *--local-env-vars*) exit 0;; esac\nprintf '%s' \"$GIT_NO_LAZY_FETCH\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("GIT_NO_LAZY_FETCH", "")
+	out, err := newGitRunner()(t.TempDir(), "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(out) != "1" {
+		t.Fatalf("GIT_NO_LAZY_FETCH = %q, %v", out, err)
+	}
 }

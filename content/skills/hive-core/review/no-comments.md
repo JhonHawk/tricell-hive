@@ -1,6 +1,6 @@
 # Remove narrating comments
 
-Read before a review, for narrating comments. The review is that of a candidate, over the files the candidate changed. A comment that says what the next line already says costs the reader a line and goes stale when the code changes.
+Read before a review, for narrating comments. The review is that of a candidate, over the files the candidate changed.
 
 Scope: the comments the candidate adds or edits; untouched comments stay, so the diff stays reviewable.
 

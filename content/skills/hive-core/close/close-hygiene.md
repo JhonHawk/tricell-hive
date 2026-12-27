@@ -4,13 +4,13 @@ Read at steps 4 and 5 of [flow-close](../../flow-close/SKILL.md).
 
 ## Clean up
 
-Clean up the branches and worktrees of each repository the work touched as [branch cleanup](../../flow-close/references/branch-cleanup.md) sets (using [cleanup_branches.py](../../flow-close/scripts/cleanup_branches.py)), and stop and remove only what [close cleanup](close-cleanup.md) authorizes. Keep the receipt and any checkpoint needed to resume pending work. Before removing a worktree, move what step 3 keeps as [support material](../../flow-close/references/support-material.md) sets. Keep each item that needs the user pending, with its question, as [close modes](close-modes.md) sets. List each remote resource the work created (storage objects, registry images, task definitions) with its removal command and its question: each is a critical effect, removed only when the user asks. Keep anything with uncommitted work or uncertain ownership.
+Clean up the branches and worktrees of each repository the work touched as [branch cleanup](../../flow-close/references/branch-cleanup.md) sets (using [cleanup_branches.py](../../flow-close/scripts/cleanup_branches.py)), and stop and remove only what [close cleanup](close-cleanup.md) authorizes. Keep the receipt and any checkpoint needed to resume pending work. List each remote resource the work created (storage objects, registry images, task definitions) with its removal command and its question: each is a critical effect, removed only when the user asks.
 
 ## Pending work
 
 A work item leaves something open on purpose when a task of its plan runs after the merge, such as a measurement over later CI runs, or a later phase of the same work waits. These are not:
 
-- a promotion along the declared environments (the ticket's state records it), unless a plan task promotes to an environment where the ticket or the request asks for the change;
+- a promotion along the declared environments (the ticket's state records it), unless a plan task promotes the change;
 - this close's own deferred steps, which [flow-close](../../flow-close/SKILL.md) records in the receipt;
 - anything of an operational task.
 

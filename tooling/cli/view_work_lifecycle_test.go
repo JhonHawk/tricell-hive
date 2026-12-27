@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -409,4 +410,116 @@ func TestWorkLifecycleRejectsUnreferencedScopeBeforePreparing(t *testing.T) {
 		t.Fatalf("unchanged withdrawal value incorrectly requires scope reference: %v", err)
 	}
 
+}
+
+// A retried `stage --previous-stage` whose process died after it created the
+// new occurrence goes on from that occurrence; a retry the work has moved past
+// keeps its rejection and writes nothing.
+func TestWorkStageReentryRetryGoesOnFromItsOccurrence(t *testing.T) {
+	reenter := func(workID, first, state string) []string {
+		return []string{"stage", "--work-id", workID, "--stage", "build", "--state", state, "--reason", "Re-open", "--previous-stage", first}
+	}
+	move := func(q *queueCLI, workID, state string, previous ...string) {
+		args := []string{"stage", "--work-id", workID, "--stage", "build", "--state", state, "--reason", "Move"}
+		if len(previous) > 0 {
+			args = append(args, "--previous-stage", previous[0])
+		}
+		q.must("", args...)
+	}
+	latest := func(q *queueCLI, workID string) string {
+		return workLifecycleStage(q.session(workID), "build").EventID
+	}
+	for _, tc := range []struct {
+		name string
+		// partial leaves the work as the earlier run, and what followed it, left it.
+		partial  func(q *queueCLI, workID, first string)
+		state    string
+		summary  string
+		rejected string
+	}{
+		{"after the occurrence started", func(q *queueCLI, workID, first string) {
+			q.must("", reenter(workID, first, "in_progress")...)
+		}, "in_progress", "", ""},
+		{"killed after the viewer created the occurrence", func(q *queueCLI, workID, first string) {
+			q.killed([]string{"HIVE_TEST_QUEUE_KILL_AT=1"}, reenter(workID, first, "in_progress")...)
+			var failure *viewWorkError
+			if _, err := q.run("", reenter(workID, first, "in_progress")...); !errors.As(err, &failure) || failure.Code != "pending_operation" {
+				q.t.Fatalf("retry before resume: %v", err)
+			}
+			q.must("", "resume", "--work-id", workID)
+		}, "in_progress", "", ""},
+		{"after the occurrence started with a summary", func(q *queueCLI, workID, first string) {
+			q.must("", append(reenter(workID, first, "in_progress"), "--summary", "Reopened")...)
+		}, "in_progress", "Reopened", ""},
+		{"the occurrence moved to another active state", func(q *queueCLI, workID, first string) {
+			q.must("", reenter(workID, first, "in_progress")...)
+			move(q, workID, "in_review")
+		}, "in_progress", "", "previous_stage_only_for_reentry"},
+		{"the occurrence ended", func(q *queueCLI, workID, first string) {
+			q.must("", reenter(workID, first, "in_progress")...)
+			move(q, workID, "completed")
+		}, "in_progress", "", "explicit_stage_predecessor_required"},
+		{"an active occurrence follows it", func(q *queueCLI, workID, first string) {
+			q.must("", reenter(workID, first, "in_progress")...)
+			move(q, workID, "completed")
+			move(q, workID, "in_progress", latest(q, workID))
+		}, "in_progress", "", "previous_stage_only_for_reentry"},
+		{"an ended occurrence follows it", func(q *queueCLI, workID, first string) {
+			q.must("", reenter(workID, first, "in_progress")...)
+			move(q, workID, "completed")
+			move(q, workID, "in_progress", latest(q, workID))
+			move(q, workID, "completed")
+		}, "in_progress", "", "explicit_stage_predecessor_required"},
+		{"its summary was edited after the run", func(q *queueCLI, workID, first string) {
+			q.must("", append(reenter(workID, first, "in_progress"), "--summary", "Reopened")...)
+			q.must("", "stage", "--work-id", workID, "--stage", "build", "--state", "in_progress", "--reason", "Edit", "--summary", "Edited")
+		}, "in_progress", "Reopened", "previous_stage_only_for_reentry"},
+		{"declared in another active state than any run started", func(q *queueCLI, workID, first string) {
+			q.must("", reenter(workID, first, "in_progress")...)
+		}, "in_review", "", "previous_stage_only_for_reentry"},
+		{"declared ended against the ended occurrence", func(q *queueCLI, workID, first string) {
+			q.must("", reenter(workID, first, "in_progress")...)
+			move(q, workID, "completed")
+		}, "completed", "", "stage_start_required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newQueueCLI(t)
+			workID := decodeSync(t, q.open("stage-reentry-retry")).WorkID
+			q.must(`[{"key":"T1","title":"First","state":"completed"}]`, "sync", "--work-id", workID, "--stage", "build", "--state", "completed", "--reason", "Done", "--tasks", "-")
+			first := latest(q, workID)
+			tc.partial(q, workID, first)
+			before := q.session(workID)
+			retry := reenter(workID, first, tc.state)
+			if tc.summary != "" {
+				retry = append(retry, "--summary", tc.summary)
+			}
+			out, err := q.run("", retry...)
+			after := q.session(workID)
+			if tc.rejected != "" {
+				var failure *viewWorkError
+				if !errors.As(err, &failure) || failure.Code != tc.rejected {
+					t.Fatalf("retry: %v %s, want %s", err, out, tc.rejected)
+				}
+				if after.Version != before.Version {
+					t.Fatalf("a rejected retry wrote: version %d → %d", before.Version, after.Version)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			var r viewWorkResult
+			if json.Unmarshal([]byte(out), &r) != nil || r.Result != "unchanged" || r.SessionVersion != before.Version || after.Version != before.Version {
+				t.Fatalf("retry: %q, version %d → %d", out, before.Version, after.Version)
+			}
+			stage := workLifecycleStage(after, "build")
+			if stageEvents(after, "build") != 2 || stage.RelatedEventID != first || stage.StageState != "in_progress" {
+				t.Fatalf("%d build occurrences, latest %+v", stageEvents(after, "build"), stage)
+			}
+			was, is := workLifecycleSegment(workLifecycleTask(before, "T1"), "build"), workLifecycleSegment(workLifecycleTask(after, "T1"), "build")
+			if was.State != is.State || was.DisplayStageEventID != is.DisplayStageEventID {
+				t.Fatalf("T1 segment %+v became %+v", was, is)
+			}
+		})
+	}
 }
