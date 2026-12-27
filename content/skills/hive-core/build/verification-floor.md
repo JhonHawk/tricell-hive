@@ -7,7 +7,7 @@ This floor applies even under `hold`. Delivery decides only whether code review 
 | Kind of change | Always runs |
 | --- | --- |
 | [Mechanical](../plan/proportionality.md) | The checks that already cover it; no verify and no code review |
-| [Operational](../plan/proportionality.md) | Build checks criteria at the destination and records a receipt. The risky row still applies when relevant |
+| [Operational](../plan/proportionality.md) | Before acting, apply the [security review](../git/delivery-ask.md) gate if applicable. Build checks criteria at the destination and records a receipt. Keep the risky row when relevant |
 | Every other repository change | The full suite and local CI, as [checks](checks.md) sets; [blast radius](../review/blast-radius.md) if it applies; the [code review](#code-review-depth); and the rows below that apply |
 | Defect fix | Its regression test seen failing, then passing, as [tests](tests.md) and [defect fix](defect-fix.md) set; without a test runner, the direct check [no test runner](tests-no-runner.md) sets |
 | New or changed repository behavior | The check [tests](tests.md) sets for each behavior, and the walk of each criterion in its place, as [flow-verify](../../flow-verify/SKILL.md) step 1 sets |

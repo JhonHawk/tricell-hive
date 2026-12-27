@@ -277,6 +277,18 @@ func TestRiskyDirectActionVerification(t *testing.T) {
 	if !strings.Contains(rule, "risky") || !strings.Contains(rule, "../flow-build/SKILL.md") || !strings.Contains(rule, "step 3") {
 		t.Error("a risky direct action without a repository edit must use Build's task verification step")
 	}
+	if !strings.Contains(rule, "build/verification-floor.md") {
+		t.Error("direct operations must reach the operational checks before the action")
+	}
+	floor, err := os.ReadFile("../../content/skills/hive-core/build/verification-floor.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, operations, _ := strings.Cut(string(floor), "| [Operational]")
+	row, _, _ := strings.Cut(operations, "\n")
+	if !strings.Contains(row, "git/delivery-ask.md") || !strings.Contains(row, "security review") {
+		t.Error("the operation must reach the security review question even when it skips Git delivery")
+	}
 }
 
 func TestAgentBoundaryBlockCatchesMissingPermissions(t *testing.T) {

@@ -44,6 +44,20 @@ B - **No**: only the code review runs.
 ➡️ A: <what the boundary exposes>
 ```
 
+For an operation use this security question instead:
+
+```
+❓ **G<n> · Security review** - **Should hive-review-security review this operation?**
+
+Situation: <the proposed action and the security boundary it touches>
+
+A - (★) **Yes**: a child reviews the action, target and permissions before the operation.
+
+B - **No**: skip this review. Independent verification of risky tasks still runs.
+
+➡️ A: <what the boundary exposes>
+```
+
 ```
 ❓ **G<n> · Validation** - **Do you approve the result?**
 

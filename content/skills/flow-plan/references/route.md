@@ -28,7 +28,7 @@ Before writing the tasks, follow each step on paper against its real target, rea
 - what only a person gives, such as a key, a sign-in, a phone or a text, how long it takes and how long it stays valid;
 - the result that passes, as a number, and what follows when it is not met.
 
-What is missing becomes a line of `## Prerequisites`, a scope, a decision of the round or an unknown. Each step has at least one task. For each target environment, a deployment, even of an existing version, is a task run through [flow-deploy](../../flow-deploy/SKILL.md), with `**Execution:** flow-deploy`. A step whose check uses the product in a deployed environment declares the [functional walk](../../flow-deploy/references/deployment-checks.md#functional-walk) there. Write in full the tasks up to the next result the user can use; a later task keeps its title, `Closes:`, target and check until the route reaches it.
+What is missing becomes a line of `## Prerequisites`, a scope, a decision of the round or an unknown. Each step has at least one task. For each target environment, a deployment, even of an existing version, is a task run through [flow-deploy](../../flow-deploy/SKILL.md), with `**Execution:** flow-deploy`. A step checking a deployment through the product declares the [functional walk](../../flow-deploy/references/deployment-checks.md#functional-walk) there. Build checks an [operational result](../SKILL.md#acceptance-criteria) even when it reads the running product. Write in full the tasks up to the next result the user can use; a later task keeps its title, `Closes:`, target and check until the route reaches it.
 
 ## Unknowns first
 

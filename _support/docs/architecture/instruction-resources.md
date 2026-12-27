@@ -106,7 +106,7 @@ that assert a limit:
 
 - `plan-build-required`: retained backend plan, delegated implementation and
   independent reviews, project verification and a hold/pause close. It includes
-  the selected procedural references. No UI, external service, migration,
+  the selected procedural references. The current plan and receipt agree and remain available in the same session. Resumption or a non-repeatable action adds the conditional resume reference. No UI, external service, migration,
   defect correction or unattended authority is assumed.
 - `plan-build-packets`: the same route read through the stage packets, with at
   most 26 file reads (decision D6 A).

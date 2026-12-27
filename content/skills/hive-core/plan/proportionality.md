@@ -6,7 +6,7 @@ A mechanical change is a rename, a move, configuration that changes no permissio
 
 A small understood change is one whose how leaves no decision for the user and that someone could finish from the request and `git diff` alone.
 
-An operational task is work that leaves no repository change to deliver, such as a database dump, a data export or an environment operation. A local plan or checkpoint does not change that classification. Skip branching, [delivery questions](../git/delivery-ask.md), repository CI and Verify. Apply the operational row of the [verification floor](../build/verification-floor.md). Ask scope permission for effects. Adding repository files for the task, such as a versioned script or image definition, needs separate authorization and the global «Delivery» questions before the first edit; a [local script](../local/local-script.md) is not such a file.
+An operational task is work that leaves no repository change to deliver, such as a database dump, a data export or an environment operation. A local plan or checkpoint does not change that classification. Skip branches, Git delivery, code review, repository CI and Verify. Apply the operational row of the [verification floor](../build/verification-floor.md). Ask scope permission for effects. Adding repository files for the task, such as a versioned script or image definition, needs separate authorization and the global «Delivery» questions before the first edit; a [local script](../local/local-script.md) is not such a file.
 
 ## When to plan
 
@@ -27,7 +27,7 @@ A single clarification does not require a plan. Check the ticket, code and decis
 
 Honor the user's command or ready plan within its authority. For work without either, choose the entry as follows.
 
-- For an authorized local repository edit with a specified target and result, check callers, code, configuration, ticket comments and decisions. Only when scope is settled and you can exclude [specialized entries](#playbook), [Plan](#when-to-plan) and a screen's [design offer](../ui/design-stage.md), read [Build](../../flow-build/SKILL.md) whole and start directly. Leave delivery and review questions to Build.
+- For an authorized local repository edit with a specified target and result, research callers, code, configuration, ticket comments and decisions. Only when scope is settled and you can exclude [specialized entries](#playbook), [Plan](#when-to-plan) and a screen's [design offer](../ui/design-stage.md), read [Build](../../flow-build/SKILL.md) whole and start directly. For [walkthrough](../ui/walkthrough.md), this is a continuation from local research at the user's request. Leave delivery and review questions to Build.
 - In every other case, including uncertainty, use [hive-mode](../../hive-mode/SKILL.md) once per investigation. If direct work uncovers another area, unresolved decision or effect, investigate in `hive-mode` and give step 5's estimate and route before expanding beyond the request.
 
 ## Playbook
