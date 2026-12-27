@@ -19,7 +19,7 @@ def contents(layout, unplaced):
         found.append((labels["history"], layout.count("historyLine", len(prd.versions)), history(layout)))
     if prd.notes:
         found.append((labels["notes"], labels["notesLine"], notes(layout)))
-    found += [(section.title, labels["unknownLine"], layout.whole(section.text)) for section in prd.unknown]
+    found += [(section.title, labels["unknownLine"], layout.whole(section.body)) for section in prd.unknown]
     if unplaced:
         found.append((labels["outside"], labels["outsideLine"], outside(layout, sorted(unplaced))))
     return found
@@ -33,8 +33,8 @@ def cancelled_rules(layout):
             beside.append(layout.inline(layout.dated(rule.verdict[0].upper() + rule.verdict[1:])))
         if rule.state_rest:
             beside.append(layout.inline(rule.state_rest))
-        rows.append('<tr id="%s"><td class="code">%s</td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
-            rule.key, rule.code, layout.rule_text(rule), '<p class="beside">%s</p>' % " · ".join(beside) if beside else "",
+        rows.append('<tr id="%s"%s><td class="code">%s</td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
+            rule.key, layout.at(rule.line), rule.code, layout.rule_text(rule), '<p class="beside">%s</p>' % " · ".join(beside) if beside else "",
             html.escape(rule.cancelled_in), layout.codes(rule.replaced_by) if rule.replaced_by else labels["noReplacement"]))
     return '<table class="cancelled-rules"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
         labels["rule"], labels["itSaid"], labels["versionColumn"], labels["replacedBy"], "".join(rows))
@@ -46,8 +46,8 @@ def provenance(layout):
     for rule in (rule for theme in layout.themes for section in theme.sections for rule in section.rules):
         compared = rule.verdict if rule.verdict_kind != "not-checked" else rule.verdict_rest
         if compared or layout.source(rule) != layout.short_source(rule):
-            rows.append('<tr><td class="code">%s</td><td>%s</td><td>%s</td></tr>' % (
-                rule.code, layout.inline(layout.dated(layout.source(rule))),
+            rows.append('<tr%s><td class="code">%s</td><td>%s</td><td>%s</td></tr>' % (
+                layout.at(rule.line), rule.code, layout.inline(layout.dated(layout.source(rule))),
                 layout.inline(layout.dated(compared[:1].upper() + compared[1:]))))
     note = '<p class="note">%s</p>' % labels["provenanceNote"] if len(rows) < len(layout.live) else ""
     return len(rows), '%s<table class="provenance"><thead><tr><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
@@ -56,7 +56,8 @@ def provenance(layout):
 
 def history(layout):
     return '<div class="two-columns history">%s</div>' % "".join(
-        "<h3>%s</h3>%s" % (layout.inline(layout.dated(version.title)), layout.whole(layout.dated(version.raw))) for version in layout.prd.versions)
+        "<h3%s>%s</h3>%s" % (layout.at(version.line), layout.inline(layout.dated(version.title)),
+                             layout.whole(layout.dated(version.raw), line=version.line)) for version in layout.prd.versions)
 
 
 def notes(layout):
@@ -64,13 +65,13 @@ def notes(layout):
     out, waiting = [], []
     for block in layout.prd.notes:
         if block.kind == "text" and re.fullmatch(r"[^\n.]{1,60}:", block.text):  # the title of what follows
-            out += [layout.whole_blocks(waiting), layout.heading(block.text[:-1], level=3)]
+            out += [layout.whole(waiting), layout.heading(block.text[:-1], level=3, line=block.line)]
             waiting = []
         else:
             waiting.append(block)
-    return "".join(out) + layout.whole_blocks(waiting)
+    return "".join(out) + layout.whole(waiting)
 
 
 def outside(layout, blocks):
-    return "".join(layout.entry('<span class="line">%s</span>' % layout.label("line", line=block.line), layout.convert(block.text))
+    return "".join(layout.entry('<span class="line">%s</span>' % layout.label("line", line=block.line), layout.convert(block.text), line=block.line)
                    for block in blocks)

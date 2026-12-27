@@ -59,6 +59,8 @@ CODE = re.compile(r"\bR([0-9]+)\b")
 AS_WRITTEN = re.compile(r"(`[^`]+`|\]\([^)\s]*\)|https?://\S+)")  # code and addresses: a date in them is part of a name
 CHANGE_KIND = re.compile(r"^(?:[-*+]\s+)?\*{0,2}([^:*`]{2,42}?)\*{0,2}:\*{0,2}\s+(.+)$", re.DOTALL)
 PAGE_MARK = re.compile("\x02([^\x02\x03]*)\x03")
+ITEM_MARK = re.compile(r"(<li)>(\x02line:[0-9]+\x03)")
+FIRST_TAG = re.compile(r"<[a-z0-9]+")
 
 
 class Part(NamedTuple):
@@ -77,7 +79,8 @@ class Booklet(NamedTuple):
     parts: List[Part]
     targets: List[str]  # the ids whose page the markup or the spacing needs
     turns: List[str]  # the ids that end their page when they fall below its middle
-    page: Callable  # page(levels, numbers, turned): the whole page to print; `turned` are the ids of `turns` that end theirs
+    page: Callable  # page(levels, numbers, turned, script): the whole page to print; `turned` are the ids of `turns` that end
+    # theirs, and with a script it is the copy that is measured
 
 
 def drop_unsafe_links(text):
@@ -155,21 +158,27 @@ class Layout:
         return "".join(pieces)
 
     def link_codes(self, markup):
-        """Link the code of each rule that stands in the same PDF; code spans and other links stay as they are."""
+        """Link the code of each rule that stands in the same PDF, and keep each figure on the line of its unit; code spans and other
+        links stay as they are."""
         inside, out = 0, []
         for piece in re.split(r"(<[^>]+>)", markup):
             if re.match(r"</?(?:a|code)\b", piece):
                 inside += -1 if piece.startswith("</") else 1
             elif not inside and not piece.startswith("<"):
                 piece = CODE.sub(lambda found: '<a href="#%s">%s</a>' % (self.keys[int(found.group(1))], found.group())
-                                 if int(found.group(1)) in self.linked else found.group(), piece)
+                                 if int(found.group(1)) in self.linked else found.group(), report.UNIT.sub("\\1\u00a0", piece))
             out.append(piece)
         return "".join(out)
 
     def inline(self, text):
         return self.link_codes(markdown.inline(drop_unsafe_links(reader.flat(text))))
 
-    def convert(self, text):
+    @staticmethod
+    def at(line):
+        """The mark of the line of the document an element comes from; only the copy that is measured shows it."""
+        return "\x02line:%d\x03" % line if line else ""
+
+    def convert(self, text, line=0):
         """Blocks of Markdown as they are; their headings go under those of the page."""
         lines, out, at = text.split("\n"), [], 0
         while at < len(lines):
@@ -182,7 +191,8 @@ class Layout:
                 at += 1
         markup = re.sub(r"<(/?)h([1-6])>", lambda tag: "<%sh%d>" % (tag.group(1), min(max(int(tag.group(2)), 3), 4)),
                         markdown.convert("\n".join(out)))
-        return self.link_codes(markup)
+        markup = self.link_codes(ITEM_MARK.sub(r"\1\2>", markup))
+        return FIRST_TAG.sub(lambda tag: tag.group() + self.at(line), markup, count=1)
 
     @staticmethod
     def apart(text, longest):
@@ -199,12 +209,19 @@ class Layout:
         inner = "\n".join(["- " + part for part in parts[1:]] + [nested] * bool(nested)).split("\n")
         return block._replace(text="\n".join(["%s %s" % (marker, parts[0])] + ["    " + line for line in inner]))
 
-    def whole(self, text, longest=LONG_TEXT, lead=False, listed=True):
-        """A text of the document: what is long goes one sentence per line, without changing a word."""
+    def whole(self, source, longest=LONG_TEXT, lead=False, listed=True, line=0):
+        """A text of the document: what is long goes one sentence per line, without changing a word.
+
+        `source` is a list of blocks, or a text whose blocks all come from `line`.
+        """
         out, items = [], []
-        for block in reader.blocks(text.split("\n"), 1) + [None]:
+        found = source if isinstance(source, list) else [block._replace(line=line) for block in reader.blocks(source.split("\n"), 1)]
+        for block in found + [None]:
             if block and block.kind == "item":
-                items.append(self.item_apart(block, longest))
+                block = self.item_apart(block, longest)
+                first, *others = block.text.split("\n")
+                first = markdown.ITEM.sub(lambda item: "%s%s %s%s" % (item.group(1), item.group(2), self.at(block.line), item.group(3)), first)
+                items.append(block._replace(text="\n".join([first] + others)))
                 continue
             if items:
                 out.append(self.convert(reader.join(items)))
@@ -213,17 +230,14 @@ class Layout:
                 break
             parts = self.apart(reader.flat(block.text), longest) if block.kind == "text" else []
             if parts and not listed:
-                out += ["<p>%s</p>" % self.inline(part) for part in parts]
+                out += ["<p%s>%s</p>" % (self.at(block.line), self.inline(part)) for part in parts]
             elif parts:
                 if lead:
-                    out.append("<p>%s</p>" % self.inline(parts.pop(0)))
-                out.append("<ul>%s</ul>" % "".join("<li>%s</li>" % self.inline(part) for part in parts))
+                    out.append("<p%s>%s</p>" % (self.at(block.line), self.inline(parts.pop(0))))
+                out.append("<ul%s>%s</ul>" % (self.at(block.line), "".join("<li>%s</li>" % self.inline(part) for part in parts)))
             else:
-                out.append(self.convert(block.text))
+                out.append(self.convert(block.text, block.line))
         return "".join(out)
-
-    def whole_blocks(self, blocks):
-        return self.whole(reader.join(blocks))
 
     def rule_text(self, rule, lead=False):
         return self.whole(rule.text, LONG_RULE, lead)
@@ -238,8 +252,8 @@ class Layout:
 
     # Pieces.
 
-    def heading(self, name, key="", count=None, level=2):
-        return "<h%d%s>%s%s</h%d>" % (level, ' id="%s"' % key if key else "", html.escape(name),
+    def heading(self, name, key="", count=None, level=2, line=0):
+        return "<h%d%s%s>%s%s</h%d>" % (level, ' id="%s"' % key if key else "", self.at(line), html.escape(name),
                                       ' <span class="count">%s</span>' % count if count is not None else "", level)
 
     def split_bar(self, counts, classes=""):
@@ -259,20 +273,20 @@ class Layout:
         """Codes and the page where they are, a row per page. Its pages settle in `resolve`."""
         return "\x02places:%s\x03" % ",".join(str(number) for number in sorted(numbers))
 
-    def entry(self, margin, body, key="", classes=""):
+    def entry(self, margin, body, key="", classes="", line=0):
         """A code in the margin and its text."""
-        return '<div class="entry %s"%s><div class="entry-margin">%s</div><div class="entry-text">%s</div></div>' % (
-            classes, ' id="%s"' % key if key else "", margin, body)
+        return '<div class="entry %s"%s%s><div class="entry-margin">%s</div><div class="entry-text">%s</div></div>' % (
+            classes, ' id="%s"' % key if key else "", self.at(line), margin, body)
 
     def band(self, tab, name, line, side=""):
         return ('<header class="chapter-band%s"><b class="chapter-number">%s</b><div><h1>%s</h1><p>%s</p></div>%s</header>' % (
             "" if side else " wide", html.escape(tab), html.escape(name), line, side))
 
-    def section_head(self, name, key="", side="", count=None):
+    def section_head(self, name, key="", side="", count=None, line=0):
         if not name and not side:
             return ""
         return '<div class="section-head"%s>%s%s</div>' % (
-            ' id="%s"' % key if key else "", self.heading(name, count=count) if name else "", "<span>%s</span>" % side if side else "")
+            ' id="%s"' % key if key else "", self.heading(name, count=count) if name else "", "<span%s>%s</span>" % (self.at(line), side) if side else "")
 
     # The main PDF.
 
@@ -287,7 +301,8 @@ class Layout:
                  html.escape(self.label("owner", name=meta["owner"])) if "owner" in meta else ""]
         logo = ('<img class="logo" src="%s" alt="%s">' % (self.brand.logos["onDark"], html.escape(issuer))
                 if self.brand and "onDark" in self.brand.logos else '<span class="wordmark">%s</span>' % html.escape(issuer or labels["kind"]))
-        return '<div class="masthead">%s<p>%s</p></div>' % (logo, "<br>".join(line for line in lines if line))
+        line = next((self.prd.lines[key] for key in ("version", "state", "date", "owner", "issuer") if key in self.prd.lines), 0)
+        return '<div class="masthead">%s<p%s>%s</p></div>' % (logo, self.at(line), "<br>".join(line for line in lines if line))
 
     def art(self):
         if self.brand and "mark" in self.brand.logos:
@@ -303,11 +318,11 @@ class Layout:
         return title
 
     def cover(self):
-        title, problem = self.cover_title(), reader.blocks(self.prd.problem.split("\n"), 1)
+        title, problem = self.cover_title(), self.prd.problem
         first = reader.sentences(reader.flat(problem[0].text))[0] if problem and problem[0].kind == "text" else ""
         out = ['<header class="cover">', self.art(), self.masthead(),
-               '<h1 class="%s">%s</h1>' % (report.title_class(len(title), False), self.inline(title)),
-               '<p class="cover-text">%s</p>' % self.inline(first) if first else ""]
+               '<h1 class="%s"%s>%s</h1>' % (report.title_class(len(title), False), self.at(self.prd.lines["title"]), self.inline(title)),
+               '<p class="cover-text"%s>%s</p>' % (self.at(problem[0].line), self.inline(first)) if first else ""]
         if self.live:
             kinds = self.kinds(self.live)
             urgent = sum(rule.kind == "to-decide" and rule.priority == "P0" for rule in self.live)
@@ -330,19 +345,19 @@ class Layout:
                 covered.update(rule.number for rule in held)
                 waits = any(rule.kind == "to-decide" for rule in held)
                 rows.append(((min(PRIORITIES.index(rule.priority) for rule in held), not waits), question.head, question.who,
-                             [rule.number for rule in held], self.question_key(question)))
-        rows += [((PRIORITIES.index(rule.priority), False), reader.flat(rule.text), rule.who, [rule.number], "")
+                             [rule.number for rule in held], self.question_key(question), question.line))
+        rows += [((PRIORITIES.index(rule.priority), False), reader.flat(rule.text), rule.who, [rule.number], "", rule.line)
                  for rule in self.live if rule.kind == "to-decide" and rule.number not in covered]
         if not rows:
             return ""
         out = []
-        for (order, _), text, who, numbers, key in sorted(rows, key=lambda row: row[0]):
+        for (order, _), text, who, numbers, key, line in sorted(rows, key=lambda row: row[0]):
             priority = PRIORITIES[order]
             where = ' <span class="where">%s</span>' % " · ".join(
                 part for part in (key.split("-", 1)[1] if key and not key.startswith("question-n") else "", self.page_of(key))
                 if part) if key else ""
-            out.append('<tr><td class="status"><span class="state%s">%s</span></td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
-                PRIORITY_STATE.get(priority, ""), priority or "—", self.inline(reader.sentences(text)[0]), where,
+            out.append('<tr%s><td class="status"><span class="state%s">%s</span></td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
+                self.at(line), PRIORITY_STATE.get(priority, ""), priority or "—", self.inline(reader.sentences(text)[0]), where,
                 self.inline(capital(who)) if who else '<span class="state warn">%s</span>' % self.labels["noOwner"], self.places(numbers)))
         labels = self.labels
         return ('%s<table class="pending"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th><span class="places"><span>%s</span><span>%s</span>'
@@ -368,7 +383,7 @@ class Layout:
             parts, kept = reader.sentences(reader.flat(text)), []
             while parts and (not kept or len(" ".join(kept + parts[:1]).split()) <= CHANGE_WORDS):
                 kept.append(parts.pop(0))
-            rows.append("<li>%s%s</li>" % ("<b>%s:</b> " % self.inline(self.dated(kind)) if kind else "", self.inline(self.dated(" ".join(kept)))))
+            rows.append("<li%s>%s%s</li>" % (self.at(latest.line), "<b>%s:</b> " % self.inline(self.dated(kind)) if kind else "", self.inline(self.dated(" ".join(kept)))))
         name = self.label("changed", number=latest.number) if latest.number else self.labels["changedLatest"]
         return '%s<ul>%s</ul><p class="note">%s</p>' % (
             self.heading(name, "changes"), "".join(rows),
@@ -421,16 +436,16 @@ class Layout:
         prd, labels = self.prd, self.labels
         codes = [goal.code for goal in prd.goals]
         table = prd.metric_table
-        measured = [(metric.code, [self.whole(self.item_text(metric), 1000)]) for metric in prd.metrics]
+        measured = [(metric.code, [self.whole(self.item_text(metric), 1000, line=metric.line)]) for metric in prd.metrics]
         if table:
             measured += [(row[0].strip("*` ."), [self.inline(cell) for cell in row[1:]]) for row in table.rows if row]
         paired = measured and all(codes) and len(set(codes)) == len(codes) and all(code in codes for code, _ in measured) and not (
             table and prd.metrics)
         if not paired:
-            out = self.plain_list(prd.goals, labels["goalsAlone"], "goals")
-            metrics = self.plain_list(prd.metrics, labels["metrics"], "metrics")
+            out = self.plain_list(prd.goals, labels["goalsAlone"], "goals", prd.lines.get("goals", 0))
+            metrics = self.plain_list(prd.metrics, labels["metrics"], "metrics", prd.lines.get("success metrics", 0))
             if table:
-                metrics = (metrics or self.heading(labels["metrics"], "metrics")) + self.grid(table.head, table.rows)
+                metrics = (metrics or self.heading(labels["metrics"], "metrics", line=prd.lines["success metrics"])) + self.grid(table)
             return out + metrics
         heads = table.head[1:] if table else [labels["measure"]]
         rows = []
@@ -441,35 +456,35 @@ class Layout:
                 start = ('<td class="code-cell" rowspan="%d"><b>%s</b></td><td rowspan="%d">%s</td>' % (
                     len(own), goal.code, len(own), self.whole(self.item_text(goal), 1000)) if at == 0 else "")
                 cells = (cells + [""] * len(heads))[:len(heads) - 1] + [" · ".join(cell for cell in cells[len(heads) - 1:] if cell)]
-                rows.append("<tr>%s%s</tr>" % (start, "".join("<td>%s</td>" % cell for cell in cells)))
+                rows.append("<tr%s>%s%s</tr>" % (self.at(goal.line), start, "".join("<td>%s</td>" % cell for cell in cells)))
         return '%s<table class="goals columns-%d"><thead><tr><th></th><th>%s</th>%s</tr></thead><tbody>%s</tbody></table>' % (
-            self.heading(labels["goals"], "goals"), len(heads), labels["goal"],
+            self.heading(labels["goals"], "goals", line=prd.lines["goals"]), len(heads), labels["goal"],
             "".join("<th>%s</th>" % self.inline(head) for head in heads), "".join(rows))
 
-    def grid(self, head, rows):
-        width = max([len(head)] + [len(row) for row in rows])
+    def grid(self, table):
+        width = max([len(table.head)] + [len(row) for row in table.rows])
         line = lambda tag, row: "<tr>%s</tr>" % "".join("<%s>%s</%s>" % (tag, self.inline(cell), tag) for cell in row + [""] * (width - len(row)))
-        return "<table><thead>%s</thead><tbody>%s</tbody></table>" % (line("th", head), "".join(line("td", row) for row in rows))
+        return "<table%s><thead>%s</thead><tbody>%s</tbody></table>" % (self.at(table.line), line("th", table.head), "".join(line("td", row) for row in table.rows))
 
-    def plain_list(self, items, name, key, classes=""):
+    def plain_list(self, items, name, key, line):
         """A list of the document with its count, its codes in the margin when it has them."""
         if not items:
             return ""
-        out = self.heading(name, key, len(items))
+        out = self.heading(name, key, len(items), line=line)
         if any(item.code for item in items):
-            return out + "".join(self.entry('<span class="code">%s</span>' % html.escape(item.code), self.whole(self.item_text(item)), classes="short")
+            return out + "".join(self.entry('<span class="code">%s</span>' % html.escape(item.code), self.whole(self.item_text(item)), classes="short", line=item.line)
                                  for item in items)
         return out + '<div class="two-columns"><ul>%s</ul></div>' % "".join(
-            "<li>%s</li>" % self.whole(self.item_text(item), 1000) for item in items)
+            "<li%s>%s</li>" % (self.at(item.line), self.whole(self.item_text(item), 1000)) for item in items)
 
     def stories(self):
         items = self.prd.stories
         if not items:
             return ""
         coded = any(item.code for item in items)
-        return self.heading(self.labels["stories"], "stories", len(items)) + "".join(self.entry(
+        return self.heading(self.labels["stories"], "stories", len(items), line=self.prd.lines["user stories"]) + "".join(self.entry(
             '<span class="code">%s</span>' % html.escape(item.code), self.whole(self.item_text(item)) + (
-                '<p class="beside">%s</p>' % self.codes(item.refs) if item.refs else ""), classes="short" if coded else "short no-code")
+                '<p class="beside">%s</p>' % self.codes(item.refs) if item.refs else ""), classes="short" if coded else "short no-code", line=item.line)
             for item in items)
 
     def reading(self):
@@ -482,7 +497,7 @@ class Layout:
         if not self.prd.terms:
             return ""
         return '%s<div class="two-columns terms-list">%s</div>' % (self.heading(self.labels["terms"], "terms"), "".join(
-            '<div class="term">%s</div>' % self.whole(self.item_text(term), 1000) for term in self.prd.terms))
+            '<div class="term"%s>%s</div>' % (self.at(term.line), self.whole(self.item_text(term), 1000)) for term in self.prd.terms))
 
     @staticmethod
     def source(rule):
@@ -530,8 +545,10 @@ class Layout:
             own = '<span class="source%s">%s</span>' % (" long" if len(source) > 60 else "", self.inline(self.dated(source)) or self.labels["noSource"])
             last = re.search(r"</p>$|</li></ul>$|</li>\n</ul>$", text)
             text = text[:last.start()] + '<span class="gap"> </span>' + own + last.group() if last else text + "<p>%s</p>" % own
-        margin = '<span class="code">%s</span><span class="priority">%s</span>%s' % (rule.code, rule.priority, self.state(rule))
-        return self.entry(margin, text + ('<p class="beside">%s</p>' % " · ".join(beside) if beside else ""), rule.key)
+        state = self.state(rule)
+        margin = '<span class="code">%s</span><span class="priority">%s</span>%s' % (
+            rule.code, rule.priority, '<span class="state-line">%s</span>' % state if state else "")
+        return self.entry(margin, text + ('<p class="beside">%s</p>' % " · ".join(beside) if beside else ""), rule.key, line=rule.line)
 
     def theme(self, at, theme):
         rules = [rule for section in theme.sections for rule in section.rules]
@@ -543,7 +560,8 @@ class Layout:
         for spot, section in enumerate(theme.sections):
             shared = self.shared_source(section.rules)
             name = section.name if len(theme.sections) > 1 or section.name != theme.name else ""
-            out.append(self.section_head(name, self.section_key(at, spot), self.inline(self.dated(shared))))
+            out.append(self.section_head(name, self.section_key(at, spot), self.inline(self.dated(shared)),
+                                         line=next((rule.line for rule in section.rules if self.short_source(rule) == shared), 0)))
             out += [self.rule(rule, shared) for rule in section.rules]
         return "".join(out)
 
@@ -565,7 +583,7 @@ class Layout:
                 out.append(self.section_head(name, count=len(groups[at])))
             out += [self.entry('<span class="code">%s</span>' % html.escape(item.code), self.whole(self.item_text(item)) + (
                 '<p class="beside">%s</p>' % self.label("checks", codes=self.codes(item.refs)) if item.refs else ""),
-                classes="" if coded else "no-code") for item in groups[at]]
+                classes="" if coded else "no-code", line=item.line) for item in groups[at]]
         return "".join(out) + self.untested()
 
     def untested(self):
@@ -604,7 +622,7 @@ class Layout:
                 rest = "\n\n".join(part for part in (item.body, item.nested) if part)
                 out.append(self.entry('<span class="code">%s</span>' % html.escape(item.code), "<p><b>%s</b></p>%s<p class=\"beside\">%s</p>" % (
                     self.inline(item.head), self.whole(rest) if rest else "", " · ".join(beside)), self.question_key(item),
-                    "question" if coded else "question no-code"))
+                    "question" if coded else "question no-code", item.line))
         return "".join(out)
 
     def main(self, listed_annexes):
@@ -617,13 +635,13 @@ class Layout:
             rest.append(Part("criteria", labels["criteria"], self.criteria(), self.tab(prd.criteria, "criteriaTab")))
         if prd.questions:
             rest.append(Part("questions", labels["questions"], self.questions(), self.tab(prd.questions, "questionsTab")))
-        opening = [("problem", labels["problem"], self.heading(labels["problem"], "problem") + self.whole(prd.problem, listed=False) if prd.problem else ""),
-                   ("goals", "", self.goals()), ("non-goals", labels["nonGoals"], self.plain_list(prd.non_goals, labels["nonGoals"], "non-goals")),
+        opening = [("problem", labels["problem"], self.heading(labels["problem"], "problem", line=prd.lines["problem"]) + self.whole(prd.problem, listed=False) if prd.problem else ""),
+                   ("goals", "", self.goals()), ("non-goals", labels["nonGoals"], self.plain_list(prd.non_goals, labels["nonGoals"], "non-goals", prd.lines.get("non-goals", 0))),
                    ("stories", labels["stories"], self.stories()),
                    ("reading", labels["reading"], self.reading() if self.live else ""), ("terms", labels["terms"], self.terms())]
         listed = []
         for key, name, markup in opening:
-            for found in re.findall(r'<h2 id="(goals|metrics)">(.*?)(?: <span|</h2>)', markup) if key == "goals" else [(key, name)] * bool(markup):
+            for found in re.findall(r'<h2 id="(goals|metrics)"[^>]*>(.*?)(?: <span|</h2>)', markup) if key == "goals" else [(key, name)] * bool(markup):
                 listed.append((found[0], html.unescape(found[1])))
         listed += [(part.key, part.name) for part in rest if part.key == "criteria"]
         listed += [("untested", labels["untested"])] if rest and 'id="untested"' in rest[0].markup else []
@@ -665,6 +683,8 @@ class Layout:
         for name in PAGE_MARK.findall(markup):
             if name.startswith("turn:"):
                 turns.append(name[5:])
+            elif name.startswith("line:"):
+                continue
             elif not name.startswith("places:"):
                 targets.add(name)
             else:
@@ -674,16 +694,16 @@ class Layout:
         targets.update(part.first_page for part in parts if part.first_page)
         version = self.prd.meta.get("version")
         footer = clipped(plain(self.prd.title)) + (" · " + self.label("version", number=clipped(version)) if version else "")
-        own = "<style>%s\n%s</style></head>" % ((engine.ASSETS / "prd.css").read_text(encoding="utf-8"), self.chapter_pages(parts))
+        styles = [(engine.ASSETS / "prd.css").read_text(encoding="utf-8"), self.chapter_pages(parts)]
         variables = dict(self.brand.variables if self.brand else {}, code=max(
             [len(rule.code) for rule in self.prd.rules] + [len(item.code) for item in self.prd.criteria + self.prd.questions] + [3]))
 
-        def page(levels, numbers, turned=()):
+        def page(levels, numbers, turned=(), script=""):
             body = "".join('<section id="%s" class="part %s%s">%s<i class="part-end" id="end-%s"></i></section>' % (
                 part.key, "chapter " + part.key if part.tab else part.key + "-part",
                 " tight-%d" % levels[part.key] if levels.get(part.key) else "", part.markup, part.key) for part in parts)
-            whole = engine.page_html(self.resolve(body, numbers, turned), self.prd.lang, title, footer, self.paper, FORMAT, 0, variables, sorted(targets))
-            return whole.replace("</head>", own, 1)
+            return engine.page_html(self.resolve(body, numbers, turned, bool(script)), self.prd.lang, title, footer, self.paper, FORMAT, 0,
+                                    variables, sorted(targets), script, styles)
         return Booklet(title, footer, parts, sorted(targets), turns, page)
 
     def chapter_pages(self, parts):
@@ -702,10 +722,14 @@ class Layout:
                              colors["deep"], size, TAB_HEIGHT, TAB_TOP + at * step, part.key, part.key))
         return "\n".join(rules)
 
-    def resolve(self, markup, numbers, turned):
-        """The markup with its page numbers; “?” while they are not known."""
+    def resolve(self, markup, numbers=(), turned=(), with_lines=False):
+        """The markup with its page numbers, “?” while they are not known, and the lines of the document when asked for."""
+        numbers = dict(numbers)
+
         def fill(found):
             name = found.group(1)
+            if name.startswith("line:"):
+                return ' data-line="%s"' % name[5:] if with_lines else ""
             if name.startswith("turn:"):
                 return " page-turn" if name[5:] in turned else ""
             if not name.startswith("places:"):

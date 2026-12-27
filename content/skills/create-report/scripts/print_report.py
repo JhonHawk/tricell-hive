@@ -40,7 +40,6 @@ import re
 import shutil
 import sys
 import tempfile
-import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable, NamedTuple
@@ -88,7 +87,7 @@ NEW_PAGE = "new-page"
 NEW_PAGE_TAGS = HEADINGS | {"main", "section", "div", "p", "ul", "ol", "table", "figure"}
 PROGRAM_IDS = {"arrow", "arrow-warn"}
 
-PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES = "page number", "bookmark", "typeface", "pages"  # the checks of this file
+PAGE_NUMBER, PAGES = engine.PAGE_NUMBER, "pages"  # the checks of this file
 PAGE_OF = re.compile(r"\{\{p:([^{}]*)\}\}")
 
 
@@ -804,50 +803,16 @@ def renderer(document, paper):
     return render
 
 
-def measured_findings(measures):
-    """What page_checks.mjs measured, as findings."""
-    found = []
-    for item in measures:
-        name = element_name(item["tag"], item["classes"].split())
-        quoted = ", “%s”" % shown(item["text"], 40) if item["text"] else ""
-        # The measure of an overlap quotes the other text between these marks.
-        measure = re.sub("“(.*)”", lambda other: "“%s”" % shown(other.group(1), 40), item["found"])
-        found.append(Finding(item["check"], "line %d, %s" % (item["line"], name) if item["line"] else name, measure + quoted, item["allowed"]))
-    return found
-
-
 def heading_texts(document, numbers):
     """Each heading that prints a text: its place and the text."""
     return [("line %d, %s" % (node.line, node), " ".join(PAGE_OF.sub(lambda found: str(numbers.get(found.group(1), "?")), node.text()).split()))
             for node in document.root.walk() if node.tag in HEADINGS and node.text().strip()]
 
 
-def bookmark_findings(headings, outline):
-    """Where the bookmarks stop following the headings one by one, such as a title that comes out twice."""
-    bare = lambda text: "".join(unicodedata.normalize("NFKC", text).split())
-    titles, found = [bare(text) for _, text in headings], []
-    steps = difflib.SequenceMatcher(None, titles, [bare(title) for title in outline], False).get_opcodes()
-    for step, first, last, start, end in steps:
-        if step == "equal":
-            continue
-        for at in range(max(last - first, end - start)):
-            place, text = headings[min(first + at, len(headings) - 1)] if headings else ("the document", "")
-            title = "“%s”" % shown(outline[start + at]) if start + at < end else "no bookmark"
-            wanted = " for “%s”" % shown(text) if first + at < last else ", one more than the headings"
-            found.append(Finding(BOOKMARK, place, title + wanted, "one per heading, with its text once"))
-    return found
-
-
 def pdf_findings(document, printed, goal):
     """What the PDF itself shows: its typefaces, bookmarks, page numbers and pages."""
-    css = (engine.ASSETS / "fonts.css").read_text(encoding="utf-8")
-    families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
-    bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
-    found = [Finding(TYPEFACE, "the PDF", shown(font), ", ".join(families)) for font in printed.pdf.fonts
-             if not bare(font).startswith(tuple(map(bare, families)))]
-    found += bookmark_findings(heading_texts(document, printed.numbers), printed.pdf.outline)
-    found += [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, name), "the PDF does not say its page", "an id on a heading or a block")
-              for line, name in sorted(document.pages) if name in printed.unresolved]
+    pages = [("line %d, {{p:%s}}" % (line, name), name) for line, name in sorted(document.pages)]
+    found = engine.printed_findings(printed.pdf, heading_texts(document, printed.numbers), pages, printed.unresolved, shown)
     if goal is not None and printed.tried[-1] > goal:
         found.append(Finding(PAGES, "the document", "%d at the tightest spacing, %d at the normal one; shorten the text or raise the key pages" % (
             printed.tried[-1], printed.tried[0]), "%d" % goal))
@@ -975,7 +940,7 @@ def main(argv=None):
             measures = engine.measure(browser, lambda script: render(printed.level, printed.numbers, script), source.stem)
         except engine.PrintError as error:
             return leave_page(str(error), 4)
-        failed = measured_findings(measures) + pdf_findings(document, printed, goal)
+        failed = engine.measured_findings(measures, shown, element_name) + pdf_findings(document, printed, goal)
         if failed:
             rejected = True
             return refuse(["%s was not delivered: %s." % (pdf, counted(failed)), "The rejected PDF is at %s" % made], failed, sources)

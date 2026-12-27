@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -31,14 +32,21 @@ reader, program = load("prd_reader"), load("print_prd")
 THEMES = json.loads(EXAMPLE.with_name("prd.themes.json").read_text(encoding="utf-8"))
 
 # Stands in for the browser: each part of the page takes one page of the PDF, and every id is on that of its part.
-# The part FAKE_LONG names takes a second page, nearly empty, until its spacing is tighter.
+# The part FAKE_LONG names takes a second page, nearly empty, until its spacing is tighter. Each heading has its bookmark, and
+# the one FAKE_REPEATS names has two. The run that measures the main page answers with FAKE_MEASURE, by default no finding.
 FAKE_BROWSER = textwrap.dedent("""\
     #!/usr/bin/env python3
-    import os, re, sys, urllib.parse, urllib.request
+    import base64, html, os, re, sys, urllib.parse, urllib.request
     if os.environ.get("FAKE_FAILS"):
         sys.exit(7)
     page = open(urllib.request.url2pathname(urllib.parse.urlsplit(sys.argv[-1]).path), encoding="utf-8").read()
     name = "annexes" if "-annexes" in sys.argv[-1] else "main"
+    if "--dump-dom" in sys.argv:
+        fence = re.search("const FENCE = '([0-9a-f]{32})'", page).group(1)
+        said = os.environ.get("FAKE_MEASURE", '{"findings": []}') if name == "main" else '{"findings": []}'
+        open(os.path.join(os.environ["SEEN_PAGES"], name + "-measured.html"), "w", encoding="utf-8").write(page)
+        print(fence + base64.b64encode(said.encode()).decode() + fence)
+        sys.exit()
     open(os.path.join(os.environ["SEEN_PAGES"], name + ".html"), "w", encoding="utf-8").write(page)
     parts, dests, pages = re.split('(?=<section id=)', page)[1:], [], 0
     for part in parts:
@@ -50,6 +58,14 @@ FAKE_BROWSER = textwrap.dedent("""\
     objects = ["<< /Pages 2 0 R /Dests 3 0 R >>",
                "<< /Kids [%s] >>" % " ".join("%d 0 R" % (4 + at) for at in range(pages)), "<< %s >>" % " ".join(dests)]
     objects += ["<< /MediaBox [0 0 612 792] >>"] * pages
+    titles = [html.unescape(re.sub("<[^>]*>", "", text)) for text in re.findall("(?s)<h[1-4][^>]*>(.*?)</h[1-4]>", page)]
+    titles = [title for title in titles for _ in range(1 + (title == os.environ.get("FAKE_REPEATS")))]
+    first = len(objects) + 2
+    objects[0] = "<< /Pages 2 0 R /Dests 3 0 R /Outlines %d 0 R >>" % (first - 1)
+    objects.append("<< /First %d 0 R >>" % first)
+    objects += ["<< /Title <FEFF%s> /Next %d 0 R >>" % (title.encode("utf-16-be").hex(), first + at + 1) for at, title in enumerate(titles[:-1])]
+    objects.append("<< /Title <FEFF%s> >>" % titles[-1].encode("utf-16-be").hex())
+    objects.append("<< /BaseFont /%s >>" % os.environ.get("FAKE_FONT", "Figtree"))
     data, starts = b"%PDF-1.4\\n", []
     for at, one in enumerate(objects):
         starts.append(len(data))
@@ -283,6 +299,8 @@ class Program(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(prefix="print-prd-test-")
         cls.addClassCleanup(folder.cleanup)
         cls.top = Path(folder.name).resolve()
+        cls.temporary = cls.top / "tmp"
+        cls.temporary.mkdir()
         cls.fake = cls.browser_script("fake-browser", FAKE_BROWSER)
 
     @classmethod
@@ -297,16 +315,16 @@ class Program(unittest.TestCase):
         return Path(tempfile.mkdtemp(dir=str(cls.top)))
 
     @classmethod
-    def print_it(cls, text, *args, folder=None, browser=None, themes=None, **env):
+    def print_it(cls, text, *args, folder=None, browser=None, themes=None, skill=SKILL, **env):
         """Run the program on doc.md of a folder; the result carries the folder and the pages the browser received."""
         folder = folder or cls.new_folder()
         (folder / "doc.md").write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
         if themes is not None:
             (folder / "doc.themes.json").write_text(json.dumps(themes), encoding="utf-8")
         seen = cls.new_folder()
-        result = subprocess.run([sys.executable, "-I", str(SKILL / "scripts/print_prd.py"), str(folder / "doc.md"),
+        result = subprocess.run([sys.executable, "-I", str(skill / "scripts/print_prd.py"), str(folder / "doc.md"),
                                  "--browser", str(browser or cls.fake), *map(str, args)], capture_output=True, text=True,
-                                env=dict(os.environ, SEEN_PAGES=str(seen), XDG_CONFIG_HOME=str(cls.top / "no-config"), **env))
+                                env=dict(dict(os.environ, SEEN_PAGES=str(seen), XDG_CONFIG_HOME=str(cls.top / "config"), TMPDIR=str(cls.temporary)), **env))
         result.folder = folder
         result.pages = {path.stem: path.read_text(encoding="utf-8") for path in seen.iterdir()}
         return result
@@ -356,13 +374,30 @@ class Delivery(Program):
                     self.assertIn("It does one thing." if page == "doc.print.html" else "Ana", (result.folder / page).read_text(encoding="utf-8"))
 
     def test_when_one_pdf_cannot_be_written_neither_is(self):
-        for name, folder in (("over an older one", self.older("doc.pdf")), ("in an empty folder", self.new_folder())):
+        linked = self.new_folder()
+        (linked / "other").write_bytes(b"of someone else")
+        (linked / "doc.pdf").symlink_to("other")
+        for name, folder in (("over an older one", self.older("doc.pdf")), ("over a link", linked), ("in an empty folder", self.new_folder())):
             with self.subTest(name):
                 (folder / "doc-annexes.pdf").mkdir()
-                before = [(path.name, path.read_bytes()) for path in folder.glob("doc.pdf")]
+                first = folder / "doc.pdf"
+                before = (first.is_symlink(), first.exists() and first.read_bytes())
                 result = self.print_it(requirements(rule("R1")), folder=folder)
                 self.assertEqual(4, result.returncode, result.stderr)
-                self.assertEqual(before, [(path.name, path.read_bytes()) for path in folder.glob("doc.pdf")])
+                self.assertEqual(before, (first.is_symlink(), first.exists() and first.read_bytes()))
+
+    def test_a_link_at_a_destination_is_replaced_and_never_followed(self):
+        for names, browser in ((("doc.pdf", "doc-annexes.pdf"), None), (("doc.print.html", "doc-annexes.print.html"), self.top / "absent")):
+            folder = self.new_folder()
+            (folder / "other").write_bytes(b"of someone else")
+            for name in names:
+                (folder / name).symlink_to("other")
+            self.print_it(requirements(rule("R1")), folder=folder, browser=browser)
+            for name in names:
+                with self.subTest(name):
+                    self.assertFalse((folder / name).is_symlink())
+                    self.assertGreater((folder / name).stat().st_size, 500)
+            self.assertEqual(b"of someone else", (folder / "other").read_bytes())
 
     def test_a_page_number_the_pdf_does_not_give_is_not_delivered(self):
         result = self.print_it(EXAMPLE.read_text(encoding="utf-8"), themes=THEMES, FAKE_LOSES="R9")
@@ -377,21 +412,77 @@ class Delivery(Program):
         page = program.engine.read_pdf(result.folder / "doc.pdf").targets["theme-2"][0]
         self.assertEqual([str(page)], re.findall(r'<a href="#theme-2">.*?<span>(\d+)</span></a>', result.pages["main"]))
 
-    def test_a_forbidden_term_stops_the_delivery_without_being_printed(self):
-        result = self.print_it(requirements(rule("R1", text="It calls  Acme\nLabs every day.")), "--forbid", "other", "--forbid", "acme labs")
-        self.assertEqual(5, result.returncode, result.stderr)
-        self.assertRegex(result.stderr, r"line [0-9]+: private term: --forbid, item 2")
-        self.assertNotIn("acme", (result.stderr + result.stdout).lower())
-        self.assertEqual(({}, []), (result.pages, self.pdfs(result.folder)))
+    def test_a_private_text_stops_the_run_without_a_browser_and_is_never_repeated(self):
+        profile = self.top / "config/hive/brands/example/brand.json"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(json.dumps({"name": "Example Company", "colors": {"deep": "#1f2a37"}, "privateTerms": ["Acme Labs"]}), encoding="utf-8")
+        named = {"themes": [{"name": "Acme Labs", "sections": [{"name": "a", "rules": "R1"}]}]}
+        plain, forbid = requirements(rule("R1")), ("--forbid", "other", "acme labs")
+        for name, text, themes, args, said in (
+                ("a rule", requirements(rule("R1", text="It calls  Ac**me**\nLabs every day.")), None, forbid, "line 6, R1: --forbid, item 2"),
+                ("the title", plain.replace("# T", "# Acme Labs"), None, forbid, "line 1, “[private]”: --forbid, item 2"),
+                ("an address", requirements(rule("R1", text="[Site](https://acme-labs.example)")), None, forbid, "line 6, R1: --forbid, item 2"),
+                ("the themes file", plain, named, forbid, "the themes file, theme 1: --forbid, item 2"),
+                ("a term of the brand", plain, named, ("--brand", "example"), "the themes file, theme 1: privateTerms, item 1"),
+                ("a path", requirements(rule("R1", text="See `/Users/me/notes.md`.")), None, (), "line 6, R1: “/Users/me/notes.md")):
+            with self.subTest(name):
+                result = self.print_it(text, *args, browser=self.top / "absent", themes=themes)
+                self.assertEqual(5, result.returncode, result.stderr)
+                self.assertIn(said, result.stderr)
+                self.assertIn("1 finding in 1 check", result.stderr)
+                self.assertNotRegex((result.stderr + result.stdout).lower(), "acme|labs")
+                self.assertEqual([], [path.name for path in result.folder.iterdir() if path.name not in ("doc.md", "doc.themes.json")])
+        refused = self.print_it(plain, *forbid, themes={"themes": [{"name": "Acme Labs", "sections": [{"name": "a", "rules": "R7"}]}]})
+        self.assertEqual(2, refused.returncode)
+        self.assertNotIn("acme", refused.stderr.lower())
+
+    def test_what_the_checks_find_is_not_delivered(self):
+        measured = {"check": "type size", "allowed": "8 pt or more", "found": "7 pt", "text": "Small", "line": 7, "tag": "p", "classes": "note"}
+        for name, env, said in (("the measured page", {"FAKE_MEASURE": json.dumps({"findings": [measured]})}, 'line 7, <p class="note">: 7 pt, “Small”'),
+                                ("a repeated bookmark", {"FAKE_REPEATS": "Booking a room"}, "“Booking a room”, one more than the headings"),
+                                ("another typeface", {"FAKE_FONT": "Arial"}, "the PDF: Arial")):
+            with self.subTest(name):
+                result = self.print_it(EXAMPLE.read_text(encoding="utf-8"), folder=self.older(), themes=THEMES, **env)
+                self.assertEqual(5, result.returncode, result.stderr)
+                self.assertRegex(result.stderr, r"nothing was delivered: \d findings? in 1 check\.")
+                self.assertIn(said, result.stderr)
+                self.assertEqual([b"older"] * 2, [(result.folder / pdf).read_bytes() for pdf in ("doc.pdf", "doc-annexes.pdf")])
+                for rejected in re.search("The rejected PDFs are (.*) and (.*)", result.stderr).groups():
+                    self.assertTrue(Path(rejected).read_bytes().startswith(b"%PDF"), rejected)
+
+    def test_a_page_that_could_not_be_measured_is_not_delivered(self):
+        result = self.print_it(requirements(rule("R1")), FAKE_MEASURE='{"error": "TypeError: x"}')
+        self.assertEqual((4, []), (result.returncode, self.pdfs(result.folder)))
+        self.assertTrue((result.folder / "doc.print.html").exists())
+
+    def test_only_the_measured_copy_names_the_lines_of_the_document(self):
+        result = self.print_it(EXAMPLE.read_text(encoding="utf-8"), themes=THEMES)
+        text = EXAMPLE.read_text(encoding="utf-8").split("\n")
+        self.assertNotIn("data-line", result.pages["main"] + result.pages["annexes"])
+        rules = re.findall(r'<div class="entry " id="(R[0-9]+)" data-line="([0-9]+)"', result.pages["main-measured"])
+        self.assertEqual(23, len(rules))
+        for code, line in rules:
+            self.assertRegex(text[int(line) - 1], "^### %s " % code)
+
+    def test_what_depends_on_the_owner_is_delivered_and_listed(self):
+        long = " ".join(["word"] * 90) + "."
+        split = " ".join("Sentence number %d has some more words to read." % at for at in range(12))
+        result = self.print_it(requirements(rule("R1", text=long) + rule("R2", text="It calls [Name].") + rule("R3", text="It shows \U0001F984.") + rule("R4", text=split)), FAKE_FONT="Arial")
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+        self.assertEqual(["doc-annexes.pdf", "doc.pdf"], self.pdfs(result.folder))
+        for said in ("5 findings in 4 checks. It was printed as it is.", "line 6, R1: 90 words", "line 13, R2: “[Name]”", "line 20, R3: “\U0001F984” U+1F984", "the PDF: Arial"):
+            self.assertIn(said, result.stdout)
 
     def test_a_large_document_says_little(self):
-        rules = "".join(rule("R%d" % number, text="Rule %d. " % number + "It says more. " * 9) for number in range(1, 801))
+        rules = "".join(rule("R%d" % number, text="Rule %d of [Name]. " % number + "It says more. " * 9) for number in range(1, 801))
         result = self.print_it(requirements(rules, before="## Non-goals\n\n%s" % "".join(
             "Loose paragraph %d, with some words.\n\n" % at for at in range(300))),
                                themes={"themes": [{"name": "A", "sections": [{"name": "a", "rules": "R2-R9"}]}]})
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertLessEqual(len(result.stdout.encode("utf-8")), 8000)
         self.assertRegex(result.stdout, r"792 live rules in no theme, in the last chapter: R1, R10 to R800")
+        full = Path(re.search("The whole list is in (.*)", result.stdout).group(1)).read_text(encoding="utf-8")
+        self.assertEqual(800, full.count("“[Name]”"))
 
 
 class Pages(Program):
@@ -410,7 +501,7 @@ class Pages(Program):
         self.assertIn("<script>alert(1)</script>", shown["main"])
         self.assertIn("bad file site", shown["main"])
         self.assertNotRegex(shown["main"] + shown["annexes"], r"javascript:|other\.md")
-        for page in result.pages.values():
+        for page in (result.pages["main"], result.pages["annexes"]):
             self.assertNotRegex(page, r"<script|<img src=x|href=\"(?!#|https://example\.com/2026-01-02/a)")
         self.assertIn('href="https://example.com/2026-01-02/a"', result.pages["main"])
 
@@ -426,10 +517,10 @@ class Pages(Program):
         prd = reader.read_prd(EXAMPLE.read_text(encoding="utf-8"), "prd")
         themes, loose = reader.read_themes(json.dumps(THEMES), "t", prd.rules)
         whole = program.layouts.Layout(prd, themes, loose, None, ["a.pdf", "b.pdf"], "letter")
-        self.assertEqual([], program.not_printed(prd, whole, (whole.main([]), whole.annexes([])[0])))
+        self.assertEqual([], program.checks.not_printed(prd, whole, (whole.main([]), whole.annexes([])[0])))
         whole.stories = lambda: ""
         self.assertEqual([story.line for story in prd.stories],
-                         [block.line for block in program.not_printed(prd, whole, (whole.main([]), whole.annexes([])[0]))])
+                         [block.line for block in program.checks.not_printed(prd, whole, (whole.main([]), whole.annexes([])[0]))])
 
     def test_a_row_for_each_thing_to_decide(self):
         text = requirements(rule("R1", "to decide (Ana answers)", priority="P2") + rule("R2", "to decide (Luis answers)", priority="P0") + rule("R3"),
@@ -491,11 +582,13 @@ class Pages(Program):
         captions = re.findall(r'<div class="chapter-states">.*?<p>(.*?)</p>', page)
         self.assertEqual("<span>6 decided</span> <span>1 assumption</span> <b>1 to decide</b>", captions[0])
 
-    def test_a_date_inside_code_stays_as_it_is(self):
-        text = requirements(rule("R1"), after="## Version history\n\n- **v1 · 2026-01-02 · draft**\n  - Added: R1, see `notes/2026-01-02-a.md` and `2026-01-02`.\n")
-        annexes = self.shown(self.print_it(text))["annexes"]
+    def test_dates_and_units_change_only_outside_code(self):
+        text = requirements(rule("R1"), after="## Version history\n\n- **v1 · 2026-01-02 · draft**\n  - Added: R1, see `notes/2026-01-02-a.md` and `2026-01-02`, from 46 h to `48 h`.\n")
+        result = self.print_it(text)
+        annexes = self.shown(result)["annexes"]
         self.assertIn("Jan 2, 2026", annexes)
         self.assertIn("notes/2026-01-02-a.md and 2026-01-02", annexes)
+        self.assertIn("from 46\u00a0h to <code>48 h</code>", result.pages["annexes"])
 
     def test_the_tabs_fit_whatever_the_number_of_themes(self):
         themes = {"themes": [{"name": "Theme %d" % at, "sections": [{"name": "a", "rules": "R%d" % at}]} for at in range(1, 61)]}
@@ -549,6 +642,52 @@ class RealBrowser(Program):
                 self.assertEqual(0, result.returncode, result.stderr)
                 targets = program.engine.read_pdf(result.folder / "doc.pdf").targets
                 self.assertEqual(pages, targets["problem"][0] - targets["opening"][0])
+
+    def changed_skill(self, style):
+        """A copy of the skill whose style sheet of this document ends with one more rule."""
+        skill = self.new_folder() / "create-report"
+        shutil.copytree(str(SKILL), str(skill))
+        for other in ("create-prd", "create-issue"):
+            (skill.parent / other).symlink_to(SKILL.parent / other)
+        with (skill / "assets/print/prd.css").open("a", encoding="utf-8") as sheet:
+            sheet.write(style)
+        return skill
+
+    def test_a_defect_of_the_look_stops_the_delivery(self):
+        real = program.engine.find_browser(None)
+        if real is None:
+            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
+        name = "A theme with a name so long that it needs more than one line of its band"
+        text = requirements(rule("R1", text="One.") + rule("R2", text="- a\n- b") + rule("R3", text="Three."))
+        themes = {"themes": [{"name": name, "sections": [{"name": "a", "rules": "R1-R3"}]}]}
+        for case, style, said in (
+                ("a theme name that does not fit", ".chapter-band h1{ white-space:nowrap; }", ("text past the page margin", "<h1>: ", "“A theme with a name")),
+                ("a text out of its column", "#R1 .entry-text{ padding-left:6px; }", ("alignment of a column", "line 6, ")),
+                ("a list out of its column", "#R2 ul{ margin-left:6px; }", ("alignment of a column", "in column 2 of its rows"))):
+            with self.subTest(case):
+                result = self.print_it(text, browser=real, themes=themes, skill=self.changed_skill(style))
+                self.assertEqual(5, result.returncode, result.stdout + result.stderr)
+                for part in said:
+                    self.assertIn(part, result.stderr)
+                self.assertEqual([], self.pdfs(result.folder))
+
+    def test_what_an_owner_may_write_never_stops_the_delivery(self):
+        real = program.engine.find_browser(None)
+        if real is None:
+            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
+        word = "Incomprehensibilities" * 4
+        texts = ("- one\n- two", "1. one\n2. two", "> quoted", "```\ncode\n```", "| a | b |\n|---|---|\n| 1 | 2 |", "#### A heading\n\nText.", word + " 漢.", "One.", "One.", "A longer text.")
+        sources = {7: word * 2, 8: word * 2, 9: "Luis", 10: "Eva"}
+        text = requirements("".join(rule("R%d" % at, "assumption" if at % 2 else "to decide", text=one).replace("Ana", sources.get(at, "Ana"))
+                                    for at, one in enumerate(texts, 1)),
+                            before="## Goals\n\n- %s\n" % word, after="## Acceptance criteria\n\n- **C1 (R1).** One.\n- **C2 (R2).**\n  - only nested\n\n"
+                                   "## Open questions\n\n- **Q1. %s?** Holds back: R1. Answers: %s.\n" % (word, word)).replace("# T", "# T " + word, 1)
+        themes = {"themes": [{"name": word, "sections": [{"name": word, "rules": "R1-R6"}, {"name": "b", "rules": "R7, R8"}, {"name": "c", "rules": "R9, R10"}]}]}
+        for paper in ("letter", "a4"):
+            with self.subTest(paper):
+                result = self.print_it(text, "--paper", paper, browser=real, themes=themes)
+                self.assertEqual((0, ""), (result.returncode, result.stderr))
+                self.assertIn("U+6F22", result.stdout)
 
     def test_tables_share_their_edges_and_no_text_is_too_small(self):
         real = program.engine.find_browser(None)

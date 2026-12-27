@@ -9,22 +9,26 @@ each rule comes from, the version history and every text the format does not nam
 <name>.themes.json, beside the Markdown, unless --themes names another file. Standard library only; installs
 nothing.
 
-prd_reader.py turns the Markdown into data, prd_layout.py and prd_annexes.py the data into markup, and this file prints it. The
-Markdown is untrusted: every character of it is escaped, and the page carries a content policy that forbids
-scripts and network loads. Before printing, each text of the Markdown is looked for in the two pages, and one
-that is in neither goes whole to the last annex.
+prd_reader.py turns the Markdown into data, prd_layout.py and prd_annexes.py the data into markup, and this file
+prints it. The Markdown is untrusted: every character of it is escaped, and the page carries a content policy
+that forbids scripts and network loads.
+
+prd_checks.py looks for each text of the Markdown in the two pages, and one that is in neither goes whole to the
+last annex. A private term or a path of this machine stops the run before the browser opens. Then both pages are
+measured in the browser (page_checks.mjs) and the PDFs are read: typefaces, bookmarks and page numbers; any of
+these findings stops the delivery. Long blocks, spaces left to fill and characters without a typeface belong to
+the owner of the document: they print, and are only listed.
 
 Exit codes: 0 both PDFs written · 2 usage, unreadable file, or themes or brand that cannot be used · 3 no
-browser found · 4 the browser failed or a file could not be written · 5 a check failed. After 3 and 4 the
-printable pages are left beside the Markdown, as <name>.print.html and <name>-annexes.print.html. Except
+browser found · 4 the browser failed, while printing or measuring, or a file could not be written · 5 a check
+failed. After 3 and 4 the printable pages are left beside the Markdown, as <name>.print.html and
+<name>-annexes.print.html. After 5, PDFs that were printed stay in the temporary folder the message names. Except
 after 0, PDFs that were already at the destination stay as they were.
 """
 
 import argparse
-import html
 import importlib.util
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -46,83 +50,15 @@ def sibling(name):
     return module
 
 
-layouts, brands = sibling("prd_layout"), sibling("brand_profile")
-reader, engine, coverage = layouts.reader, layouts.engine, layouts.reader.coverage
+checks, brands = sibling("prd_checks"), sibling("brand_profile")
+layouts, reader, text_checks = checks.layouts, checks.reader, checks.text_checks
+report, engine = layouts.report, layouts.engine
 
 LEAST_USED = 0.25  # of the height of its last page, for a part that takes more than one
 MARGINS = (15 * 72 / 25.4, 16 * 72 / 25.4)  # points above and below the text, as in base.css
 MOST_PASSES = 4  # to settle the page numbers
-
-
-# What the two pages leave out.
-
-WORD = re.compile(r"[^\W_]+")
-# Where the layout may take a text apart: codes, sentences, cells, and the bold start of an item.
-CUTS = re.compile(r"\bR[0-9]+\b|\*\*|[:;|()·,]|[.?!…](?=\W|$)|\n\s*(?:[-*+]|[0-9]{1,9}[.)])\s")
-# Words the layout writes in its own way: the labels of the format, the joints of a range and an empty verdict.
-OWN_WORDS = set("a|al|hasta|to|through|thru|and|y|e|v|source|fuente|verdict|veredicto|rules|rule|reglas|regla|answers|answer|"
-                "answered by|responde|responden|holds back|hold back|blocks|detiene|detienen|bloquea|bloquean|"
-                "not checked|sin revisar".split("|")) | set(reader.META)
-
-
-def words(text):
-    return " ".join(WORD.findall(text.lower()))
-
-
-def is_heading_of_format(block):
-    """A heading the layout replaces with its own label, or takes apart into the margin of a rule."""
-    if block.kind == "text":
-        return bool(reader.TERMS.match(block.text))
-    level, title = reader.heading_of(block)
-    names = {name for _, group in reader.prd_format.EXPECTED_SECTIONS for name in group}
-    return bool(level == 2 and reader.normalized(title) in names or reader.rule_heading(block) or reader.TERMS.match(title))
-
-
-def not_printed(prd, layout, booklets):
-    """The blocks of the document with a text that stands in neither page."""
-    shown = " %s " % words(html.unescape(re.sub(r"<[^>]*>|\x02[^\x03]*\x03", " ", " ".join(part.markup for book in booklets for part in book.parts))))
-    left = []
-    for block in prd.pieces:
-        if block.kind in ("heading", "text") and is_heading_of_format(block):
-            continue
-        text = "\n" + re.sub(r"\]\((?:https?://|mailto:)[^)\s]*\)", "] ", layouts.drop_unsafe_links(block.text), flags=re.I)
-        for piece in CUTS.split(text):
-            ways = {words(piece), words(layout.dated(piece)), words(layout.dated(piece, "longDate"))}
-            if words(piece) not in OWN_WORDS and words(piece) and not any(" %s " % way in shown for way in ways):
-                left.append(block)
-                break
-    return left
-
-
-# Findings: the one place that decides whether the document is delivered.
-
-class Finding(NamedTuple):
-    """What a check found. Every field is printed as it is, so none holds a private term."""
-    check: str
-    place: str
-    found: str
-    allowed: str
-
-
-PRIVATE_TERM = "private term"
-PAGE_NUMBER = "page number"
-STOPPING = {PRIVATE_TERM, PAGE_NUMBER}  # any other finding depends on the owner's text and is only reported
-
-
-def private_terms(prd, stem, terms):
-    """The places of the document that hold a term nobody may read. `terms` are pairs of a printable name and the term."""
-    passages = [("line %d" % block.line, block.text) for block in prd.pieces] + [("the name of the file", stem)]
-    for name, term in terms:
-        letters = r"\s+".join(map(re.escape, term.split()))
-        pattern = re.compile(r"(?i)(?<!\w)%s(?!\w)" % letters)
-        for place, text in passages:
-            if pattern.search(text):
-                yield Finding(PRIVATE_TERM, place, name, "none")
-
-
-def refusal(findings):
-    """The lines of the findings that stop the delivery."""
-    return ["%s: %s: %s; allowed: %s" % (one.place, one.check, one.found, one.allowed) for one in findings if one.check in STOPPING]
+STOPPING = {text_checks.PRIVATE_TERM, text_checks.LOCAL_PATH}  # any other finding of the text depends on its owner and is only listed
+LISTED_LIMIT = 2500  # bytes of the default output for what is only listed
 
 
 # Printing.
@@ -162,9 +98,10 @@ def rooms(booklet, pdf):
 
 
 class Printed(NamedTuple):
-    pages: int
+    pdf: engine.Pdf
     numbers: Dict[str, int]
     levels: Dict[str, int]
+    turned: List[str]  # the ids of `turns` that end their page
     unhelped: List[str]
     unresolved: List[str]
 
@@ -203,38 +140,47 @@ def print_booklet(browser, booklet, stem, pdf):
         numbers = found
         read, found = once(pdf, levels, numbers)
         settled = found == numbers
-    return Printed(len(read.sizes), numbers, levels, unhelped,
-                   [name for name in booklet.targets if name not in found] + ([] if settled else ["(they kept moving)"]))
+    return Printed(read, numbers, levels, turned, unhelped,
+                   [name for name in booklet.targets if name not in found or found[name] != numbers.get(name)])
+
+
+def rejections(layout, booklet, printed, measures, name):
+    """What the measured page and the PDF show; any of it stops the delivery."""
+    pages = [("%s, the page of “%s”" % (name, target), target) for target in booklet.targets]
+    return engine.measured_findings(measures, report.shown, report.element_name) + engine.printed_findings(
+        printed.pdf, checks.headings(layout, booklet, printed.numbers), pages, printed.unresolved, report.shown)
 
 
 def deliver_all(pairs):
-    """Put every finished PDF at its place, or none: the ones already there come back when a later one fails."""
+    """Put every finished PDF at its place, or none: what was already there comes back when a later one fails.
+
+    A link at a destination is replaced, and comes back as the link it was.
+    """
     done = []
     try:
         for made, pdf in pairs:
-            pdf.parent.mkdir(parents=True, exist_ok=True)
             before = made.with_name(made.name + ".before")
-            if pdf.exists():
-                shutil.copyfile(str(pdf), str(before))
-            engine.deliver(made, pdf)
+            if os.path.lexists(str(pdf)):
+                shutil.copy2(str(pdf), str(before), follow_symlinks=False)
+            engine.put(made.read_bytes(), pdf)
             done.append((before, pdf))
     except OSError:
         for before, pdf in done:
-            if before.exists():
-                engine.deliver(before, pdf)
-            else:
-                pdf.unlink()
+            pdf.unlink()
+            if os.path.lexists(str(before)):
+                shutil.copy2(str(before), str(pdf), follow_symlinks=False)
         raise
 
 
 # The command.
 
-def say(lines, stream):
-    print(engine.capped(lines, "print-prd"), file=stream)
-
-
 def fail(*lines):
-    say(["print_prd: " + lines[0]] + list(lines[1:]), sys.stderr)
+    print(engine.capped(["print_prd: " + lines[0]] + list(lines[1:]), "print-prd"), file=sys.stderr)
+
+
+def refuse(head, findings):
+    print(engine.findings_text(["print_prd: " + head[0]] + head[1:], findings, "print-prd"), file=sys.stderr)
+    return 5
 
 
 def read_text(path):
@@ -250,7 +196,7 @@ def summary(prd, layout, loose, unplaced, booklets, results, pdfs, paper):
     for booklet, result, pdf in zip(booklets, results, pdfs):
         names = {part.key: part.name for part in booklet.parts}
         first_pages = {part.key for part in booklet.parts if part.first_page}
-        lines.append("%s · %d page%s · %s" % (pdf, result.pages, "" if result.pages == 1 else "s", paper))
+        lines.append("%s · %d page%s · %s" % (pdf, len(result.pdf.sizes), "" if len(result.pdf.sizes) == 1 else "s", paper))
         tight = ["%s %d" % (names[key], level) for key, level in result.levels.items() if level]
         if tight:
             lines.append("  tighter spacing, 1 to %d: %s" % (engine.TIGHTEST, "; ".join(tight)))
@@ -259,7 +205,7 @@ def summary(prd, layout, loose, unplaced, booklets, results, pdfs, paper):
         nearly_empty = [names[key] for key in result.unhelped if key not in first_pages]
         if nearly_empty:
             lines.append("  the last page stays nearly empty at any spacing: %s" % "; ".join(nearly_empty))
-    lines.append("%d rules: %d live and %d cancelled" % (len(prd.rules), len(layout.live), len(layout.cancelled)))
+    lines.append("%d rule%s: %d live and %d cancelled" % (len(prd.rules), "" if len(prd.rules) == 1 else "s", len(layout.live), len(layout.cancelled)))
     repeated = sorted({rule.code for rule in prd.rules if rule.key != rule.code})
     if repeated:
         lines.append("codes the document repeats: %s" % ", ".join(repeated))
@@ -268,8 +214,16 @@ def summary(prd, layout, loose, unplaced, booklets, results, pdfs, paper):
             len(loose), "" if len(loose) == 1 else "s", layouts.runs([rule.number for rule in loose], "to")))
     if unplaced:
         lines.append("%d text%s without a place in the format, whole in the last annex:" % (len(unplaced), "" if len(unplaced) == 1 else "s"))
-        lines += ["  line %d: %s" % (block.line, layouts.report.shown(block.text)) for block in unplaced]
+        lines += ["  line %d: %s" % (block.line, report.shown(block.text)) for block in unplaced]
     return lines
+
+
+def owners_text(findings):
+    """What the text of the document leaves to its owner, by check; it stops nothing."""
+    if not findings:
+        return ""
+    return engine.findings_text(["The text below is for the owner of the document to settle: %s. It was printed as it is." % report.counted(findings)],
+                                findings, "print-prd-text", LISTED_LIMIT)
 
 
 def main(argv=None):
@@ -279,7 +233,8 @@ def main(argv=None):
     parser.add_argument("--brand", help="the name of a brand profile")
     parser.add_argument("--out", help="the folder to write both PDFs in (default: beside the Markdown)")
     parser.add_argument("--paper", choices=sorted(engine.PAPERS), default="letter", help="paper size (default: letter)")
-    parser.add_argument("--forbid", action="append", default=[], metavar="TERM", help="a term that stops the delivery when the document holds it; repeat it for more")
+    parser.add_argument("--forbid", nargs="+", action="append", default=[], metavar="TERM",
+                        help="words that must not be in the document; messages name them by number and never repeat them")
     parser.add_argument("--browser", help="browser executable or command to use; skips the search")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -292,36 +247,44 @@ def main(argv=None):
     if folder.exists() and not folder.is_dir():
         fail("--out %s is not a folder." % folder)
         return 2
+    forbidden = [term for terms in args.forbid for term in terms]
+    if not all(term.strip() for term in forbidden):
+        fail("--forbid has an empty term.")
+        return 2
+    terms = report.private_terms  # the ones no message repeats
+    terms[:] = [("--forbid, item %d" % at, term) for at, term in enumerate(forbidden, 1)]
     try:
+        brand = brands.read_profile(args.brand) if args.brand is not None else None
+        terms += [("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else [], 1)]
         prd = reader.read_prd(read_text(source), source.stem)
         themes, loose = (reader.read_themes(read_text(themes_file), str(themes_file), prd.rules) if themes_file
                          else (reader.headed_themes(prd), []))
-        brand = brands.read_profile(args.brand) if args.brand is not None else None
-    except (ValueError, reader.ThemesError, brands.ProfileError) as error:
+    except reader.ThemesError as error:  # it quotes the file
+        fail(*text_checks.masked(str(error), terms).split("\n"))
+        return 2
+    except (ValueError, brands.ProfileError) as error:
         fail(*str(error).split("\n"))
         return 2
 
     pdfs = [folder / (source.stem + ending) for ending in (".pdf", "-annexes.pdf")]
     layout = layouts.Layout(prd, themes, loose, brand, [pdf.name for pdf in pdfs], args.paper)
-    terms = [("--forbid, item %d" % at, term) for at, term in enumerate(args.forbid, 1) if term.strip()]
-    terms += [("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else [], 1)]
-    stopped = refusal(private_terms(prd, source.stem, terms))
-    if stopped:
-        fail("nothing was printed.", *stopped)
-        return 5
-
     annexes, listed = layout.annexes(prd.unplaced)
-    missing = [block for block in not_printed(prd, layout, (layout.main([]), annexes)) if block not in prd.unplaced]
+    missing = [block for block in checks.not_printed(prd, layout, (layout.main([]), annexes)) if block not in prd.unplaced]
     unplaced = sorted(prd.unplaced + missing)
     if missing:
         annexes, listed = layout.annexes(unplaced)
     main_with = lambda numbers: layout.main([(name, str(numbers.get(key, "?"))) for name, key in listed])
+    texts = checks.passages(prd, layout, (main_with({}), annexes), source.stem, themes if themes_file else [])
+    text_findings = checks.text_findings(texts, terms)
+    stopped = [finding for finding in text_findings if finding.check in STOPPING]
+    if stopped:
+        return refuse(["nothing was printed: %s." % report.counted(stopped)], stopped)
 
     fallbacks = [source.with_name(source.stem + ending) for ending in (".print.html", "-annexes.print.html")]
 
     def leave_pages(reason, code):
         for path, booklet in zip(fallbacks, (main_with({}), annexes)):
-            path.write_text(booklet.page({}, {}), encoding="utf-8")
+            engine.put(booklet.page({}, {}).encode("utf-8"), path)
         old = [str(pdf) for pdf in pdfs if pdf.exists()]
         fail("%s. No PDF was written." % reason,
              "The printable pages are at %s and %s: open each one in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % tuple(fallbacks),
@@ -341,19 +304,30 @@ def main(argv=None):
             second = print_booklet(browser, annexes, made[1].stem, made[1])
             book = main_with(second.numbers)
             first = print_booklet(browser, book, made[0].stem, made[0])
+            both = list(zip((book, annexes), (first, second), pdfs))
+            with ThreadPoolExecutor(2) as pool:
+                measures = list(pool.map(lambda one: engine.measure(
+                    browser, lambda script: one[0].page(one[1].levels, one[1].numbers, one[1].turned, script), one[2].stem), both))
         except engine.PrintError as error:
             return leave_pages(str(error), 4)
-        stopped = refusal(Finding(PAGE_NUMBER, pdf.name, "the page of “%s” cannot be read from the PDF" % name, "every one resolved")
-                          for pdf, result in zip(pdfs, (first, second)) for name in result.unresolved)
-        if stopped:
+        failed = [finding for (booklet, printed, pdf), found in zip(both, measures)
+                  for finding in rejections(layout, booklet, printed, found, pdf.name)]
+        listed_only = [finding for finding in text_findings if finding.check not in STOPPING]
+        if any(finding.check == text_checks.NO_FONT for finding in listed_only):  # the browser takes them from another typeface
+            listed_only += [finding for finding in failed if finding.check == engine.TYPEFACE]
+            failed = [finding for finding in failed if finding.check != engine.TYPEFACE]
+        if failed:
             rejected = True
-            fail("nothing was delivered.", *stopped + ["The rejected PDFs are in %s." % work])
-            return 5
+            return refuse(["nothing was delivered: %s." % report.counted(failed), "The rejected PDFs are %s and %s" % tuple(made)], failed)
         try:
-            deliver_all([(path, pdf.resolve()) for path, pdf in zip(made, pdfs)])
+            deliver_all(list(zip(made, pdfs)))
         except OSError as error:
             return leave_pages("cannot write %s: %s" % (error.filename or folder, error.strerror or error), 4)
-        say(summary(prd, layout, loose, unplaced, (book, annexes), (first, second), pdfs, args.paper), sys.stdout)
+        note = owners_text(listed_only)
+        print(engine.capped(summary(prd, layout, loose, unplaced, (book, annexes), (first, second), pdfs, args.paper), "print-prd",
+                            engine.OUTPUT_LIMIT - (engine.text_size([note]) if note else 0)))
+        if note:
+            print(note)
         return 0
     except OSError as error:
         fail("cannot write %s: %s" % (error.filename or fallbacks[0], error.strerror or error))

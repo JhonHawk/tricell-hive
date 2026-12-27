@@ -7,15 +7,19 @@ remote host unless a managed browser policy sets its proxy.
 """
 
 import base64
+import difflib
 import hashlib
 import html
+import importlib.util
 import json
 import os
 import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -276,12 +280,13 @@ MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true
     for marker in (("arrow", "var(--key)"), ("arrow-warn", "#a66a00")))
 
 
-def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script=""):
+def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", styles=()):
     """The whole page around a body that is already safe markup.
 
     `variables` are CSS custom properties without their dashes. Each id in `targets` gets a hidden link,
     because the browser writes to the PDF only the position of an element that something links to.
     `script` is the one the content policy allows, by its hash; only the copy that is measured carries it.
+    `styles` are the style sheets a program adds after those of every document.
     """
     size, width = PAPERS[paper]
     labels = json.loads((ASSETS / "labels.json").read_text(encoding="utf-8"))
@@ -291,7 +296,7 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
     values = dict({"page-width": width}, **(variables or {}))
     own = "@page{ size:%s; @bottom-left{ content:%s } @bottom-right{ content:%s } } :root{ %s }" % (
         size, css_string(footer), count, " ".join("--%s:%s;" % pair for pair in values.items()))
-    styles = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")] + [own]
+    styles = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")] + [own, *styles]
     policy = "; script-src 'sha256-%s'" % base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") if script else ""
     return ("<!doctype html>\n<html lang=\"%s\"><head><meta charset=\"utf-8\"><title>%s</title>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
@@ -378,3 +383,67 @@ def findings_text(head, findings, name, limit=OUTPUT_LIMIT):
     head = head + ["The whole list is in %s" % full_list(head + written(longest), name)]
     most = next((most for most in range(min(longest, 100), 0, -1) if text_size(head + written(most)) <= limit), 1)
     return capped(head + written(most), name, limit)
+
+
+# What the checks of the measured page and of the PDF found, for every program that prints. `shown` is the function of the
+# program that quotes a text of the document, so no message holds a private term.
+
+def sibling(name):
+    """Load a module of this folder by path: `python3 -I` puts no script folder on the import path."""
+    spec = importlib.util.spec_from_file_location("hive_" + name, str(Path(__file__).resolve().with_name(name + ".py")))
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True  # an installed skill folder gains no __pycache__
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+Finding = sibling("text_checks").Finding
+PAGE_NUMBER, BOOKMARK, TYPEFACE = "page number", "bookmark", "typeface"
+
+
+def measured_findings(measures, shown, element_name):
+    """What page_checks.mjs measured, as findings. `element_name(tag, classes)` names an element as its writer knows it."""
+    found = []
+    for item in measures:
+        name = element_name(item["tag"], item["classes"].split())
+        quoted = ", “%s”" % shown(item["text"], 40) if item["text"] else ""
+        # The measure of an overlap quotes the other text between these marks.
+        measure = re.sub("“(.*)”", lambda other: "“%s”" % shown(other.group(1), 40), item["found"])
+        found.append(Finding(item["check"], "line %d, %s" % (item["line"], name) if item["line"] else name, measure + quoted, item["allowed"]))
+    return found
+
+
+def bookmark_findings(headings, outline, shown):
+    """Where the bookmarks stop following the headings one by one, such as a title that comes out twice."""
+    bare = lambda text: "".join(unicodedata.normalize("NFKC", text).split())
+    titles, found = [bare(text) for _, text in headings], []
+    steps = difflib.SequenceMatcher(None, titles, [bare(title) for title in outline], False).get_opcodes()
+    for step, first, last, start, end in steps:
+        if step == "equal":
+            continue
+        for at in range(max(last - first, end - start)):
+            place, text = headings[min(first + at, len(headings) - 1)] if headings else ("the document", "")
+            title = "“%s”" % shown(outline[start + at]) if start + at < end else "no bookmark"
+            wanted = " for “%s”" % shown(text) if first + at < last else ", one more than the headings"
+            found.append(Finding(BOOKMARK, place, title + wanted, "one per heading, with its text once"))
+    return found
+
+
+def printed_findings(pdf, headings, pages, unresolved, shown):
+    """What a PDF shows of its typefaces, bookmarks and page numbers.
+
+    `headings` are the place and the text of each heading, `pages` the place and the id of each page number the
+    document prints, and `unresolved` the ids whose page the PDF does not give.
+    """
+    css = (ASSETS / "fonts.css").read_text(encoding="utf-8")
+    families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
+    bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
+    found = [Finding(TYPEFACE, "the PDF", shown(font), ", ".join(families)) for font in pdf.fonts
+             if not bare(font).startswith(tuple(map(bare, families)))]
+    found += bookmark_findings(headings, pdf.outline, shown)
+    return found + [Finding(PAGE_NUMBER, place, "the PDF does not say its page", "an id on a heading or a block")
+                    for place, name in pages if name in unresolved]

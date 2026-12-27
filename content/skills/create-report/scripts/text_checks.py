@@ -30,7 +30,7 @@ LONGEST_BLOCK = 75  # words; the longest block of the approved samples has 72
 
 class Passage(NamedTuple):
     """A piece of text the reader gets: a block with its inline elements joined, an attribute or a key of the file."""
-    line: int  # where it starts in the file
+    line: int  # where it starts in the file; 0 for what stands in none of its lines
     place: str  # how a message names it, such as <p class="note"> or the key footer
     text: str
     is_block: bool = True  # False for an attribute or a key, which has no limit of words
@@ -280,7 +280,7 @@ def check_text(passages: List[Passage], terms: List[Tuple[str, str]]) -> List[Fi
     """
     findings = []
     for passage, (spans, names) in zip(passages, private_by_passage(passages, terms)):
-        place = "line %d, %s" % (passage.line, masked(passage.place, terms))
+        place = ("line %d, " % passage.line if passage.line else "") + masked(passage.place, terms)
         findings += [(passage.line, Finding(check, place, found, allowed))
                      for check, found, allowed in passage_findings(passage, spans, names)]
     return [finding for _, finding in sorted(findings, key=lambda pair: pair[0])]

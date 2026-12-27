@@ -13,6 +13,8 @@ const GRAY = 1.2;          // two adjacent pieces of a bar without labels, print
 const PLACED = '.track, .block, .units, .column-chart';
 // Columns of the page, each with its own width and text: only the tops of their first blocks have to match.
 const INDEPENDENT = '.columns, .split, .panel-columns';
+// Running text, such as that of a rule: only its start is in a column. The source of the rule follows its last sentence.
+const RUNNING = '.entry-text';
 
 const style = (element) => getComputedStyle(element);
 const round = (value) => Math.round(value * 10) / 10;
@@ -219,7 +221,10 @@ function piecesOf(cell) {
       found.push({ left: box.left, right: box.right, top: box.top, bottom: box.bottom, kind: 'box', text: node.textContent });
       return;
     }
+    const before = found.length;
     node.childNodes.forEach(visit);
+    // A list starts at its marks, which are no text of the page.
+    if (node.matches('ul:not([class]), ol:not([class])') && found[before]) found[before].left = Math.min(found[before].left, box.left);
   };
   cell.childNodes.forEach(visit);
   if (!found.length) return [];
@@ -234,7 +239,7 @@ function piecesOf(cell) {
 
 /** Compare the cells of one column piece by piece, by the edge or the center that fits them best. */
 function checkColumn(cells, name, only = Infinity) {
-  const rows = cells.map((cell) => ({ cell, pieces: piecesOf(cell).slice(0, only) })).filter((row) => row.pieces.length);
+  const rows = cells.map((cell) => ({ cell, pieces: piecesOf(cell).slice(0, cell.matches(RUNNING) ? 1 : only) })).filter((row) => row.pieces.length);
   for (let at = 0; at < Math.max(0, ...rows.map((row) => row.pieces.length)); at++) {
     const column = rows.filter((row) => row.pieces[at]).map((row) => ({ cell: row.cell, piece: row.pieces[at] }));
     if (column.length < 2) continue;

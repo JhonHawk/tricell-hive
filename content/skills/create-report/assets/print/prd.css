@@ -11,7 +11,7 @@
 .chapter-band h1{ font-size:24pt; line-height:1.08; overflow-wrap:anywhere; }
 .chapter-band p{ font-size:9.2pt; line-height:1.4; color:var(--on2); margin:2mm 0 0; } .chapter-band p b{ color:#fff; }
 .section-head{ display:flex; justify-content:space-between; align-items:baseline; column-gap:8mm; margin:calc(13pt * var(--gap)) 0 calc(5pt * var(--gap)); break-after:avoid; break-inside:avoid; }
-.section-head h2{ margin:0; font-size:14.5pt; } .section-head > span{ font-size:8pt; line-height:1.35; color:var(--muted); text-align:right; margin-left:auto; }
+.section-head h2{ margin:0; font-size:14.5pt; } .section-head > span{ font-size:8pt; line-height:1.35; color:var(--muted); text-align:right; margin-left:auto; min-width:0; overflow-wrap:anywhere; }
 .chapter-band + .section-head{ margin-top:0; }
 
 /* One bar in pieces. In gray they still differ: filled, light and outlined. */
@@ -26,14 +26,14 @@
 .bar-legend{ margin:calc(-2pt * var(--gap)) 0 calc(8pt * var(--gap)); } .bar-legend i{ display:inline-block; width:3.2mm; height:3.2mm; border-radius:.8mm; vertical-align:-.3mm; margin:0 .6mm 0 2.4mm; }
 
 /* Cover */
-.masthead{ max-width:122mm; } /* clear of the drawing, as the title */
+.masthead{ max-width:122mm; } /* clear of the drawing, as the title */ .cover:has(> img.cover-art) > :is(h1,.subtitle,.cover-text){ max-width:calc(var(--page-width) - 91mm); } /* up to where base.css starts the image of a brand */
 .rule-total{ display:flex; align-items:baseline; column-gap:4mm; font-size:10.6pt; color:var(--on2); margin:0; } .rule-total b{ color:#fff; } .rule-total > b{ font:600 40pt/.9 var(--display); letter-spacing:-.02em; }
 .strip .split-bar{ height:10mm; column-gap:1mm; margin-top:calc(1.5mm + 2.5mm * var(--gap)); }
 .state-legend{ display:flex; column-gap:12mm; margin-top:3mm; font-size:8.8pt; line-height:1.4; color:var(--on2); } .state-legend > div{ position:relative; padding-left:5.4mm; }
 .state-legend i{ position:absolute; left:0; top:1mm; width:3.6mm; height:3.6mm; border-radius:.8mm; } .state-legend b{ display:block; font:600 12pt/1.3 var(--display); color:#fff; }
 
 /* What is left to decide, what changed */
-.pending{ font-size:9.2pt; line-height:1.34; } .pending td{ padding-top:calc(3.6pt * var(--gap)); padding-bottom:calc(3.6pt * var(--gap)); }
+.pending,.untested{ table-layout:fixed; } .pending{ font-size:9.2pt; line-height:1.34; } .pending td{ padding-top:calc(3.6pt * var(--gap)); padding-bottom:calc(3.6pt * var(--gap)); }
 .pending th:nth-child(1),.pending td.status{ width:15mm; } .pending th:nth-child(3){ width:34.5mm; } .pending th:nth-child(4){ width:39.5mm; } .pending td.status > .state{ display:inline-block; }
 .where{ color:var(--muted); font-size:8.4pt; white-space:nowrap; }
 .places{ display:grid; grid-template-columns:minmax(0,1fr) 10mm; column-gap:1.5mm; font-variant-numeric:tabular-nums; } .places > span:nth-child(even){ text-align:right; }
@@ -52,8 +52,8 @@
 
 /* A code in the margin and its text */
 .entry{ --margin:max(21mm,calc(var(--code) * 5.4pt + 8mm)); display:grid; grid-template-columns:var(--margin) minmax(0,1fr); column-gap:4mm; margin:0 0 calc(5.6pt * var(--gap)); break-inside:avoid; overflow-wrap:anywhere; }
-.entry-margin{ display:grid; grid-template-columns:calc(var(--code) * 5.4pt + 3pt) minmax(0,1fr); align-content:start; font-size:8pt; line-height:14.5pt; color:var(--muted); } .entry-margin .code{ font:500 8.8pt/14.5pt var(--mono); color:var(--ink); } .entry-margin .state{ grid-column:1/-1; justify-self:start; margin-top:1pt; } .entry-margin .line{ grid-column:1/-1; }
-.entry-text p{ margin:0 0 3pt; } .entry-text p:last-child{ margin:0; } .entry-text > ul:not([class]){ margin:0 0 3pt; } .entry-text > ul:not([class]) > li{ font-size:9.6pt; margin-bottom:1.8pt; }
+.entry-margin{ display:grid; grid-template-columns:calc(var(--code) * 5.4pt + 3pt) minmax(0,1fr); align-content:start; font-size:8pt; line-height:14.5pt; color:var(--muted); } .entry-margin .code{ font:500 8.8pt/14.5pt var(--mono); color:var(--ink); } .entry-margin .state-line{ display:block; grid-column:1/-1; justify-self:start; margin-top:1pt; } .state-line .state{ display:block; } .entry-margin .line{ grid-column:1/-1; }
+.entry-text p{ margin:0 0 3pt; } .entry-text p:last-child{ margin:0; } .entry-text > :first-child{ margin-top:0; } .entry-text > ul:not([class]){ margin:0 0 3pt; } .entry-text > ul:not([class]) > li{ font-size:9.6pt; margin-bottom:1.8pt; }
 .entry.short{ --margin:calc(var(--code) * 5.4pt + 3pt); margin-bottom:calc(4pt * var(--gap)); } .entry.no-code{ grid-template-columns:minmax(0,1fr); } .entry.no-code > .entry-margin{ display:none; }
 .question{ margin-bottom:calc(8pt * var(--gap)); }
 .beside{ font-size:8.4pt; line-height:1.4; color:var(--muted); } .beside b{ color:var(--ink); }

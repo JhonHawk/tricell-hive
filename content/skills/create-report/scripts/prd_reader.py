@@ -79,6 +79,7 @@ class Table(NamedTuple):
 
 
 class Version(NamedTuple):
+    line: int
     title: str
     number: str
     date: str
@@ -90,6 +91,7 @@ class Unknown(NamedTuple):
     line: int
     title: str
     text: str
+    body: List[Block]  # the same text, with the line of each block
 
 
 class Section(NamedTuple):
@@ -108,7 +110,7 @@ class Prd(NamedTuple):
     meta: Dict[str, str]  # version, state, date, owner and issuer, those it has
     notes: List[Block]  # the text before the first section and before the first rule
     terms: List[Item]
-    problem: str
+    problem: List[Block]
     goals: List[Item]
     metrics: List[Item]
     metric_table: Optional[Table]
@@ -121,6 +123,7 @@ class Prd(NamedTuple):
     unknown: List[Unknown]
     unplaced: List[Block]
     pieces: List[Block]  # every block of the document, to check that each one was printed
+    lines: Dict[str, int]  # where the title, each key of `meta` and each section of the format start
 
 
 class ThemesError(Exception):
@@ -431,12 +434,12 @@ def read_version(block, known):
     number, date = VERSION_OF.search(title), re.search(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b", title + " " + rest)
     changes = [rest] if rest else []
     changes += [piece.text for piece in blocks(nested.split("\n"), 1)]
-    return Version(title, number.group(1).rstrip(".") if number else "", date.group() if date else "", changes,
+    return Version(block.line, title, number.group(1).rstrip(".") if number else "", date.group() if date else "", changes,
                    "\n\n".join(part for part in (rest, nested) if part))
 
 
-def read_preamble(body, meta, notes, terms):
-    """Fill the data of the document, its terms and its notes from the text before the first section."""
+def read_preamble(body, meta, notes, terms, places):
+    """Fill the data of the document and their lines, its terms and its notes from the text before the first section."""
     in_terms = False
     for block in body:
         if block.kind in ("text", "heading") and TERMS.match(block.text):
@@ -449,7 +452,7 @@ def read_preamble(body, meta, notes, terms):
         if in_terms:
             terms.append(read_item(block, ()))
         elif name and name not in meta:
-            meta[name] = found.group(2).strip()
+            meta[name], places[name] = found.group(2).strip(), block.line
         else:
             notes.append(block)
 
@@ -474,23 +477,24 @@ def read_prd(text, stem):
     parts = [([block for block in pieces if start.line < block.line < end], start, end) for start, end in
              zip(starts, [block.line for block in starts[1:]] + [len(lines) + 1])]
     known_names = {name: key for key, names in prd_format.EXPECTED_SECTIONS for name in names}
-    known, unknown = {}, []
+    known, unknown, places = {}, [], {}
     for body, start, end in parts:
         key = known_names.get(normalized(heading_of(start)[1]))
         if key is None or key in known:
-            unknown.append((Unknown(start.line, heading_of(start)[1], "\n".join(lines[start.line:end - 1]).strip()), body))
+            unknown.append((Unknown(start.line, heading_of(start)[1], "\n".join(lines[start.line:end - 1]).strip(), body), body))
         else:
-            known[key] = body
+            known[key], places[key] = body, start.line
     if "requirements" not in known:  # the rules under another name
         named = next((pair for pair in unknown if any(map(rule_heading, pair[1]))), None)
         if named:
             unknown.remove(named)
-            known["requirements"] = named[1]
+            known["requirements"], places["requirements"] = named[1], named[0].line
 
     first = [block for block in pieces if not starts or block.line < starts[0].line]
     title = next((block for block in first if block.kind == "heading" and heading_of(block)[0] == 1), None)
+    places["title"] = title.line if title else 0
     meta, notes, terms = {}, [], []
-    read_preamble([block for block in first if block is not title], meta, notes, terms)
+    read_preamble([block for block in first if block is not title], meta, notes, terms, places)
     rules, intro, codes = read_rules(known.get("requirements", []))
     unplaced = []
 
@@ -508,11 +512,11 @@ def read_prd(text, stem):
     return Prd(
         lang=language([normalized(heading_of(start)[1]) for start in starts]),
         title=heading_of(title)[1] if title else stem, meta=meta, notes=notes + intro, terms=terms,
-        problem=join(known.get("problem", [])), goals=items("goals", read_item), metrics=metrics, metric_table=table,
+        problem=known.get("problem", []), goals=items("goals", read_item), metrics=metrics, metric_table=table,
         non_goals=items("non-goals", read_item), stories=items("user stories", read_story), rules=rules,
         criteria=items("acceptance criteria", read_criterion), questions=items("open questions", read_question),
         versions=items("version history", read_version), unknown=[section for section, _ in unknown],
-        unplaced=sorted(unplaced), pieces=pieces)
+        unplaced=sorted(unplaced), pieces=pieces, lines=places)
 
 
 # The file of themes.
