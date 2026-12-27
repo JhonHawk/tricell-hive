@@ -10,6 +10,15 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `monorepo` inventory gives only the date of each repository's base commit
+  when `log.showSignature` is on. It used to put what gpg prints before the
+  date, also in the provenance note of a repository it copies.
+- `audit-harness` lists the commands of a line that holds `<<` in quotes, which
+  it used to drop. Any other quoted operator, such as `'|'`, is now text too,
+  where it used to end the command.
+
 ## [0.11.0] - 2026-12-27
 
 ### Changed

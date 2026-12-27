@@ -52,6 +52,13 @@ func main() {
 }
 `
 
+// signer signs any commit, and git log prints its line as that commit's signature.
+const signer = `#!/bin/sh
+cat >/dev/null
+echo '[GNUPG:] SIG_CREATED ' >&2
+printf -- '-----BEGIN PGP SIGNATURE-----\n\n-----END PGP SIGNATURE-----\n'
+`
+
 type installation struct {
 	t        *testing.T
 	repo     string
@@ -152,6 +159,13 @@ func wantOutput(t *testing.T, out string, wanted ...string) {
 func TestRefreshListsThenInstallsTheListedCommit(t *testing.T) {
 	in := newInstallation(t)
 	first := in.state()
+	program := filepath.Join(t.TempDir(), "signer")
+	if err := os.WriteFile(program, []byte(signer), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"gpg.program": program, "commit.gpgsign": "true", "log.showSignature": "true"} {
+		in.command(in.repo, "git", "config", key, value)
+	}
 	in.write("tooling/extra.txt", "x")
 	in.land("manager change")
 	in.write("content/rule.md", "x")
@@ -164,6 +178,9 @@ func TestRefreshListsThenInstallsTheListedCommit(t *testing.T) {
 		t.Fatalf("listing: exit %d, state %v\n%s", code, in.state(), out)
 	}
 	wantOutput(t, out, "binary at", "manager change", "content at", "content change", "--apply "+head[:8])
+	if strings.Count(out, "lacks 1 commits") != 2 {
+		t.Errorf("counts more than the commit each half lacks:\n%s", out)
+	}
 	if strings.Contains(out, "unrelated change") {
 		t.Errorf("listed a commit that installs nothing:\n%s", out)
 	}
