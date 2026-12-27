@@ -5,7 +5,7 @@ Read before ending a message that reports, hands over or closes, or offering a s
 | Way of ending | It ends with |
 | --- | --- |
 | Analysis, explanation, review or diagnosis the user asked for without asking for a change, not one made on the way to approved work or an objective, which [waits](../build/background-wait.md#the-users-objective) covers | Its findings, then [the reply block](#the-reply-block); it recommends no flow the user did not ask for, and when the findings confirm a defect in the current project, one reply fixes it. |
-| Assessment of a ticket the user picked for research | When the findings confirm work the ticket asks for, [the next-step block](#the-next-step-block) toward `flow-plan`, or `flow-build` for a small understood change ([proportionality](../plan/proportionality.md)), unless the design stage of [hive-mode](../../hive-mode/SKILL.md) sends it to its own block; otherwise as the first row. |
+| Assessment of a ticket the user picked for research | When the findings confirm work the ticket asks for, [the next-step block](#the-next-step-block) toward [Plan or Build](../plan/proportionality.md#when-to-plan), unless the design stage of [hive-mode](../../hive-mode/SKILL.md) sends it to its own block; otherwise as the first row. |
 | Hand-over to another flow | [The next-step block](#the-next-step-block). |
 | Explicit close | The report, then [the close footer](#the-close-footer), then the waiting line of [questions](questions.md) «Format». |
 | Delivery | The single [Delivery](../close/close-report.md#delivery), with no required acknowledgement or automatic close. |
@@ -89,7 +89,7 @@ It recommends closing, unless an open finding it still offers is P1 or higher or
 These routes and an explicit [E2E grant](../../flow-build/references/e2e-coordination.md) need no further reply for the stages they cover:
 
 - During research, a request to perform a named action on a stated scope, including selection of an option offering that action, authorizes its normal route once prerequisites are settled. “Plan both changes” starts planning; “include both” settles scope. Carry the request through intervening scope questions. Delivery and effect gates still apply.
-- Research into `flow-build`, when the user's own request asked for a change and named it with its target, not whether or how to make one, and research finds it a small understood change ([proportionality](../plan/proportionality.md)), unless it recommends the create-design stage for a new screen.
+- Research into `flow-build`, when the user's own request asked for a change and named it with its target, not whether or how to make one, and no [planning condition](../plan/proportionality.md#when-to-plan) applies, unless offering `create-design` first.
 - Research into create-design, for a request whose deliverable is the design, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
 - Research into [create-prd](../../create-prd/SKILL.md), for a request whose deliverable is a requirement document, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
 - Each step of an approved [route](../../flow-plan/references/route.md), through verify, deploy and the tasks of the next step, until its end point; a route not yet approved starts no build.

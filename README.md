@@ -79,9 +79,9 @@ between what was requested, what was authorized, and what was demonstrated.
 
 ## Why Hive
 
-- **Start at the right depth.** A question can end with an answer. A small,
-  understood change can go straight to implementation. Larger work gets explicit
-  contracts, decisions, and acceptance criteria.
+- **Start at the right depth.** A question can end with an answer. A clarification
+  can lead straight to implementation. Plan makes tradeoffs, dependencies and
+  recovery steps explicit before work starts.
 - **Make handoffs useful.** Specialist roles receive a bounded task, owned paths,
   relevant context, and evidence to return. Implementation, review, and
   verification have separate responsibilities.
@@ -402,8 +402,8 @@ flowchart TD
     Status -->|User picks a ticket| HiveMode
     HiveMode -->|New or recomposed screen| Figma["create-design"]
     Figma -->|Example approved| Plan
-    HiveMode -->|The how has a decision for you| Plan
-    HiveMode -->|The how is settled| Build
+    HiveMode -->|Planning required| Plan
+    HiveMode -->|Authorized change without planning conditions| Build
     HiveMode -->|An analysis| Findings["Findings, no flow recommended"]
     Plan --> Build["flow-build<br/><small>tasks · first rendered view (walkthrough)</small>"]
     Build --> Verify["flow-verify<br/><small>suite · UX review · code review · validation (walkthrough)</small>"]
@@ -412,7 +412,7 @@ flowchart TD
     Delivery -.->|User requests close| Close["flow-close"]
     Verify -->|Promotion requested or in the approved plan| Deploy["flow-deploy"]
 
-    Build -.->|scope grows| Plan
+    Build -.->|Scope now requires planning| Plan
     Deploy -.->|defect| Build
 
     Rules["Every flow: Language · Scope and authorization · Preservation<br/>Secrets · Evidence · Proportionality · Support folder"]
@@ -423,9 +423,9 @@ flowchart TD
     class Rules rules
 ```
 
-Dotted arrows are the loops back. A change asked for while work is open stays in the
-current stage when it is a correction, returns to Plan or Build when it adds to the
-work, and gets its own destination when it is a separate topic; the [shared guidance](content/guidance/global.md)
+Dotted arrows show changes of direction. A correction or an added task can
+require planning before the affected step. A separate topic gets its own
+destination. The [shared guidance](content/guidance/global.md)
 classifies it, and the [flows overview](https://hive.tricell.tech/flows/overview/)
 lists where each flow loops.
 
@@ -433,9 +433,9 @@ lists where each flow loops.
   module and the unfinished local work, and recommends what to take next. It is read-only.
 - [Hive mode](https://hive.tricell.tech/flows/hive-mode/) ([skill](content/skills/hive-mode/SKILL.md)) is the entry for every
   request to do work: it settles what you need, reading before it asks and asking one
-  open question at a time. A complete request is checked and done, or continues into
-  Build in the same turn, except a new screen it offers to Create design first; Plan comes only when the how has a decision for you or the work
-  cannot be finished from your request and the `git diff`. It also turns uncertainty into
+  open question at a time. A date filter can proceed to Build once you clarify
+  which date to use. Designing access controls requires a reviewed plan. See
+  [when to plan](content/skills/hive-core/plan/proportionality.md#when-to-plan). Hive mode also turns uncertainty into
   a supported answer, assesses a ticket you pick, and audits the codebase for what to
   improve when you ask. It also classifies the work by kind: the kinds with steps of their own have a playbook
   (`content/skills/hive-mode/playbooks/`), the rest carry what is specific to them in the router's

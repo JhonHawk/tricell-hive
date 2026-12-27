@@ -34,12 +34,12 @@ When you ask for something that would change work already open, the agent first 
 
 | Flow | Where it iterates | Where the work returns |
 | --- | --- | --- |
-| Hive mode | One open question per message, rounds of investigation, and, for a new or reorganized screen, a recommendation of the Create design stage in its next-step block | Your answer refines what is wanted; a complete request continues into Build in the same turn, a change of the how that needs your decision goes to Plan, and a new screen, or one whose composition is open, can go through Create design first |
-| Create design | The example redrawn after each correction you give | You approve each screen's example, which goes to Plan, or to Build for a small settled change, as the screen's reference; a correction stays in the stage |
+| Hive mode | One open question per message, rounds of investigation, and, for a new or reorganized screen, a recommendation of the Create design stage in its next-step block | A clarification can lead to Build. [Planning conditions](/flows/plan/) apply even to complete requests. A design offer can come first |
+| Create design | The example redrawn after each correction you give | You approve each screen's example, which goes to Plan, or to Build when offered, as the screen's reference; a correction stays in the stage |
 | Plan | Decision rounds and plan revisions | The plan is revised; a change of intent becomes a new change |
-| Build | Task by task toward a built candidate, with first-render questions for uncovered design choices or conflicting behavior; with an approved route, step by step until its end point | Stays in Build while the how leaves you no decision; otherwise back to Plan |
-| Verify | One round of fixes after your validation and the reviews | A correction stays in Verify; an added task goes back to Build, or to Plan when it brings a decision of the how for you |
-| Close | None; it ends the work item | A reply to the footer can send findings to Build; an added task goes to Build when no decision of yours is open or to Plan otherwise, and a new outcome is planned as its own change |
+| Build | Task by task toward a built candidate, with first-render questions for uncovered design choices or conflicting behavior; with an approved route, step by step until its end point | Returns to Plan if the changed scope requires it |
+| Verify | One round of fixes after your validation and the reviews | A correction can stay in Verify. Added work returns to Build or Plan according to the revised scope |
+| Close | None | A footer reply can send findings to Build. Added tasks follow the same planning conditions. A new outcome gets separate work |
 | Deploy | Environment by environment | A defect goes back to Build, then the run starts again with the fix; a ticket integrated later waits for the next run |
 
 The diagram in the [README](https://github.com/JhonHawk/tricell-hive#a-workflow-with-room-for-judgment) draws the same loops.

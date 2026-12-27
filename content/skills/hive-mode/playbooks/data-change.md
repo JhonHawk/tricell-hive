@@ -2,7 +2,7 @@
 
 Read from [hive-mode](../SKILL.md#pick-the-playbook) when the work changes stored data: a schema, a migration, a backfill, a value the code stops reading, or a correction of records. A database dump or export that leaves no repository change is an operational task, which may keep a local plan file and asks a scope permission for its effects.
 
-**Stages.** Use `flow-plan` for stored-data changes. Follow [proportionality](../../hive-core/plan/proportionality.md) for operations and repository changes. Use `flow-deploy` only for deployments.
+**Stages.** Stored-data changes require `flow-plan`, including direct corrections. For exports and dumps apply [when to plan](../../hive-core/plan/proportionality.md#when-to-plan). Use `flow-deploy` only for deployments.
 
 **Specific to stored data**
 - Before planning, read and follow [stored data](../../hive-core/build/stored-data.md); list and measure each external fact the plan rests on with read-only reads ([external facts](../../hive-core/plan/external-facts.md)).

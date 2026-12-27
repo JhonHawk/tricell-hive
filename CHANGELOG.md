@@ -1,4 +1,8 @@
 # Changelog
+- Let an authorized change proceed after a clarification. Require planning for
+  consequential alternatives, order-sensitive changes, coordination and external
+  routes. Review access and recovery designs before implementation.
+
 
 All notable changes to this project are documented in this file.
 

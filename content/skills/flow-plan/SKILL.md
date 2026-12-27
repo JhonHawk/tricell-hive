@@ -1,6 +1,6 @@
 ---
 name: flow-plan
-description: Prepare how a change is done by presenting its approaches, resolving the decisions of its how, defining affected contracts, and decomposing it into verifiable tasks. Use when research leaves the how with a decision for the user or work that cannot be finished from the request and git diff alone, or when the user asks for a plan; small understood changes need no plan.
+description: Compare approaches, settle decisions and define verifiable tasks when the user requests a plan or the shared planning conditions apply.
 ---
 
 # Prepare an executable plan
@@ -23,7 +23,7 @@ For explicit E2E work, read [coordination](../flow-build/references/e2e-coordina
    3. With a route, write its `## Route` and a promotion task for each deployment, even of an existing version. When the work ends at the merge to the base branch, the summary says in one line that the change waits for the grouped promotion.
    4. When the plan has a plan file, run the check of [Revise a plan in progress](../hive-core/plan/plan-record.md#revise-a-plan-in-progress) step 3 on it and fix each line it prints before step 5's review.
 4. Once the plan is written, launch step 5's review when it applies. Without waiting for a review, ask the applicable [delivery questions](../hive-core/git/delivery-ask.md) and, when a route or task foresees external effects, the [effects round](../hive-core/plan/external-effects.md), with the route in its message.
-5. When the plan has a plan file, have one `hive-review-plan` child review it, or, when its tasks change files in two or more repositories, one per repository as [plan review](references/plan-review.md) sets. Brief each as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, launch several together as [delegation](../hive-core/delegation/delegation.md#when-children-run-at-the-same-time) sets, and apply what holds before step 6: one that names a failure the build can introduce or a consumer the plan missed becomes a criterion, a `Locations:` entry or a `Verification:` line, named in the progress line.
+5. When the plan has a plan file, have one `hive-review-plan` child review it, or, when its tasks change files in two or more repositories, one per repository as [plan review](references/plan-review.md) sets. Brief each as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, launch several together as [delegation](../hive-core/delegation/delegation.md#when-children-run-at-the-same-time) sets, and apply what holds before step 6: one that names a failure the build can introduce or a consumer the plan missed becomes a criterion, a `Locations:` entry or a `Verification:` line, named in the progress line. Resolve decisions and findings affecting protection before implementation.
 6. With a plan file, first run `tasks.py <plan-file> status-set "Ready for flow-build"`; a refusal names what to ask. Read and follow [plan handoff](references/plan-handoff.md). The work state saved when the plan is ready names this session's host, ID and first message on the ticket, as [time](../hive-core/tracker/trackers/time.md) sets.
 
 ## Acceptance criteria
@@ -46,11 +46,11 @@ When a revision changes a command, runner, dependency or imported module, reasse
 
 Write the plan file, at the path [plan record](../hive-core/plan/plan-record.md) sets, when any of these holds:
 
-- the work waits on something external or delegates implementation to a child. Verification alone does not count; a handoff across sessions alone uses [resume](../hive-core/plan/checkpoint/resume.md);
+- work waits on an external dependency or delegates implementation, excluding verification alone;
 - the user asks for the file;
-- its delivery spans more than one pull request or repository;
-- the plan is a risky change, as the global guidance's «Proportionality» defines it.
+- there are multiple deliveries or repositories, or a handoff cannot capture the required order and recovery steps;
+- the work involves designing a risky change (global «Proportionality»), including decisions on access or data recovery. Retain the file after choosing the approach because a risky design needs review even for one person in one session.
 
-Otherwise keep the plan in the conversation. Write the file if a condition later applies. When a previous checkpoint exists, transfer it as [resume](../hive-core/plan/checkpoint/resume.md) sets.
+Otherwise keep the plan in the conversation. Write the file if a condition later applies. For continuity alone or checkpoint transfer, proceed as [resume](../hive-core/plan/checkpoint/resume.md) sets.
 
 Reply: the summary and the ending [plan handoff](references/plan-handoff.md) sets, the next-step block or the continuation into `flow-build`.
