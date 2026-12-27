@@ -65,9 +65,10 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 ```html
 <ol class="flow-steps"><li><b>Search</b>by date and size</li><li><b>Book</b>in two steps</li><li><b>Check in</b>at the door</li></ol>
 <div class="compare"><div><p class="value"><s>40</s> <em>→</em> 80</p><p class="label">hours a month</p></div></div>
+<div class="facts"><div><p class="value">USD 96.50</p><p class="label">a month, the known cost</p></div></div>
 ```
 
-`flow-steps` takes 3 to 5 steps, each with a number, or with a line icon as its first child: an `svg` with `viewBox="0 0 34 34"`. A cover with a score has two columns and no strip:
+`flow-steps` takes 3 to 5 steps, each with a number, or with a line icon as its first child: an `svg` with `viewBox="0 0 34 34"`. `facts` takes 3 or 4 columns there. A cover with a score has two columns and no strip:
 
 ```html
 <div class="cover-split">
@@ -97,7 +98,9 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 
 - A plain `table` with `thead` needs no class. `number` aligns a figure to the right in its `th` and its `td`, `figure` is a figure in large type, `before` a value that no longer holds, `status` the cell of a `state`, `total` the closing row, and `data-width` the millimeters of a column.
 - `<table class="terms">` holds label and value rows, `<tr><th>Who reviews</th><td>…</td><td class="status">…</td></tr>`.
-- `<span class="state good">Done</span>`: `good`, `warn`, `bad` or neither.
+- `<span class="state good">Done</span>`: `good`, `warn`, `bad` or neither. Alone in a `number` cell it fills the column, so the amounts still to quote line up.
+- `<span class="key">P03</span>` is the code that names a row or a block of this document, in strong type. In `bars`, `soft` on a row marks what is compared with the one that stands out.
+- A footnote is a `<span class="muted">¹</span>` in its cell and a `note` under the table that opens with it.
 - `area-1` to `area-5` tell areas or phases apart by color. They go on a row of `bars`, a part of a `share-bar` or of `units`, a row of the schedule or a section of `scope`. Keep each area's number through the document. `area-5` is a dark neutral, for work that crosses the others.
 
 ### Bars, dates and parts
@@ -130,8 +133,9 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 
 | Where | Attribute | Value |
 | --- | --- | --- |
-| `columns`, `tiles`, `steps`, `checks`, `signatures` | `data-cols` | 1 to 6 |
+| `columns`, `tiles`, `steps`, `phases`, `checks`, `signatures` | `data-cols` | 1 to 6 |
 | `split` | `data-side` | 20 to 140, millimeters |
+| `part` | `data-name` | 1 to 30 characters, which the footer prints beside the page number |
 | `th`, `td` | `data-width` | 5 to 150, millimeters |
 | `segments` | `data-done`, `data-partial`, `data-total` | Whole numbers; done and partial add up to the total or less |
 | `bar`, child of `column-chart` | `data-value` | 0 or more; the largest of the table or chart sets the scale |
@@ -155,7 +159,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 <div class="columns scope" data-cols="2"><div><section class="area-1"><h3>Web app <span>120 h</span></h3><h4>Member</h4><p class="row"><b>Search.</b> By date, time and size.</p></section></div></div>
 ```
 
-- A `ul` without a class is a bulleted list and an `ol` a numbered one. The typefaces have no italic: use `b` for what must stand out. A `tile` holds up to 4 blocks and its `tile-foot`, which lines up with the others. `callout` is a light box for a proposal or terms, and `panel` a dark one for the action the reader must take, with up to three columns in `<div class="panel-columns">`; one `panel` per document.
+- A `ul` without a class is a bulleted list and an `ol` a numbered one. In `steps`, `bad` and `warn` on an item color its number: what stops the decision, and what is still to confirm. The typefaces have no italic: use `b` for what must stand out. A `tile` holds up to 4 blocks and its `tile-foot`, which lines up with the others. `callout` is a light box for a proposal or terms, and `panel` a dark one for the action the reader must take, with up to three columns in `<div class="panel-columns">`; one `panel` per document.
 - `<ul class="checklist"><li>…</li></ul>` prints boxes to tick, and `<div class="choices"><span>Accepted</span><span>With remarks</span></div>` a choice.
 - Signatures: `<div class="signatures" data-cols="2"><div><p>For Example Company</p><p class="line">Name<br><span class="muted">Position</span></p></div></div>`.
 
@@ -163,11 +167,13 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 
 A `figure` holds an `svg` with a `viewBox` 700 wide, `role="img"` and an `aria-label` that says what connects with what, and an optional `figcaption`. Shapes take their color from classes, on white:
 
-- `box` is a piece; with `main` the center of the drawing, `zone` a group behind others, `warn` in doubt, `bad` failing, `later` planned.
-- `wire` is a connection with its arrow; `both` points both ways, `plain` has no arrow, `warn` is temporary or in doubt.
-- Text: `name`, `detail` under it, `title` for the center piece; `middle` and `end` anchor it; `on-main`, `on-main-2` and `on-warn` color it over a box of that kind.
+- `box` is a piece. With `main` it is the center of the drawing, `active` what is in use, `outside` someone or something the work does not change, `zone` a group behind others, `warn` in doubt, `bad` failing or to decide, `later` planned or temporary. They combine: `box warn later` is a temporary piece still to quote, and `box zone warn` a group that is itself a piece to quote.
+- `wire` is a connection with its arrow. With `main` it is the path that matters and with `soft` a secondary one; `both` points both ways, `plain` has no arrow, `warn` is temporary or in doubt, `later` is dashed.
+- Text: `name`, `detail` under it, `fact` for a cost or a state, `title` for the center piece, `zone-name` for a group; `middle` and `end` anchor it; `on-main`, `on-main-2`, `on-active`, `on-warn` and `on-bad` color it over a box of that kind.
+- `<svg class="map">` has smaller type, for 6 to 12 boxes. A `circle` of class `mark` on the corner of a box, with its number in a `mark-number`, ties it to a step of the list below; both take `bad`.
+- A `legend` under it names the treatments used, and no other: `<i class="active"></i>in use`, and the same with `main`, `box`, `outside`, `warn`, `bad` and `later`.
 
-Leave 16 units between a text and the edge of its box, and end each wire on an edge, not on a corner.
+Before drawing more than five boxes, read [diagram grammar](diagram-grammar.md#10-on-white-paper). Leave 16 units between a text and the edge of its box, and end each wire on an edge, not on a corner.
 
 ## Blocks any format can carry
 
@@ -192,6 +198,6 @@ Each one appears only when the source has its data; without data, leave out the 
 </tbody></table>
 ```
 
-**Sources**, the last line, in a `sources` paragraph: each source with the date it was read, and what was not read.
+**Sources**, the last lines, in one `sources` paragraph per kind of source: each one with the date it was read, and what was not read. A link in it prints underlined.
 
 The document's typefaces are in [their license](license-print-fonts.md).

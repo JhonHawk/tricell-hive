@@ -1,0 +1,150 @@
+<!--
+format: audit-report
+lang: en
+title: Room Booking, audit of January 12, 2027
+issuer: Example Company
+footer: Example Company · Room Booking, audit · January 12, 2027
+pages: 6
+-->
+<header class="cover">
+<div class="masthead"><p><b>Technical audit</b> · January 12, 2027<br>Read only, no change to the code</p></div>
+<h1>Room Booking can open once three findings are fixed</h1>
+<p class="cover-text">The rules, the permissions and the history hold. But moving a booking can leave two in one room, the check-in code can be guessed, and no backup has ever been restored.</p>
+</header>
+<div class="callout"><h2>What to do first</h2>
+<ol class="steps" data-cols="3">
+<li><b>Fix F1 and F2 before opening.</b> Ten hours in the API, with no change on the screens.</li>
+<li><b>Restore a backup (F3).</b> Until then, nobody knows whether the data can be recovered.</li>
+<li><b>Agree on F7 and F8</b> with whoever attends the branches. The five steps, on page {{p:route}}.</li>
+</ol></div>
+<div class="heading-row"><h2>14 findings</h2><span class="state">1 fixed during the audit</span></div>
+<div class="severity bad"><div><p class="value">3</p><p class="label"><b>High</b>they stop the opening</p></div><ul class="cards">
+<li><span class="key">F1</span><span class="page">p. {{p:F1}}</span><p>Moving a booking can leave two in one room</p></li>
+<li><span class="key">F2</span><span class="page">p. {{p:F2}}</span><p>The check-in code can be guessed</p></li>
+<li><span class="key">F3</span><span class="page">p. {{p:F3}}</span><p>No backup has ever been restored</p></li>
+</ul></div>
+<div class="severity warn"><div><p class="value">5</p><p class="label"><b>Medium</b>fixed in the first month</p></div><ul class="cards">
+<li><span class="key">F4</span><span class="page">p. {{p:F4}}</span><p>A restart sends the same notice twice</p></li>
+<li><span class="key">F5</span><span class="page">p. {{p:F5}}</span><p>The tablet showed the full name of the member</p></li>
+<li><span class="key">F6</span><span class="page">p. {{p:F6}}</span><p>A closed room can be booked for five minutes</p></li>
+<li><span class="key">F7</span><span class="page">p. {{p:F7}}</span><p>Without the library’s site, the screen stays blank</p></li>
+<li><span class="key">F8</span><span class="page">p. {{p:F8}}</span><p>Nobody learns that a message was rejected</p></li>
+</ul></div>
+<div class="severity"><div><p class="value">6</p><p class="label"><b>Low</b>documents and tidiness</p></div><ul class="index">
+<li><span class="key">F9</span><span>The manual names an address that is gone</span><span class="page">{{p:F9}}</span></li>
+<li><span class="key">F10</span><span>The list of rooms is read twice</span><span class="page">{{p:F10}}</span></li>
+<li><span class="key">F11</span><span>The count of absences includes closings</span><span class="page">{{p:F11}}</span></li>
+<li><span class="key">F12</span><span>A test depends on the time zone</span><span class="page">{{p:F12}}</span></li>
+<li><span class="key">F13</span><span>Three packages have a newer version</span><span class="page">{{p:F13}}</span></li>
+<li><span class="key">F14</span><span>Two error messages say the same</span><span class="page">{{p:F14}}</span></li>
+</ul></div>
+
+<h2 class="new-page">Where the risk is</h2>
+<figure><svg viewBox="0 0 700 212" role="img" aria-label="The web app and the door tablets call the API, which writes in the database and leaves the notices to a process that sends them by mail and push. The database is copied every night. F1 is in the API and the database, F2 between the tablets and the API, F3 in the backups, F4 and F8 in the notices.">
+<path class="wire" d="M152 40H269"/><path class="wire warn" d="M152 172H200Q208 172 208 164V72Q208 64 216 64H269"/><path class="wire" d="M432 52H545"/><path class="wire" d="M352 88V137"/><path class="wire" d="M432 172H545"/>
+<text class="detail middle" x="211" y="30">bookings</text><text class="detail" x="218" y="122">code</text><text class="detail middle" x="488" y="42">notices</text><text class="detail" x="362" y="118">reads and writes</text><text class="detail middle" x="488" y="162">nightly copy</text>
+<rect class="box" x="0" y="8" width="152" height="64" rx="8"/><text class="name middle" x="76" y="36">Web app</text><text class="detail middle" x="76" y="54">F6, F7</text>
+<rect class="box" x="0" y="140" width="152" height="64" rx="8"/><text class="name middle" x="76" y="168">Door tablets</text><text class="detail middle" x="76" y="186">F5, fixed</text>
+<rect class="box bad" x="272" y="8" width="160" height="80" rx="8"/><text class="name middle" x="352" y="44">Booking API</text><text class="fact on-bad middle" x="352" y="64">F1, F2</text>
+<rect class="box bad" x="272" y="140" width="160" height="64" rx="8"/><text class="name middle" x="352" y="168">Database</text><text class="fact on-bad middle" x="352" y="186">F1</text>
+<rect class="box warn" x="548" y="20" width="152" height="64" rx="8"/><text class="name middle" x="624" y="48">Mail and push</text><text class="fact on-warn middle" x="624" y="66">F4, F8</text>
+<rect class="box bad" x="548" y="140" width="152" height="64" rx="8"/><text class="name middle" x="624" y="168">Backups</text><text class="fact on-bad middle" x="624" y="186">F3</text>
+</svg><figcaption>Each box names its findings. The three high ones are in the server: neither the web app nor the tablets change to fix them.</figcaption></figure>
+
+<h2>High severity <span class="count">3</span></h2>
+<section class="finding bad" id="F1"><div><span class="key">F1</span><span class="state bad">High</span><p class="label">6 hours</p></div><div><div class="heading-row"><h3>Moving a booking can leave two in one room</h3><span class="state">Open</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>A new booking goes through the rule that rejects a second one. A move made by a librarian writes the new room in another step, outside that rule.</td></tr>
+<tr><th>Effect</th><td>Two members arrive at the same room. It happened 2 times in 4,000 moves of the test, both with two librarians at once.</td></tr>
+<tr><th>Fix</th><td>Write the move in one transaction, under the same rule of the database. Add the case of two librarians to the tests.</td></tr>
+<tr><th>Evidence</th><td class="evidence">apps/api/src/bookings/move.ts:41-77 · test of 4,000 moves, January 9</td></tr></tbody></table></div></section>
+<section class="finding bad" id="F2"><div><span class="key">F2</span><span class="state bad">High</span><p class="label">4 hours</p></div><div><div class="heading-row"><h3>The check-in code can be guessed</h3><span class="state">Open</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>The tablet accepts any code of six digits as many times as someone tries, and a code works in every room of the branch.</td></tr>
+<tr><th>Effect</th><td>Someone in the hall can take the room of another member, who then counts as absent.</td></tr>
+<tr><th>Fix</th><td>Allow 5 attempts per tablet every 10 minutes, and accept each code only in its room.</td></tr>
+<tr><th>Evidence</th><td class="evidence">apps/api/src/checkin/verify.ts:18-36 · 300 attempts in one minute, none refused</td></tr></tbody></table></div></section>
+<section class="finding bad" id="F3"><div><span class="key">F3</span><span class="state bad">High</span><p class="label">8 hours</p></div><div><div class="heading-row"><h3>No backup has ever been restored</h3><span class="state">Open</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>The nightly copy runs and reports success, but the files of January 10 and 11 are empty. No one has restored one.</td></tr>
+<tr><th>Effect</th><td>If the database fails, the bookings and their history are lost.</td></tr>
+<tr><th>Fix</th><td>Stop the copy when the file is empty, warn two people, and restore one in an empty server, with its time written.</td></tr>
+<tr><th>Evidence</th><td class="evidence">infra/backup/nightly.sh:12 · list of copies, 0 bytes on January 10 and 11</td></tr></tbody></table></div></section>
+
+<h2>Medium severity <span class="count">5</span></h2>
+<section class="finding warn" id="F4"><div><span class="key">F4</span><span class="state warn">Medium</span><p class="label">5 hours</p></div><div><div class="heading-row"><h3>A restart sends the same notice twice</h3><span class="state">Open</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>The process marks a notice as sent after sending it. If it stops in between, it sends the notice again.</td></tr>
+<tr><th>Effect</th><td>Each release repeats between 3 and 10 messages.</td></tr>
+<tr><th>Fix</th><td>Mark the notice before sending it, and send again only what the provider rejected.</td></tr>
+<tr><th>Evidence</th><td class="evidence">apps/api/src/notices/worker.ts:52-80</td></tr></tbody></table></div></section>
+<section class="finding warn" id="F5"><div><span class="key">F5</span><span class="state warn">Medium</span><p class="label">2 hours</p></div><div><div class="heading-row"><h3>The tablet showed the full name of the member</h3><span class="state good">Fixed</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>The screen at the door showed the name and both last names of whoever had booked.</td></tr>
+<tr><th>Effect</th><td>Anyone in the hall could tell who was inside.</td></tr>
+<tr><th>Fix</th><td>It shows the first name and one letter since January 11. Seen on the test tablet.</td></tr>
+<tr><th>Evidence</th><td class="evidence">apps/web/src/tablet/RoomState.tsx:27 · version 0.12.1</td></tr></tbody></table></div></section>
+<section class="finding warn" id="F6"><div><span class="key">F6</span><span class="state warn">Medium</span><p class="label">3 hours</p></div><div><div class="heading-row"><h3>A closed room can be booked for five minutes</h3><span class="state">Open</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>The web app keeps the list of free rooms for 5 minutes, and the API does not look at the closings when it books.</td></tr>
+<tr><th>Effect</th><td>A member books a room that a librarian has just closed.</td></tr>
+<tr><th>Fix</th><td>Check the closings when booking and answer with the rooms that are still free.</td></tr>
+<tr><th>Evidence</th><td class="evidence">apps/api/src/bookings/create.ts:63 · apps/web/src/search/useRooms.ts:14</td></tr></tbody></table></div></section>
+<section class="finding warn" id="F7"><div><span class="key">F7</span><span class="state warn">Medium</span><p class="label">3 hours</p></div><div><div class="heading-row"><h3>Without the library’s site, the screen stays blank</h3><span class="state">Open</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>The sign-in waits for the site without a limit of time and shows nothing meanwhile.</td></tr>
+<tr><th>Effect</th><td>The member does not know whether to wait or go to the front desk.</td></tr>
+<tr><th>Fix</th><td>Wait 10 seconds, then say what fails and what can still be done.</td></tr>
+<tr><th>Evidence</th><td class="evidence">apps/web/src/session/signIn.ts:31-44</td></tr></tbody></table></div></section>
+<section class="finding warn" id="F8"><div><span class="key">F8</span><span class="state warn">Medium</span><p class="label">4 hours</p></div><div><div class="heading-row"><h3>Nobody learns that a message was rejected</h3><span class="state">Open</span></div><table class="terms"><tbody>
+<tr><th>Problem</th><td>The provider answers with the rejected messages, and the process drops that answer.</td></tr>
+<tr><th>Effect</th><td>A member with a wrong address never gets a notice, and the branch cannot see it.</td></tr>
+<tr><th>Fix</th><td>Keep the rejection in the history of the booking and show it to the librarian.</td></tr>
+<tr><th>Evidence</th><td class="evidence">apps/api/src/notices/provider.ts:22 · 14 rejected messages in December, none recorded</td></tr></tbody></table></div></section>
+
+<h2>Low severity <span class="count">6</span></h2>
+<table><thead><tr><th data-width="14">Code</th><th>What happens and where</th><th data-width="58">Fix</th><th class="number" data-width="16">Effort</th></tr></thead><tbody>
+<tr id="F9"><td class="key">F9</td><td>The manual sends to an address that no longer exists.<span class="evidence">docs/manual.md:88</span></td><td>Point to the page of the site.</td><td class="number">1 h</td></tr>
+<tr id="F10"><td class="key">F10</td><td>The first screen reads the list of rooms twice.<span class="evidence">apps/web/src/search/Search.tsx:19,52</span></td><td>Share one reading.</td><td class="number">2 h</td></tr>
+<tr id="F11"><td class="key">F11</td><td>The count of absences includes the bookings that a closing canceled.<span class="evidence">apps/api/src/reports/absences.ts:35</span></td><td>Leave them out of the count.</td><td class="number">2 h</td></tr>
+<tr id="F12"><td class="key">F12</td><td>One test fails in a computer with another time zone.<span class="evidence">apps/api/test/release.test.ts:14</span></td><td>Fix the time zone in the test.</td><td class="number">1 h</td></tr>
+<tr id="F13"><td class="key">F13</td><td>Three packages have a newer version, with no known failure in the current one.<span class="evidence">apps/api/package.json</span></td><td>Update them in the monthly review.</td><td class="number">2 h</td></tr>
+<tr id="F14"><td class="key">F14</td><td>“Room not available” appears for a taken room and for a closed one.<span class="evidence">apps/web/src/messages.ts:40,47</span></td><td>Name the reason in each one.</td><td class="number">1 h</td></tr>
+</tbody></table>
+
+<h2 id="route">In what order to fix them</h2>
+<table class="keep"><thead><tr><th data-width="9">Step</th><th data-width="58">What is done</th><th>Why there</th><th data-width="24">Closes</th><th class="number" data-width="16">Effort</th></tr></thead><tbody>
+<tr><td><b>1</b></td><td><b>One rule for every booking</b></td><td>It stops the opening, and F6 uses the same rule.</td><td>F1, F6</td><td class="number">9 h</td></tr>
+<tr><td><b>2</b></td><td><b>Close the check-in</b></td><td>It stops the opening.</td><td>F2</td><td class="number">4 h</td></tr>
+<tr><td><b>3</b></td><td><b>Restore a backup</b></td><td>It stops the opening. It needs an empty server for one day.</td><td>F3</td><td class="number">8 h</td></tr>
+<tr><td><b>4</b></td><td><b>Notices that arrive once</b></td><td>Both change the same process.</td><td>F4, F8</td><td class="number">9 h</td></tr>
+<tr><td><b>5</b></td><td><b>Sign-in and tidiness</b></td><td>They wait without risk.</td><td>F7, F9 to F14</td><td class="number">12 h</td></tr>
+</tbody></table>
+<h2>Deliberate, and it stays</h2>
+<table class="keep"><thead><tr><th data-width="56">What looks like a defect</th><th>Why it is not one</th><th data-width="42">When it changes</th></tr></thead><tbody>
+<tr><td><b>The session lasts 8 hours</b></td><td>It covers a whole shift of the front desk.</td><td>If the site asks for less</td></tr>
+<tr><td><b>The tablet has no sign-in</b></td><td>It only reads its own room, and its address works inside the branch.</td><td>If a tablet leaves the branch</td></tr>
+</tbody></table>
+<h2>What holds <span class="count">8</span></h2>
+<div class="columns" data-cols="2"><ul class="items">
+<li class="item"><span class="code">R4</span><div>A member never sees the bookings of another one.</div></li>
+<li class="item"><span class="code">R7</span><div>The room is released 15 minutes after the start.</div></li>
+<li class="item"><span class="code">R9</span><div>Longest time and advance, by type of member.</div></li>
+<li class="item"><span class="code">R12</span><div>Each change keeps who, when and why.</div></li>
+</ul><ul class="items">
+<li class="item"><span class="code">R15</span><div>A librarian only changes the rooms of their branch.</div></li>
+<li class="item"><span class="code">R18</span><div>The tablet works for a day without a connection.</div></li>
+<li class="item"><span class="code">R21</span><div>No password or key in the code or its history.</div></li>
+<li class="item"><span class="code">R24</span><div>95 % of the answers take less than 300 ms.</div></li>
+</ul></div>
+<h2>What was ruled out</h2>
+<table class="keep"><thead><tr><th data-width="70">First suspicion</th><th>Result</th></tr></thead><tbody>
+<tr><td>Two members can book the same room at once</td><td>False. The database rejected the second one in 10,000 attempts. The failure is only in the move, F1.</td></tr>
+<tr><td>The photos are public</td><td>False. Each link lasts 10 minutes and names one photo.</td></tr>
+</tbody></table>
+<h2>What was reviewed, and what was not</h2>
+<table class="keep"><thead><tr><th data-width="40">Part</th><th data-width="46">Version</th><th>What was read or tested</th><th data-width="26">Reviewed</th></tr></thead><tbody>
+<tr><td><b>Booking API</b></td><td><code>0.12.0</code>, January 8</td><td>All the code and its tests, with 4,000 moves and 10,000 bookings.</td><td class="status"><span class="state good">Yes</span></td></tr>
+<tr><td><b>Web app and tablets</b></td><td><code>0.12.1</code>, January 11</td><td>All the screens, on one computer and one tablet.</td><td class="status"><span class="state good">Yes</span></td></tr>
+<tr><td><b>Servers and backups</b></td><td>Test, January 11</td><td>Settings and list of copies. Nothing was restored.</td><td class="status"><span class="state warn">In part</span></td></tr>
+<tr><td><b>Library’s site</b></td><td></td><td>It belongs to another team. Only what it answers was seen.</td><td class="status"><span class="state">No</span></td></tr>
+</tbody></table>
+<h2>How it was done</h2>
+<ul>
+<li><b>Request.</b> Say whether Room Booking can open to the public on January 22, 2027.</li>
+<li><b>Measure.</b> The 24 rules of the scope of October 7, 2026, and the list of security of the library.</li>
+<li><b>Method.</b> Two people read the code apart and compared. Of 19 first findings, 14 remained: 2 were ruled out and 3 were joined to another one.</li>
+</ul>
