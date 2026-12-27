@@ -39,4 +39,4 @@ This applies when a written plan changes during planning or the build: a decisio
    - While the plan is being planned, it gets at most one reread round: a gap that survives it, or one a later revision brings, goes to the user as a decision before the full plan summary, with the affected criteria and tasks. During the build, each such revision gets one reread round, and a surviving gap goes to the user as a decision, on an approved route only when [when to stop](../build/background-wait.md#when-to-stop) sends it.
 5. Add one line to the progress section with the revision, its reason and what it invalidated, and tell the user in a line.
 
-A plan kept in the conversation applies steps 1, 2 and 5 to its checkpoint file.
+A plan kept in the conversation applies steps 1, 2 and 5 to its current checkpoint, including a short record when [resume](checkpoint/resume.md) selects one.

@@ -4,7 +4,7 @@ Read at a work item's close, before removing, stopping or deleting anything.
 
 At a work item's close these are authorized:
 
-- removing that task's reproducible temporary files and checkpoint file;
+- removing that task's reproducible temporary files and temporary checkpoint when no pending work needs them;
 - stopping the processes it or its children started, as the global guidance's «Preservation» sets, except a server the host's own preview started ([Show it in the host's pane](../ui/walkthrough.md#show-it-in-the-hosts-pane)), which stays with the host that stops it;
 - at every close that stops them, a pause and `hold` included:
   - closing the window of [open the browser](../ui/browser-open.md#the-window) with `agent-browser close --session <its exact name>`, the one stop by name instead of by process ID that «Preservation» admits here, since that name carries this session's ID and matches no other session's window;

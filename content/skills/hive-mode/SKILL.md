@@ -11,6 +11,8 @@ For an explicitly delegated E2E objective, read [coordination](../flow-build/ref
 
 It edits no repository file and changes nothing in the tracker or shared data except through the work it hands to `flow-build`, a single action the user asks for, and [local write](../hive-core/local/local-write.md)'s writes. Follow-up questions keep it open and authorize nothing.
 
+Before resuming or taking a non-repeatable action, follow [resume](../hive-core/plan/checkpoint/resume.md).
+
 Before step 1, open [ticket status](playbooks/ticket-status.md) when the user asks for the project's status, its backlog, unfinished work or what to work on next, and [dependency security](playbooks/dependency-security.md) when they ask whether a published advisory, CVE or package compromise affects their repositories; both replace steps 0 to 5 and end as they set. A request to audit, triage, group, deduplicate, consolidate or clean up the open tickets or the backlog, rather than report on them, goes to [audit-issues](../audit-issues/SKILL.md) instead of ticket status, and it replaces steps 0 to 5 too. An audit of a codebase for what to improve, with no question to answer, follows [code audit](references/code-audit.md). A walkthrough or demo of a built interface goes to `flow-verify`, which follows its [walkthrough](../hive-core/ui/walkthrough.md) alone.
 
 0. **Complete request.** When the request already says everything that changes the result, such as "add this user to the repository", read what it touches (step 1), check that nothing blocks it, such as missing access or a false premise, and skip step 3's questions.

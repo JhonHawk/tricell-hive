@@ -18,15 +18,6 @@ With a plan kept in the conversation, or without a plan when the work has an app
 
 The checkpoint also names the work's `Playbook`, the `Playbook` field of the plan's header table or the `- Playbook: <kind>` line of a checkpoint file, which `flow-build` and `flow-verify` read at entry; [hive-mode](../../hive-mode/SKILL.md#pick-the-playbook) sets who writes it.
 
-A host's native task list mirrors the tasks and is relisted after a compaction when the host does not show it; the plan file, or the checkpoint file of a plan kept in the conversation, governs. Tasks are never declared in the viewer.
+A host's native task list mirrors the tasks and is relisted after a compaction when the host does not show it; the current checkpoint governs. Tasks are never declared in the viewer.
 
-After a compaction during work, before you reply or end the turn, read in this order:
-
-1. the checkpoint and the user's objective;
-2. the `HIVE.local.md` files «Local instructions» names;
-3. the packets its `Rules:` line names (or, when a packet is missing, the leaves its flow's entry line names) and its extra leaves;
-4. persistent memory, through the memory's read tools, such as `mem_context`.
-
-Read the active skill and, for a relevant repository, run `git status` once. Reread code only before editing it. Continue from the checkpoint's next step; a request the history shows already done gets no second report.
-
-A restriction in a compaction summary that names no source may be your own earlier inference: keep obeying it, but before it is the only reason to stop work or ask a question, look for its source in the checkpoint, the history and the rule it seems to apply, and follow that rule's own terms.
+Keep a durable short record when the next session would otherwise lack the checkpoint. Follow [resume](checkpoint/resume.md) before a handoff without a plan file or an action unsafe to repeat, when resuming, after compaction or when temporary state is lost. A request the history shows already done gets no second report.
