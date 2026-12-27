@@ -92,14 +92,14 @@ SHAPES = {"wire": ("line", "path", "polyline"), "box": ("circle", "ellipse", "pa
 DEEPEST = 60
 
 # Classes of base.css that only this program writes.
-PROGRAM_CLASS = re.compile(r"cover-art|logo|wordmark|footer-font|unit-blocks|at-start|at-end"
+PROGRAM_CLASS = re.compile(r"cover-art|logo|wordmark|footer-font|unit-blocks|at-start|at-end|alone"
                            r"|label-left|label-right|art-.+|title-[0-9]+|tight-[0-9]+|part-[0-9]+|format-.+")
 NEW_PAGE = "new-page"
 NEW_PAGE_TAGS = HEADINGS | {"main", "section", "div", "p", "ul", "ol", "table", "figure"}
-PROGRAM_ID = re.compile("arrow(-warn|-main|-soft)?|page-start-[0-9]+")
+PROGRAM_ID = re.compile("arrow(-warn|-main|-main-warn|-soft)?|page-start-[0-9]+")
 PART, PHASES = "part", 5  # the columns of `phases` in base.css without data-cols
 
-PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES, SCALE = "page number", "bookmark", "typeface", "pages", "page scale"  # the checks of this file
+PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES, SCALE, BROWSER = "page number", "bookmark", "typeface", "pages", "page scale", "browser"  # the checks of this file
 PAGE_OF = re.compile(r"\{\{p:([^{}]*)\}\}")
 
 
@@ -741,8 +741,8 @@ def read_document(raw, folder, brand=None, brand_error=None):
 
 # Inline elements that base.css prints as blocks of their own, by the class of their parent.
 OWN_LINE = {"choices", "schedule-head", "schedule-row"}
-# Components whose <b> is a line of its own, and those whose <small> is.
-FIRST_LINE = ("flow-steps", "share-bar", "units", "column-chart", "milestones", "phases")
+# Components each of whose parts opens with a <b> on a line of its own, and those whose <small> is on one.
+FIRST_LINE = {"flow-steps", "share-bar", "units", "column-chart", "milestones", "phases"}
 SECOND_LINE = ("item", "timeline-name", "requirements")
 
 
@@ -752,13 +752,20 @@ def is_apart(node):
         bool(OWN_LINE & set(node.parent.classes)) or (node.tag == "span" and node.inside("timeline-head") is not None))
 
 
+def is_first_line(node):
+    """Whether it is the <b> that base.css prints as the first line of a part of a component. Another one stays inside its text."""
+    part = node.parent
+    opens = part.tag is not None and (bool(FIRST_LINE & set(part.parent.classes)) or ("label" in part.classes and part.inside("severity") is not None))
+    return node.tag == "b" and opens and next(child for child in part.nodes() if child.tag == "b") is node
+
+
 def is_spaced(node):
     """Whether base.css prints an inline element away from the text beside it, on its own line or in its own box."""
     within = lambda names: any(node.inside(name) for name in names)
-    return (gives_boxes(node.parent) and any(group == [node] for group in boxes_of(node.parent))) or "count" in node.classes or (
-        node.tag == "b" and within(FIRST_LINE + ("legend",))) or (node.tag == "i" and within(("legend",))) or (
+    return (gives_boxes(node.parent) and any(group == [node] for group in boxes_of(node.parent))) or "count" in node.classes or is_first_line(node) or (
+        node.tag in ("b", "i") and within(("legend",))) or (
         node.tag == "small" and (within(SECOND_LINE) or node.inside_tag("td") is not None)) or (
-        node.tag == "em" and node.inside("value") is not None and within(("compare",))) or (node.tag == "b" and "label" in node.parent.classes and within(("severity",))) or (
+        node.tag == "em" and node.inside("value") is not None and within(("compare",))) or (
         "key" in node.classes and within(("finding",))) or "evidence" in node.classes
 
 
@@ -788,7 +795,8 @@ def passages(document):
         if is_apart(node) and clean(own_text(node)):
             found.append(Passage(node.line, str(node), clean(own_text(node)), node.tag not in ("title", "desc")))
         for name in ("alt", "aria-label", "href", "data-name"):
-            if node.attrs.get(name, "").strip() and not node.attrs[name].startswith("#"):
+            in_page = name == "href" and node.attrs.get(name, "").startswith("#")  # it goes to an id, which id_passages gives
+            if node.attrs.get(name, "").strip() and not in_page:
                 found.append(Passage(node.line, "%s of %s" % (name, node), clean(node.attrs[name]), False))
     return found
 
@@ -866,6 +874,8 @@ def lay_out(document):
         if "bar" in names:
             values = [bar.data["value"] for bar in node.inside_tag("table").walk() if "bar" in bar.classes]
             node.set("share", percent(data["value"], max(values)))
+        if "state" in names and "number" in node.parent.classes and node.parent.text().strip() == node.text().strip():
+            node.mark("alone")
         if "share-bar" in names:
             shares = [part.data["share"] for part in node.nodes()]
             node.set("tracks", " ".join("minmax(0,%sfr)" % percent(share, sum(shares)) for share in shares))
@@ -906,12 +916,13 @@ def join_sentences(node):
 
 
 def measure_codes(root):
-    """Give each list the length of its longest code; the lists of one group of columns share it, so their texts align."""
+    """Give each list the length of its longest code. The lists of one group of columns share it, and so do all the findings and the
+    cards that list them, so their texts align and their codes print alike."""
     groups = {}
     for node in root.walk():
-        for name, code in (("items", "code"), ("index", "key")):
+        for name, code in (("items", "code"), ("index", "key"), ("requirements", "key"), ("cards", "key"), ("finding", "key")):
             if name in node.classes:
-                groups.setdefault((node.inside("columns") or node, code), []).append(node)
+                groups.setdefault((root if name in ("cards", "finding") else node.inside("columns") or node, code), []).append(node)
     for (_, code), lists in groups.items():
         codes = [len(node.text().strip()) for items in lists for node in items.walk() if code in node.classes]
         for items in lists if codes else ():
@@ -1167,6 +1178,9 @@ def pdf_findings(document, printed, goal):
     found += bookmark_findings(heading_texts(document, printed.numbers), printed.pdf.outline)
     found += [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, name), "the PDF does not say its page", "an id on a heading or a block")
               for line, name in sorted(document.pages) if name in printed.unresolved]
+    if document.parts and printed.pdf.browser is not None and printed.pdf.browser < PART_MARGIN_SINCE:
+        found.append(Finding(BROWSER, "the PDF", "version %d, which leaves the pages of a part after its first without a top margin" % printed.pdf.browser,
+                             "version %d or later for a document with parts" % PART_MARGIN_SINCE))
     pages = len(printed.pdf.sizes)
     if goal is not None and pages > goal:
         found.append(Finding(PAGES, "the document", "%d (%s), %d with the normal spacing; shorten the text or raise the key pages" % (
@@ -1174,6 +1188,7 @@ def pdf_findings(document, printed, goal):
     return found
 
 
+PART_MARGIN_SINCE = 130  # the first Chromium that repeats the padding of a block on each of its pages
 FOOTER_SINCE = 131  # the first Chromium that prints the text of the page margins
 SOURCES_LIMIT = 2500  # bytes of the default output for what the sources say
 

@@ -411,7 +411,8 @@ MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true
     'orient="auto-start-reverse"><path d="%s" style="fill:%s"/></marker>' % (name, box, box, end, box // 2, size, size, shape, color)
     for name, box, end, size, shape, color in (
         ("arrow", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "var(--key)"), ("arrow-warn", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "#a66a00"),
-        ("arrow-main", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
+        ("arrow-main", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-main-warn", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "#a66a00"),
+        ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
 
 
 def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", parts=()):

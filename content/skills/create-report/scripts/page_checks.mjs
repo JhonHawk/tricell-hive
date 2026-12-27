@@ -337,7 +337,7 @@ function holds(box, points) {
 
 /** The wires of a drawing go around its boxes and its texts. A zone holds other boxes, so wires cross it. One without length draws nothing. */
 function checkWires() {
-  for (const drawing of all('figure svg')) {
+  for (const drawing of all('svg')) {
     const wires = all('.wire', drawing).filter((wire) => wire.getTotalLength() > 0).map((wire) => ({ wire, points: pointsOf(wire) }));
     const boxes = all('.box', drawing), texts = lines(drawing);
     for (const { wire, points } of wires) {

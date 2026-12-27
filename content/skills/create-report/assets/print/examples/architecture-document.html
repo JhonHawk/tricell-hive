@@ -18,7 +18,7 @@ pages: 7
 <div><p class="value">8 tasks</p><p class="label">5 of development and 3 of infrastructure</p></div>
 </div></div>
 </header>
-<figure><svg class="map" viewBox="0 -8 700 440" role="img" aria-label="Members, librarians and door tablets enter through the content network, which serves the web app and sends the rest to a load balancer. The balancer reaches the active server or, during a release, the candidate. Both use the database and the photos. Messages, monitoring and backups stay outside. The provider of the messages and the place of the backups are still to be decided.">
+<figure><svg class="map" viewBox="0 -8 700 440" role="img" aria-label="Members, librarians and door tablets enter through the content network, which serves the web app and sends the rest to a load balancer. The balancer reaches the active server, which uses the database and the photos, and during a release also the candidate, in private. The cloud sends notices to the messages, metrics to the monitoring and copies to the backups, which stay outside. The provider of the messages and the place of the backups are still to be decided.">
 <rect class="box zone" x="40" y="100" width="468" height="328" rx="10"/><text class="zone-name" x="56" y="122">Example Cloud</text>
 <path class="wire soft" d="M372 36H562"/><path class="wire soft later" d="M274 164V180Q274 188 282 188H383Q391 188 391 196V212"/><path class="wire soft" d="M508 148H562"/><path class="wire soft" d="M508 254H562"/><path class="wire soft" d="M508 384H562"/>
 <path class="wire main" d="M124 36H173"/><path class="wire main" d="M274 68V113"/><path class="wire main" d="M274 164V180Q274 188 266 188H165Q157 188 157 196V209"/><path class="wire main" d="M157 296V349"/><path class="wire main" d="M157 316Q157 324 165 324H383Q391 324 391 332V349"/>
@@ -99,7 +99,7 @@ pages: 7
 <p class="callout"><b>If something fails in step 4,</b> the visits return to A in less than a minute. That does not undo what was already written, so T4 proves that A can read it.</p>
 
 <h2>Tasks</h2>
-<figure><svg class="map" viewBox="0 0 700 128" role="img" aria-label="T1 opens T2 and T3. T2 and T3 lead to T4. T5 is independent and leads to T6 with T4. T6 and T8 lead to T7.">
+<figure><svg class="map" viewBox="0 0 700 128" role="img" aria-label="T1 leads to T2 and T3, and both lead to T4. T4 leads to T8. T5 depends on nothing and leads to T6. T6 and T8 lead to T7, and T7 to the opening.">
 <path class="wire soft" d="M72 40H128"/><path class="wire soft" d="M96 40V88Q96 96 104 96H128"/><path class="wire soft" d="M200 40H256"/><path class="wire soft" d="M200 96H220Q228 96 228 88V64Q228 56 236 56H256"/><path class="wire soft" d="M328 48H384"/><path class="wire soft" d="M456 48H512"/><path class="wire soft" d="M456 104H476Q484 104 484 96V72Q484 64 492 64H512"/><path class="wire soft" d="M584 56H628"/><path class="wire soft" d="M328 104H384"/>
 <rect class="box active" x="0" y="24" width="72" height="32" rx="6"/><text class="name on-active middle" x="36" y="45">T1</text>
 <rect class="box active" x="128" y="24" width="72" height="32" rx="6"/><text class="name on-active middle" x="164" y="45">T2</text>
