@@ -13,6 +13,9 @@ accepted, and the printed page is written again from the parsed tree, so
 nothing the check did not see reaches the browser. The page also carries a
 content policy that forbids scripts and network loads.
 
+With the key brand, the colors and logos come from a profile of this machine
+(brand_profile.py), and its private terms join those of --forbid.
+
 Before the browser opens, the text is searched for placeholders, paths of this
 machine, private terms, long blocks and characters without a font
 (text_checks.py). Then the page is measured in the browser at the spacing it
@@ -43,7 +46,7 @@ import tempfile
 import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Callable, NamedTuple
+from typing import Callable, NamedTuple, Optional
 
 
 def sibling(name):
@@ -61,6 +64,7 @@ def sibling(name):
 
 engine = sibling("print_engine")
 text_checks = sibling("text_checks")
+brand_profile = sibling("brand_profile")
 Finding, Passage = text_checks.Finding, text_checks.Passage
 
 FORMATS = ("quote", "status-report", "delivery-report", "audit-report", "architecture-document", "prd-document")
@@ -88,7 +92,7 @@ NEW_PAGE = "new-page"
 NEW_PAGE_TAGS = HEADINGS | {"main", "section", "div", "p", "ul", "ol", "table", "figure"}
 PROGRAM_IDS = {"arrow", "arrow-warn"}
 
-PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES = "page number", "bookmark", "typeface", "pages"  # the checks of this file
+PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES, SCALE = "page number", "bookmark", "typeface", "pages", "page scale"  # the checks of this file
 PAGE_OF = re.compile(r"\{\{p:([^{}]*)\}\}")
 
 
@@ -155,11 +159,13 @@ MILLIMETERS = ", millimeters"
 private_terms = []  # (name, term) pairs no message may repeat; main sets them before it reads the content
 
 
+def masked(text):
+    return text_checks.masked(text, private_terms)
+
+
 def shown(text, limit=60):
-    """A value from the file on one line, short, without control characters or private terms, for a message."""
-    flat = text_checks.masked(" ".join(text.split()), private_terms)  # before the cut, which could leave part of a term
-    flat = engine.visible(flat)
-    return flat if len(flat) <= limit else flat[:limit] + "…"
+    """A value from the file for a message, without private terms; they go before the cut, which could leave part of one."""
+    return engine.shown(masked(" ".join(text.split())), limit)
 
 
 def element_name(tag, classes):
@@ -303,6 +309,12 @@ class Document(NamedTuple):
     root: Node
     pages: list  # (line, id): each page number the text asks for
     key_lines: dict  # the line of each key
+    brand: Optional[brand_profile.Brand]
+
+    @property
+    def issuer(self):
+        """The name of who signs, in letters."""
+        return self.keys.get("issuer") or self.brand.name
 
     @property
     def targets(self):
@@ -405,8 +417,6 @@ def read_keys(raw):
                 problems.append((line, "%s: “%s” is not allowed; allowed: %s" % (name, shown(value), kind.allowed)))
             elif "{{p:" in value:
                 problems.append((line, "%s: {{p:ID}} works only in the text of the document" % name))
-            elif name == "brand":
-                problems.append((line, "brand: this version prints no brand profile yet; use issuer: with the name of who signs"))
     problems += [(first, "the key %s is missing" % name) for name in REQUIRED_KEYS if name not in keys]
     if "issuer" not in keys and "brand" not in keys:
         problems.append((first, "the key issuer is missing: the name of who signs the document"))
@@ -516,6 +526,35 @@ def data_problems(node):
             yield 'needs role="img" and an aria-label that says what connects with what'
 
 
+def table_rows(table):
+    """Each row of a table and the columns it fills, with those that a cell of a row above still fills."""
+    span = lambda cell, name: CELL[name].read(cell.attrs.get(name, "1")) or 1
+    for group in [table] + [node for node in table.nodes() if node.tag != "tr"]:
+        held = []  # for each cell of the rows above: the rows it still fills, and its columns
+        for row in [node for node in group.nodes() if node.tag == "tr"]:
+            yield row, sum(across for down, across in held) + sum(span(cell, "colspan") for cell in row.nodes())
+            held = [(down - 1, across) for down, across in held + [(span(cell, "rowspan"), span(cell, "colspan")) for cell in row.nodes()] if down > 1]
+
+
+def cells_of(row):
+    """The cells a row of a grid has: its elements, and each text between them."""
+    kinds = [isinstance(child, str) for child in row.children if not isinstance(child, str) or child.strip()]
+    return len([at for at, is_text in enumerate(kinds) if not is_text or not at or not kinds[at - 1]])
+
+
+def uneven_rows(node):
+    """The rows of a table or a list that leave out a cell, which moves the ones after it to another column."""
+    groups = [(list(table_rows(node)), "fills %s and another row of its table fills %d", "column")] if node.tag == "table" else []
+    groups += [([(row, cells_of(row)) for row in node.nodes() if name in row.classes], "has %s and another row of its list has %d", "cell")
+               for name in ("item", "timeline-row")]
+    for rows, said, what in groups:
+        most = max([count for _, count in rows] or [0])
+        for row, count in rows:
+            if count < most:
+                yield row.line, "%s: %s; leave the cell empty instead of leaving it out" % (
+                    row, said % ("%d %s%s" % (count, what, "" if count == 1 else "s"), most))
+
+
 def order_problems(data, limits, allowed):
     """What is wrong with the start and the end of a part; `limits` is None when those of its component were refused."""
     for name in ("from", "to", "on"):
@@ -557,9 +596,19 @@ def document_problems(root):
     return problems, ids
 
 
-def read_document(raw, folder):
+def read_brand(raw):
+    """The Brand that the keys of the file name, or None, and the ProfileError of one that cannot be used, or None."""
+    name = read_keys(raw)[0].get("brand")
+    try:
+        return (brand_profile.read_profile(name) if name else None), None
+    except brand_profile.ProfileError as error:
+        return None, error
+
+
+def read_document(raw, folder, brand=None, brand_error=None):
     """Read a content file whole: its document and everything wrong with it, by line."""
     keys, key_lines, problems = read_keys(raw)
+    problems += [(key_lines["brand"], text) for text in str(brand_error or "").splitlines()]
     markup = Markup(raw)
     classes = content_classes()
     problems += markup.problems
@@ -576,23 +625,36 @@ def read_document(raw, folder):
             problems.append((node.line, "%s %s" % (node, misplaced)))
     for node in markup.root.walk():
         problems += [(node.line, "%s: %s" % (node, text)) for text in data_problems(node)]
+        problems += uneven_rows(node)
     found, ids = document_problems(markup.root)
     failed = [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, shown(name)), "no element has that id" + closest(name, ids), "the id of an element")
               for line, name in sorted(markup.pages) if name not in ids]
-    document = Document(keys, markup.root, markup.pages, key_lines)
+    document = Document(keys, markup.root, markup.pages, key_lines, brand)
     failed += text_checks.check_text(passages(document) + id_passages(document), private_terms)
     return Reading(document, sorted(problems + found, key=lambda problem: problem[0]), failed)
 
 
 # Inline elements that base.css prints as blocks of their own, by the class of their parent.
 OWN_LINE = {"choices", "schedule-head", "schedule-row"}
-FIRST_LINE = {"flow-steps", "share-bar", "units", "column-chart", "milestones"}
+# Components whose <b> is a line of its own, those whose <small> is, and those that put each child in a box.
+FIRST_LINE = ("flow-steps", "share-bar", "units", "column-chart", "milestones")
+SECOND_LINE = ("item", "timeline-name")
+BOXES = {"item", "timeline-row", "track", "tile-foot", "heading-row", "masthead"}
 
 
 def is_apart(node):
     """Whether an element holds text of its own, instead of being part of the block around it."""
     return (node.tag not in INLINE and node.tag != "tspan") or bool({"state", "block"} & set(node.classes)) or (
         bool(OWN_LINE & set(node.parent.classes)) or (node.tag == "span" and node.inside("timeline-head") is not None))
+
+
+def is_spaced(node):
+    """Whether base.css prints an inline element away from the text beside it, on its own line or in its own box."""
+    within = lambda names: any(node.inside(name) for name in names)
+    return bool(BOXES & set(node.parent.classes)) or "count" in node.classes or (
+        node.tag == "b" and within(FIRST_LINE + ("legend",))) or (node.tag == "i" and within(("legend",))) or (
+        node.tag == "small" and (within(SECOND_LINE) or node.inside_tag("td") is not None)) or (
+        node.tag == "em" and within(("compare",))) or (node.parent.tag == "h3" and within(("scope",)))
 
 
 def own_text(node):
@@ -604,10 +666,7 @@ def own_text(node):
         elif child.tag in ("br", "img", "svg") or is_apart(child):
             text += " "
         else:
-            holder = child.parent.parent
-            alone = (child.tag == "small" and (node.tag == "td" or {"item", "timeline-name"} & set(node.classes) or node.parent.tag == "li")) or (
-                child.tag == "b" and holder is not None and FIRST_LINE & set(holder.classes))
-            text += " %s " % own_text(child) if alone else own_text(child)
+            text += " %s " % own_text(child) if is_spaced(child) else own_text(child)
     return text
 
 
@@ -616,6 +675,8 @@ def passages(document):
     clean = lambda text: " ".join(PAGE_OF.sub("?", text).split())
     found = [Passage(document.key_lines[name], "the key " + name, clean(document.keys[name]), False)
              for name in ("title", "issuer", "footer") if name in document.keys]
+    if document.brand:
+        found.insert(0, Passage(document.key_lines["brand"], "the name in the brand profile", document.brand.name, False))
     if clean(own_text(document.root)):
         found.append(Passage(1, "text outside every element", clean(own_text(document.root))))
     for node in document.root.walk():
@@ -625,6 +686,13 @@ def passages(document):
             if node.attrs.get(name, "").strip() and not node.attrs[name].startswith("#"):
                 found.append(Passage(node.line, "%s of %s" % (name, node), clean(node.attrs[name]), False))
     return found
+
+
+def file_name_findings(source, pdf):
+    """The private terms in the names of the files the run leaves: the PDF, and the printable page beside the content."""
+    names = [Passage(0, "the name of the PDF", pdf.stem, False), Passage(0, "the name of the content file", source.stem, False)]
+    return [finding._replace(place=name.place) for name in names for finding in text_checks.check_text([name], private_terms)
+            if finding.check == text_checks.PRIVATE_TERM]
 
 
 def id_passages(document):
@@ -660,7 +728,8 @@ def lay_out(document):
     Return the CSS custom properties of the whole document.
     """
     root, keys = document.root, document.keys
-    codes = [len(node.text().strip()) for node in root.walk() if "code" in node.classes]
+    logos = document.brand.logos if document.brand else {}
+    measure_codes(root)
     for node in root.walk():
         names, data = node.classes, node.data
         for name in AS_WRITTEN:
@@ -668,12 +737,17 @@ def lay_out(document):
                 node.set(name, plain(data[name]))
         if node.tag in HEADINGS:
             settle_spaces(node)
-        if "cover" in names and not any("cover-split" in inner.classes for inner in node.walk()):
+        if "cover" in names and "mark" in logos:
+            node.add(Node("img", {"class": "cover-art", "src": logos["mark"], "alt": ""}), 0)
+        elif "cover" in names and not any("cover-split" in inner.classes for inner in node.walk()):
             art = cover_art(keys["format"])
             if art:
                 node.add(art, 0)
         if "masthead" in names:
-            node.add(Node("span", {"class": "wordmark"}), 0).add(keys["issuer"])
+            if "onDark" in logos:
+                node.add(Node("img", {"class": "logo", "src": logos["onDark"], "alt": document.brand.name}), 0)
+            else:
+                node.add(Node("span", {"class": "wordmark"}), 0).add(document.issuer)
         if node.tag == "h1" and node.inside("cover"):
             node.mark(title_class(len(node.text().strip()), node.inside("cover-split")))
         if "segments" in names:
@@ -703,7 +777,45 @@ def lay_out(document):
         if "timeline" in names:
             part_labels(node)
         node.children = [UNIT.sub("\\1\u00a0", child) if isinstance(child, str) else child for child in node.children]
-    return {"code": max(codes or [7])}
+    keep_codes_whole(root)
+    return dict(document.brand.variables) if document.brand else {}
+
+
+def measure_codes(root):
+    """Give each list the length of its longest code; the lists of one group of columns share it, so their texts align."""
+    groups = {}
+    for node in root.walk():
+        if "items" in node.classes:
+            groups.setdefault(node.inside("columns") or node, []).append(node)
+    for lists in groups.values():
+        codes = [len(node.text().strip()) for items in lists for node in items.walk() if "code" in node.classes]
+        for items in lists if codes else ():
+            items.set("code", max(codes))
+
+
+LONGEST_CODE = 24  # characters
+
+
+def is_code(word):
+    """Whether a word such as ABC-61 or 2026-12-26 stays on one line; a longer one, such as a path, breaks."""
+    return "-" in word and re.search("[0-9]", word) and len(re.sub(r"^\W+|\W+$", "", word)) <= LONGEST_CODE
+
+
+def keep_codes_whole(root):
+    """Keep on one line, without another character in the text, the codes a browser would break after their hyphen."""
+    for node in [root] + list(root.walk()):
+        if node.tag == "svg" or node.inside_tag("svg"):
+            continue
+        for at, child in enumerate(node.children):
+            if isinstance(child, str) and any(map(is_code, child.split())):
+                # One element for the whole text, because a flexible box lays out each of its parts on its own.
+                node.children[at] = text = Node("data")
+                text.parent = node
+                for piece in re.split(r"(\s+)", child):
+                    if is_code(piece):
+                        text.add(Node("data", {"style": "white-space:nowrap"})).add(piece)
+                    else:
+                        text.add(piece)
 
 
 def settle_spaces(heading):
@@ -804,10 +916,13 @@ def renderer(document, paper):
     return render
 
 
-def measured_findings(measures):
+def measured_findings(document, measures):
     """What page_checks.mjs measured, as findings."""
     found = []
     for item in measures:
+        if "key" in item:
+            found.append(Finding(item["check"], "line %d, the key %s" % (document.key_lines[item["key"]], item["key"]), item["found"], item["allowed"]))
+            continue
         name = element_name(item["tag"], item["classes"].split())
         quoted = ", “%s”" % shown(item["text"], 40) if item["text"] else ""
         # The measure of an overlap quotes the other text between these marks.
@@ -865,18 +980,18 @@ def source_text(facts, missing):
     lines = ["Sources: %d facts read, %d not in the document. This only informs; say why each one is left out." % (len(facts), len(missing))]
     for kind in sorted({fact.kind for fact in missing}):
         those = [fact for fact in missing if fact.kind == kind]
-        lines += ["%s, %d:" % (kind, len(those))] + ["  %s:%d “%s” in “%s”" % (fact.source, fact.line, shown(fact.written), shown(fact.context, 80)) for fact in those]
-    return engine.capped(lines, "print-report-sources", SOURCES_LIMIT)
+        lines += ["%s, %d:" % (kind, len(those))] + ["  %s:%d “%s” in “%s”" % (fact.source, fact.line, shown(fact.written), shown(fact.context, 160)) for fact in those]
+    return engine.capped([masked(line) for line in lines], "print-report-sources", SOURCES_LIMIT)
 
 
 def say(*lines):
-    print(engine.capped(["print_report: " + lines[0]] + list(lines[1:]), "print-report"), file=sys.stderr)
+    print(engine.capped([masked(line) for line in ("print_report: " + lines[0],) + lines[1:]], "print-report"), file=sys.stderr)
 
 
 def refuse(head, findings, extra):
     """Say what the checks found, by check, and then what the sources say."""
     room = engine.OUTPUT_LIMIT - (engine.text_size([extra]) if extra else 0)
-    print(engine.findings_text(["print_report: " + head[0]] + head[1:], findings, "print-report", room), file=sys.stderr)
+    print(engine.findings_text([masked(line) for line in ["print_report: " + head[0]] + head[1:]], findings, "print-report", room), file=sys.stderr)
     if extra:
         print(extra, file=sys.stderr)
     return 5
@@ -933,19 +1048,23 @@ def main(argv=None):
     except (OSError, UnicodeDecodeError) as error:
         say("cannot read %s: %s" % (source, getattr(error, "strerror", None) or "it is not UTF-8 text"))
         return 2
+    # Before any message or source: none may repeat a private term of the profile.
+    brand, brand_error = read_brand(raw)
+    private_terms.extend(("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else brand_error.private_terms if brand_error else [], 1))
     try:
-        facts = text_checks.read_sources([path for paths in args.source for path in paths]) if args.source else []
+        facts = text_checks.read_sources([path for paths in args.source for path in paths], private_terms) if args.source else []
     except text_checks.SourceError as error:
         say(str(error))
         return 2
-    reading = read_document(raw, source.parent)
+    reading = read_document(raw, source.parent, brand, brand_error)
     if reading.problems:
         say(*refusal(reading, source))
         return 2
     document = reading.document
     sources = source_text(facts, text_checks.left_out(passages(document), facts)) if args.source else ""
-    if reading.failed:
-        return refuse(["%s: %s; nothing was printed." % (source, counted(reading.failed))], reading.failed, sources)
+    failed = file_name_findings(source, pdf) + reading.failed
+    if failed:
+        return refuse(["%s: %s; nothing was printed." % (source, counted(failed))], failed, sources)
     paper = args.paper or document.keys.get("paper", "letter")
     goal = int(document.keys["pages"]) if "pages" in document.keys else None
     render = renderer(document, paper)
@@ -972,10 +1091,12 @@ def main(argv=None):
         made = work / (source.stem + ".pdf")
         try:
             printed = engine.print_fitted(browser, render, source.stem, made, goal, document.targets)
-            measures = engine.measure(browser, lambda script: render(printed.level, printed.numbers, script), source.stem)
+            measures = engine.measure(browser, lambda script: render(printed.level, printed.numbers, script), source.stem, len(printed.pdf.sizes))
         except engine.PrintError as error:
             return leave_page(str(error), 4)
-        failed = measured_findings(measures) + pdf_findings(document, printed, goal)
+        failed = measured_findings(document, measures) + pdf_findings(document, printed, goal)
+        if printed.pdf.scale < .995 and not any("past the page margin" in finding.check for finding in failed):  # one of those is its cause
+            failed.append(Finding(SCALE, "the PDF", "every page prints at %d %% because something passes the page" % (100 * printed.pdf.scale), "100 %"))
         if failed:
             rejected = True
             return refuse(["%s was not delivered: %s." % (pdf, counted(failed)), "The rejected PDF is at %s" % made], failed, sources)
@@ -987,7 +1108,7 @@ def main(argv=None):
         lines = ["%s · %d page%s · %s · %s" % (pdf, count, "" if count == 1 else "s", paper, spacing(printed.level))]
         if printed.pdf.browser is not None and printed.pdf.browser < FOOTER_SINCE:
             lines.append("Warning: this browser is version %d and prints no footer; %d or later does." % (printed.pdf.browser, FOOTER_SINCE))
-        print(engine.capped(lines, "print-report"))
+        print(engine.capped([masked(line) for line in lines], "print-report"))
         if sources:
             print(sources)
         return 0
