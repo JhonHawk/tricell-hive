@@ -56,13 +56,22 @@ class CheckTextTest(unittest.TestCase):
             ("Lorem  ipsum dolor", ["Lorem ipsum"]),
             ("Total $X,XXX.XX MXN", ["$X,XXX.XX"]),
             ("Total X,XXX", ["X,XXX"]),
+            ("[Nombre completo] y [El contacto del cliente]", ["[Nombre completo]", "[El contacto del cliente]"]),
+            ("[Inserta 3 ejemplos]", ["[Inserta 3 ejemplos]"]),
         ])
 
     def test_text_that_only_looks_like_a_space_to_fill_passes(self):
         self.assert_passes(checks.PLACEHOLDER, [
             "Según el estudio [1] y [2, 3]", "dijo «haiga» [sic]", "list[Str]", "items[0]", "data[name]", "TODO el equipo",
             "XAXX010101000", "[ABC-123]", "[…]", "[x] hecho", "[ver proyecto]", "[name, setName] = useState()",
-            "app/[client]/page.tsx", "[Nombre del documento](https://example.com)", "Siglo XXX", "$1,234 XAF", "{ a }"])
+            "app/[client]/page.tsx", "[Nombre del documento](https://example.com)", "Siglo XXX", "$1,234 XAF", "{ a }",
+            "[RFC 9110]", "[version 2]", "[Contrato 45/2026]", "“[the client's own words]”"])
+
+    def test_a_character_that_turns_or_hides_text(self):
+        for text, expected in (("Son $\u202e000,1", ["U+202E RIGHT-TO-LEFT OVERRIDE"]), ("a\u2066b\u2069", ["U+2066 LEFT-TO-RIGHT ISOLATE", "U+2069 POP DIRECTIONAL ISOLATE"]),
+                               ("pagado\U000e0041", ["U+E0041 TAG LATIN CAPITAL LETTER A"]), ("co\u00adope\u200bra\ufeff \u200e(a)", [])):
+            with self.subTest(text):
+                self.assertEqual(found_in(text, checks.HIDDEN), expected)
 
     def test_a_path_of_this_machine_is_found(self):
         self.assert_found(checks.LOCAL_PATH, [
