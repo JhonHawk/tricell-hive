@@ -245,6 +245,28 @@ func TestTaskVerifierInputs(t *testing.T) {
 	if !strings.Contains(brief, "criteria") || !strings.Contains(brief, "candidate") || !strings.Contains(brief, "permitted checks") {
 		t.Error("without a plan file, the brief must identify the criteria, candidate and permitted checks")
 	}
+
+	_, verdicts, _ := strings.Cut(text, "- `not met`:")
+	omission, unavailable, _ := strings.Cut(verdicts, "- `cannot verify`:")
+	if !strings.Contains(omission, "plan or brief") || !strings.Contains(omission, "omit") || !strings.Contains(omission, "no stage") {
+		t.Error("an omitted check with no later stage must be not met for both the plan and the brief")
+	}
+	limits, _, _ := strings.Cut(unavailable, "\n")
+	if !strings.Contains(limits, "missing evidence") {
+		t.Error("missing evidence for a specified check must remain cannot verify")
+	}
+}
+
+func TestRiskyDirectActionVerification(t *testing.T) {
+	data, err := os.ReadFile("../../content/skills/hive-mode/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, action, _ := strings.Cut(string(data), "changes no repository file")
+	rule, _, _ := strings.Cut(action, "\n")
+	if !strings.Contains(rule, "risky") || !strings.Contains(rule, "../flow-build/SKILL.md") || !strings.Contains(rule, "step 3") {
+		t.Error("a risky direct action without a repository edit must use Build's task verification step")
+	}
 }
 
 func TestAgentBoundaryBlockCatchesMissingPermissions(t *testing.T) {
