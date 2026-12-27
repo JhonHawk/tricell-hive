@@ -79,6 +79,10 @@ raise the minor or the patch version.
 - `go run ./tooling/checks full` runs the Go and the Python tests at the same
   time, after `go vet`, and shows the output of each when it ends. When one
   fails, the other still ends and shows its result.
+- The tests of `create-report` that need a real browser open it once per test
+  class, instead of once for each print and each measurement. Each document
+  still gets a window and a profile of its own. The two test files that print
+  start 21 browsers instead of 423.
 - Hive's guidance is now written for Claude Opus 5.6 and OpenAI gpt-6.2-sol,
   since Claude Code resolves `opus` to Opus 5.6 and `sonnet` to Sonnet 5.6.
   Failures observed on Opus 5.6 and Sonnet 5.6 now count toward corrections.

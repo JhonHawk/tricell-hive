@@ -19,6 +19,7 @@ import unittest
 import zlib
 
 from net_log import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
+from shared_browser import open_browser
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1418,12 +1419,14 @@ DEFECTS = {
 
 
 class MeasuredDefects(Program):
-    """Documents printed and measured with the installed browser, six at a time."""
+    """Documents printed and measured with the installed browser, opened once for all of them, six at a time."""
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.real = installed_browser()
+        cls.installed = installed_browser()
+        cls.real, close = open_browser(cls.installed, cls.top)
+        cls.addClassCleanup(close)
 
     def side_by_side(self, documents):
         """Print each (text, script, variables of the environment) of `documents` and return the results by name."""
@@ -1448,6 +1451,19 @@ class MeasuredDefects(Program):
             css = path.read_text(encoding="utf-8") + "\n" + rule
         path.write_text(css, encoding="utf-8")
         return copy / "scripts/print_report.py"
+
+    def test_the_open_browser_answers_as_the_installed_one(self):
+        """shared_browser.py makes the calls of Chrome's own command, which a new version can change."""
+        far = "<p>x</p>" * 150 + DEFECTS["a figure under a state"][0]  # measuring it moves the window
+        answers = []
+        for browser in (self.installed, self.real):
+            result = self.print_it(content(ROWS + '<p>On page {{p:two}}.</p><h2 class="new-page" id="two">Two</h2>' + far, paper="a4"), browser=browser)
+            self.assertEqual(result.returncode, 5, result.stderr)
+            rejected = Path(re.search(r"The rejected PDF is at (.*)", result.stderr).group(1))
+            answers.append((result.stderr.replace(str(rejected.parent), "").replace(str(result.folder), ""),
+                            re.sub(rb"D:[^)]*|node[0-9]+", b"", rejected.read_bytes())))  # without its dates and the numbers of its nodes
+        self.assertEqual(answers[0][0], answers[1][0])
+        self.assertTrue(answers[0][1] == answers[1][1], "the PDFs differ")
 
     def test_each_defect_stops_the_delivery_with_its_measure(self):
         results = self.side_by_side({
