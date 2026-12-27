@@ -14,6 +14,7 @@ import time
 import unittest
 
 from net_log import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
+from shared_browser import open_browser
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1414,20 +1415,27 @@ class Crossing(Program):
 
 
 class RealBrowser(Program):
-    """The example printed with the installed browser."""
+    """The example and other documents printed with the installed browser, opened once for all but the network records."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.installed = program.engine.find_browser(None)
+        if cls.installed is None:
+            raise unittest.SkipTest("no Chromium-family browser on this machine: the printed PDFs were not checked")
+        cls.real, close = open_browser(cls.installed, cls.top)
+        cls.addClassCleanup(close)
 
     def test_the_example_prints_on_both_papers_and_reaches_no_remote_host(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the printed PDFs were not checked")
         logs = self.new_folder()
-        browser = self.browser_script("recorded-browser", RECORDED_BROWSER)
+        recorded = self.browser_script("recorded-browser", RECORDED_BROWSER)
         text = EXAMPLE.read_text(encoding="utf-8") + (
             "\n## Notes\n\n![logo](http://tracker.example/logo.png) <img src=\"http://tracker.example/pixel.png\"> [site](https://example.com/a)\n")
-        for paper, size in (("letter", (612, 792)), ("a4", (595, 842))):
+        # What the page asks of the network does not depend on its paper: one of the two is recorded.
+        for paper, size, browser in (("letter", (612, 792), recorded), ("a4", (595, 842), self.real)):
             with self.subTest(paper):
                 result = self.print_it(text, "--paper", paper, browser=browser, themes=THEMES,
-                                       REAL_BROWSER=real, NET_LOGS=str(logs))
+                                       REAL_BROWSER=self.installed, NET_LOGS=str(logs))
                 self.assertEqual(0, result.returncode, result.stderr)
                 for name in ("doc.pdf", "doc-annexes.pdf"):
                     pdf = program.engine.read_pdf(result.folder / name)
@@ -1441,12 +1449,11 @@ class RealBrowser(Program):
                              {json.dumps(proxy) for proxy in proxy_configs(log)})
 
     def test_the_pdfs_carry_the_whole_text_and_keep_a_short_cell_on_one_line(self):
-        real = program.engine.find_browser(None)
-        if real is None or not shutil.which("pdftotext"):
-            self.skipTest("no Chromium-family browser or no pdftotext on this machine: the text of the PDFs was not checked")
+        if not shutil.which("pdftotext"):
+            self.skipTest("no pdftotext on this machine: the text of the PDFs was not checked")
         days = "returns an order within 30 days"
         long = SAMPLE.replace(days, days + ", with its receipt and in the box it came in" * 6)  # it takes room from the short cells
-        result = self.print_it(long, browser=real)
+        result = self.print_it(long, browser=self.real)
         self.assertEqual(0, result.returncode, result.stderr)
         said = lambda *options: [subprocess.run(["pdftotext", *options, str(result.folder / name), "-"], capture_output=True, text=True).stdout
                                  for name in ("doc.pdf", "doc-annexes.pdf")]
@@ -1459,11 +1466,10 @@ class RealBrowser(Program):
             self.assertIn(value, said("-layout")[1])
 
     def test_the_address_of_a_link_prints_once_where_its_text_is_whole(self):
-        real = program.engine.find_browser(None)
-        if real is None or not shutil.which("pdftotext"):
-            self.skipTest("no Chromium-family browser or no pdftotext on this machine: the addresses were not looked for")
+        if not shutil.which("pdftotext"):
+            self.skipTest("no pdftotext on this machine: the addresses were not looked for")
         text = "See [the law](https://example.com/law) and [example.com/fee](https://example.com/fee)."
-        result = self.print_it(requirements(rule("R1", text=text).replace("Ana, 2026-01-02", "[the minutes](https://example.com/minutes)")), browser=real)
+        result = self.print_it(requirements(rule("R1", text=text).replace("Ana, 2026-01-02", "[the minutes](https://example.com/minutes)")), browser=self.real)
         self.assertEqual("", result.stderr)
         main, annexes = ["".join(subprocess.run(["pdftotext", str(result.folder / name), "-"], capture_output=True, text=True).stdout.split())
                          for name in ("doc.pdf", "doc-annexes.pdf")]
@@ -1472,9 +1478,6 @@ class RealBrowser(Program):
         self.assertIn("theminutes(https://example.com/minutes)", annexes)
 
     def test_the_page_of_each_area_prints_whatever_its_texts(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
         word = "Incomprehensibilities" * 3
         texts = requirements("".join(rule("R%d" % at, "to decide (%s answers)" % (word if at % 2 else "the lawyer, with the board"), priority="P0") for at in range(1, 14)))
         themes = {"themes": [{"name": word if at == 1 else "Theme number %d of the document" % at, "sections": [{"name": "a", "rules": "R%d" % at}]} for at in range(1, 14)]}
@@ -1485,7 +1488,7 @@ class RealBrowser(Program):
                 with self.subTest(name, paper=paper):
                     folder = self.new_folder()
                     (folder / "links.json").write_text(json.dumps(links), encoding="utf-8")
-                    result = self.print_it(text, "--links", folder / "links.json", "--paper", paper, browser=real, themes=groups)
+                    result = self.print_it(text, "--links", folder / "links.json", "--paper", paper, browser=self.real, themes=groups)
                     self.assertEqual([], result.stderr.split("\n")[:-1])
                     printed = program.engine.read_pdf(result.folder / "doc.pdf")
                     targets = printed.targets
@@ -1494,9 +1497,6 @@ class RealBrowser(Program):
                     self.assertEqual(name != "the example", "what each area lacks takes more than one page" in result.stdout)
 
     def test_a_wide_table_always_fits_and_breaks_words_only_when_it_must(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
         words = "infrastructure authentication administration configuration documentation notifications approximately synchronization".split()
         table = lambda cells: "| %s |\n|%s\n| %s |" % (" | ".join(cells), "---|" * len(cells), " | ".join(cells))
         long = lambda count: ["Incomprehensibilities" * 2] * count
@@ -1505,18 +1505,17 @@ class RealBrowser(Program):
         # Twice in each table: those of 4 and 6 columns, that of the whole width and, on the wider paper, that of 8 columns.
         for paper, whole in (("letter", 8), ("a4", 6)):
             with self.subTest(paper):
-                result = self.print_it(text, "--paper", paper, browser=real)
+                result = self.print_it(text, "--paper", paper, browser=self.real)
                 self.assertEqual("", result.stderr)
                 if shutil.which("pdftotext"):
                     printed = subprocess.run(["pdftotext", str(result.folder / "doc.pdf"), "-"], capture_output=True, text=True).stdout
                     self.assertGreaterEqual(len(re.findall(r"\binfrastructure\b", printed)), whole)
 
     def test_the_codes_of_the_annexes_stand_on_the_line_of_their_text(self):
-        real = program.engine.find_browser(None)
-        if real is None or not shutil.which("pdftotext"):
-            self.skipTest("no Chromium-family browser or no pdftotext on this machine: the lines were not measured")
+        if not shutil.which("pdftotext"):
+            self.skipTest("no pdftotext on this machine: the lines were not measured")
         text = requirements(rule("R1").replace("Source: ", "Source: Zoe (a long remark that goes to the annex); ") + rule("R2", "cancelled in version 2, replaced by R1", text="Gone."))
-        result = self.print_it(text, browser=real)
+        result = self.print_it(text, browser=self.real)
         self.assertEqual("", result.stderr)
         boxes = subprocess.run(["pdftotext", "-bbox", str(result.folder / "doc-annexes.pdf"), "-"], capture_output=True, text=True).stdout
         lines = {}
@@ -1529,23 +1528,17 @@ class RealBrowser(Program):
                 self.assertLess(min(abs(at - line) for left, at in lines[code] if left < 60), .2)
 
     def test_the_message_of_a_defect_names_the_line_of_its_block(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
         text = requirements(rule("R1", text="First.\n\n| a | b |\n|---|---|\n| 1 | 2 |"))
-        result = self.print_it(text, browser=real, skill=self.changed_skill(".entry-text table{ width:400mm; }"))
+        result = self.print_it(text, browser=self.real, skill=self.changed_skill(".entry-text table{ width:400mm; }"))
         self.assertEqual(5, result.returncode)
         self.assertRegex(result.stderr, "line 10, ")
 
     def test_the_problem_starts_a_page_when_the_contents_fill_most_of_theirs(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the pages were not checked")
         for sections, pages in ((2, 0), (100, 1)):
             with self.subTest(sections=sections):
                 text = requirements("".join(rule("R%d" % at) for at in range(1, sections + 1)), before="## Problem\n\nIt is slow.\n")
                 themes = {"themes": [{"name": "A", "sections": [{"name": "Section %d" % at, "rules": "R%d" % at} for at in range(1, sections + 1)]}]}
-                result = self.print_it(text, browser=real, themes=themes)
+                result = self.print_it(text, browser=self.real, themes=themes)
                 self.assertEqual(0, result.returncode, result.stderr)
                 targets = program.engine.read_pdf(result.folder / "doc.pdf").targets
                 self.assertEqual(pages, targets["problem"][0] - targets["opening"][0])
@@ -1561,9 +1554,6 @@ class RealBrowser(Program):
         return skill
 
     def test_a_defect_of_the_look_stops_the_delivery(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
         name = "A theme with a name so long that it needs more than one line of its band"
         text = requirements(rule("R1", text="One.") + rule("R2", text="- a\n- b") + rule("R3", text="Three."))
         themes = {"themes": [{"name": name, "sections": [{"name": "a", "rules": "R1-R3"}]}]}
@@ -1572,16 +1562,13 @@ class RealBrowser(Program):
                 ("a text out of its column", "#R1 .entry-text{ padding-left:6px; }", ("alignment of a column", "line 6, ")),
                 ("a list out of its column", "#R2 ul{ margin-left:6px; }", ("alignment of a column", "in column 2 of its rows"))):
             with self.subTest(case):
-                result = self.print_it(text, browser=real, themes=themes, skill=self.changed_skill(style))
+                result = self.print_it(text, browser=self.real, themes=themes, skill=self.changed_skill(style))
                 self.assertEqual(5, result.returncode, result.stdout + result.stderr)
                 for part in said:
                     self.assertIn(part, result.stderr)
                 self.assertEqual([], self.pdfs(result.folder))
 
     def test_what_an_owner_may_write_never_stops_the_delivery(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
         word = "Incomprehensibilities" * 4
         texts = ("- one\n- two", "1. one\n2. two", "> quoted", "```\ncode\n```", "| a | b |\n|---|---|\n| 1 | 2 |", "#### A heading\n\nText.", word + " 漢.", "One.", "One.", "A longer text.")
         sources = {7: word * 2, 8: word * 2, 9: "Luis", 10: "Eva"}
@@ -1592,14 +1579,11 @@ class RealBrowser(Program):
         themes = {"themes": [{"name": word, "sections": [{"name": word, "rules": "R1-R6"}, {"name": "b", "rules": "R7, R8"}, {"name": "c", "rules": "R9, R10"}]}]}
         for paper in ("letter", "a4"):
             with self.subTest(paper):
-                result = self.print_it(text, "--paper", paper, browser=real, themes=themes)
+                result = self.print_it(text, "--paper", paper, browser=self.real, themes=themes)
                 self.assertEqual((0, ""), (result.returncode, result.stderr))
                 self.assertIn("U+6F22", result.stdout)
 
     def test_tables_share_their_edges_and_no_text_is_too_small(self):
-        real = program.engine.find_browser(None)
-        if real is None:
-            self.skipTest("no Chromium-family browser on this machine: the page was not measured")
         text = EXAMPLE.read_text(encoding="utf-8")
         text = re.sub(r"(?ms)^\|.*?\n\n", "- **O1.** Bookings without a call.\n- **O2.** Empty rooms.\n\n", text, count=1)
         page = self.print_it(text, themes=THEMES).pages["main"]
@@ -1615,7 +1599,7 @@ class RealBrowser(Program):
         page = re.sub(r"<meta[^>]*Content-Security-Policy[^>]*>", "", page, flags=re.I).replace("</body>", script)
         folder = self.new_folder()
         (folder / "page.html").write_text(page, encoding="utf-8")
-        result = subprocess.run([real, "--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-background-networking",
+        result = subprocess.run([self.real, "--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-background-networking",
                                  "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--disable-component-update", "--window-size=1000,1000",
                                  "--user-data-dir=%s" % (folder / "profile"), "--dump-dom", (folder / "page.html").as_uri()], capture_output=True, text=True)
         measured = json.loads(html.unescape(result.stdout.split("MEASURED")[1]))
