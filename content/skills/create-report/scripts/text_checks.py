@@ -254,15 +254,15 @@ def woff_table(font, name):
 
 
 def mapped(cmap):
-    """The code points a cmap table gives a glyph to, in the two formats that fonts use for Unicode."""
-    found = set()
+    """The glyph that a cmap table gives to each code point, in the two formats that fonts use for Unicode."""
+    found = {}
     for number in range(struct.unpack_from(">H", cmap, 2)[0]):
         table = cmap[struct.unpack_from(">L", cmap, 8 + 8 * number)[0]:]
         kind = struct.unpack_from(">H", table)[0]
         if kind == 12:
             for group in range(struct.unpack_from(">L", table, 12)[0]):
                 first, last, glyph = struct.unpack_from(">LLL", table, 16 + 12 * group)
-                found.update(range(first if glyph else first + 1, last + 1))
+                found.update((code, glyph + code - first) for code in range(first if glyph else first + 1, last + 1))
         elif kind == 4:
             count = struct.unpack_from(">H", table, 6)[0] // 2
             ends, starts, deltas, offsets = (struct.unpack_from(">%dH" % count, table, 14 + skip + 2 * count * column)
@@ -272,8 +272,9 @@ def mapped(cmap):
                 for code in range(first, last + 1):
                     glyph = code if not offset else struct.unpack_from(">H", table, row + 2 * (code - first))[0]
                     if glyph and (glyph + delta) & 0xFFFF:
-                        found.add(code)
-    return found - {0xFFFF}
+                        found[code] = (glyph + delta) & 0xFFFF
+    found.pop(0xFFFF, None)
+    return found
 
 
 @functools.lru_cache(maxsize=1)
@@ -283,7 +284,7 @@ def font_coverage():
     for family, data in FACE.findall(FONTS.read_text(encoding="utf-8")):
         if family not in families:
             families.append(family)
-        codes |= mapped(woff_table(base64.b64decode(urllib.parse.unquote(data)), b"cmap"))
+        codes.update(mapped(woff_table(base64.b64decode(urllib.parse.unquote(data)), b"cmap")))
     return families, frozenset(map(chr, codes))
 
 

@@ -33,7 +33,7 @@ def cancelled_rules(layout):
             beside.append(layout.inline(layout.dated(rule.verdict[0].upper() + rule.verdict[1:])))
         if rule.state_rest:
             beside.append(layout.inline(rule.state_rest))
-        rows.append('<tr id="%s"%s><td class="code">%s</td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
+        rows.append('<tr id="%s"%s><td><span class="code">%s</span></td><td>%s%s</td><td>%s</td><td>%s</td></tr>' % (
             rule.key, layout.at(rule.line), rule.code, layout.rule_text(rule), '<p class="beside">%s</p>' % " · ".join(beside) if beside else "",
             html.escape(rule.cancelled_in), layout.codes(rule.replaced_by) if rule.replaced_by else labels["noReplacement"]))
     return '<table class="cancelled-rules"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody></table>' % (
@@ -46,7 +46,7 @@ def provenance(layout):
     for rule in (rule for theme in layout.themes for section in theme.sections for rule in section.rules):
         compared = rule.verdict if rule.verdict_kind != "not-checked" else rule.verdict_rest
         if compared or layout.source(rule) != layout.short_source(rule):
-            rows.append('<tr%s><td class="code">%s</td><td>%s</td><td>%s</td></tr>' % (
+            rows.append('<tr%s><td><span class="code">%s</span></td><td>%s</td><td>%s</td></tr>' % (
                 layout.at(rule.line), rule.code, layout.inline(layout.dated(layout.source(rule))),
                 layout.inline(layout.dated(compared[:1].upper() + compared[1:]))))
     note = '<p class="note">%s</p>' % labels["provenanceNote"] if len(rows) < len(layout.live) else ""

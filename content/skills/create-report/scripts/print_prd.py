@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Print a requirement document in PRD format, written in Markdown, as two PDFs.
 
-    print_prd.py <prd.md> [--themes FILE] [--brand NAME] [--out FOLDER] [--paper letter|a4]
-                 [--forbid TERM…] [--browser PATH]
+    print_prd.py <prd.md> [--themes FILE] [--links FILE] [--brand NAME] [--out FOLDER]
+                 [--paper letter|a4] [--forbid TERM…] [--browser PATH]
 
 It writes <name>.pdf, with the live rules by theme, and <name>-annexes.pdf, with the cancelled rules, where
 each rule comes from, the version history and every text the format does not name. The themes come from
-<name>.themes.json, beside the Markdown, unless --themes names another file. Standard library only; installs
-nothing.
+<name>.themes.json, beside the Markdown, unless --themes names another file. With --links, the JSON file of the
+tickets and designs that cite the rules, <name>.pdf gains a page of what each area lacks. Standard library only;
+installs nothing.
 
-prd_reader.py turns the Markdown into data, prd_layout.py and prd_annexes.py the data into markup, and this file
-prints it. The Markdown is untrusted: every character of it is escaped, and the page carries a content policy
-that forbids scripts and network loads.
+prd_reader.py turns the Markdown into data and prd_links.py the links; prd_layout.py, prd_annexes.py and
+prd_crossing.py turn the data into markup, and this file prints it. The Markdown and the texts of the links are
+untrusted: every character of them is escaped, and the page carries a content policy that forbids scripts and
+network loads.
 
 prd_checks.py looks for each text of the Markdown in the two pages, and one that is in neither goes whole to the
 last annex. A private term or a path of this machine stops the run before the browser opens. Then both pages are
@@ -19,7 +21,7 @@ measured in the browser (page_checks.mjs) and the PDFs are read: typefaces, book
 these findings stops the delivery. Long blocks, spaces left to fill and characters without a typeface belong to
 the owner of the document: they print, and are only listed.
 
-Exit codes: 0 both PDFs written · 2 usage, unreadable file, or themes or brand that cannot be used · 3 no
+Exit codes: 0 both PDFs written · 2 usage, unreadable file, or themes, links or brand that cannot be used · 3 no
 browser found · 4 the browser failed, while printing or measuring, or a file could not be written · 5 a check
 failed. After 3 and 4 the printable pages are left beside the Markdown, as <name>.print.html and
 <name>-annexes.print.html. After 5, PDFs that were printed stay in the temporary folder the message names. Except
@@ -52,12 +54,14 @@ def sibling(name):
 
 checks, brands = sibling("prd_checks"), sibling("brand_profile")
 layouts, reader, text_checks = checks.layouts, checks.reader, checks.text_checks
+links = layouts.links
 report, engine = layouts.report, layouts.engine
 
 LEAST_USED = 0.25  # of the height of its last page, for a part that takes more than one
 MARGINS = (15 * 72 / 25.4, 16 * 72 / 25.4)  # points above and below the text, as in base.css
 MOST_PASSES = 4  # to settle the page numbers
 STOPPING = {text_checks.PRIVATE_TERM, text_checks.LOCAL_PATH}  # any other finding of the text depends on its owner and is only listed
+PAST_FIRST_PAGE = {"cover": "what is left to decide goes past the first page", "crossing": "what each area lacks takes more than one page"}
 LISTED_LIMIT = 2500  # bytes of the default output for what is only listed
 
 
@@ -183,14 +187,30 @@ def refuse(head, findings):
     return 5
 
 
-def read_text(path):
+def read_text(path, limit=None):
+    """The text of a file of the user, of `limit` bytes or fewer. Raise ValueError."""
     try:
-        return path.read_bytes().decode("utf-8-sig")
+        with path.open("rb") as file:
+            content = file.read(-1 if limit is None else limit + 1)
+        if limit is not None and len(content) > limit:
+            raise ValueError("cannot read %s: it has more than %d bytes" % (path, limit))
+        return content.decode("utf-8-sig")
     except (OSError, UnicodeDecodeError) as error:
         raise ValueError("cannot read %s: %s" % (path, getattr(error, "strerror", None) or "it is not UTF-8 text")) from error
 
 
-def summary(prd, layout, loose, unplaced, booklets, results, pdfs, paper):
+def ignored_links(layout):
+    """What the tickets and designs cite and does not count, a line for each one."""
+    by_item = {}
+    for name, text in layout.links.ignored if layout.links else ():
+        by_item.setdefault(name, []).append(text)
+    if not by_item:
+        return []
+    return ["what the links cite and was not counted:"] + ["  %s: %s" % (report.shown(name), "; ".join(report.shown(text, 90) for text in texts))
+                                                         for name, texts in by_item.items()]
+
+
+def summary(prd, layout, loose, cancelled, unplaced, booklets, results, pdfs, paper):
     """What the run did: a line per PDF, then only what the reader of the output must know."""
     lines = []
     for booklet, result, pdf in zip(booklets, results, pdfs):
@@ -200,8 +220,7 @@ def summary(prd, layout, loose, unplaced, booklets, results, pdfs, paper):
         tight = ["%s %d" % (names[key], level) for key, level in result.levels.items() if level]
         if tight:
             lines.append("  tighter spacing, 1 to %d: %s" % (engine.TIGHTEST, "; ".join(tight)))
-        if first_pages & set(result.unhelped):
-            lines.append("  what is left to decide goes past the first page at any spacing")
+        lines += ["  %s at any spacing" % PAST_FIRST_PAGE[key] for key in result.unhelped if key in first_pages]
         nearly_empty = [names[key] for key in result.unhelped if key not in first_pages]
         if nearly_empty:
             lines.append("  the last page stays nearly empty at any spacing: %s" % "; ".join(nearly_empty))
@@ -212,6 +231,12 @@ def summary(prd, layout, loose, unplaced, booklets, results, pdfs, paper):
     if loose:
         lines.append("%d live rule%s in no theme, in the last chapter: %s" % (
             len(loose), "" if len(loose) == 1 else "s", layouts.runs([rule.number for rule in loose], "to")))
+    if cancelled:
+        lines.append("cancelled rules that the themes name, only in the annexes: %s" % layouts.runs(cancelled, "to"))
+    lines += ignored_links(layout)
+    if prd.empty:
+        lines.append("not printed, for they have nothing under them: %s" % "; ".join(
+            "line %d “%s”" % (block.line, report.shown(reader.heading_of(block)[1])) for block in prd.empty))
     if unplaced:
         lines.append("%d text%s without a place in the format, whole in the last annex:" % (len(unplaced), "" if len(unplaced) == 1 else "s"))
         lines += ["  line %d: %s" % (block.line, report.shown(block.text)) for block in unplaced]
@@ -230,6 +255,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Print a requirement document in PRD format as two PDFs with an installed browser.")
     parser.add_argument("markdown", help="the requirement document, in Markdown")
     parser.add_argument("--themes", help="the JSON file that groups the rules (default: <name>.themes.json beside the Markdown, when it exists)")
+    parser.add_argument("--links", help="the JSON file of the tickets and designs that cite the rules; adds the page of what each area lacks")
     parser.add_argument("--brand", help="the name of a brand profile")
     parser.add_argument("--out", help="the folder to write both PDFs in (default: beside the Markdown)")
     parser.add_argument("--paper", choices=sorted(engine.PAPERS), default="letter", help="paper size (default: letter)")
@@ -257,9 +283,10 @@ def main(argv=None):
         brand = brands.read_profile(args.brand) if args.brand is not None else None
         terms += [("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else [], 1)]
         prd = reader.read_prd(read_text(source), source.stem)
-        themes, loose = (reader.read_themes(read_text(themes_file), str(themes_file), prd.rules) if themes_file
-                         else (reader.headed_themes(prd), []))
-    except reader.ThemesError as error:  # it quotes the file
+        themes, loose, cancelled = (reader.read_themes(read_text(themes_file), str(themes_file), prd.rules) if themes_file
+                                    else reader.Themes(reader.headed_themes(prd), [], []))
+        linked = links.read_links(read_text(Path(args.links), links.SIZE_LIMIT), args.links, prd.rules, themes if themes_file else None) if args.links is not None else None
+    except reader.InputError as error:  # it quotes the file
         fail(*text_checks.masked(str(error), terms).split("\n"))
         return 2
     except (ValueError, brands.ProfileError) as error:
@@ -267,14 +294,14 @@ def main(argv=None):
         return 2
 
     pdfs = [folder / (source.stem + ending) for ending in (".pdf", "-annexes.pdf")]
-    layout = layouts.Layout(prd, themes, loose, brand, [pdf.name for pdf in pdfs], args.paper)
+    layout = layouts.Layout(prd, themes, loose, brand, [pdf.name for pdf in pdfs], args.paper, linked)
     annexes, listed = layout.annexes(prd.unplaced)
     missing = [block for block in checks.not_printed(prd, layout, (layout.main([]), annexes)) if block not in prd.unplaced]
     unplaced = sorted(prd.unplaced + missing)
     if missing:
         annexes, listed = layout.annexes(unplaced)
     main_with = lambda numbers: layout.main([(name, str(numbers.get(key, "?"))) for name, key in listed])
-    texts = checks.passages(prd, layout, (main_with({}), annexes), source.stem, themes if themes_file else [])
+    texts = checks.passages(prd, layout, (main_with({}), annexes), source.stem, themes if themes_file else [], linked)
     text_findings = checks.text_findings(texts, terms)
     stopped = [finding for finding in text_findings if finding.check in STOPPING]
     if stopped:
@@ -325,7 +352,9 @@ def main(argv=None):
         except OSError as error:
             return leave_pages("cannot write %s: %s" % (error.filename or folder, error.strerror or error), 4)
         note = owners_text(listed_only)
-        print(engine.capped(summary(prd, layout, loose, unplaced, (book, annexes), (first, second), pdfs, args.paper), "print-prd",
+        old = [str(path) for path in fallbacks if path.exists()]
+        print(engine.capped(summary(prd, layout, loose, cancelled, unplaced, (book, annexes), (first, second), pdfs, args.paper) + (
+            ["still there from an earlier run: %s" % " and ".join(old)] if old else []), "print-prd",
                             engine.OUTPUT_LIMIT - (engine.text_size([note]) if note else 0)))
         if note:
             print(note)

@@ -1,6 +1,7 @@
 """Turn a requirement document read by prd_reader.py into the markup of its two PDFs.
 
-prd_annexes.py writes what each annex holds, with the pieces of the layout here.
+prd_annexes.py writes what each annex holds and prd_crossing.py the page of what each area lacks, with the pieces of
+the layout here.
 
 Standard library only; it reads the assets of the skill and prints nothing. Every text of the document goes
 through `inline` or `whole`, which escape it. A page number is not known until the browser prints, so the
@@ -11,6 +12,7 @@ from every document.
 import html
 import json
 import re
+import textwrap
 from collections import Counter
 from pathlib import Path
 from typing import Callable, List, NamedTuple
@@ -32,9 +34,13 @@ def sibling(name):
     return module
 
 
-reader = sibling("prd_reader")
+links = sibling("prd_links")
+reader = links.reader
 report = sibling("print_report")
 annexes = sibling("prd_annexes")
+crossing = sibling("prd_crossing")
+tables = sibling("prd_tables")
+letters = sibling("letter_widths")
 engine, markdown = report.engine, reader.markdown
 
 FORMAT = "prd-document"
@@ -47,13 +53,13 @@ LONG_RULE, LONG_TEXT = 60, 45  # words: a longer paragraph goes one sentence per
 FEWEST_SENTENCES = 3
 CHANGE_WORDS = 45  # of an entry of “What changed”; the annexes hold it whole
 LONG_ASIDE = 16  # characters: a longer parenthesis of a source goes to the annexes
-FOOTER_TEXT = 60  # characters of a name in the margin of the page
+CHAPTER_NAME, VERSION = 60, 35  # millimeters that the name of a chapter and the version may take at the foot of a page
+EDGE, GAP = 17, 6  # millimeters beside the text of a page, and between two texts of its foot
 
 HEIGHTS = {"letter": 279.4, "a4": 297}  # millimeters
 TAB_TOP, TAB_HEIGHT, TAB_STEP = 52, 11, 11.4  # millimeters
 PAGE_BOTTOM = 16
 
-LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)")
 ISO_DATE = re.compile(r"(?<![\w/-])([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(?![\w/-])")
 CODE = re.compile(r"\bR([0-9]+)\b")
 AS_WRITTEN = re.compile(r"(`[^`]+`|\]\([^)\s]*\)|https?://\S+)")  # code and addresses: a date in them is part of a name
@@ -70,6 +76,11 @@ class Part(NamedTuple):
     markup: str
     tab: str = ""  # with a tab, the part is a chapter: a band at its start and its name at the foot
     first_page: str = ""  # the id of what should end on its first page
+    banded: bool = False  # it starts with a band, as a chapter, and has no tab
+
+    @property
+    def is_chapter(self):
+        return bool(self.tab) or self.banded
 
 
 class Booklet(NamedTuple):
@@ -86,8 +97,7 @@ class Booklet(NamedTuple):
 def drop_unsafe_links(text):
     """A link that points to anything but the web or a mail address becomes its text; code stays as it is."""
     pieces = re.split(r"(`[^`]+`)", text)
-    pieces[::2] = [LINK.sub(lambda link: link.group() if markdown.SAFE_LINK.match(link.group(2)) else link.group(1), piece)
-                   for piece in pieces[::2]]
+    pieces[::2] = [markdown.linked(piece, lambda label, target, link: link if markdown.SAFE_LINK.match(target) else label) for piece in pieces[::2]]
     return "".join(pieces)
 
 
@@ -103,13 +113,9 @@ def runs(numbers, to):
     return ", ".join(out)
 
 
-def clipped(text):
-    return text if len(text) <= FOOTER_TEXT else text[:FOOTER_TEXT - 1].rstrip() + "…"
-
-
 def plain(title):
     """A title where nothing but text can stand, such as the margin of a page: its links and marks become their text."""
-    return LINK.sub(r"\1", title).replace("**", "").replace("`", "")
+    return markdown.linked(title, lambda label, target, link: label).replace("**", "").replace("`", "")
 
 
 def capital(text):
@@ -122,10 +128,10 @@ def letter(at):
 
 
 class Layout:
-    """The two PDFs of one document. `files` are their names, the main one first."""
+    """The two PDFs of one document. `files` are their names, the main one first, and `linked_to` its links, when they were given."""
 
-    def __init__(self, prd, themes, loose, brand, files, paper):
-        self.prd, self.brand, self.files, self.paper = prd, brand, files, paper
+    def __init__(self, prd, themes, loose, brand, files, paper, linked_to=None):
+        self.prd, self.brand, self.files, self.paper, self.links = prd, brand, files, paper, linked_to
         self.labels = LANGUAGES[prd.lang]["prd"]
         self.live = [rule for rule in prd.rules if rule.kind != "cancelled"]
         self.cancelled = [rule for rule in prd.rules if rule.kind == "cancelled"]
@@ -191,6 +197,7 @@ class Layout:
                 at += 1
         markup = re.sub(r"<(/?)h([1-6])>", lambda tag: "<%sh%d>" % (tag.group(1), min(max(int(tag.group(2)), 3), 4)),
                         markdown.convert("\n".join(out)))
+        markup = tables.fitted(markup, letters.ems)
         markup = self.link_codes(ITEM_MARK.sub(r"\1\2>", markup))
         return FIRST_TAG.sub(lambda tag: tag.group() + self.at(line), markup, count=1)
 
@@ -240,7 +247,7 @@ class Layout:
         return "".join(out)
 
     def rule_text(self, rule, lead=False):
-        return self.whole(rule.text, LONG_RULE, lead)
+        return self.whole(rule.body, LONG_RULE, lead)
 
     def item_text(self, item):
         """The text of an item, its bold start included."""
@@ -372,6 +379,17 @@ class Layout:
         order = lambda version: [int(part) for part in version.number.split(".") if part] or [0]
         return max(versions, key=order) if len(self.prd.versions) > 1 and versions else None
 
+    @staticmethod
+    def first_words(texts, words):
+        """The first texts that fit in the room of a change after `words` of them; the first one of all always does."""
+        kept = []
+        for text in texts:
+            words += len(text.split())
+            if words > CHANGE_WORDS and (kept or words > len(text.split())):
+                break
+            kept.append(text)
+        return kept
+
     def changes(self):
         latest = self.latest()
         if latest is None:
@@ -380,10 +398,12 @@ class Layout:
         for change in latest.changes:
             found = CHANGE_KIND.match(change)
             kind, text = found.groups() if found else ("", re.sub(r"^[-*+]\s+", "", change))
-            parts, kept = reader.sentences(reader.flat(text)), []
-            while parts and (not kept or len(" ".join(kept + parts[:1]).split()) <= CHANGE_WORDS):
-                kept.append(parts.pop(0))
-            rows.append("<li%s>%s%s</li>" % (self.at(latest.line), "<b>%s:</b> " % self.inline(self.dated(kind)) if kind else "", self.inline(self.dated(" ".join(kept)))))
+            own, _, nested = text.partition("\n") if change.startswith(tuple("-*+")) else (reader.flat(text), "", "")
+            parts, under = reader.sentences(reader.flat(own)), reader.blocks(textwrap.dedent(nested).split("\n"), 1)
+            kept = self.first_words(parts, 0)
+            below = self.first_words([block.text for block in under], len(" ".join(kept).split())) if len(kept) == len(parts) else []
+            rows.append("<li%s>%s%s%s</li>" % (self.at(latest.line), "<b>%s:</b> " % self.inline(self.dated(kind)) if kind else "",
+                                               self.inline(self.dated(" ".join(kept))), self.convert(self.dated(reader.join(under[:len(below)])))))
         name = self.label("changed", number=latest.number) if latest.number else self.labels["changedLatest"]
         return '%s<ul>%s</ul><p class="note">%s</p>' % (
             self.heading(name, "changes"), "".join(rows),
@@ -407,11 +427,14 @@ class Layout:
             lines = [line(section.name, "\x02%s\x03" % self.section_key(at, spot), self.section_key(at, spot))
                      for spot, section in enumerate(theme.sections) if section.name] if len(theme.sections) > 1 else []
             groups.append(self.contents_group(head, lines))
-        groups.append(self.contents_group('<p class="contents-theme plain"><span>%s</span></p>' % self.labels["restOfDocument"],
-                                          [line(name, "\x02%s\x03" % key, key) for key, name in rest]))
+        if rest:
+            groups.append(self.contents_group('<p class="contents-theme plain"><span>%s</span></p>' % self.labels["restOfDocument"],
+                                              [line(name, "\x02%s\x03" % key, key) for key, name in rest]))
         if annexes:
             groups.append(self.contents_group('<p class="contents-theme plain"><span>%s</span></p>' % html.escape(
                 self.label("inAnnexes", file=self.files[1])), [line(name, page) for name, page in annexes]))
+        if not groups:
+            return ""
         legend = "".join('<i class="%s"></i> %s' % (name, name) for name in ("P0", "P1", "P2") if any(rule.priority == name for rule in self.live))
         return self.heading(self.labels["contents"], "contents") + (
             '<p class="note bar-legend">%s %s</p>' % (self.labels["contentsNote"], legend) if self.live else "") + (
@@ -586,10 +609,20 @@ class Layout:
                 classes="" if coded else "no-code", line=item.line) for item in groups[at]]
         return "".join(out) + self.untested()
 
+    def tested(self):
+        """The rules a criterion cites, in its parenthesis or in its text."""
+        return {number for item in self.prd.criteria for number in list(item.refs) + reader.cited(self.item_text(item), self.numbers)}
+
+    def crossing(self, listed_annexes):
+        """What each area lacks, by theme."""
+        deciders = {number: question.who for question in self.prd.questions for number in question.holds}
+        deciders.update((rule.number, rule.who) for rule in self.live if rule.who)
+        rows = links.rows(self.themes, self.links, self.tested(), deciders)
+        silent = [(plain(theme), number) for theme, number in self.links.tickets.silent] if self.links.tickets else []
+        return crossing.page(self, rows, links.total(rows), silent, [name for name, _ in listed_annexes])
+
     def untested(self):
-        tested = {number for item in self.prd.criteria
-                  for number in list(item.refs) + reader.cited(self.item_text(item), self.numbers)}
-        missing = sorted(self.numbers - tested)
+        missing = sorted(self.numbers - self.tested())
         if not missing:
             return ""
         rows = []
@@ -629,6 +662,7 @@ class Layout:
         """The main PDF. `listed_annexes` are the names of the annexes and their pages in the other one."""
         labels, prd = self.labels, self.prd
         self.linked = self.numbers
+        areas = [Part("crossing", labels["crossing"], self.crossing(listed_annexes), first_page="end-crossing", banded=True)] if self.links and self.themes else []
         chapters = [Part("theme-%d" % (at + 1), theme.name, self.theme(at, theme), str(at + 1)) for at, theme in enumerate(self.themes)]
         rest = []
         if prd.criteria:
@@ -643,7 +677,7 @@ class Layout:
         for key, name, markup in opening:
             for found in re.findall(r'<h2 id="(goals|metrics)"[^>]*>(.*?)(?: <span|</h2>)', markup) if key == "goals" else [(key, name)] * bool(markup):
                 listed.append((found[0], html.unescape(found[1])))
-        listed += [(part.key, part.name) for part in rest if part.key == "criteria"]
+        listed += [(part.key, part.name) for part in areas + rest if part.key != "questions"]
         listed += [("untested", labels["untested"])] if rest and 'id="untested"' in rest[0].markup else []
         listed += [(part.key, part.name) for part in rest if part.key == "questions"]
         pending = self.pending()
@@ -651,7 +685,7 @@ class Layout:
                  Part("opening", labels["contents"], self.contents([part.key for part in chapters], listed, listed_annexes)
                       + ('<i class="part-end\x02turn:end-contents\x03" id="end-contents"></i>' if any(markup for _, _, markup in opening) else "")
                       + "".join(markup for _, _, markup in opening))]
-        return self.booklet(plain(prd.title), parts + chapters + rest)
+        return self.booklet(plain(prd.title), [part for part in parts if part.markup] + areas + chapters + rest)
 
     # The annexes. prd_annexes.py writes what each one holds.
 
@@ -685,6 +719,8 @@ class Layout:
                 turns.append(name[5:])
             elif name.startswith("line:"):
                 continue
+            elif name.startswith("pages:"):
+                targets.update(name[6:].split(","))
             elif not name.startswith("places:"):
                 targets.add(name)
             else:
@@ -693,33 +729,45 @@ class Layout:
         targets.update("end-" + part.key for part in parts)
         targets.update(part.first_page for part in parts if part.first_page)
         version = self.prd.meta.get("version")
-        footer = clipped(plain(self.prd.title)) + (" · " + self.label("version", number=clipped(version)) if version else "")
+        footer = self.footer(plain(self.prd.title), " · " + self.label("version", number=version) if version else "", parts)
         styles = [(engine.ASSETS / "prd.css").read_text(encoding="utf-8"), self.chapter_pages(parts)]
         variables = dict(self.brand.variables if self.brand else {}, code=max(
             [len(rule.code) for rule in self.prd.rules] + [len(item.code) for item in self.prd.criteria + self.prd.questions] + [3]))
 
         def page(levels, numbers, turned=(), script=""):
             body = "".join('<section id="%s" class="part %s%s">%s<i class="part-end" id="end-%s"></i></section>' % (
-                part.key, "chapter " + part.key if part.tab else part.key + "-part",
+                part.key, "chapter " + part.key if part.is_chapter else part.key + "-part",
                 " tight-%d" % levels[part.key] if levels.get(part.key) else "", part.markup, part.key) for part in parts)
             return engine.page_html(self.resolve(body, numbers, turned, bool(script)), self.prd.lang, title, footer, self.paper, FORMAT, 0,
                                     variables, sorted(targets), script, styles)
         return Booklet(title, footer, parts, sorted(targets), turns, page)
 
+    @staticmethod
+    def chapter_name(part):
+        return letters.cut(part.name, CHAPTER_NAME, 600, 8)
+
+    def footer(self, title, version, parts):
+        """The title and the version in the room that the name of a chapter leaves, in the middle of the foot, on one line."""
+        middle = max([letters.width(self.chapter_name(part), 600, 8) for part in parts if part.is_chapter] + [0])
+        version = letters.cut(version, VERSION, 500, 8)
+        room = float(engine.PAPERS[self.paper][1][:-2]) / 2 - EDGE - middle / 2 - GAP
+        return letters.cut(title, room - letters.width(version, 500, 8), 500, 8) + version
+
     def chapter_pages(self, parts):
         """The tab and the foot of each chapter. The tabs go down the edge, nearer to each other when they are many."""
-        chapters = [part for part in parts if part.tab]
+        chapters, tabs = [part for part in parts if part.is_chapter], [part for part in parts if part.tab]
         room = HEIGHTS[self.paper] - PAGE_BOTTOM - TAB_HEIGHT - TAB_TOP
-        step = min(TAB_STEP, room / max(len(chapters) - 1, 1))
+        step = min(TAB_STEP, room / max(len(tabs) - 1, 1))
         colors = dict(sibling("brand_profile").base_colors(), **(self.brand.variables if self.brand else {}))
         rules = []
-        for at, part in enumerate(chapters):
+        for part in chapters:
+            rules.append("@page %s{ margin-top:0; @bottom-center{ content:%s; font:600 8pt Figtree,Arial,sans-serif; color:%s; } } .%s{ page:%s; }" % (
+                part.key, engine.css_string(self.chapter_name(part)), colors["deep"], part.key, part.key))
+        for at, part in enumerate(tabs):
             size = {1: 13, 2: 13, 3: 10}.get(len(part.tab), 8)
-            rules.append("@page %s{ margin-top:0; @bottom-center{ content:%s; font:600 8pt Figtree,Arial,sans-serif; color:%s; } "
-                         "@right-top{ content:%s; background:%s; color:%s; font:600 %dpt Outfit,Arial,sans-serif; width:8.5mm; height:%dmm; "
-                         "margin-left:-8.5mm; margin-top:%.1fmm; text-align:center; vertical-align:middle; } } .%s{ page:%s; }" % (
-                             part.key, engine.css_string(clipped(part.name)), colors["deep"], engine.css_string(part.tab), colors["hi"],
-                             colors["deep"], size, TAB_HEIGHT, TAB_TOP + at * step, part.key, part.key))
+            rules.append("@page %s{ @right-top{ content:%s; background:%s; color:%s; font:600 %dpt Outfit,Arial,sans-serif; width:8.5mm; height:%dmm; "
+                         "margin-left:-8.5mm; margin-top:%.1fmm; text-align:center; vertical-align:middle; } }" % (
+                             part.key, engine.css_string(part.tab), colors["hi"], colors["deep"], size, TAB_HEIGHT, TAB_TOP + at * step))
         return "\n".join(rules)
 
     def resolve(self, markup, numbers=(), turned=(), with_lines=False):
@@ -732,6 +780,10 @@ class Layout:
                 return ' data-line="%s"' % name[5:] if with_lines else ""
             if name.startswith("turn:"):
                 return " page-turn" if name[5:] in turned else ""
+            if name.startswith("pages:"):
+                first, last = (str(numbers.get(key, "?")) for key in name[6:].split(","))
+                pages = self.label("pageShort", page=first) if first == last else self.label("pagesShort", first=first, last=last)
+                return html.escape(pages).replace(" ", "\u00a0")
             if not name.startswith("places:"):
                 return str(numbers.get(name, "?"))
             by_page = {}

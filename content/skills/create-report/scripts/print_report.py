@@ -64,6 +64,7 @@ def sibling(name):
 engine = sibling("print_engine")
 text_checks = sibling("text_checks")
 brand_profile = sibling("brand_profile")
+cited_rules = sibling("cited_rules")
 Finding, Passage = text_checks.Finding, text_checks.Passage
 
 FORMATS = ("quote", "status-report", "delivery-report", "audit-report", "architecture-document", "prd-document")
@@ -932,18 +933,18 @@ def pdf_findings(document, printed, goal):
 
 
 FOOTER_SINCE = 131  # the first Chromium that prints the text of the page margins
-SOURCES_LIMIT = 2500  # bytes of the default output for what the sources say
+SOURCES_LIMIT = 2500  # bytes of the default output for what the rules and the sources say
 
 
-def source_text(facts, missing):
+def source_lines(facts, missing):
     """What the sources say that the document leaves out, by kind; it informs and stops nothing."""
     if not facts:
-        return "Sources: no figure, code or date was found in them."
+        return ["Sources: no figure, code or date was found in them."]
     lines = ["Sources: %d facts read, %d not in the document. This only informs; say why each one is left out." % (len(facts), len(missing))]
     for kind in sorted({fact.kind for fact in missing}):
         those = [fact for fact in missing if fact.kind == kind]
         lines += ["%s, %d:" % (kind, len(those))] + ["  %s:%d “%s” in “%s”" % (fact.source, fact.line, shown(fact.written), shown(fact.context, 160)) for fact in those]
-    return engine.capped([masked(line) for line in lines], "print-report-sources", SOURCES_LIMIT)
+    return lines
 
 
 def say(*lines):
@@ -983,6 +984,8 @@ def main(argv=None):
     parser.add_argument("--paper", choices=sorted(engine.PAPERS), help="paper size; replaces the paper key of the file")
     parser.add_argument("--source", nargs="+", action="append", default=[], metavar="FILE",
                         help="text files the document comes from; lists their figures, codes and dates that it leaves out")
+    parser.add_argument("--rules", metavar="PRD.md",
+                        help="a requirement document in PRD format; lists the codes the content cites that it does not have or has cancelled")
     parser.add_argument("--forbid", nargs="+", action="append", default=[], metavar="TERM",
                         help="words that must not be in the document; messages name them by number and never repeat them")
     parser.add_argument("--browser", help="browser executable or command to use; skips the search")
@@ -1015,7 +1018,8 @@ def main(argv=None):
     private_terms.extend(("privateTerms, item %d" % at, term) for at, term in enumerate(brand.private_terms if brand else brand_error.private_terms if brand_error else [], 1))
     try:
         facts = text_checks.read_sources([path for paths in args.source for path in paths], private_terms) if args.source else []
-    except text_checks.SourceError as error:
+        rules = cited_rules.read(Path(args.rules), sibling("prd_reader")) if args.rules is not None else None
+    except (text_checks.SourceError, cited_rules.RulesError) as error:
         say(str(error))
         return 2
     reading = read_document(raw, source.parent, brand, brand_error)
@@ -1023,7 +1027,10 @@ def main(argv=None):
         say(*refusal(reading, source))
         return 2
     document = reading.document
-    sources = source_text(facts, text_checks.left_out(passages(document), facts)) if args.source else ""
+    texts = passages(document)
+    told = [] if rules is None else cited_rules.lines([one for one in texts if not one.place.startswith("href of ")], rules, text_checks.NOT_READ, shown)
+    told += source_lines(facts, text_checks.left_out(texts, facts)) if args.source else []
+    sources = engine.capped([masked(line) for line in told], "print-report-sources", SOURCES_LIMIT) if told else ""
     failed = file_name_findings(source, pdf) + reading.failed
     if failed:
         return refuse(["%s: %s; nothing was printed." % (source, counted(failed))], failed, sources)
@@ -1068,6 +1075,8 @@ def main(argv=None):
         lines = ["%s · %d page%s · %s · %s" % (pdf, count, "" if count == 1 else "s", paper, spacing(printed.level))]
         if printed.pdf.browser is not None and printed.pdf.browser < FOOTER_SINCE:
             lines.append("Warning: this browser is version %d and prints no footer; %d or later does." % (printed.pdf.browser, FOOTER_SINCE))
+        if fallback.exists():
+            lines.append("still there from an earlier run: %s" % fallback)
         print(engine.capped([masked(line) for line in lines], "print-report"))
         if sources:
             print(sources)

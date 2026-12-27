@@ -34,6 +34,8 @@ Passage = text_checks.Passage
 WORD = re.compile(r"[^\W_]+")
 # Where the layout may take a text apart: codes, sentences, cells, and the bold start of an item.
 CUTS = re.compile(r"\bR[0-9]+\b|\*\*|[:;|()·,]|[.?!…](?=\W|$)|\n\s*(?:[-*+]|[0-9]{1,9}[.)])\s")
+# The language of a block of code, which is no text of the document.
+LANGUAGE = re.compile(r"(?m)^([\s>]*(?:(?:[-*+]|[0-9]{1,9}[.)])\s+)?(?:`{3,}|~{3,}))[^`\n]+$")
 # Words the layout writes in its own way: the labels of the format, the joints of a range and an empty verdict.
 OWN_WORDS = set("a|al|hasta|to|through|thru|and|y|e|v|source|fuente|verdict|veredicto|rules|rule|reglas|regla|answers|answer|"
                 "answered by|responde|responden|holds back|hold back|blocks|detiene|detienen|bloquea|bloquean|"
@@ -58,9 +60,9 @@ def not_printed(prd, layout, booklets):
     shown = " %s " % words(html.unescape(re.sub(r"<[^>]*>|\x02[^\x03]*\x03", " ", " ".join(part.markup for book in booklets for part in book.parts))))
     left = []
     for block in prd.pieces:
-        if block.kind in ("heading", "text") and is_heading_of_format(block):
+        if block in prd.empty or block.kind in ("heading", "text") and is_heading_of_format(block):
             continue
-        text = "\n" + re.sub(r"\]\((?:https?://|mailto:)[^)\s]*\)", "] ", layouts.drop_unsafe_links(block.text), flags=re.I)
+        text = "\n" + re.sub(r"\]\((?:https?://|mailto:)[^)\s]*\)", "] ", layouts.drop_unsafe_links(LANGUAGE.sub(r"\1", block.text)), flags=re.I)
         for piece in CUTS.split(text):
             ways = {words(piece), words(layout.dated(piece)), words(layout.dated(piece, "longDate"))}
             if words(piece) not in OWN_WORDS and words(piece) and not any(" %s " % way in shown for way in ways):
@@ -114,8 +116,8 @@ def places(prd):
     return place
 
 
-def passages(prd, layout, booklets, stem, themes):
-    """Every text of the two PDFs, once in each place. `themes` are those of their file, or nothing without one."""
+def passages(prd, layout, booklets, stem, themes, linked):
+    """Every text of the two PDFs, once in each place. `themes` and `linked` are those of their files, or nothing without one."""
     found = [Passage(0, "the name of the file", stem, False)]
     if layout.brand:
         found.append(Passage(0, "the name of the brand", layout.brand.name, False))
@@ -123,6 +125,8 @@ def passages(prd, layout, booklets, stem, themes):
         found.append(Passage(0, "the themes file, theme %d" % at, theme.name, False))
         found += [Passage(0, "the themes file, theme %d, section %d" % (at, spot), section.name, False)
                   for spot, section in enumerate(theme.sections, 1)]
+    found += [Passage(0, "the links file, the source of the %s" % kind, one.source, False)
+              for kind, one in (("tickets", linked.tickets), ("designs", linked.designs)) if one] if linked else []
     place = places(prd)
     for booklet in booklets:
         for part in booklet.parts:

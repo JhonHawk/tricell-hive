@@ -2,8 +2,8 @@
 
 Standard library only; it reads text and prints nothing. The document belongs to its owner, who may have
 left errors in it, so no error stops the reading: what the format does not name comes back in `notes`,
-`unknown` or `unplaced`, and every text is the Markdown as it was written. The themes file is written for
-the program, so any error in it raises ThemesError.
+`unknown` or `unplaced`, and every text is the Markdown as it was written. A JSON file, such as that of the
+themes, is written for the program, so any error in it raises InputError.
 """
 
 import importlib.util
@@ -65,6 +65,7 @@ class Rule(NamedTuple):
     replaced_by: Tuple[int, ...]
     state_rest: str  # what the state says and no other field holds
     text: str
+    body: List[Block]  # the same text, with the line of each block
     source: str
     verdict: str
     verdict_kind: str  # contradicts, not-checked or other
@@ -104,6 +105,13 @@ class Theme(NamedTuple):
     sections: List[Section]
 
 
+class Themes(NamedTuple):
+    """What the file of themes says of the rules."""
+    themes: List[Theme]  # with their live rules, in the order of the document
+    loose: List[Rule]  # the live rules in none
+    cancelled: List[int]  # the cancelled rules that a theme names
+
+
 class Prd(NamedTuple):
     lang: str
     title: str
@@ -121,13 +129,14 @@ class Prd(NamedTuple):
     questions: List[Item]
     versions: List[Version]
     unknown: List[Unknown]
+    empty: List[Block]  # the titles of the sections with nothing under them
     unplaced: List[Block]
     pieces: List[Block]  # every block of the document, to check that each one was printed
     lines: Dict[str, int]  # where the title, each key of `meta` and each section of the format start
 
 
-class ThemesError(Exception):
-    """What is wrong in a themes file, as one message for the user."""
+class InputError(Exception):
+    """What is wrong in a file written for the program, as one message for the user."""
 
 
 META = {"version": "version", "versión": "version", "state": "state", "status": "state", "estado": "state",
@@ -161,6 +170,7 @@ LAST_CODES = re.compile(r"\s*\(([^()]*)\)\s*(\.?)\s*$")
 SENTENCE_END = re.compile(r"(?<=[.?!…])([\"'”’»)*_]*)\s+(?=[\"'“‘«(*_`\[]*[A-ZÁÉÍÓÚÑÜ¿¡])")
 ABBREVIATIONS = set("art arts no nos núm núms num fig figs vs mr mrs ms dr dra sr sra ing lic etc min max máx mín approx aprox "
                     "ej fr frac pág págs pp inc ltd st".split())
+LAST_WORD = re.compile(r"([^\s(\[«“\"'*]*)\.$")  # of a sentence that ends in a period
 INITIALS = re.compile(r"[A-Z]|[^\W\d_]{1,2}(?:\.[^\W\d_]{1,2})+")  # C.V., e.g., a.m.
 
 
@@ -265,11 +275,10 @@ def sentences(text):
     """The sentences of a paragraph. Joined with a space they are the same text."""
     out, start = [], 0
     for end in SENTENCE_END.finditer(text):
-        piece = text[start:end.end(1)]
-        word = re.search(r"([^\s(\[«“\"'*]*)\.$", piece)
-        short = word and (word.group(1).lower() in ABBREVIATIONS or INITIALS.fullmatch(word.group(1)))
-        if not short and is_whole(piece):
-            out.append(piece.strip())
+        word = LAST_WORD.search(text, max(start, text.rfind(" ", 0, end.start())), end.start())
+        short = word and end.start(1) == end.end(1) and (word.group(1).lower() in ABBREVIATIONS or INITIALS.fullmatch(word.group(1)))
+        if not short and is_whole(text[start:end.end(1)]):
+            out.append(text[start:end.end(1)].strip())
             start = end.end()
     return out + [text[start:].strip()]
 
@@ -367,7 +376,7 @@ def read_rule(heading, found, body, key, group, known):
             text.append(block)
     verdict = own.get("verdict", "")
     kind, pattern = next(((kind, pattern) for kind, pattern in VERDICTS if pattern.match(verdict)), ("other", None))
-    return Rule(line=heading.line, code=code, number=int(number), key=key, priority=priority.upper(), text=join(text),
+    return Rule(line=heading.line, code=code, number=int(number), key=key, priority=priority.upper(), text=join(text), body=text,
                 source=own.get("source", ""), verdict=verdict, verdict_kind=kind,
                 verdict_rest=pattern.sub("", verdict) if pattern else verdict, group=group, **state)
 
@@ -478,7 +487,10 @@ def read_prd(text, stem):
              zip(starts, [block.line for block in starts[1:]] + [len(lines) + 1])]
     known_names = {name: key for key, names in prd_format.EXPECTED_SECTIONS for name in names}
     known, unknown, places = {}, [], {}
+    empty = [start for body, start, _ in parts if not body]
     for body, start, end in parts:
+        if not body:
+            continue
         key = known_names.get(normalized(heading_of(start)[1]))
         if key is None or key in known:
             unknown.append((Unknown(start.line, heading_of(start)[1], "\n".join(lines[start.line:end - 1]).strip(), body), body))
@@ -515,60 +527,97 @@ def read_prd(text, stem):
         problem=known.get("problem", []), goals=items("goals", read_item), metrics=metrics, metric_table=table,
         non_goals=items("non-goals", read_item), stories=items("user stories", read_story), rules=rules,
         criteria=items("acceptance criteria", read_criterion), questions=items("open questions", read_question),
-        versions=items("version history", read_version), unknown=[section for section, _ in unknown],
+        versions=items("version history", read_version), unknown=[section for section, _ in unknown], empty=empty,
         unplaced=sorted(unplaced), pieces=pieces, lines=places)
 
 
-# The file of themes.
+# The files written for the program.
+
+TEXT = ("text that is not empty", lambda value: isinstance(value, str) and bool(value.strip()))
+YES_OR_NO = ("true or false", lambda value: isinstance(value, bool))
+LIST = ("a list", lambda value: isinstance(value, list))
+FILLED_LIST = ("a list that is not empty", lambda value: isinstance(value, list) and bool(value))
+
+
+UNPRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
+
 
 def unique_keys(pairs):
-    """An object of the file; a key written twice would silently drop the rules of the first."""
+    """An object of a file; a key written twice would silently drop what the first holds."""
     keys = [key for key, _ in pairs]
     repeated = sorted({key for key in keys if keys.count(key) > 1})
     if repeated:
-        raise ThemesError("the key %s is repeated in one object; write it once" % ", ".join(map(json.dumps, repeated)))
+        raise InputError("the key %s is repeated in one object; write it once" % ", ".join(map(json.dumps, repeated)))
     return dict(pairs)
 
 
-def shape_problems(data):
-    """What is wrong with the keys and types of a themes file."""
-    def wrong(value, place, keys):
-        if not isinstance(value, dict):
-            return ["%s: must be an object with %s" % (place, " and ".join(keys))]
-        found = ["%s: %s is not a key; allowed: %s" % (place, json.dumps(key, ensure_ascii=False), ", ".join(keys))
-                 for key in value if key not in keys]
-        for key, kind in keys.items():
-            if not isinstance(value.get(key), kind) or not value[key] or (kind is str and not value[key].strip()):
-                found.append("%s: %s must be %s" % (place, key, "a list that is not empty" if kind is list else "text that is not empty"))
-        return found
+def unprintable(value, place):
+    """Where a text of the data holds half a character or a control character other than a space; those are the marks of the layout."""
+    if isinstance(value, str):
+        found = UNPRINTABLE.search(value)
+        return ["%s: it holds the character U+%04X, which is no text" % (place, ord(found.group()))] if found else []
+    if isinstance(value, list):
+        return [problem for at, one in enumerate(value, 1) for problem in unprintable(one, "%s, item %d" % (place, at))]
+    if isinstance(value, dict):
+        return [problem for key, one in value.items() for problem in
+                unprintable(key, "a key of %s" % (place or "the file")) or unprintable(one, "%s, %s" % (place, key) if place else key)]
+    return []
 
-    problems = wrong(data, "the file", {"themes": list})
+
+def refuse(name, problems):
+    raise InputError("\n".join(["%s cannot be used:" % name] + ["- " + problem for problem in problems]))
+
+
+def read_json(text, name):
+    """The data of a JSON file. Raise InputError."""
+    try:
+        data = json.loads(text, object_pairs_hook=unique_keys)
+        problems = unprintable(data, "")
+    except InputError as error:
+        refuse(name, [str(error)])
+    except json.JSONDecodeError as error:
+        refuse(name, ["it is not valid JSON: line %d, column %d: %s" % (error.lineno, error.colno, error.msg)])
+    except (ValueError, RecursionError):
+        refuse(name, ["it is not valid JSON"])
+    if problems:
+        refuse(name, problems)
+    return data
+
+
+def object_problems(value, place, keys, optional=()):
+    """What is wrong with an object of a file. `keys` gives what each key must be; those of `optional` may be absent."""
+    if not isinstance(value, dict):
+        return ["%s: must be an object with %s" % (place, " and ".join(keys))]
+    return ["%s: %s is not a key; allowed: %s" % (place, json.dumps(key, ensure_ascii=False), ", ".join(keys))
+            for key in value if key not in keys] + [
+        "%s: %s must be %s" % (place, key, words) for key, (words, is_right) in keys.items()
+        if (key in value or key not in optional) and not is_right(value.get(key))]
+
+
+def themes_problems(data):
+    """What is wrong with the keys and types of a themes file."""
+    problems = object_problems(data, "the file", {"themes": FILLED_LIST})
     for at, theme in enumerate(data["themes"] if not problems else [], 1):
-        problems_here = wrong(theme, "theme %d" % at, {"name": str, "sections": list})
+        problems_here = object_problems(theme, "theme %d" % at, {"name": TEXT, "sections": FILLED_LIST})
         for spot, section in enumerate(theme["sections"] if not problems_here else [], 1):
-            problems_here += wrong(section, "theme %d, section %d" % (at, spot), {"name": str, "rules": str})
+            problems_here += object_problems(section, "theme %d, section %d" % (at, spot), {"name": TEXT, "rules": TEXT})
         problems += problems_here
     return problems
 
 
-def read_themes(text, name, rules):
-    """The themes with their live rules in the order of the document, and the live rules in none. Raise ThemesError."""
-    def fail(problems):
-        raise ThemesError("\n".join(["%s cannot be used:" % name] + ["- " + problem for problem in problems]))
-
-    try:
-        data = json.loads(text, object_pairs_hook=unique_keys)
-    except ThemesError as error:
-        fail([str(error)])
-    except json.JSONDecodeError as error:
-        fail(["it is not valid JSON: line %d, column %d: %s" % (error.lineno, error.colno, error.msg)])
-    except (ValueError, RecursionError):
-        fail(["it is not valid JSON"])
-    problems = shape_problems(data)
-    if problems:
-        fail(problems)
+def cancelled_codes(rules):
+    """Whether each code of the document is cancelled; one it repeats is live while any of its rules is."""
     live = {rule.number for rule in rules if rule.kind != "cancelled"}
-    cancelled = {rule.number: rule.number not in live for rule in rules}
+    return {rule.number: rule.number not in live for rule in rules}
+
+
+def read_themes(text, name, rules):
+    """The themes of the file, checked against the rules of the document. Raise InputError."""
+    data = read_json(text, name)
+    problems = themes_problems(data)
+    if problems:
+        refuse(name, problems)
+    cancelled = cancelled_codes(rules)
     place, themes = {}, []
     for theme in data["themes"]:
         sections = []
@@ -589,5 +638,6 @@ def read_themes(text, name, rules):
             sections.append(Section(section["name"].strip(), [rule for rule in rules if rule.number in active and rule.kind != "cancelled"]))
         themes.append(Theme(theme["name"].strip(), sections))
     if problems:
-        fail(problems)
-    return themes, [rule for rule in rules if rule.kind != "cancelled" and rule.number not in place]
+        refuse(name, problems)
+    return Themes(themes, [rule for rule in rules if rule.kind != "cancelled" and rule.number not in place],
+                  sorted(number for number in place if cancelled[number]))

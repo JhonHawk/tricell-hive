@@ -59,10 +59,27 @@
 .beside{ font-size:8.4pt; line-height:1.4; color:var(--muted); } .beside b{ color:var(--ink); }
 .source{ font-size:8pt; color:var(--muted); white-space:nowrap; } .source.long{ white-space:normal; } .gap{ word-spacing:4pt; } /* a space at the end of a line takes no room, so a source on its own line starts at the edge */
 
+/* What each area lacks: five columns written row by row, then a row per theme where a bar and its figure are two columns. */
+.chapter-band.crossing-band{ display:block; padding-top:calc(5mm + 4mm * var(--gap)); } .crossing-band > p{ margin-top:1mm; }
+.areas{ display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); column-gap:6mm; margin-top:calc(1.5mm + 2.5mm * var(--gap)); } .areas > *{ overflow-wrap:anywhere; }
+.area-name{ font:600 11.5pt/1.2 var(--display); color:var(--hi); } .area-figure{ font:600 29pt/1.12 var(--display); letter-spacing:-.012em; font-variant-numeric:tabular-nums; } .area-lacks{ font-size:9.2pt; line-height:1.34; padding-bottom:calc(5pt * var(--gap)); }
+.area-line{ font-size:8.5pt; line-height:1.34; color:var(--on2); border-top:.8pt solid color-mix(in srgb,var(--on2) 40%,var(--deep)); padding:calc(3.4pt * var(--gap)) 0; } .area-line b{ display:block; color:#fff; }
+.crossing-table{ table-layout:fixed; margin:0; } .crossing-table col{ width:var(--column); }
+.crossing-table .rules{ --column:11mm; } .crossing-table .waits{ --column:13mm; } .crossing-table .who{ --column:31mm; } .crossing-table .screens{ --column:14mm; } .crossing-table .share{ --column:15.5mm; } .crossing-table .share-figure{ --column:9.5mm; }
+.crossing-table th{ padding-right:0; font:600 9.6pt/1.2 var(--display); color:var(--deep); } .crossing-table th small{ display:block; font:500 8pt/1.3 var(--sans); color:var(--muted); } .crossing-table th:nth-child(3),.crossing-table th:nth-child(n+5){ padding-left:4mm; }
+.crossing-table td{ height:calc(5mm + 3.4mm * var(--gap)); padding:calc(1.5pt * var(--gap)) 0; vertical-align:middle; } .crossing-table .theme-name{ font:600 9.4pt/1.18 var(--display); color:var(--deep); padding-right:2mm; }
+.crossing-table td.number{ font:600 10.2pt/1.2 var(--display); } .crossing-table td .zero,.crossing-table td.zero{ font-weight:500; color:var(--muted); } .crossing-table .number small{ font:500 8pt/1.2 var(--sans); }
+td.waits{ padding-left:4mm; } td.waits > span{ display:block; width:9mm; padding:1.6pt 0; font:600 10pt/1.2 var(--display); text-align:center; } td.who{ padding-left:2mm; font-size:8.4pt; line-height:1.24; } .crossing-table td:has(> .coverage){ padding-left:4mm; }
+.coverage{ display:flex; height:5.2mm; overflow:hidden; border-radius:1.1mm; background:var(--hair); } .coverage i{ flex:1 1 0; min-width:.8mm; }
+.coverage .covered,.crossing-legend .covered{ background:var(--key); } .coverage .open,.crossing-legend .open{ background:color-mix(in srgb,var(--key) 42%,#fff); box-shadow:none; } .crossing-legend .missing{ background:var(--hair); } .coverage .unknown{ background:#fff; border:.8pt dashed var(--muted); border-left:0; }
+.no-data{ background:#fff; border:.8pt dashed var(--muted); } .number > .no-data{ display:inline-block; padding:1pt 4pt; border-radius:1.1mm; font-weight:500; color:var(--muted); } .crossing-legend .unknown{ background:none; border:.8pt dashed var(--muted); }
+.crossing-legend{ display:flex; column-gap:7mm; } .crossing-legend i{ margin-left:0; }
+.crossing-notes{ display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); column-gap:7mm; margin-top:calc(6pt * var(--gap)); padding:calc(6pt * var(--gap)) 12pt; border-radius:3mm; background:var(--tint); font-size:8.9pt; line-height:1.38; break-inside:avoid; overflow-wrap:anywhere; }
+
 /* Annexes */
 .cancelled-rules,.provenance{ font-size:8.8pt; line-height:1.36; margin:0; table-layout:fixed; } .cancelled-rules td,.provenance td{ padding-top:calc(2.6pt * var(--gap)); padding-bottom:calc(2.6pt * var(--gap)); overflow-wrap:anywhere; } .cancelled-rules p{ margin:0; } .cancelled-rules ul:not([class]) > li{ font-size:8.8pt; margin-bottom:1pt; }
 .cancelled-rules th:nth-child(1),.provenance th:nth-child(1){ width:calc(var(--code) * 5.1pt + 14pt); } .cancelled-rules th:nth-child(3){ width:16mm; } .cancelled-rules th:nth-child(4){ width:34mm; } .provenance th:nth-child(3){ width:76mm; }
-td.code{ color:var(--ink); } .chapter-band + .note{ margin-top:0; }
+:is(.cancelled-rules,.provenance) .code{ color:var(--ink); line-height:1; } .chapter-band + .note{ margin-top:0; }
 .history{ font-size:8.8pt; line-height:1.42; } .history h3{ color:var(--accent); } .history h3:first-child{ margin-top:0; } .history ul:not([class]) > li{ font-size:8.8pt; line-height:1.42; break-inside:auto; } .history li > ul{ margin-top:2pt; }
 .annex-list td{ padding-top:6pt; padding-bottom:6pt; } .annex-list .number{ width:14mm; }
 
@@ -71,3 +88,8 @@ td.code{ color:var(--ink); } .chapter-band + .note{ margin-top:0; }
 pre{ font:500 8.2pt/1.45 var(--mono); background:var(--tint); border-radius:var(--corner); padding:6pt 8pt; margin:0 0 calc(6pt * var(--gap)); white-space:pre-wrap; overflow-wrap:anywhere; } pre code{ font:inherit; }
 blockquote{ margin:0 0 calc(6pt * var(--gap)); padding-left:9pt; border-left:1.6pt solid var(--line); color:var(--muted); } hr{ border:0; border-top:.6pt solid var(--line); margin:calc(8pt * var(--gap)) 0; }
 a[href^="http"],a[href^="mailto"]{ text-decoration:underline; text-decoration-color:#a9b4c2; }
+/* A table of the document: its type shrinks until its longest words fit, down to 8 points; then its spaces; and then the long words break. */
+.fitted{ container-type:inline-size; margin:calc(8pt * var(--gap)) 0; } .fitted > table{ font-size:clamp(8pt,100cqw / var(--need),9.3pt); margin:0; }
+.fitted :is(th,td){ --space:clamp(.4em,(100cqw - var(--words) * 1em) / var(--gaps),.86em); --own:min(var(--word) * 1em,max(var(--share) * (100cqw - var(--kept) * 1em - var(--gaps) * var(--space)),(1 - min(1,var(--share) * 1000)) * var(--word) * 1em));
+  min-width:calc(var(--own) + var(--space)); padding-right:var(--space); white-space:normal; overflow-wrap:anywhere; } .fitted :is(th,td):last-child{ min-width:var(--own); padding-right:0; }
+.fitted th{ font-size:max(8pt,.914em); }

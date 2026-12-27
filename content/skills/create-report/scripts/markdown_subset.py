@@ -17,9 +17,44 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 RULE = re.compile(r"^ {0,3}([-*_])(\s*\1){2,}\s*$")
 QUOTE = re.compile(r"^ {0,3}>\s?")
 ITEM = re.compile(r"^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$")
+DEEPEST = 10  # quotes and lists one inside another; deeper ones, which no page has room for, are text of the last level
+MARKS = re.compile(r"^(?:\s*>)+\s?")
 SHORT_CELL = 20  # characters: a column whose every cell is at most this long holds short values
 SHORT_COLUMNS_TOTAL = 60  # characters: the short columns keep one line only while they fit together
 TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+
+
+# What opens and what closes each emphasis, in the order they apply.
+EMPHASIS = [(re.compile(opens), re.compile(closes), tag) for opens, closes, tag in (
+    (r"\*\*(?!\s)", r"(?<!\s)\*\*", "strong"), (r"(?<!\w)__(?!\s)", r"(?<!\s)__(?!\w)", "strong"),
+    (r"(?<![*\w])\*(?![\s*])", r"(?<![\s*])\*(?![*\w])", "em"), (r"(?<!\w)_(?![\s_])", r"(?<![\s_])_(?!\w)", "em"))]
+# A target holds no token, so a code span never ends up inside an href; one level of parentheses belongs to the target.
+TARGET = re.compile(r"\]\(((?:[^()\s\x00]|\([^()\s\x00]*\))+)\)")
+LABEL = re.compile(r"(?<!!)\[(?=[^\]])")
+
+
+def emphasized(text, opens, closes, tag):
+    """The text with each pair of marks as an element. Without a mark that closes, no later one opens anything."""
+    out, at = [], 0
+    while True:
+        start = opens.search(text, at)
+        end = closes.search(text, start.end() + 1) if start else None
+        if not end:
+            return "".join(out) + text[at:]
+        out += [text[at:start.start()], "<%s>" % tag, text[start.end():end.start()], "</%s>" % tag]
+        at = end.end()
+
+
+def linked(text, link):
+    """The text with each [label](target) as `link` writes it from its label, its target and its whole text."""
+    out, at, target = [], 0, TARGET.search(text)
+    while target:
+        label, after = LABEL.search(text, max(at, text.rfind("]", at, target.start()) + 1), target.start()), target.start() + 1
+        if label:
+            out += [text[at:label.start()], link(text[label.end():target.start()], target.group(1), text[label.start():target.end()])]
+            at = after = target.end()
+        target = TARGET.search(text, after)
+    return "".join(out) + text[at:]
 
 
 def inline(text):
@@ -30,21 +65,18 @@ def inline(text):
         tokens.append(markup)
         return "\x00%d\x00" % (len(tokens) - 1)
 
-    def link(match):
-        label, target = match.group(1), match.group(2)
+    def link(label, target, whole):
         if not SAFE_LINK.match(target):
-            return match.group(0)
+            return whole
         return keep('<a href="%s">' % target) + label + keep("</a>")
 
     text = html.escape(text.replace("\x00", ""), quote=True)
     text = re.sub(r"`([^`]+)`", lambda m: keep("<code>%s</code>" % m.group(1)), text)
     # A target holds no token, so a code span never ends up inside an href; one level of
     # parentheses belongs to the target.
-    text = re.sub(r"(?<!!)\[([^\]]+)\]\(((?:[^()\s\x00]|\([^()\s\x00]*\))+)\)", link, text)
-    text = re.sub(r"\*\*(?!\s)(.+?)(?<!\s)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"(?<!\w)__(?!\s)(.+?)(?<!\s)__(?!\w)", r"<strong>\1</strong>", text)
-    text = re.sub(r"(?<![*\w])\*(?![\s*])(.+?)(?<![\s*])\*(?![*\w])", r"<em>\1</em>", text)
-    text = re.sub(r"(?<!\w)_(?![\s_])(.+?)(?<![\s_])_(?!\w)", r"<em>\1</em>", text)
+    text = linked(text, link)
+    for opens, closes, tag in EMPHASIS:
+        text = emphasized(text, opens, closes, tag)
     return re.sub(r"\x00(\d+)\x00", lambda m: tokens[int(m.group(1))], text)
 
 
@@ -155,7 +187,7 @@ def take_list(lines, i):
     return block, i
 
 
-def render_list(block):
+def render_list(block, depth=0):
     """Render one list; what follows an item's own text nests under it as blocks."""
     first = ITEM.match(block[0])
     indent, ordered = len(first.group(1)), is_ordered(first)
@@ -177,8 +209,8 @@ def render_list(block):
             text.append(flat[k])
             k += 1
         children = [line for line in rest[k:]]
-        depth = min((len(c) - len(c.lstrip()) for c in children if c.strip()), default=0)
-        nested = convert_lines([c[depth:] for c in children])
+        margin = min((len(c) - len(c.lstrip()) for c in children if c.strip()), default=0)
+        nested = convert_lines([c[margin:] for c in children], depth + 1)
         out.append("<li>%s%s</li>" % (inline(" ".join(text)), "\n%s\n" % nested if nested else ""))
     out.append("</ol>" if ordered else "</ul>")
     return "\n".join(out)
@@ -189,7 +221,9 @@ def convert(markdown):
     return convert_lines(markdown.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4).split("\n"))
 
 
-def convert_lines(lines):
+def convert_lines(lines, depth=0):
+    if depth >= DEEPEST:
+        lines = [MARKS.sub("", line) for line in lines]
     out, i = [], 0
     while i < len(lines):
         line = lines[i]
@@ -210,7 +244,7 @@ def convert_lines(lines):
             while i < len(lines) and QUOTE.match(lines[i]):
                 body.append(QUOTE.sub("", lines[i], count=1))
                 i += 1
-            out.append("<blockquote>\n%s\n</blockquote>" % convert_lines(body))
+            out.append("<blockquote>\n%s\n</blockquote>" % convert_lines(body, depth + 1))
         elif starts_table(lines, i):
             head, i = cells(line), i + 2
             rows = []
@@ -218,9 +252,9 @@ def convert_lines(lines):
                 rows.append(cells(lines[i]))
                 i += 1
             out.append(render_table(head, rows))
-        elif ITEM.match(line):
+        elif ITEM.match(line) and depth < DEEPEST:
             block, i = take_list(lines, i)
-            out.append(render_list(block))
+            out.append(render_list(block, depth))
         else:
             body = [line.strip()]
             i += 1
