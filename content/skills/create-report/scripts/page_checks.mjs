@@ -278,7 +278,7 @@ function lostOnCover(image, least) {
   const blur = /^data:image\/(jpeg|webp)/.test(image.src) ? Math.max(2, Math.ceil(8 * width / image.naturalWidth)) : 2;
   const edges = [seen];
   while (edges.length <= blur) edges.push(edges.at(-1).flatMap(lostAround).filter((at) => lost.delete(at)));
-  // A ground can fade, at one pace. Where its pace changes, something else is drawn on it, even behind an edge soft enough to walk through.
+  // A ground can fade. Where its color changes pace something can be drawn on it, even behind an edge soft enough to walk through.
   const around = new Set(lost), away = (at, across, down) => (Math.floor((at + across) / width) === Math.floor(at / width) ? at + across + down * width : -1);
   const bends = (at) => [[BEND_REACH, 0], [0, BEND_REACH]].some(([across, down]) => {
     const one = away(at, -across, -down), other = away(at, across, down);
@@ -286,16 +286,21 @@ function lostOnCover(image, least) {
       && printed[at].some((value, channel) => Math.abs(value - (printed[one][channel] + printed[other][channel]) / 2) > BEND);
   });
   const alike = (one, other) => printed[one].every((value, channel) => Math.abs(value - printed[other][channel]) <= SAME_COLOR);
-  const ground = edges.slice(1).flat();
-  for (const at of ground) {  // it grows while it is walked
-    for (const next of lostAround(at)) if (!bends(next) && alike(next, at) && lost.delete(next)) ground.push(next);
-  }
+  const walk = (ground, may) => {
+    for (const at of ground) {  // it grows while it is walked
+      for (const next of lostAround(at)) if (may(next) && alike(next, at) && lost.delete(next)) ground.push(next);
+    }
+    return ground;
+  };
+  const ground = walk(edges.slice(1).flat(), (next) => !bends(next));
   // The walk ends BEND_REACH pixels before what is drawn, and what has the color of the ground up to there is ground too.
   const reach = Array.from({ length: 2 * BEND_REACH + 1 }, (_, step) => step - BEND_REACH);
-  for (const at of ground) for (const down of reach) for (const across of reach) {
-    const near = away(at, across, down);
-    if (lost.has(near) && alike(near, at)) lost.delete(near);
-  }
+  const before = ground.flatMap((at) => reach.flatMap((down) => reach.map((across) => away(at, across, down)))
+    .filter((near) => lost.has(near) && alike(near, at) && lost.delete(near)));
+  // A gradient changes pace at each of its stops too, but what follows one reaches the edge of the tile.
+  const open = new Set([...lost].filter((at) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([across, down]) => !printed[away(at, across, down)])));
+  for (const at of open) for (const next of lostAround(at)) open.add(next);
+  walk([...ground, ...before], (next) => open.has(next));
   return drawn.size ? Math.round(100 * columns(lost).size / drawn.size) : 100;
 }
 

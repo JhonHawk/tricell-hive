@@ -1603,6 +1603,7 @@ class MeasuredDefects(Program):
         logo, whole = lambda *shapes: drawn("onDark", *shapes), "M0 0h9v3H0z"
         icon, name, inside = "M0 0h3v3H0z", "M4 0h1v3H4z M6 0h1v3H6z M8 0h1v3H8z", "M1 1h1v1H1z"
         down = "<linearGradient id='down' gradientTransform='rotate(90)'><stop stop-color='#0a0a1a'/><stop offset='1' stop-color='#1c1c80'/></linearGradient>"
+        back = "<linearGradient id='back' x2='.25' spreadMethod='reflect'><stop/><stop offset='1' stop-color='#404040'/></linearGradient>"
         # A white square and six strokes in dark gray on a black tile. The browser draws it smaller, which softens the edges.
         pixels = png([b"".join(bytes(3 * [255 if 40 <= x < 160 else 17 if x >= 240 and x % 88 < 20 else 0] if 50 <= y < 150 else 3 * [0]) for x in range(800)) for y in range(200)])
         file = lambda name, data: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={"onDark": name}, files={name: data})}
@@ -1618,6 +1619,7 @@ class MeasuredDefects(Program):
             "tile of the color of the cover": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside))),
             "tile that fades": (symbol, SCRIPT, logo(("url(#fade)", whole), ("#ffffff", inside))),
             "tile that fades down": (symbol, SCRIPT, file("logo.svg", SVG % ("9 3", "%s<path fill='url(#down)' d='%s'/><path fill='#ffffff' d='%s'/>" % (down, whole, inside)))),
+            "tile that fades and back": (symbol, SCRIPT, file("logo.svg", SVG % ("9 3", "%s<path fill='url(#back)' d='%s'/><path fill='#ffffff' d='%s'/>" % (back, whole, inside)))),
             "soft name on a black tile": (symbol, SCRIPT, file("logo.png", pixels)),
             "black name on a tile": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside), ("#111111", name.replace("0h1v3", "1h1v1")))),
             "violet icon beside a white name": (symbol, SCRIPT, logo(("#6d28d9", icon), ("#ffffff", name))),
@@ -1626,7 +1628,7 @@ class MeasuredDefects(Program):
             "symbol of the color of the cover": (symbol, SCRIPT, drawn("mark", ("#1f2a37", icon)))})
         pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
         for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "white letter on a black tile", "tile of the color of the cover", "tile that fades",
-                     "tile that fades down", "violet icon beside a white name"):
+                     "tile that fades down", "tile that fades and back", "violet icon beside a white name"):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 0, results[name].stderr)
                 self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), pages if name in ("neutral", "red", "amber") else 1)
