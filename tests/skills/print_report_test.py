@@ -2,12 +2,13 @@ from pathlib import Path
 import base64
 import concurrent.futures
 import html
+import itertools
 import json
 import os
 import re
 import shutil
-import stat
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -41,7 +42,6 @@ def flat_png(width, height, color=(96, 128, 160)):
             + part(b"IDAT", zlib.compress((b"\0" + bytes(color) * width) * height, 9)) + part(b"IEND", b""))
 
 
-LARGE_PNG = flat_png(3000, 3000)
 def jpeg(*segments, after=b""):
     """A gray JPEG of 8 px a side with more segments, each (marker, bytes), before its image, and `after` past its end."""
     part = lambda kind, data: bytes([255, kind]) + struct.pack(">H", len(data) + 2) + data
@@ -50,6 +50,7 @@ def jpeg(*segments, after=b""):
     return b"\xff\xd8" + b"".join(part(*segment) for segment in segments + image) + b"\x3f\xff\xd9" + after
 
 
+LARGE_PNG = flat_png(3000, 3000)
 
 # Stands in for the browser: it writes a PDF with as many pages as FAKE_PAGES gives to the spacing of the page,
 # with a bookmark per heading, and answers the run that measures the page with FAKE_MEASURE, by default no finding.
@@ -329,11 +330,11 @@ class RefusedContent(Program):
         for name, data in whole.items():
             (folder / name).write_bytes(data[:len(data) // 2])
         (folder / "bare.svg").write_text("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z'/></svg>")
-        for source, why in {"../outside.png": "outside that folder", "linked.png": "outside that folder",
         live = {"text.svg": "<g><text\n y='9'>Org</text></g>", "prefix.svg": "<x:text xmlns:x='http://www.w3.org/2000/svg'>Org</x:text>",
                 "page.svg": "<foreignObject><p xmlns='http://www.w3.org/1999/xhtml'>Org</p></foreignObject>", "inner.svg": "<image href='data:image/svg+xml;base64,AAAA'/>"}
         for name, shape in live.items():
             (folder / name).write_text(SVG % ("9 9", shape))
+        for source, why in {"../outside.png": "outside that folder", "linked.png": "outside that folder",
                             **dict.fromkeys(whole, "cut short"), "bare.svg": "xmlns", **dict.fromkeys(live, "outlines"),
                             str(folder.parent / "outside.png"): "absolute path", "https://example.com/x.png": "address",
                             "data:image/png;base64,AAAA": "address", "renamed.png": "not the kind of image",
@@ -342,7 +343,6 @@ class RefusedContent(Program):
                 self.assertRefused(content('<p><img src="%s" alt=""></p>' % source), BODY_LINE, "<img src=", why,
                                    "allowed: a PNG, JPEG, WebP or SVG file inside the folder", folder=folder)
 
-    def test_values_outside_their_range(self):
     def test_images_that_add_up_to_more_than_a_document_can_send(self):
         folder = self.new_folder()
         for name, size in (("photo.png", 15), ("scan.png", 41)):
@@ -351,6 +351,7 @@ class RefusedContent(Program):
         self.assertRefused(content("<p>%s</p>\n<p>%s</p>" % (photo * 2, photo)), BODY_LINE + 1, "photo.png", "add up to 45 MB", "40 MB", folder=folder)
         self.assertRefused(content('<p><img src="scan.png" alt=""></p>'), BODY_LINE, "scan.png", "41 MB", "40 MB", folder=folder)
 
+    def test_values_outside_their_range(self):
         schedule = '<div class="schedule" data-periods="8">%s</div>'
         timeline = '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08">%s</div>'
         self.refuse({
@@ -363,6 +364,12 @@ class RefusedContent(Program):
             "period backwards": (schedule % '<span class="block" data-from="3" data-to="2">x</span>', "is after data-to"),
             "block without its schedule": ('<span class="block" data-from="1" data-to="2">x</span>', "belongs inside", "schedule"),
             "near milestones": (schedule % '<ul class="milestones"><li data-at="4">x</li><li data-at="5">x</li></ul>', "4 and 5", "a quarter"),
+            "fewer labels than periods": (schedule % '<div class="schedule-head"><span>1</span><span>2</span></div>', '<div class="schedule-head">: has 2 labels', "8 periods"),
+            "a label outside its element": (schedule % ('<div class="schedule-head">1%s</div>' % ("<span></span>" * 8)), '<div class="schedule-head">: has 9 labels', "8 periods"),
+            "blocks that share a period": (schedule % '<div class="schedule-row"><span class="block" data-from="3" data-to="6">x</span><span class="block" data-from="1" data-to="3">x</span></div>',
+                                           '<div class="schedule-row">: ', "data-from 3 is inside the block before it, 1 to 3"),
+            "periods over one another": (timeline % '<div class="track"><span class="period" data-from="2026-10-12" data-to="2026-11-20"></span><span class="period open" data-from="2026-11-01" data-to="2026-12-20"></span></div>',
+                                         '<div class="track">: ', "data-from 2026-11-01 is inside the period before it, 2026-10-12 to 2026-11-20"),
             "date that does not exist": (timeline % '<div class="timeline-mark" data-on="2026-11-31"><b>x</b></div>', '"2026-11-31"', "YYYY-MM-DD"),
             "date past the timeline": (timeline % '<div class="timeline-mark" data-on="2027-02-01"><b>x</b></div>', "2027-02-01", "2026-10-12 to 2027-01-08"),
             "narrow drawing": ('<figure><svg viewBox="0 0 300 90" role="img" aria-label="x"></svg></figure>', "300 wide", "700"),
@@ -380,6 +387,19 @@ class RefusedContent(Program):
             "text in a row": ("<table><tr>loose<td>x</td></tr></table>", "“loose”", "<td>"),
             "new page in a column": ('<div class="columns"><h2 class="new-page">x</h2></div>', "cannot take new-page inside"),
             "too deep": ("<div>" * 5000, "nest more than"),
+        })
+
+    def test_parts_that_the_look_would_leave_without_their_place(self):
+        self.refuse({
+            "units in a paragraph": ('<p class="units"><span data-count="2"><b>2 h</b>x</span></p>', "<span> cannot be a part of units", "<div>"),
+            "shares in a list": ('<ul class="share-bar"><li data-share="1">x</li></ul>', "<li> cannot be a part of share-bar", "<div>"),
+            "payments that are not a list": ('<div class="schedule" data-periods="8"><div class="milestones"><p data-at="1">x</p></div></div>', "<p> cannot be a part of milestones", "<li>"),
+            "content of segments": ('<div class="segments" data-done="1" data-total="2"><i>x</i></div>', '<div class="segments">: ', "draws its pieces"),
+            "dates out of the box of their timeline": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"><span data-on="2026-10-12">Oct 12</span></div></div>',
+                                                       '<div class="timeline-head">: ', "one <div>"),
+            "a timeline whose head says nothing": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"></div></div>', '<div class="timeline-head">: ', "one <div>"),
+            "dates in two boxes": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"><div><span data-on="2026-10-12">x</span></div><div><span data-on="2026-11-12">x</span></div></div></div>',
+                                   '<div class="timeline-head">: ', "one <div>"),
         })
 
     def test_a_row_without_one_of_its_cells(self):
@@ -449,6 +469,14 @@ class AcceptedContent(Program):
                 result = self.print_it(content(text, cover="" if text.startswith("<header") else COVER))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_part_starts_where_the_one_before_it_ends(self):
+        row = '<div class="schedule" data-periods="8"><div class="schedule-row"><b>x</b><span class="block" data-from="1" data-to="3">x</span><span class="block" data-from="4" data-to="6">x</span></div></div>'
+        track = '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="track"><span class="period" data-from="2026-10-12" data-to="2026-11-20"></span>' \
+                '<span class="period open" data-from="2026-11-20" data-to="2026-12-20"></span></div></div>'
+        titles = '<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-head"><div><span data-on="2026-10-12">x</span></div><p class="label">Closes</p><p class="label">Reviewed</p></div></div>'
+        result = self.print_it(content(row + track + titles))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_a_photo_keeps_its_turn_and_nothing_else_its_camera_wrote(self):
         turned = b"MM\0*\0\0\0\x08\0\2" + struct.pack(">HHIHH", 0x112, 3, 1, 6, 0) + struct.pack(">HHII", 0x10E, 2, 7, 38) + b"\0\0\0\0PRIVATE"
         photo = jpeg((0xE0, b"JFIF\0\1\1\0\0\1\0\1\1\1RGB"), (0xE1, b"Exif\0\0" + turned), (0xE1, b"http://ns.adobe.com/xap/1.0/\0PRIVATE"), (0xE2, b"MPF\0PRIVATE"),
@@ -465,16 +493,15 @@ class AcceptedContent(Program):
         self.assertTrue(printed.endswith(image), "the image itself changed")
         self.assertEqual(printed.count(b"\xff\xd9"), 1)
 
-    def test_the_label_of_a_milestone_makes_room_for_its_neighbor(self):
-        for places, wanted in (((0, 6, 8), ["at-start", "at-end", "at-end"]), ((0, 2, 8), ["at-start", "at-start", "at-end"]),
-                               ((8, 4, 0), ["at-end", None, "at-start"])):
+    def test_a_payment_stands_under_its_dot_and_narrower_ones_stand_alike(self):
+        cases = {(8, 4, 0): ["at-end", None, "at-start"], (0, 4): ["at-start", None], (6,): [None], (): [],
+                 (2, 4, 6): [None] * 3, (0, 2, 4): ["at-start"] * 3, (4, 6, 8): ["at-end"] * 3}
+        for places, sides in cases.items():
             with self.subTest(places):
-                items = "".join('<li data-at="%d">x</li>' % at for at in places)
-                result = self.print_it(content('<div class="schedule" data-periods="8"><ul class="milestones">%s</ul></div>' % items))
+                result = self.print_it(content('<div class="schedule" data-periods="8"><ul class="milestones">%s</ul></div>' % "".join('<li data-at="%d">x</li>' % at for at in places)))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                page = self.seen.read_text(encoding="utf-8")
-                self.assertEqual([re.search('class="([^"]*)"', item).group(1) if "class" in item else None
-                                  for item in re.findall("<li data-at[^>]*>", page)], wanted)
+                items = re.findall("<li data-at[^>]*>", self.seen.read_text(encoding="utf-8"))
+                self.assertEqual([re.search('class="([^"]*)"', item).group(1) if "class" in item else None for item in items], sides)
 
     def test_bars_that_are_all_zero_print(self):
         result = self.print_it(content('<div class="column-chart"><div data-value="0"><b>0</b>Nov</div></div>'))
@@ -614,6 +641,7 @@ class TextChecks(Program):
     def test_a_private_term_stops_the_run_without_a_browser_and_is_never_repeated(self):
         places = {"a block": content("<p>By <b>Org</b>-A</p>"), "an address": content('<p><a href="https://org-a.example">Site</a></p>'),
                   "an id": content('<p id="org-a">x</p>'), "a key": content("<p>x</p>", footer="Org-A"),
+                  "the id nearest to a wrong one": content('<p id="org-a-plan">x {{p:org-b-plan}}</p>'),
                   "content that is not allowed": content('<p class="org-a">x</p>')}
         self.assertEqual(self.print_it(content("<p>x</p>", lang="en-secret"), "--forbid", "secret", browser=self.top / "absent").returncode, 5)
         for name, text in places.items():
@@ -657,7 +685,6 @@ class GluedTexts(Program):
             "item": '<ul class="items"><li class="item"><span class="code">ABC-10</span>Two tutors</li><li class="item"><span class="code">x</span><div>Load<small>ABC-11</small></div></li></ul>',
             "timeline": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08"><div class="timeline-row"><p class="timeline-name">Design<small>ABC-12</small></p>'
                          '<div class="track"><b>ABC-13</b><b>ABC-14</b></div><b>ABC-33</b><span>ABC-15</span></div></div>'),
-                  "the id nearest to a wrong one": content('<p id="org-a-plan">x {{p:org-b-plan}}</p>'),
             "column chart": '<div class="column-chart"><div data-value="9"><b>ABC-16</b>Nov 16</div></div>',
             "parts": '<div class="share-bar"><div data-share="9"><b>ABC-17</b>One</div></div><div class="units"><div data-count="2"><b>ABC-18</b>One</div></div>',
             "steps of a cycle": '<ul class="flow-steps">%s</ul>' % ("<li><b>ABC-19</b>One</li>" * 3),
@@ -739,6 +766,8 @@ class Brands(Program):
             "key": (content("<p>x</p>", **{long: "x"}), 2, good),
             "the profile has another problem": (content('<p class="zeta-corp">x</p>'), 2, dict(good, areas=7)),
         }
+        cases.update({"the profile: " + key: (content("<p>x</p>"), 2, dict(good, **{key: value})) for key, value in {
+            "logos": {"mark": long + ".svg"}, "colors": {"deep": long}, "areas": [long], long: "x"}.items()})
         for name, (text, code, changes) in cases.items():
             with self.subTest(name):
                 text = text.replace("issuer: Example Company", "brand: org-a")
@@ -782,8 +811,6 @@ class Brands(Program):
 
 class Lists(Program):
     def test_each_list_measures_its_own_codes_and_those_of_one_group_of_columns_share(self):
-        cases.update({"the profile: " + key: (content("<p>x</p>"), 2, dict(good, **{key: value})) for key, value in {
-            "logos": {"mark": long + ".svg"}, "colors": {"deep": long}, "areas": [long], long: "x"}.items()})
         items = lambda code: '<ul class="items"><li class="item"><span class="code">%s</span><div>x</div></li></ul>' % code
         body = items("A-1") + items("ABCDEF-123") + '<p><span class="code">ABCDEFGHIJ-12345</span></p>'
         body += '<div class="columns"><div>%s</div><div>%s</div></div>' % (items("AB-12"), items("ABC-1234"))
@@ -946,6 +973,8 @@ DEFECTS = {
                                       "text over the drawing of the cover, allowed: no overlap", "it reaches the drawing"),
     "small type": (NOTE, ".note{ font-size:7pt; }", 1, '<p class="note">', "type size, allowed: 8 pt or more", "7 pt"),
     "small type in a drawing": (DRAWING.replace("figure>", "div>") % (1400, "box", 600, "Rules"), "", 2, '<text class="name">', "type size, allowed: 8 pt or more", r"[4-6](\.\d)? pt"),
+    "a drawing taller than a page": ('<figure><svg viewBox="0 0 700 1400" role="img" aria-label="x">\n<text class="name" x="40" y="1380">Rules</text>\n</svg></figure>', "", 1, '<text class="name">',
+                                     "type size, allowed: 8 pt or more", r"[4-6](\.\d)? pt"),
     "a crooked column": (ROWS, "tr:nth-child(2) > td:first-child{ padding-left:3pt; }", 2, "<td>", "alignment of a column, allowed: 1.5 px or less",
                          r"4 px apart by the left edge in column 1 of its table"),
     "blocks that start at different heights": ('<div class="columns" data-cols="2">\n<p>One</p>\n<p>Two</p>\n</div>', ".columns > :last-child{ margin-top:3pt; }", 2, "<p>",
@@ -963,6 +992,8 @@ DEFECTS = {
     "tiles whose texts are uneven": ('<div class="tiles" data-cols="2">\n<div class="tile"><h3>One</h3>\n<p>x</p></div>\n<div class="tile"><h3>Two</h3>\n<p>x</p></div>\n</div>', ".tile:last-child > p{ margin-top:3pt; }", 4, "<p>",
                                      "start of sibling blocks, allowed: 1.5 px or less", "4 px between the tops of the same part of each block"),
     "faint text": (NOTE, ".note{ color:#999; }", 1, '<p class="note">', "contrast, allowed: 4.5:1 or more", r"2\.8\d:1, #999999 on #ffffff"),
+    "a text without color": ('<div class="compare"><div>\n<p class="label">Before <em>signing</em></p></div></div>', ".compare em{ color:transparent; }", 1, "<em>",
+                             "contrast, allowed: 4.5:1 or more", "1:1, #ffffff on #ffffff"),
     "dark text on a dark box": (DRAWING % (700, "box main", 400, "Rules"), "", 2, '<text class="name">', "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
     "text whose end is on a dark shape": ('<p><svg viewBox="0 0 700 100">\n<circle cx="220" cy="50" r="45"/>\n<text class="name" x="40" y="55">Reservations and rules</text>\n</svg></p>', "", 2, '<text class="name">',
                                           "contrast, allowed: 4.5:1 or more", r"[1-3](\.\d+)?:1, #\w+ on #\w+"),
@@ -977,7 +1008,7 @@ DEFECTS = {
     "a drawing past the margin": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<rect class="box" x="600" y="20" width="300" height="60"/>\n</svg></figure>', "", 1, '<rect class="box">',
                                   "block past the page margin, allowed: inside the margins", r"[\d.]+ px past the margin"),
     "a block over another": ('<div class="schedule" data-periods="6"><div class="schedule-row"><b>x</b>\n<span class="block" data-from="1" data-to="3">Search and booking of rooms</span>\n'
-                             '<span class="block" data-from="2" data-to="6">x</span></div></div>', "", 1, '<span class="block">', "text under something else, allowed: nothing painted over it", '<span class="block"> covers it'),
+                             '<span class="block" data-from="4" data-to="6">x</span></div></div>', ".block + .block{ margin-left:-40mm; }", 1, '<span class="block">', "text under something else, allowed: nothing painted over it", '<span class="block"> covers it'),
     "a figure under a state": ('<div class="timeline" data-start="2026-10-12" data-end="2027-01-08">\n<div class="timeline-row"><p class="timeline-name">x</p><div class="track"></div>\n'
                                '<p class="figure">1,204 of 3,404</p><span class="state good">Done</span></div></div>', "", 2, '<p class="figure">', "text under something else, allowed: nothing painted over it", '<span class="state good"> covers it'),
     "a shape over a text": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<text class="name" x="40" y="55">Reservations</text>\n<rect class="box" x="20" y="20" width="400" height="60"/>\n</svg></figure>', "", 1, '<text class="name">',
@@ -1071,6 +1102,14 @@ class MeasuredDefects(Program):
                 '<div class="segments" data-done="3" data-partial="1" data-total="6"></div>'
                 '<div class="share-bar"><div data-share="50"><b>50 %</b>One</div><div data-share="50"><b>50 %</b>Two</div></div>'
                 '<div class="share-bar"><div data-share="50"></div><div class="open" data-share="25"></div><div class="open" data-share="25"></div></div>'),
+            "shares of other sizes one under another": "".join(
+                '<div class="share-bar"><div data-share="%d"><b>One</b>x</div><div data-share="%d"><b>Two</b>x</div></div>' % shares for shares in ((40, 60), (70, 30))),
+            "small letters in small text": "".join(
+                "<%s>120 m<sup>2</sup>, H<sub>2</sub>O and <small>USD</small></%s>" % (tag, tag.split()[0]) for tag in ('p class="note"', 'p class="label"', "figcaption")).replace("<figcaption>", '<figure><img src="wide.svg" alt="x"><figcaption>').replace("</figcaption>", "</figcaption></figure>")
+                + "<table><tbody><tr><td>120 m<sup>2</sup>, H<sub>2</sub>O</td></tr></tbody></table>",
+            "every place of three payments": "".join(
+                '<div class="schedule" data-periods="8"><ul class="milestones">%s</ul></div>' % "".join('<li data-at="%d"><b>$420,200.00 <small>USD</small></b>30 %% when the client accepts the rules</li>' % at for at in places)
+                for places in itertools.combinations(range(9), 3) if places[0] + 1 < places[1] < places[2] - 1),
             "bars of parts one under another": (
                 '<div class="units"><div class="area-1" data-count="2"><b>2 h</b>x</div><div class="area-2" data-count="1"><b>1 h</b>x</div></div>'
                 '<div class="units"><div class="area-1" data-count="1"><b>1 h</b>x</div><div class="area-2" data-count="2"><b>2 h</b>x</div></div>'),
@@ -1102,6 +1141,8 @@ class MeasuredDefects(Program):
         documents = {name: (content(body), SCRIPT) for name, body in bodies.items()}
         # Their typefaces are taller than their letters: the boxes of these two lines meet and the letters do not.
         documents["lines set close"] = (content(NOTE), self.seeded(".note{ margin-top:-11pt; }"))
+        strip = '<div class="strip"><div class="compare"><div><p class="value"><s>4</s><em>to</em>9</p><p class="label">Before <em>signing</em></p></div></div></div>\n</header>'
+        documents["a comparison with an accent in its label"] = (content("<p>x</p>", cover=COVER.replace("</header>", strip)), SCRIPT)
         for name in ("quote", "architecture-document", "audit-report", "prd-document"):
             cover = COVER.replace("Example<", "The opening of the three branches moves to the second week of January<")
             documents["a long title beside the drawing of " + name] = (content("<p>x</p>", cover=cover, format=name), SCRIPT)
@@ -1138,9 +1179,10 @@ class MeasuredDefects(Program):
         corner = self.seeded(".cover h1{ position:absolute; top:14mm; right:3mm; }")
         mark = lambda shape, size="9 9": {"XDG_CONFIG_HOME": self.config(logos={"mark": "mark.svg"}, files={"mark.svg": SVG % (size, shape)})}
         colors = lambda deep, **more: {"XDG_CONFIG_HOME": self.config(colors={"deep": deep}, **more)}
-        logo = lambda *shapes: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={"onDark": "logo.svg"}, files={
+        drawn = lambda key, *shapes: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={key: "logo.svg"}, files={
             "logo.svg": SVG % ("9 3", "".join("<path fill='%s' d='%s'/>" % shape for shape in shapes))})}
-        whole, start, end = "M0 0h9v3H0z", "M0 0h6v3H0z", "M6 0h3v3H6z"
+        logo, whole = lambda *shapes: drawn("onDark", *shapes), "M0 0h9v3H0z"
+        icon, name, inside = "M0 0h3v3H0z", "M4 0h1v3H4z M6 0h1v3H6z M8 0h1v3H8z", "M1 1h1v1H1z"
         results = self.side_by_side({
             "neutral": (text, SCRIPT, colors("#1f2a37")), "red": (text, SCRIPT, colors("#8a1f1f")), "amber": (text, SCRIPT, colors("#7a4a00")),
             "areas with one gray": (parts, SCRIPT, colors("#1f2a37", areas=["#5a2d82", "#5a2d82"])),
@@ -1149,40 +1191,58 @@ class MeasuredDefects(Program):
             "narrow symbol": (symbol, corner, mark("<path fill='#345' d='M0 0h1v6H0z'/>", "1 6")),
             "flat symbol": (symbol, corner, mark("<path fill='#345' d='M0 0h6v1H0z'/>", "6 1")),
             "light logo": (symbol, SCRIPT, logo(("#dddddd", whole))), "dark logo": (symbol, SCRIPT, logo(("#111111", whole))),
-            "logo for a light page": (symbol, SCRIPT, logo(("#111111", start), ("#8fe230", end))),
-            "logo with a tile of the color of the cover": (symbol, SCRIPT, logo(("#1f2a37", start), ("#8fe230", end)))})
+            "white letter on a black tile": (symbol, SCRIPT, logo(("#000000", icon), ("#ffffff", inside))),
+            "tile of the color of the cover": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside))),
+            "violet icon beside a white name": (symbol, SCRIPT, logo(("#6d28d9", icon), ("#ffffff", name))),
+            "name of the color of the cover": (symbol, SCRIPT, logo(("#f28c28", icon), ("#1f2a37", name))),
+            "black name": (symbol, SCRIPT, logo(("#f28c28", icon), ("#111111", name))),
+            "symbol of the color of the cover": (symbol, SCRIPT, drawn("mark", ("#1f2a37", icon)))})
         pages = int(re.search(r"(?m)^pages: *(\d+)", text).group(1))
-        for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "logo with a tile of the color of the cover"):
+        for name in ("neutral", "red", "amber", "symbol beside the title", "light logo", "white letter on a black tile", "tile of the color of the cover", "violet icon beside a white name"):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 0, results[name].stderr)
                 self.assertEqual(len(page_sizes(results[name].folder / "doc.pdf")), pages if name in ("neutral", "red", "amber") else 1)
         for name, said in (("areas with one gray", "contrast in gray"), ("symbol under the title", "text over the drawing of the cover"),
                            ("narrow symbol", "text over the drawing of the cover"), ("flat symbol", "text over the drawing of the cover"),
-                           ("dark logo", "logo, allowed: half of it or more at 3:1 against the cover"), ("logo for a light page", "33 % of it can be seen on the cover")):
+                           ("dark logo", "logo, allowed: every part of it at 2:1 or more against the cover, or on one that is"), ("name of the color of the cover", "50 % of its width cannot be seen on the cover"),
+                           ("black name", "50 % of its width cannot be seen on the cover"), ("symbol of the color of the cover", "100 % of its width cannot be seen on the cover")):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 5, results[name].stderr)
                 self.assertIn(said, results[name].stderr)
+
+    def answer(self, body, value):
+        """What a script answers about the page of a document, laid out by the installed browser."""
+        result = self.print_it(content(body))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page, folder = self.seen.read_text(encoding="utf-8"), self.new_folder()
+        script = "<script>document.documentElement.textContent = 'ANSWER' + JSON.stringify((() => { %s })()) + 'END';</script>" % value
+        (folder / "page.html").write_text(re.sub("<meta http-equiv[^>]*>", "", page) + script, encoding="utf-8")
+        said = subprocess.run([self.real, "--headless", "--disable-gpu", "--no-first-run", "--proxy-server=127.0.0.1:9", "--user-data-dir=%s" % (folder / "profile"),
+                               "--dump-dom", (folder / "page.html").as_uri()], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", timeout=60).stdout
+        return page, json.loads(html.unescape(re.search("ANSWER(.*?)END", said).group(1)))
+
+    def test_a_share_is_as_wide_as_its_part_of_the_whole(self):
+        shares = (30, 30, 39, 1), (0.2, 0.6)
+        body = "".join('<div class="share-bar">%s</div>' % "".join('<div data-share="%s">%s</div>' % (share, "<b>x</b>" if share != 1 else "") for share in bar) for bar in shares)
+        _, bars = self.answer(body, "return [...document.querySelectorAll('.share-bar')].map((bar) => [...bar.children].map((part) => parseFloat(getComputedStyle(part, '::before').width)));")
+        for bar, widths in zip(shares, bars):
+            for share, width in zip(bar, widths):
+                self.assertAlmostEqual(width / sum(widths), share / sum(bar), delta=.002)
+            self.assertGreater(sum(widths), 600)  # of the 688 px of the page
 
     def test_a_code_stays_on_one_line_and_a_path_does_not(self):
         codes, path = ("ABC-61", "L13-34", "2026-12-26"), "src/app-2/components/example/booking-7.ts"
         places = '<p>%s</p><p><b>%s</b></p><ul><li>%s</li></ul><table><tbody><tr><td>%s</td></tr></tbody></table><h3>%s</h3><p>(%s)</p>'
         body = "".join('<div class="columns" data-cols="6">%s</div>' % "".join(
             "<div>%s</div>" % (places % (("%s %s" % ("x" * at, code),) * 6)) for at in range(1, 13)) for code in codes)
-        text = content(body + '<div class="columns" data-cols="6"><p>%s</p><p><a href="https://example.com/a-1">x</a></p></div>' % path)
-        self.assertEqual(self.print_it(text).returncode, 0)
-        page = self.seen.read_text(encoding="utf-8")
-        self.assertEqual(page_text(page).count("ABC-61"), 72, "the characters of a code change")
-        self.assertIn('href="https://example.com/a-1"', page)
-        script = """<script>const lines = {}, walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        body += '<div class="columns" data-cols="6"><p>%s</p><p><a href="https://example.com/a-1">x</a></p></div>' % path
+        page, lines = self.answer(body, """const lines = {}, walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             while (walk.nextNode()) for (const word of walk.currentNode.data.matchAll(/ABC-61|L13-34|2026-12-26|src\\/\\S+/g)) {
               const range = document.createRange(); range.setStart(walk.currentNode, word.index); range.setEnd(walk.currentNode, word.index + word[0].length);
               lines[word[0]] = Math.max(lines[word[0]] || 0, new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size); }
-            document.documentElement.textContent = "LINES" + JSON.stringify(lines) + "END";</script>"""
-        folder = self.new_folder()
-        (folder / "page.html").write_text(re.sub("<meta http-equiv[^>]*>", "", page) + script, encoding="utf-8")
-        said = subprocess.run([self.real, "--headless", "--disable-gpu", "--no-first-run", "--proxy-server=127.0.0.1:9", "--user-data-dir=%s" % (folder / "profile"),
-                               "--dump-dom", (folder / "page.html").as_uri()], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", timeout=60).stdout
-        lines = json.loads(html.unescape(re.search("LINES(.*?)END", said).group(1)))
+            return lines;""")
+        self.assertEqual(page_text(page).count("ABC-61"), 72, "the characters of a code change")
+        self.assertIn('href="https://example.com/a-1"', page)
         self.assertEqual({code: lines[code] for code in codes}, dict.fromkeys(codes, 1))
         self.assertGreater(lines[path], 1)
 

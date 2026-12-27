@@ -32,8 +32,8 @@ Only `name` and `colors.deep` are required.
 | `colors.deep` | The background of the cover. It is dark: white text goes on it |
 | `colors.deep2`, `on2`, `hi`, `key`, `accent`, `tint` | Band of the cover, soft text and highlight on it, bars, links and light boxes. One that is missing is derived from `deep`; a black or gray `deep` has no hue to derive from, and takes a neutral blue. When `deep` is red or amber, give `hi` and `accent` from the brand's other colors: in these documents red and amber mean a state |
 | `areas` | Up to 4 colors that tell areas or phases apart, each with white text on it |
-| `logos.onDark` | The logo for the cover, in the version made for dark backgrounds. The program stops when less than half of it can be seen there |
-| `logos.mark` | The symbol without letters. It goes large, cropped at the corner of the cover |
+| `logos.onDark` | The logo for the cover, in the version made for dark backgrounds. The program stops when the cover hides a part of it, such as a dark name beside a light symbol |
+| `logos.mark` | The symbol without letters, about as wide as it is high. It goes large, cropped at the corner of the cover, where it may be faint |
 
 The program checks each color against what goes on it, and proposes the nearest shade that passes.
 

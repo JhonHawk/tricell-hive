@@ -111,7 +111,7 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 <div class="column-chart"><div data-value="9"><b>9</b>Nov 16</div><div class="warn" data-value="3"><b>3</b>Dec 7</div></div>
 
 <div class="schedule" data-periods="8">
-<div class="schedule-head"><span>Week 1</span>…</div>
+<div class="schedule-head"><span>Week 1</span><span>Week 2</span><span>Week 3</span><span>Week 4</span><span>Week 5</span><span>Week 6</span><span>Week 7</span><span>Week 8</span></div>
 <div class="schedule-row area-1"><b>Web app</b><span class="block" data-from="1" data-to="3">Search and booking</span><span class="block optional" data-from="7" data-to="7">Optional</span><span class="block closing" data-from="8" data-to="8">Tests</span></div>
 <ul class="milestones"><li data-at="0"><b>$6,400.00 <small>USD</small></b>40 % at signing</li><li data-at="5">…</li></ul>
 </div>
@@ -125,8 +125,8 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 <p class="legend"><i class="done"></i>done <i class="open"></i>open <i class="partial"></i>done part of an open term</p>
 ```
 
-- `schedule` is for equal periods. `block` names the first and the last period it fills, and two blocks of a row share none; a milestone's `data-at` is the period it closes, `0` for the start. Up to 3 milestones fit under a schedule, a quarter of its length apart or more; show other payments as a `share-bar`. Above 10 periods, label each head with its number alone.
-- `timeline` is for real dates. A `track` holds one `period`, or two when part of the row ended and the rest is still open: a filled one to the last date that closed, then `period open` from it. Without a `period` it says why in words, such as “No date in the plan”.
+- `schedule` is for equal periods, with one `<span>` in its head for each, empty when it needs no label. `block` names the first and the last period it fills, and two blocks of a row share none; a milestone's `data-at` is the period it closes, `0` for the start. Up to 3 milestones fit under a schedule, a quarter of its length apart or more; show other payments as a `share-bar`. Above 10 periods, label each head with its number alone.
+- `timeline` is for real dates. Its head starts with one `<div>` for all the dates, and after it a `<p class="label">` can name each of the two columns at the right. A `track` holds one `period`, or two when part of the row ended and the rest is still open: a filled one to the last date that closed, then `period open` from it. Without a `period` it says why in words, such as “No date in the plan”.
 - `segments` draws a piece per unit up to 20 units, and one continuous bar above that. `data-partial` counts the units already started and not done.
 
 | Where | Attribute | Value |
@@ -169,7 +169,7 @@ A `figure` holds an `svg` with a `viewBox` 700 wide, `role="img"` and an `aria-l
 - `wire` is a connection with its arrow; `both` points both ways, `plain` has no arrow, `warn` is temporary or in doubt.
 - Text: `name`, `detail` under it, `title` for the center piece; `middle` and `end` anchor it; `on-main`, `on-main-2` and `on-warn` color it over a box of that kind.
 
-Leave 16 units between a text and the edge of its box, and end each wire on an edge, not on a corner.
+Leave 16 units between a text and the edge of its box, and end each wire on an edge, not on a corner. Keep the drawing under 750 units high: a taller one shrinks to fit the page, its letters with it.
 
 ## Blocks any format can carry
 

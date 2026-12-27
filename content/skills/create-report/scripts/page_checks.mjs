@@ -9,16 +9,17 @@ const SMALLEST = 8;        // pt
 const COLUMN = 1.5;        // px between pieces of one column, and between the tops of sibling blocks
 const CONTRAST = 4.5;      // text against what is behind it
 const GRAY = 1.2;          // two adjacent pieces of a bar without labels, printed in gray
-const GRAPHIC = 3;         // a logo against the cover
-const SAME_COLOR = 0.025;  // of each channel, between a part of a logo and the cover it fades into
+const LOGO = 2;            // a logo against the cover
+const SYMBOL = 1.2;        // the large symbol of the cover, which can be faint
+const LOST = 10;           // % of the width of a logo that nobody sees
 const FOOTER_GAP = 6;      // mm between the footer and the page number
 const STROKE = 4;          // px, more than half the width of any line of a drawing
 const MILLIMETER = 96 / 25.4;
 
 // Placed by a period, a date or a value, so their position is data and not a column.
 const PLACED = '.track, .block, .units, .column-chart';
-// Columns of the page, each with its own width and text: only the tops of their first blocks have to match.
-const INDEPENDENT = '.columns, .split, .panel-columns';
+// Parts side by side, each with its own width and text: only the tops of their first blocks have to match.
+const INDEPENDENT = '.columns, .split, .panel-columns, .share-bar';
 
 const style = (element) => getComputedStyle(element);
 const round = (value) => Math.round(value * 10) / 10;
@@ -243,26 +244,46 @@ function imageMeets(image, box) {
   return paint.getImageData(0, 0, canvas.width, canvas.height).data.some((value, at) => at % 4 === 3 && value > 25);
 }
 
+/**
+ * How much of the width of an image nobody sees on the cover, in %: what is under `least`:1 against it. A part like that
+ * which touches one that is seen is its ground, such as the black tile of a white letter, and does not count.
+ */
+function lostOnCover(image, least) {
+  const box = image.getBoundingClientRect(), canvas = document.createElement('canvas');
+  const width = canvas.width = Math.ceil(box.width), height = canvas.height = Math.ceil(box.height);
+  const paint = canvas.getContext('2d'), cover = readColor(style(image.closest('.cover')).backgroundColor).slice(0, 3);
+  paint.drawImage(image, 0, 0, width, height);
+  const { data } = paint.getImageData(0, 0, width, height), lost = new Set(), seen = [];
+  for (let at = 0; at < width * height; at++) {
+    const color = [...data.slice(4 * at, 4 * at + 4)].map((value) => value / 255);
+    if (color[3] < 0.5) continue;
+    if (contrast(over(color, cover), cover) < least) lost.add(at);
+    else seen.push(at);
+  }
+  const columns = (places) => new Set([...places].map((at) => at % width)), drawn = columns([...lost, ...seen]);
+  while (seen.length) {
+    const at = seen.pop();
+    for (const next of [at - 1, at + 1, at - width, at + width]) {
+      if (lost.has(next) && (Math.abs(next - at) > 1 || Math.floor(next / width) === Math.floor(at / width))) {
+        lost.delete(next);
+        seen.push(next);
+      }
+    }
+  }
+  return drawn.size ? Math.round(100 * columns(lost).size / drawn.size) : 100;
+}
+
 function checkImages() {
   for (const image of document.images) {
     if (!image.naturalWidth) report('image', 'one the browser can draw', image, '', 'it draws nothing');
   }
-  const logo = document.querySelector('.masthead .logo');
-  if (!logo || !logo.naturalWidth) return;
-  const { width, height } = logo.getBoundingClientRect(), canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(width);
-  canvas.height = Math.ceil(height);
-  const paint = canvas.getContext('2d'), cover = readColor(style(logo.closest('.cover')).backgroundColor).slice(0, 3);
-  paint.drawImage(logo, 0, 0, canvas.width, canvas.height);
-  const { data } = paint.getImageData(0, 0, canvas.width, canvas.height);
-  let drawn = 0, seen = 0;
-  for (let at = 0; at < data.length; at += 4) {
-    const color = [...data.slice(at, at + 4)].map((value) => value / 255), printed = over(color, cover);
-    if (color[3] < 0.5 || printed.every((value, channel) => Math.abs(value - cover[channel]) <= SAME_COLOR)) continue;
-    drawn++;
-    if (contrast(printed, cover) >= GRAPHIC) seen++;
+  for (const [selector, least, most, allowed] of [
+    ['.masthead .logo', LOGO, LOST, `every part of it at ${LOGO}:1 or more against the cover, or on one that is`],
+    ['.cover > img.cover-art', SYMBOL, 100, 'a symbol that can be told from the cover'],
+  ]) {
+    const image = document.querySelector(selector), lost = image && image.naturalWidth ? lostOnCover(image, least) : 0;
+    if (lost >= most) report('logo', allowed, image, '', `${lost} % of its width cannot be seen on the cover`);
   }
-  if (seen < drawn / 2 || !drawn) report('logo', `half of it or more at ${GRAPHIC}:1 against the cover`, logo, '', `${Math.round(100 * seen / (drawn || 1))} % of it can be seen on the cover`);
 }
 
 /** Whether any part of a drawn shape is inside a box. A wire is followed along its length: its own box is empty or flat. */
@@ -551,8 +572,8 @@ function checkCovered(texts) {
 function checkContrast(texts) {
   for (const line of texts) {
     const moved = reach(line);
+    if (line.parent.closest('.compare .value em')) continue; // the base paints an arrow in its place
     const css = style(line.parent), own = readColor(line.parent.closest('svg') ? css.fill : css.color);
-    if (own[3] === 0) continue; // the base paints a drawing in its place, such as the arrow of a comparison
     const y = (line.top + line.bottom) / 2 - moved;
     let worst = null;
     for (const x of [line.left + 1, (line.left + line.right) / 2, line.right - 1]) {

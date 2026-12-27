@@ -84,6 +84,9 @@ CHILDREN = {"table": {"thead", "tbody", "tfoot", "tr"}, "thead": {"tr"}, "tbody"
             "tr": {"th", "td"}, "ul": {"li"}, "ol": {"li"}}
 PARENTS = {"thead": {"table"}, "tbody": {"table"}, "tfoot": {"table"}, "tr": {"table", "thead", "tbody", "tfoot"},
            "th": {"tr"}, "td": {"tr"}, "li": {"ul", "ol"}, "figcaption": {"figure"}, "tspan": {"text", "tspan"}}
+# The tag by which base.css reaches the parts of a component: with another one they print without their look or their place.
+PARTS = dict({name: "div" for name in ("units", "share-bar", "column-chart", "compare", "facts")}, choices="span",
+             **{name: "li" for name in ("milestones", "flow-steps", "steps", "checks", "checklist")})
 DEEPEST = 60
 
 # Classes of base.css that only this program writes.
@@ -485,6 +488,9 @@ def place_problem(node):
             return "belongs inside an element of class %s" % home
     if "bar" in node.classes and not node.inside_tag("table"):
         return "belongs in a cell of a table"
+    for name in node.parent.classes:
+        if node.tag != PARTS.get(name, node.tag):
+            return "cannot be a part of %s, which takes <%s>" % (name, PARTS[name])
     if NEW_PAGE in node.classes:
         if node.tag not in NEW_PAGE_TAGS:
             return "cannot take new-page; put it on a heading or a block"
@@ -497,10 +503,26 @@ def place_problem(node):
 def data_problems(node):
     """What the values of an element say wrong together; values that were not allowed on their own are skipped."""
     names, data = node.classes, node.data
+    held = [child for child in node.children if isinstance(child, Node) or child.strip()]
     if "segments" in names and {"done", "total"} <= set(data) and data["done"] + data.get("partial", 0) > data["total"]:
         yield "data-done and data-partial add up to %d, more than data-total, %d" % (data["done"] + data.get("partial", 0), data["total"])
+    if "segments" in names and held:
+        yield "the program draws its pieces from its data; leave it empty"
+    for tag in {PARTS[name] for name in names if name in PARTS and node.tag not in CHILDREN}:
+        for text in [child for child in held if isinstance(child, str)]:
+            yield "holds “%s” outside its parts; put it in a <%s>" % (shown(text, 40), tag)
+    if "timeline-head" in names:
+        dates, *titles = [getattr(child, "tag", None) for child in held] or [None]
+        if dates != "div" or len(titles) > 2 or {None, "div", "span"} & set(titles):
+            yield "starts with one <div>, which holds all its dates; after it, a <p> can name each of the two columns at the right"
     schedule, timeline = node.inside("schedule"), node.inside("timeline")
     periods = schedule.data.get("periods") if schedule else None
+    if "schedule-head" in names and periods and len(boxes_of(node)) != periods:
+        yield "has %d labels for the %d periods of its schedule; write one <span> per period, empty when it needs no label" % (len(boxes_of(node)), periods)
+    if "schedule-row" in names:
+        yield from shared_time(node, "block", lambda start, end: start <= end)
+    if "track" in names:
+        yield from shared_time(node, "period", lambda start, end: start < end)  # one may start the day the other ends
     if "block" in names:
         yield from order_problems(data, (1, periods) if periods else None, "the periods of its schedule, %s to %s")
     if "at" in data and periods and data["at"] > periods:
@@ -511,8 +533,7 @@ def data_problems(node):
         dates = (timeline.data["start"], timeline.data["end"]) if {"start", "end"} <= set(timeline.data) else None
         yield from order_problems(data, dates, "the dates of its timeline, %s to %s")
     if "item" in names:
-        first = next((child for child in node.children if isinstance(child, Node) or child.strip()), None)
-        if not isinstance(first, Node) or "code" not in first.classes:
+        if not held or not isinstance(held[0], Node) or "code" not in held[0].classes:
             yield 'does not start with its code; write <span class="code"></span> when it has none'
     counts = {"flow-steps": (3, 5, "steps"), "milestones": (0, 3, "milestones"), "panel-columns": (1, 3, "columns"),
               "track": (0, 2, "periods"), "tile": (1, 4, "blocks besides its tile-foot")}
@@ -532,6 +553,16 @@ def data_problems(node):
             yield "viewBox is %s wide; a drawing in a <figure> is 700 wide" % shown(box[2])
         if node.attrs.get("role") != "img" or "aria-label" not in node.attrs:
             yield 'needs role="img" and an aria-label that says what connects with what'
+
+
+def shared_time(row, part, is_inside):
+    """The parts of a row that start before an earlier one ends, where one would hide the other."""
+    before = None
+    for start, end in sorted((piece.data["from"], piece.data["to"]) for piece in row.nodes()
+                             if part in piece.classes and {"from", "to"} <= set(piece.data)):
+        if before and is_inside(start, before[1]):
+            yield "data-from %s is inside the %s before it, %s to %s" % (start, part, before[0], before[1])
+        before = max(before or (start, end), (start, end), key=lambda span: span[1])
 
 
 def table_rows(table):
@@ -679,7 +710,7 @@ def is_spaced(node):
     return (gives_boxes(node.parent) and any(group == [node] for group in boxes_of(node.parent))) or "count" in node.classes or (
         node.tag == "b" and within(FIRST_LINE + ("legend",))) or (node.tag == "i" and within(("legend",))) or (
         node.tag == "small" and (within(SECOND_LINE) or node.inside_tag("td") is not None)) or (
-        node.tag == "em" and within(("compare",)))
+        node.tag == "em" and node.inside("value") is not None and within(("compare",)))
 
 
 def own_text(node):
@@ -738,7 +769,7 @@ def title_class(length, narrow):
 
 # A figure and its unit stay on one line.
 UNIT = re.compile(r"([0-9]) (?=(?:%|h|hrs?|min|s|ms|KB|MB|GB|TB|mm|cm|m|km|MXN|USD|EUR|pt|px)(?!\w))")
-AS_WRITTEN = ("cols", "side", "width", "share", "count", "periods")
+AS_WRITTEN = ("cols", "side", "width", "count", "periods")
 
 
 def cover_art(format_name):
@@ -783,6 +814,9 @@ def lay_out(document):
         if "bar" in names:
             values = [bar.data["value"] for bar in node.inside_tag("table").walk() if "bar" in bar.classes]
             node.set("share", percent(data["value"], max(values)))
+        if "share-bar" in names:
+            shares = [part.data["share"] for part in node.nodes()]
+            node.set("tracks", " ".join("minmax(0,%sfr)" % percent(share, sum(shares)) for share in shares))
         if "column-chart" in names:
             top = max([column.data["value"] for column in node.nodes()] or [0])
             for column in node.nodes():
@@ -902,18 +936,35 @@ def place_dates(node, line):
         node.set("done", plain(node.data["done"]))
 
 
+# Where the label of a milestone can stand: its class, and how much of its width goes to the left and to the right of the dot.
+SIDES = (("at-start", 0, 1), (None, .5, .5), ("at-end", 1, 0))
+WHOLE_LABEL = 33  # % of a schedule on A4 that the widest label of base.css takes with its gap
+
+
 def label_milestones(items, periods):
-    """Place each milestone at its period; its label starts or ends at the dot where centering it would not fit."""
+    """Place each milestone at its period, and its label where the narrowest of them gets the most room."""
     items = sorted(items, key=lambda item: item.data["at"])
     places = [100 * item.data["at"] / periods for item in items]
-    for item, place, before, after in zip(items, places, [-100] + places, places[1:] + [200]):
+
+    def rooms(sides):
+        """The width each label can take, in % of the schedule, without passing its ends or the label beside it."""
+        edges = [0] + places + [100]
+        # Two labels that grow toward each other share what is between their dots.
+        toward = [right + left for (_, _, right), (_, left, _) in zip([(None, 0, 0)] + list(sides), list(sides) + [(None, 0, 0)])]
+        gaps = [(end - start) / (parts or 1) for start, end, parts in zip(edges, edges[1:], toward)]
+        return [min(gap for gap, part in zip(gaps[at:], (left, right)) if part) for at, (_, left, right) in enumerate(sides)]
+
+    def worth(sides):
+        names, widths = [name for name, _, _ in sides], sorted([WHOLE_LABEL] + [round(min(room, WHOLE_LABEL), 3) for room in rooms(sides)])
+        # Labels that have to be narrower stand alike; with room for all, each stands under its dot when it can.
+        return widths[0], len(set(names)) == 1 or widths[0] == WHOLE_LABEL, widths, names.count(None)
+
+    sides = max(itertools.product(SIDES, repeat=len(items)), key=worth)
+    for item, (name, _, _), room in zip(items, sides, rooms(sides)):
         item.set("at", plain(item.data["at"]))
-        if place < 14:
-            item.mark("at-start")
-        elif place > 86 or after - place < 36:
-            item.mark("at-end")
-        elif place - before < 36:
-            item.mark("at-start")
+        item.set("room", plain(room))
+        if name:
+            item.mark(name)
 
 
 def part_labels(line):
@@ -1029,6 +1080,7 @@ def say(*lines):
 def refuse(head, findings, extra):
     """Say what the checks found, by check, and then what the sources say."""
     room = engine.OUTPUT_LIMIT - (engine.text_size([extra]) if extra else 0)
+    findings = [finding._replace(place=masked(finding.place), found=masked(finding.found)) for finding in findings]
     print(engine.findings_text([masked(line) for line in ["print_report: " + head[0]] + head[1:]], findings, "print-report", room), file=sys.stderr)
     if extra:
         print(extra, file=sys.stderr)
@@ -1080,7 +1132,6 @@ def main(argv=None):
         say("--out %s is neither a .pdf file nor a folder that exists." % pdf)
         return 2
     if pdf.resolve() == source.resolve():
-    findings = [finding._replace(place=masked(finding.place), found=masked(finding.found)) for finding in findings]
         say("%s is the content file; name another PDF with --out." % pdf)
         return 2
     forbidden = [term for terms in args.forbid for term in terms]
