@@ -416,6 +416,13 @@ raise the minor or the patch version.
   naming the build command: the continuation into the build that the rule
   allows when the request asked for the change. `flow_entered_without_route`
   is unchanged.
+- `create-prd` prints a requirement document as two PDFs instead of one long
+  copy of its Markdown. The first groups the rules by theme and opens with what
+  is left to decide; it can add a page with what each area still owes, by theme.
+  The second holds the annexes: the cancelled rules, the source of each rule and
+  the version history. No rule is left out of the two. Pages are Letter, or A4
+  on request. The Markdown does not change; its themes live in a
+  `<name>.themes.json` beside it.
 - `create-report` limits its rule against HTML status updates and handoffs to
   the chat: asking how the work is going is still answered as text. A status or
   delivery report you ask for as a document, or to give to someone, is now a
@@ -562,6 +569,10 @@ raise the minor or the patch version.
   override set with `hive models set` on one of them no longer applies, so
   set it again on `hive-build-code`; the `ops` group of `hive models` no
   longer exists, so `--group ops` is refused.
+- `create-prd`'s `scripts/render_pdf.py`, replaced by
+  `create-report`'s `scripts/print_prd.py`, which takes the same Markdown file
+  and the same `--browser`. Migration: `--out` now names a folder, since it
+  writes two PDFs, and the page is Letter unless `--paper a4` is given.
 
 ### Fixed
 

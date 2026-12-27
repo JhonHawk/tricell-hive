@@ -1,6 +1,6 @@
 ---
 name: create-report
-description: Create a printed PDF laid out for its type of document, such as a quote, a short commercial proposal, a status or delivery report, an architecture document or an audit report, with the issuer's brand when it has one; create a visual HTML report, printable paper, comparison, explainer, or deck when the requested deliverable needs presentation layout; or scaffold, extend or audit a Starlight documentation site, such as a user manual or a spec site. Not for a status question answered in the chat, resumable research notes, plans, or routine Markdown findings.
+description: Create a printed PDF laid out for its type of document, such as a quote, a short commercial proposal, a status or delivery report, an architecture document, an audit report or a requirement document (PRD) already written, with the issuer's brand when it has one; create a visual HTML report, printable paper, comparison, explainer, or deck when the requested deliverable needs presentation layout; or scaffold, extend or audit a Starlight documentation site, such as a user manual or a spec site. Not for a status question answered in the chat, resumable research notes, plans, or routine Markdown findings.
 ---
 
 # Durable reports
@@ -24,6 +24,8 @@ A document of one of these types prints as a PDF from a content file:
 | Finished work to review and accept | [delivery report](references/formats/delivery-report.md) |
 | How a system is built, what it costs and how it goes live | [architecture document](references/formats/architecture-document.md) |
 | The findings of a review of code, security or a process | [audit report](references/formats/audit-report.md) |
+
+A requirement document in PRD format prints from its own Markdown, without a content file or the steps below: read [requirement documents](references/formats/prd-document.md) instead.
 
 1. Read the guide of the type, [printed documents](references/print-documents.md), which holds the markup, the components and how to compose a page to be read, and the sources the guide names. When the issuer has a brand, or the user asks for one, read [brand profile](references/brand-profile.md).
 2. Ask, in one round, as [asking a round](../hive-core/messages/questions.md) sets, what the guide needs and the sources and the profile leave open: what none of them says, and what two sources say differently. The reader, the issuer, the signer, the currency and the validity of an offer are asked whenever the document uses them and they are missing, in place of criteria a to f of [what to ask](../hive-core/messages/questions.md#what-to-ask), since the reader takes them as a commitment.
