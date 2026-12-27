@@ -14,7 +14,7 @@ Ask outstanding decisions with just the facts needed to choose. Then give the fu
 6. Each task on one line: the change it delivers and who executes it.
 7. With a [route](route.md), its end point, each step on one line, the total to get there and what the result costs each month. Then the prerequisites still unmet, with who provides each, and each external fact written as not measured, with the task that meets it first.
 8. Group a shared check once by the task IDs it covers. Name each exception with its task. The verification: the tests, the UI walk and review, and the code review, and each verification command not measured.
-9. The delivery mode, with its validation stop when the work has a surface, as the global guidance's «Delivery» defines it, and the endpoint after it.
+9. For a repository change to deliver, the delivery mode, with its validation stop when the work has a surface, as the global guidance's «Delivery» defines it, and the endpoint after it; for an operational task, the result and receipt to check.
 10. Each scope of the [effects round](../../hive-core/plan/external-effects.md) with its answer, what remains open or unauthorized, and the plan file's path or that the plan lives in the conversation.
 
 ## Then end with the build route

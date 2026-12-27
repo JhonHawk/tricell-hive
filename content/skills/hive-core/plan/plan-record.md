@@ -4,7 +4,7 @@ Read when a plan needs a plan file, or a written plan changes.
 
 ## Plan file
 
-[flow-plan](../../flow-plan/SKILL.md#where-the-plan-lives) sets which plans get a file. Write it at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md`: `<support>` is the project's support home as [layout](../../project-layout/references/layout.md) sets, the date is the day the plan is written, and `<work>` is English kebab-case, starting with the ticket key if any, else a short slug. That folder is the work's one home: the plan, its records `<YYYY-MM-DD>-<work>.<type>.<ext>`, `images/` and `evidence/`. The file is local and never committed; the pull request body carries the public record, as [git-workflow](../../git-workflow/SKILL.md) step 6 sets.
+[flow-plan](../../flow-plan/SKILL.md#where-the-plan-lives) sets which plans get a file. Write it at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md`: use the [support home](../../project-layout/references/layout.md), the date written and an English kebab-case slug after any ticket key. That folder is the work's one home: the plan, its records `<YYYY-MM-DD>-<work>.<type>.<ext>`, `images/` and `evidence/`. Without a support home, keep the work folder in an authorized private location that survives the session. Never commit the plan. The [PR body](../../git-workflow/SKILL.md) is the public record.
 
 Earlier plans in the repository are context, not a model: the template and this leaf set the shape and the ceremony, such as the plan review, even when earlier plans record more. Copy [assets/plan.md](../../flow-plan/assets/plan.md), fill it, and delete its comments and unused sections. Keep the template's order, and write `## Route` as [route](../../flow-plan/references/route.md) sets.
 

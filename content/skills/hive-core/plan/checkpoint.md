@@ -27,6 +27,6 @@ After a compaction during work, before you reply or end the turn, read in this o
 3. the packets its `Rules:` line names (or, when a packet is missing, the leaves its flow's entry line names) and its extra leaves;
 4. persistent memory, through the memory's read tools, such as `mem_context`.
 
-Then add the active skill and one `git status`, and read code again only before editing it. Continue from the checkpoint's next step; a request the history shows already done gets no second report.
+Read the active skill and, for a relevant repository, run `git status` once. Reread code only before editing it. Continue from the checkpoint's next step; a request the history shows already done gets no second report.
 
 A restriction in a compaction summary that names no source may be your own earlier inference: keep obeying it, but before it is the only reason to stop work or ask a question, look for its source in the checkpoint, the history and the rule it seems to apply, and follow that rule's own terms.

@@ -12,6 +12,10 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Keep operations outside Git delivery when they retain a local plan or
+  checkpoint; check the result and receipt, preserving effect permissions and
+  independent verification of risky tasks.
+
 - Build now assigns an independent verifier to each risky task even when
   there is no plan file. Hive mode applies the same check to risky direct
   actions such as granting access. The verifier reports evidence for each criterion

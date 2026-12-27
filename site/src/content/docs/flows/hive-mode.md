@@ -9,7 +9,7 @@ Hive mode settles what the work is; [Plan](/flows/plan/) settles how. Every requ
 
 It starts on any request to do work, with no command to type, and when the next step depends on facts you do not have yet.
 
-- When your request is complete, the agent checks for blockers. If the action changes no repository file, the agent performs it within your authorization. For a risky action, such as granting repository access, an independent verifier checks the result before the agent reports it. This starts no delivery flow. Repository edits continue into [Build](/flows/build/) in the same turn when you have no decision left, or go to [Plan](/flows/plan/) otherwise.
+- When your request is complete, the agent checks for blockers. A deliverable such as a ticket, a pull request review or a promotion keeps its own procedure. An operation that spans sessions, changes stored data or needs a route goes to [Plan](/flows/plan/). For a direct action without repository edits, the agent checks the result and receipt within your authorization. A risky action receives independent verification before the report. Neither path needs Git delivery. Repository edits continue into [Build](/flows/build/) in the same turn when you have no decision left, or go to [Plan](/flows/plan/) otherwise.
 
 - Something fails and the cause is unknown, or a bug is reported without a request to fix it.
 - You want to compare two ways of solving a problem, or settle two sources that disagree.
