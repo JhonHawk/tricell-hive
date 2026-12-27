@@ -4,21 +4,16 @@ Read before deciding whether a child does a piece of work. Before briefing a chi
 
 ## When a child does the work
 
-A child does the work for the first of these reasons that applies; when none applies, the main thread does the work.
+Keep explicit assignments and the procedure of each special mode. Otherwise apply the first reason below that fits. With none, keep the work in the main thread.
 
 1. **Independence: every review.** Every review or verification Hive launches, by a `hive-review-*` or `hive-verify-*` role, always runs in a child, never in the main thread, because the context that produced the work biases its review. The cost of that child does not decide. A code review by the host's native command, when the user chose it in the delivery round, runs as that command runs. The checks the main thread runs for each task are not a review.
-2. **Cost: large work the session would carry.** What the main thread reads or writes rides along in each of its later calls; a fresh child returns a short summary. Delegate:
-   - in research, each aspect as [hive-mode step 4](../../hive-mode/SKILL.md) sets;
-   - in a build, a task that needs more than 5 large reads or edits more than 3 files, when its interface is settled and its writes do not overlap files another task in progress writes;
-   - in any other flow, a check or collection that needs more than 5 large reads.
-
-   A large read is defined in the global guidance's «Proportionality». Work below these limits stays in the main thread, and so does a task whose writes overlap files another task in progress writes. Drawing the frames of [create-design](../../create-design/SKILL.md) stays in the main thread whatever its size, as its step 5 sets; their review goes to a child under reason 1.
+2. **Specialty or separable work.** Give a child a defined result to return when it needs a specialist, can advance independently alongside other work or can condense a large collection into evidence the main thread can check. Weigh the text later calls would carry against the cost of briefing the child and checking its work. Read or file counts alone do not decide. Keep uniform edits together when splitting them only adds handoffs. Delegate writing only with a settled interface. Drawing the frames of [create-design](../../create-design/SKILL.md) stays in the main thread; their review goes to a child under reason 1.
 
 ## When children run at the same time
 
 - Children that run side by side are all launched before the main thread waits on any of them. When the host's launch call returns only once its child finishes, put all the launches in one response with no other tool call between them: launching one per response makes them run one after another. While they run, work as [waits](../build/background-wait.md) sets.
 - Read-only children run side by side: reviews, research aspects, and the collections or sweeps a flow sends to parallel children. A child whose only write is its own output file in the host's temporary location, which no other child writes, such as an audit lane's ledger, runs side by side as a read-only one does.
-- Children that write, such as a backend task and a frontend task each delegated for its cost, run side by side only when all of these hold; otherwise they run one after another, each still in its child:
+- Children that write run side by side only when all of these hold. Otherwise run their tasks in sequence:
   - the contract they share is written as a typed artifact, such as types, a schema or an API definition, and does not change while they run;
   - their writes touch disjoint files;
   - the main thread does not need either result to continue;
