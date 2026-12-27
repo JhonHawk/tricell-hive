@@ -89,7 +89,7 @@ func readHomeFiles(t *testing.T, root string) map[string]string {
 		data, readErr := os.ReadFile(path)
 		if readErr == nil {
 			rel, _ := filepath.Rel(root, path)
-			files[filepath.ToSlash(rel)] = strings.Join(strings.Fields(mdlinks.OutsideFences(string(data))), " ")
+			files[filepath.ToSlash(rel)] = mdlinks.OutsideFences(string(data))
 		}
 		return readErr
 	})
@@ -114,9 +114,13 @@ func homeProblem(files map[string]string, rule, home string, matches func(string
 }
 
 func homeProblems(files map[string]string, phrases []homePhrase) []string {
+	flat := make(map[string]string, len(files))
+	for name, text := range files {
+		flat[name] = strings.Join(strings.Fields(text), " ")
+	}
 	var problems []string
 	for _, p := range phrases {
-		if problem := homeProblem(files, p.phrase, p.home, func(text string) bool {
+		if problem := homeProblem(flat, p.phrase, p.home, func(text string) bool {
 			return strings.Contains(text, p.phrase)
 		}); problem != "" {
 			problems = append(problems, problem)
@@ -127,10 +131,22 @@ func homeProblems(files map[string]string, phrases []homePhrase) []string {
 
 // Count the assignment for saved plans, excluding role descriptions and
 // the separate review of a risky group in swarm mode.
-var savedPlanAssignment = regexp.MustCompile("(?i)(?:^|[.] | - )(?:for (?:a|every|each) (?:saved|written) plan|when the plan has a plan file|with a plan file), (?:assign|have|brief|launch) one (?:independent )?`hive-review-plan` child(?: review (?:it|the plan))?(?:[.]|$)")
+var (
+	planParagraph       = regexp.MustCompile(`(?m)^ {0,3}#{1,6}[ \t].*$|\n[ \t]*\n`)
+	savedPlanAssignment = regexp.MustCompile(`(?i)(?:^|[.] |(?:^| )- )(?:for (?:a|every|each) (?:saved|written) plan|when the plan has a plan file|with a plan file), ` +
+		"(?:assign|have|brief|launch) one (?:independent )?`hive-review-plan` child(?: review (?:it|the plan))?" +
+		`(?:, or, when [^,.]* (?:two or more|multiple) repositories, one per repository(?: as \[[^]]+\]\(references/plan-review\.md\) sets)?)?(?:[.]|$)`)
+)
 
 func savedPlanReviewProblem(files map[string]string) string {
-	return homeProblem(files, "assign one reviewer to a saved plan", "content/skills/flow-plan/SKILL.md", savedPlanAssignment.MatchString)
+	return homeProblem(files, "assign one reviewer to a saved plan", "content/skills/flow-plan/SKILL.md", func(text string) bool {
+		for _, paragraph := range planParagraph.Split(text, -1) {
+			if savedPlanAssignment.MatchString(strings.Join(strings.Fields(paragraph), " ")) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestRulesHaveOneHome(t *testing.T) {
@@ -163,6 +179,9 @@ func TestRulesHaveOneHomeForSavedPlanReview(t *testing.T) {
 	}{
 		{"rephrased", "For a saved plan, assign one independent `hive-review-plan` child.", "", true},
 		{"reflowed", "When the plan has a plan file, have one\n`hive-review-plan` child review it.", "", true},
+		{"several repositories", "When the plan has a plan file, have one `hive-review-plan` child review it, or, when its tasks change files in two or more repositories, one per repository as [plan review](references/plan-review.md) sets.", "", true},
+		{"below heading", "## Review\nFor a saved plan, assign one `hive-review-plan` child.", "", true},
+		{"copy after heading", "For a saved plan, assign one `hive-review-plan` child.", "## Review\nFor a saved plan, assign one `hive-review-plan` child.", false},
 		{"optional", "For a saved plan, optionally assign one `hive-review-plan` child.", "", false},
 		{"conditional", "For a saved plan, assign one independent `hive-review-plan` child only if requested.", "", false},
 		{"example", "~~~\nFor a saved plan, assign one independent `hive-review-plan` child.\n~~~", "", false},

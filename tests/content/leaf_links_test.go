@@ -70,10 +70,12 @@ func TestLeavesAreLinkedCatchesMissingLink(t *testing.T) {
 	}
 }
 
-const inlineLink = `\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+"[^"\n]*")?\s*\)`
+const inlineLink = `\[([^\[\]]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+"[^"\n]*")?\s*\)`
 
 var (
 	markdownLinkDestination = regexp.MustCompile(inlineLink)
+	literalMarkup           = regexp.MustCompile("\\\\[\\\\\\[\\]]|``[^\\n]*?``|`[^`\\n]*`")
+	maskBrackets            = strings.NewReplacer("[", " ", "]", " ")
 	referenceDefinition     = regexp.MustCompile(`^ {0,3}\[([^\]\n]+)\]:\s*(<[^>\n]+>|[^\s]+)`)
 	referenceUse            = regexp.MustCompile(`\[([^\]\n]*)\](?:\[([^\]\n]*)\]|\([^\n)]*\))?`)
 )
@@ -88,7 +90,10 @@ func instructionLinks(text string) string {
 	for i, code := range strings.Split(fenced, "\n") {
 		if code != "" {
 			lines[i] = ""
-		} else if d := referenceDefinition.FindStringSubmatch(lines[i]); d != nil {
+			continue
+		}
+		lines[i] = literalMarkup.ReplaceAllStringFunc(lines[i], maskBrackets.Replace)
+		if d := referenceDefinition.FindStringSubmatch(lines[i]); d != nil {
 			if key := label(d[1]); definitions[key] == "" {
 				definitions[key] = d[2]
 			}
@@ -242,6 +247,9 @@ func TestLeavesAreLinkedByDestination(t *testing.T) {
 		{"collapsed", "[terms][]\n\n[terms]: <../hive-core/principles/naming-language.md>", true},
 		{"shortcut", "[terms]\n\n[terms]: ../hive-core/principles/naming-language.md", true},
 		{"inline has priority", "[terms](other.md)\n\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"code label", "Example: `[terms]`.\n\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"escaped label", "\\[terms]\n\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"code in link text", "Read [`terms`][terms].\n\n[terms]: ../hive-core/principles/naming-language.md", true},
 		{"unused", "[terms]: ../hive-core/principles/naming-language.md", false},
 		{"example reference", "~~~\n[naming][terms]\n~~~\n[terms]: ../hive-core/principles/naming-language.md", false},
 		{"same suffix", "[terms](../other/principles/naming-language.md)", false},

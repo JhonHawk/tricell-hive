@@ -306,7 +306,7 @@ func (g operationGuidance) problem() string {
 	const start = `(?:^|[.] | - )`
 	const stop = `(?:[.]|$)`
 	route := regexp.MustCompile(start + `(?:route|handle|follow(?: the dedicated entry for a)?) \[([^]]+)\]\(#pick-the-playbook\) first` + stop).FindStringSubmatch(before)
-	if route == nil || !strings.Contains(route[1], "deliverable") || !strings.Contains(route[1], "pr review") || !strings.Contains(route[1], "promotion") {
+	if route == nil || !strings.Contains(route[1], "deliverable") || !regexp.MustCompile(`\b(?:pr|pull request) reviews?\b`).MatchString(route[1]) || !strings.Contains(route[1], "promotion") {
 		return "route deliverables, PR reviews and promotions before operations without repository edits"
 	}
 	plan := regexp.MustCompile(`^, (?:check|consult|apply) \[[^]]+\]\(\.\./hive-core/plan/proportionality\.md#when-to-plan\)[^.]*`).FindString(action)
@@ -314,12 +314,22 @@ func (g operationGuidance) problem() string {
 		return "check planning requirements for operations spanning sessions, changing data or needing a route"
 	}
 	const checks = `(?:apply|check) effect (?:permissions|rules) and \[[^]]+\]\(\.\./hive-core/build/verification-floor\.md\)`
-	const deadline = `before (?:acting|execution)`
-	timed := `(?:` + checks + ` ` + deadline + `|` + deadline + `, ` + checks + `)`
-	if !regexp.MustCompile(start + `(?:for direct (?:operations|actions), )?` + timed + stop).MatchString(action) {
+	const deadline = `before (?:acting(?: on the (?:request|operation))?|execution)`
+	const timed = `(?:` + checks + ` ` + deadline + `|` + deadline + `, ` + checks + `)`
+	const direct = `(?:for direct (?:operations|actions), )?` + timed
+	const risky = `for risky (operations|actions), (run|perform) \[[^]]+\]\(\.\./flow-build/skill\.md#task-verification\) before reporting`
+	continuation := regexp.MustCompile(`^(?:` + direct + `|` + risky + `)` + stop)
+	parts := strings.Split(action, " - ")
+	for i, item := range parts[1:] {
+		if !continuation.MatchString(item) {
+			action = strings.Join(parts[:i+1], " - ")
+			break
+		}
+	}
+	if !regexp.MustCompile(start + direct + stop).MatchString(action) {
 		return "check permissions and apply the operational floor before acting"
 	}
-	if !regexp.MustCompile(start + `for risky (operations|actions), (run|perform) \[[^]]+\]\(\.\./flow-build/skill\.md#task-verification\) before reporting` + stop).MatchString(action) {
+	if !regexp.MustCompile(start + risky + stop).MatchString(action) {
 		return "require task verification before reporting a risky operation"
 	}
 	const operational = `(?im)^\| *\[(?:operations?|operational(?: tasks?| work| changes?)?)\]\(\.\./plan/proportionality\.md\) *\| *`
@@ -382,6 +392,8 @@ func TestRiskyDirectActionAlternatives(t *testing.T) {
 		{"equivalent", route},
 		{"different order", strings.Replace(route, "deliverables, PR reviews and promotions", "promotions, PR reviews and deliverables", 1)},
 		{"dedicated entry", strings.Replace(route, "Handle", "Follow the dedicated entry for a", 1)},
+		{"full name", strings.Replace(route, "PR reviews", "pull request reviews", 1)},
+		{"explicit target", strings.Replace(route, "before execution.", "before acting on the request.", 1)},
 		{"timing first", strings.Replace(route, "Check effect rules and [the floor](../hive-core/build/verification-floor.md) before execution.", "Before acting, check effect rules and [the floor](../hive-core/build/verification-floor.md).", 1)},
 		{"next bullet", strings.Replace(route, "Check effect rules", "\n- Check effect rules", 1)},
 	} {
@@ -396,6 +408,12 @@ func TestRiskyDirectActionAlternatives(t *testing.T) {
 		name   string
 		change func(*operationGuidance)
 	}{
+		{"different route", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "Check effect", "\n- Only for repository edits:\n  - Check effect", 1)
+		}},
+		{"unrelated clause", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "Check effect", "\n- Draw a design. Check effect", 1)
+		}},
 		{"no deliverable", func(g *operationGuidance) { g.entry = strings.Replace(route, "deliverables, ", "", 1) }},
 		{"no PR review", func(g *operationGuidance) { g.entry = strings.Replace(route, "PR reviews ", "", 1) }},
 		{"no promotion", func(g *operationGuidance) { g.entry = strings.Replace(route, " and promotions", "", 1) }},

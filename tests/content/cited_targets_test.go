@@ -231,6 +231,7 @@ func TestWorkflowCitationsSurviveRenumbering(t *testing.T) {
 		{"old number reused", "See [Build](../flow-build/SKILL.md) step 3.", "step 3"},
 		{"before link", "Use step 3 of [Build](skill:flow-build/SKILL.md).", "step 3"},
 		{"inside link", "Use [Build step 3](../flow-build/SKILL.md).", "step 3"},
+		{"wrapped label", "Use [task\nverification](../flow-build/SKILL.md) step 3.", "step 3"},
 		{"titled", "Use [Build](../flow-build/SKILL.md \"Build\") step 3.", "step 3"},
 		{"bracketed", "Use [Build](<skill:flow-build/SKILL.md>) step 3.", "step 3"},
 		{"reference", "Use [Build][run] step 3.\n\n[run]: ../flow-build/SKILL.md", "step 3"},
