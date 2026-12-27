@@ -766,10 +766,9 @@ def scan_file_secrets(abs_path, rel_path):
     return []
 
 
-def scan_diff_secrets(diff_text):
-    findings = []
-    current_file = "<diff>"
-    added_by_file = {}
+def scan_diff_secrets(path, diff_text):
+    """Scan the lines that the diff of one path adds."""
+    findings, added_lines = [], []
     old_left = new_left = 0
     for line in diff_text.split("\n"):
         if old_left <= 0 and new_left <= 0:
@@ -777,8 +776,6 @@ def scan_diff_secrets(diff_text):
             if hunk:
                 old_left = int(hunk.group(1) or "1")
                 new_left = int(hunk.group(2) or "1")
-            elif line.startswith("+++ b/"):
-                current_file = line[6:]
             continue
         if line.startswith("\\"):
             continue
@@ -792,23 +789,20 @@ def scan_diff_secrets(diff_text):
         else:
             old_left = new_left = -1
         if old_left < 0 or new_left < 0:
-            findings.append({"path": current_file, "rule": "diff-unparsed"})
+            findings.append({"path": path, "rule": "diff-unparsed"})
             old_left = new_left = 0
             continue
         if not line.startswith("+"):
             continue
-        added = line[1:]
-        added_by_file.setdefault(current_file, []).append(added)
-        rule = scan_line_secret(added)
+        added_lines.append(line[1:])
+        rule = scan_line_secret(line[1:])
         if rule:
-            findings.append({"path": current_file, "rule": rule})
+            findings.append({"path": path, "rule": rule})
     if old_left > 0 or new_left > 0:
-        findings.append({"path": current_file, "rule": "diff-unparsed"})
-
-    if not findings:
-        for path, added_lines in added_by_file.items():
-            findings += gitleaks_findings(path, ("\n".join(added_lines) + "\n").encode("utf-8", "replace"))
-    return findings
+        findings.append({"path": path, "rule": "diff-unparsed"})
+    if findings or not added_lines:
+        return findings
+    return gitleaks_findings(path, ("\n".join(added_lines) + "\n").encode("utf-8", "replace"))
 
 
 WORK_MATERIAL = re.compile(r"(?:^|/)_support/(?:workspace|evidence)/|^evidence/")
@@ -933,15 +927,15 @@ def run_commit(argv):
         )
         return 2
 
-    staged_before_out, err = state.git_out("diff", "--cached", "--name-only")
+    staged_before_out, err = state.git_out("diff", "--cached", "--name-only", "-z")
     if staged_before_out is None:
         print(f"git_state.py commit: cannot read staged index: {err}", file=sys.stderr)
         return 2
-    staged_before = [line for line in staged_before_out.splitlines() if line]
+    staged_before = [name for name in staged_before_out.split("\0") if name]
     expected_preserved = sorted(set(staged_before) - set(norm_paths))
 
-    untracked_out, _ = state.git_out("ls-files", "--others", "--exclude-standard", "--", *norm_paths)
-    untracked_targets = [line for line in (untracked_out or "").splitlines() if line]
+    untracked_out, _ = state.git_out("ls-files", "-z", "--others", "--exclude-standard", "--", *norm_paths)
+    untracked_targets = [name for name in (untracked_out or "").split("\0") if name]
     committed = False
     try:
         if untracked_targets:
@@ -954,8 +948,7 @@ def run_commit(argv):
         if head is None:
             fmt, _ = state.git_out("rev-parse", "--show-object-format")
             head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
-        diffs = []
-        file_findings = []
+        findings = []
         for path in norm_paths:
             code, numstat, diff_err = state.git_run(
                 "diff", "--numstat", "--no-ext-diff", "--no-textconv", head, "--", path,
@@ -977,9 +970,9 @@ def run_commit(argv):
                     return 1
                 fits = not state.runner.truncated
             if fits:
-                diffs.append(diff_out)
+                findings += scan_diff_secrets(path, diff_out)
             elif binary:
-                file_findings += scan_file_secrets(whole, path)
+                findings += scan_file_secrets(whole, path)
             else:
                 print(
                     f"git_state.py commit: the diff of {path} exceeds {MAX_OUTPUT} bytes, "
@@ -987,7 +980,6 @@ def run_commit(argv):
                     file=sys.stderr,
                 )
                 return 1
-        findings = file_findings + scan_diff_secrets("\n".join(diffs))
         if findings:
             print(
                 json.dumps(
@@ -1017,8 +1009,8 @@ def run_commit(argv):
         if untracked_targets and not committed:
             state.git_run("reset", "-q", "--", *untracked_targets)
 
-    staged_after_out, _ = state.git_out("diff", "--cached", "--name-only")
-    staged_after = sorted(line for line in (staged_after_out or "").splitlines() if line)
+    staged_after_out, _ = state.git_out("diff", "--cached", "--name-only", "-z")
+    staged_after = sorted(name for name in (staged_after_out or "").split("\0") if name)
     sha, _ = state.git_out("rev-parse", "HEAD")
     ok = staged_after == expected_preserved
     result = {

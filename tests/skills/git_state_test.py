@@ -636,10 +636,12 @@ class GitStateTest(unittest.TestCase):
 
     def test_commit_preserves_unrelated_staged_files_and_handles_untracked(self):
         r = self.r
-        (r.work / "kept.txt").write_text("staged earlier\n")
-        r.git(r.work, "add", "kept.txt")
+        kept, new, staged = 'señal "1".txt', 'señal "2".txt', 'señal "3".txt'  # names that Git quotes in its lists
+        for name in (kept, staged):
+            (r.work / name).write_text("staged earlier\n")
+        r.git(r.work, "add", kept, staged)
         (r.work / "base.txt").write_text("updated base\n")
-        (r.work / "newfile.txt").write_text("brand new file\n")
+        (r.work / new).write_text("brand new file\n")
 
         code, data, _, stderr = run(
             r.work,
@@ -650,14 +652,15 @@ class GitStateTest(unittest.TestCase):
             "minor lint adjustment",
             "--",
             "base.txt",
-            "newfile.txt",
+            new,
+            staged,
             env=r.env,
         )
         self.assertEqual(code, 0, stderr)
         self.assertTrue(data["ok"])
-        self.assertEqual(sorted(data["paths"]), ["base.txt", "newfile.txt"])
-        self.assertEqual(data["preserved_staged"], ["kept.txt"])
-        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only"), "kept.txt")
+        self.assertEqual(sorted(data["paths"]), ["base.txt", new, staged])
+        self.assertEqual(data["preserved_staged"], [kept])
+        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only", "-z"), kept + "\0")
         msg = r.git(r.work, "log", "-1", "--format=%B")
         self.assertIn("Unreviewed: minor lint adjustment", msg)
 
@@ -704,7 +707,8 @@ class GitStateTest(unittest.TestCase):
         r.git(r.work, "add", ".")
         r.git(r.work, "commit", "-q", "-m", "files without a text diff")
         filler = b"\1\2" * (5 * 1024 * 1024) + b"\n"
-        for name, content in (("new.lock", leak), ("small.zip", b"PK\3\4\0" + leak), ("large.zip", b"PK\3\4\0" + filler + leak)):
+        for name, content in (("new.lock", leak), ('señal "1".bin', b"\0" + leak), ("small.zip", b"PK\3\4\0" + leak),
+                              ("large.zip", b"PK\3\4\0" + filler + leak)):
             with self.subTest(name):
                 (r.work / name).write_bytes(content)
                 code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", name, env=env)
@@ -818,7 +822,7 @@ class GitStateTest(unittest.TestCase):
         git_state = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(git_state)
         for broken in ("@@ -1,2 +1,2 @@\n+x\n", "@@ -1 +1 @@\n?odd\n+API_KEY=hidden\n"):
-            self.assertIn({"path": "<diff>", "rule": "diff-unparsed"}, git_state.scan_diff_secrets(broken))
+            self.assertIn({"path": "a.txt", "rule": "diff-unparsed"}, git_state.scan_diff_secrets("a.txt", broken))
 
         (r.work / "cr.txt").write_text(f"a\rAPI_TOKEN={token}\r", newline="")
         code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", "cr.txt", env=r.env)
