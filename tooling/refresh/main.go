@@ -247,7 +247,7 @@ func lacking(ctx context.Context, root, name string, installed []string, head st
 			return part{}, fmt.Errorf("the installed %s comes from %s, which %s does not contain, so a refresh would drop its commits: ask the user before replacing it by hand",
 				name, short(from), short(head))
 		}
-		args := append([]string{"log", "--format=%h %s", from + ".." + head, "--"}, paths...)
+		args := append([]string{"-c", "log.showSignature=false", "log", "--format=%h %s", from + ".." + head, "--"}, paths...)
 		log, err := output(ctx, root, "git", args...)
 		if err != nil {
 			return part{}, err
