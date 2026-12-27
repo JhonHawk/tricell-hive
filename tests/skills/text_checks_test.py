@@ -199,9 +199,10 @@ class PrivacyTest(unittest.TestCase):
             self.assertEqual(checks.read_sources([named], TERMS)[0].source, "horas [private].md")
             with self.assertRaises(checks.SourceError) as refused:
                 checks.read_sources([Path(folder, "Proyecto-Azul.pdf")], TERMS)
+            facts += checks.without_source([block(line, at) for at, line in enumerate(lines, 1)], set(), TERMS)[1]
         self.assert_private(str(refused.exception))
         self.assertEqual([fact.written for fact in facts if fact.source == "b.csv"], ["515", "516"])
-        self.assertEqual([fact.line for fact in facts if fact.written.startswith("340")], list(range(2, 81)))
+        self.assertEqual([fact.line for fact in facts if fact.written.startswith("340")], 2 * list(range(2, 81)))
         texts = " ".join(fact.written + " " + fact.context for fact in facts).lower()
         self.assertEqual([word for word in ("alfa", "proyecto", "azul") if word in texts], [])
 
@@ -223,12 +224,19 @@ class SourcesTest(unittest.TestCase):
     def missing(self, source, document):
         return [f.written for f in checks.left_out([block(document)], self.read(source))]
 
+    def unsaid(self, source, *texts):
+        """The figures and dates of a document that no source says, with the line of each one."""
+        self.read(source)
+        found = checks.without_source([block(text, line) for line, text in enumerate(texts, 1)], checks.said_by([self.folder / "source.md"]))[1]
+        return [(fact.line, fact.written) for fact in found]
+
     def assert_same(self, *spellings):
         for one in spellings:
             for other in spellings:
                 with self.subTest(source=one, document=other):
                     self.assertTrue(self.read(one))
                     self.assertEqual(self.missing(one, "Sale %s, y ya." % other), [])
+                    self.assertEqual(self.unsaid(one, "Sale %s, y ya." % other), [])
 
     def test_facts_are_figures_codes_and_dates(self):
         cases = [
@@ -253,9 +261,11 @@ class SourcesTest(unittest.TestCase):
 
     def test_what_says_too_little_or_nobody_reads_is_no_fact(self):
         for text in ("Hay 3 módulos y 5 h", "10. Alcance", "## 12. Título", "## 2.3 Alcance", "[guía](docs/v2/a10.md)",
-                     "https://example.com/a1b2c3?id=555", "ana23@example.com", "a1" * 100, "9" * 100, ""):
+                     "https://example.com/a1b2c3?id=555", "ana23@example.com", "a1" * 100, "9" * 100, "",
+                     "src/users/service.ts:111-130, main.go:42 y app.py:42:10"):
             with self.subTest(text=text):
                 self.assertEqual(self.read(text), [])
+                self.assertEqual(self.unsaid("", text), [])
 
     def test_each_fact_comes_once_with_its_line_and_context(self):
         facts = self.read("# Horas\n\n| **Diseño** | 28 h | $15,400.00 |\n| Pruebas | 28 h | 15400 |\n\nFirma: 7 de octubre de 2026")
@@ -309,6 +319,18 @@ class SourcesTest(unittest.TestCase):
                 ("7 de octubre de 2026", "octubre de 2026"), ("20", "20 mil")]:
             with self.subTest(source=source, document=document):
                 self.assertEqual(self.missing(source, document), [source])
+
+    def test_a_value_no_source_says_is_found_in_the_document(self):
+        for source, document, expected in [
+                ("$1,234.50", "1,234.05", "1,234.05"), ("16 días", "16 %", "16 %"), ("20 mil", "20", "20"), ("7 de octubre", "8 de octubre", "8 de octubre"),
+                ("octubre de 2026", "7 de octubre de 2026", "7 de octubre de 2026"), ("40 %", "40/30/30 %", "40/30/30 %"), ("10. Alcance", "10 h", "10 h"),
+                ("https://example.com/555", "555 h", "555 h"), ("", "5 %", "5 %")]:
+            with self.subTest(source=source, document=document):
+                self.assertEqual(self.unsaid(source, document), [(1, expected)])
+
+    def test_each_value_without_a_source_comes_once_and_a_code_never(self):
+        self.assertEqual(self.unsaid("Son 28 h.", "K01: 28 h, 440 h y $15,400", "440 horas al 20 de mayo de 2026 (ABC-9)", "20 de mayo: 15,400 y 12"),
+                         [(1, "440 h"), (1, "$15,400"), (2, "20 de mayo de 2026"), (3, "12")])
 
     def test_only_the_figure_taken_out_is_left_out(self):
         source = "| Diseño | 28 h | $15,400.00 |\n| Total | 440 h | $242,000.00 |\nVence el 6 de noviembre de 2026. Regla R12."
@@ -378,6 +400,7 @@ class HostileInputTest(unittest.TestCase):
                         path.write_text(piece * (40000 // len(piece)), encoding="utf-8")
                         start = time.process_time()
                         checks.left_out([block("440")], checks.read_sources([path], TERMS))
+                        checks.without_source([block(piece * (40000 // len(piece)))], checks.said_by([path], TERMS), TERMS)
                         self.assertLess(time.process_time() - start, 2)
 
 

@@ -552,7 +552,8 @@ raise the minor or the patch version.
   delivery report, an architecture document or an audit report as a PDF laid out
   for its type. It asks in one round for what is missing, and writes no PDF while
   a check of the printed result fails.
-  You get the PDF, its content file, a message to send with it and the figures,
+  You get the PDF, its content file, a message to send with it, the figures and
+  dates in it that no source says, with where they come from, and the figures,
   codes and dates of the sources that it leaves out. When it cites the rules of a
   requirement document, you also get the ones that do not exist or were
   cancelled. It uses a Chromium-family browser already installed (131 or later
