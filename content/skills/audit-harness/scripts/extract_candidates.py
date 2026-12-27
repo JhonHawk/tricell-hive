@@ -218,7 +218,7 @@ def segments(command, cwd=None):
     masking; a cd inside parentheses ends with them.
     """
     first = command.strip().splitlines()[0] if command.strip() else ""
-    first = QUOTED.sub(lambda quoted: quoted.group().translate(AS_TEXT), first)
+    first = QUOTED.sub(lambda quoted: quoted.group().translate(AS_TEXT), first).split("<<", 1)[0]
     lexer = shlex.shlex(first, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
