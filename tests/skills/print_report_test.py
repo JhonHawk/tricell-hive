@@ -972,8 +972,9 @@ class Parts(Program):
         self.assertEqual(re.findall('<section class="(part part-[0-9])"', page), ["part part-1", "part part-2"])
         for at, said in ((1, r'"A \22 b\22  \3c /style\3e  c · "'), (2, '"Test · "')):
             own = re.search(r"(?s)@page part-%d\s*\{(.*?)(?=@page|</style>)" % at, page).group(1)
-            self.assertIn(said, own)
-            self.assertIn("counter(page)", own)
+            self.assertRegex(page, r"\.part-%d\s*\{[^}]*\bpage:\s*part-%d\b" % (at, at))
+            self.assertRegex(own, r"\bmargin-top:\s*0\s*;")
+            self.assertRegex(own, r"@bottom-right\s*\{\s*content:\s*%s[^}]*counter\(page\)" % re.escape(said))
         self.assertEqual(page.count("</style>"), 3)
 
     def test_only_the_first_cover_has_the_name_and_the_drawing(self):
