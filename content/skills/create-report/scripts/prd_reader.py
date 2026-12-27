@@ -209,13 +209,13 @@ def blocks(lines, first):
 
 
 def items_of(lines, first):
-    """One block per item of the list these lines hold."""
+    """One block per item of the list these lines hold, but for the ones with nothing after their marker."""
     indent = len(markdown.ITEM.match(lines[0]).group(1))
     starts = [at for at, line in enumerate(lines)
               if markdown.ITEM.match(line) and len(markdown.ITEM.match(line).group(1)) <= indent + 1]
     return [Block(first + start, "item", "\n".join(line[indent:] if not line[:indent].strip() else line
                                                    for line in lines[start:end]).rstrip())
-            for start, end in zip(starts, starts[1:] + [len(lines)])]
+            for start, end in zip(starts, starts[1:] + [len(lines)]) if len("\n".join(lines[start:end]).split(None, 1)) > 1]
 
 
 def join(parts):
@@ -224,6 +224,14 @@ def join(parts):
     for before, block in zip([None] + parts, parts):
         out += ("" if before is None else "\n" if before.kind == block.kind == "item" else "\n\n") + block.text
     return out
+
+
+def trimmed(lines):
+    """Lines as one text without the blank ones at its end. The space that ends the last one stays: it makes a marker an item."""
+    lines = list(lines)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines).lstrip()
 
 
 def flat(text):
@@ -238,7 +246,7 @@ def open_item(block):
     while rest and rest[0].strip() and not markdown.interrupts_paragraph([line.lstrip() for line in rest], 0):
         own.append(rest.pop(0))
     depth = min((len(line) - len(line.lstrip()) for line in rest if line.strip()), default=0)
-    return marker, flat(" ".join(own)), "\n".join(line[depth:] for line in rest).strip()
+    return marker, flat(" ".join(own)), trimmed(line[depth:] for line in rest)
 
 
 # Codes and sentences.
@@ -493,7 +501,7 @@ def read_prd(text, stem):
             continue
         key = known_names.get(normalized(heading_of(start)[1]))
         if key is None or key in known:
-            unknown.append((Unknown(start.line, heading_of(start)[1], "\n".join(lines[start.line:end - 1]).strip(), body), body))
+            unknown.append((Unknown(start.line, heading_of(start)[1], trimmed(lines[start.line:end - 1]), body), body))
         else:
             known[key], places[key] = body, start.line
     if "requirements" not in known:  # the rules under another name

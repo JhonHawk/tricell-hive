@@ -403,6 +403,15 @@ class Reader(unittest.TestCase):
         self.assertEqual("First.\n\n- one\n- two\n\nText after the source.", two.text)
         self.assertNotEqual(two.key, again.key)
 
+    def test_an_item_without_text_is_no_data_and_no_loose_marker(self):
+        prd = reader.read_prd(requirements(
+            rule("R1", text="First:\n\n- one\n- \n- two") + "- \n\n", before="- Owner: Ana\n- \n\n## Goals\n\n- One goal.\n- \n",
+            after="## Open questions\n\n1. Which?\n2. \n\n## Notes\n\n- One note.\n  - Its detail.\n  - \n- \n"), "t")
+        self.assertEqual("First:\n\n- one\n- two", prd.rules[0].text)
+        self.assertEqual((["One goal."], ["Which?"], []), ([item.body for item in prd.goals], [item.head for item in prd.questions], prd.notes))
+        self.assertEqual("<ul>\n<li>One note.\n<ul>\n<li>Its detail.</li>\n<li></li>\n</ul>\n</li>\n<li></li>\n</ul>",
+                         reader.markdown.convert(prd.unknown[0].text))
+
     def test_headings_inside_a_fence_are_text(self):
         prd = reader.read_prd(requirements(rule("R1", text="It writes:\n\n```\n### R9 · P0 · decided\n## Goals\n```")), "t")
         self.assertEqual(["R1"], [rule.code for rule in prd.rules])
@@ -741,6 +750,19 @@ class Delivery(Program):
                 self.assertEqual(4, result.returncode, result.stderr)
                 self.assertEqual(before, (first.is_symlink(), first.exists() and first.read_bytes()))
 
+    def test_a_run_stopped_between_the_two_pdfs_keeps_the_older_ones(self):
+        made, folder = self.new_folder(), self.older()
+        for name in ("doc.pdf", "doc-annexes.pdf"):
+            (made / name).write_bytes(b"new")
+
+        def pairs():
+            yield made / "doc.pdf", folder / "doc.pdf"
+            raise SystemExit(143)
+
+        with self.assertRaises(SystemExit):
+            program.deliver_all(pairs())
+        self.assertEqual([b"older", b"older"], [(folder / name).read_bytes() for name in ("doc.pdf", "doc-annexes.pdf")])
+
     def test_a_link_at_a_destination_is_replaced_and_never_followed(self):
         for names, browser in ((("doc.pdf", "doc-annexes.pdf"), None), (("doc.print.html", "doc-annexes.print.html"), self.top / "absent")):
             folder = self.new_folder()
@@ -865,10 +887,12 @@ class Pages(Program):
     def test_markup_of_the_document_comes_out_as_text(self):
         hostile = '<script>alert(1)</script> <img src=x onerror=alert(2)> [bad](javascript:alert(3)) [file](../other.md) [site](https://example.com/2026-01-02/a)'
         cell = '| Name | Page |\n| --- | --- |\n| One | <iframe src="https://example.com"></iframe> [disk](file:///etc/hosts) |'
-        result = self.print_it(requirements(rule("R1", text=hostile) + rule("R2", text=cell), before="## Problem\n\n%s\n" % hostile,
+        data = "".join("- %s: 2 <img src=x onerror=alert(4)>\n" % name for name in ("Version", "State", "Date", "Owner", "Issuer"))
+        result = self.print_it(requirements(rule("R1", text=hostile) + rule("R2", text=cell), before="%s\n## Problem\n\n%s\n" % (data, hostile),
                                             after="## Notes %s\n\n%s\n" % (hostile, hostile)).replace("# T", "# T " + hostile, 1))
         shown = self.shown(result)
         self.assertIn("<script>alert(1)</script>", shown["main"])
+        self.assertIn("Owner: 2 <img src=x onerror=alert(4)>", shown["main"])
         self.assertIn("bad file site", shown["main"])
         self.assertIn('<iframe src="https://example.com"></iframe> disk', shown["main"])
         self.assertNotRegex(shown["main"] + shown["annexes"], r"javascript:|other\.md|file:")
@@ -1191,9 +1215,11 @@ class RealBrowser(Program):
             self.skipTest("no Chromium-family browser on this machine: the printed PDFs were not checked")
         logs = self.new_folder()
         browser = self.browser_script("recorded-browser", RECORDED_BROWSER)
+        text = EXAMPLE.read_text(encoding="utf-8") + (
+            "\n## Notes\n\n![logo](http://tracker.example/logo.png) <img src=\"http://tracker.example/pixel.png\"> [site](https://example.com/a)\n")
         for paper, size in (("letter", (612, 792)), ("a4", (595, 842))):
             with self.subTest(paper):
-                result = self.print_it(EXAMPLE.read_text(encoding="utf-8"), "--paper", paper, browser=browser, themes=THEMES,
+                result = self.print_it(text, "--paper", paper, browser=browser, themes=THEMES,
                                        REAL_BROWSER=real, NET_LOGS=str(logs))
                 self.assertEqual(0, result.returncode, result.stderr)
                 for name in ("doc.pdf", "doc-annexes.pdf"):

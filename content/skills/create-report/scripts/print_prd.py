@@ -154,7 +154,7 @@ def rejections(layout, booklet, printed, measures, name):
 
 
 def deliver_all(pairs):
-    """Put every finished PDF at its place, or none: what was already there comes back when a later one fails.
+    """Put every finished PDF at its place, or none: what was already there comes back when a later one fails or the run is stopped.
 
     A link at a destination is replaced, and comes back as the link it was.
     """
@@ -166,7 +166,7 @@ def deliver_all(pairs):
                 shutil.copy2(str(pdf), str(before), follow_symlinks=False)
             engine.put(made.read_bytes(), pdf)
             done.append((before, pdf))
-    except OSError:
+    except BaseException:
         for before, pdf in done:
             pdf.unlink()
             if os.path.lexists(str(before)):
