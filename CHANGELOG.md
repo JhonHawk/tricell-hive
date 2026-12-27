@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Keep a short local resume record when continuity alone needs durable state,
+  and reconcile receipts and current state before repeating an action.
+
 - Keep operations outside Git delivery when they retain a local plan or
   checkpoint; check the result and receipt, preserving effect permissions and
   independent verification of risky tasks.

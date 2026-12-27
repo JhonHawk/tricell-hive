@@ -11,9 +11,11 @@ Build starts when a plan is ready and you type its command, or, with no command 
 
 ```text wrap
 Implement the agreed change locally and verify it. Do not commit or publish.
-Continue the plan in its plan file from the next unfinished task.
+Continue from the current plan or checkpoint after comparing its next action with the receipt and current state.
 Fix the date parsing bug and add a test that would have caught it.
 ```
+
+See [how Hive resumes work](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/checkpoint/resume.md) when the last instruction and the receipt disagree.
 
 ## What it does
 
