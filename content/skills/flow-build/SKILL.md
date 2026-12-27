@@ -20,7 +20,7 @@ Enter with a ready plan, in a plan file or kept in the conversation as [flow-pla
    1. At the first task that depends on an unconfirmed verification prerequisite, check it before implementation, or as soon as it exists if the task supplies it. Implement the task, or delegate it as [delegation](../hive-core/delegation/delegation.md) sets.
    2. Run the checks that cover the task, reading their results and ordering the reruns of a round of fixes as [check reuse](../hive-core/build/checks.md#check-reuse) sets.
    3. Commit a repository change when the delivery makes commits, reading [git commit](../hive-core/git/git-commit.md) before its first `git add`.
-   4. Apply step 3 before marking the task. When the work has a plan file, tick the task's boxes in it and add one line: done, its commit, and anything left unverified, including each criterion whose only evidence is a check against a substitute or whose `Observed in:` names a deployed environment, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets.
+   4. Apply step 3 before marking the task. When the work has a plan file, tick the task's boxes in it and add one line: done, its commit, and anything left unverified, including substitute-only checks and deployment criteria awaiting their walk, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets.
       Use `python3 -I <flow-plan-dir>/scripts/tasks.py <plan-file> done T<n> --commit <sha> --unverified "<what>"` ([tasks](../flow-plan/scripts/tasks.py)), passing `none` as the commit when the delivery makes none and as the text when nothing stayed unverified, or write the line by hand when it cannot run; write one progress line in the message, such as `✓ T3 · 3/5 · export button`, which the script prints.
 
    Whenever one of these moments comes during a task, read its leaf:
@@ -34,7 +34,7 @@ Enter with a ready plan, in a plan file or kept in the conversation as [flow-pla
 5. When every task is done, or, on a route, each one before the next `flow-deploy` task, record each task's checks in the checkpoint; [local CI](../hive-core/build/checks.md#local-ci) waits for the push. Then:
    - for a repository candidate, continue into `flow-verify` as [same-turn continuations](../hive-core/messages/report-endings.md#same-turn-continuations) sets, with no next-step block: read its skill whole, then hand it the candidate and that evidence;
    - for a repository candidate, when the user asked to stop after build, end instead with the next-step block toward `flow-verify`; when they asked to skip verify, integrate as the delivery mode says and write the [delivery report](../hive-core/close/close-report.md#delivery);
-   - a mechanical change or an operational task, which [proportionality](../hive-core/plan/proportionality.md) routes, ends with the [delivery report](../hive-core/close/close-report.md#delivery);
+   - for a mechanical change or [operation](../hive-core/plan/proportionality.md), complete the approved route if any, then give the [delivery report](../hive-core/close/close-report.md#delivery);
    - when a principle read from the code principles changes a decision, record it in the checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, and at this step record `none` when no line holds one, so the line survives a compaction;
    - carry that line into the [delivery report](../hive-core/close/close-report.md#delivery) when this flow owns delivery, or hand it to `flow-verify` otherwise.
 

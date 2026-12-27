@@ -252,6 +252,9 @@ func TestTaskVerifierInputs(t *testing.T) {
 		t.Error("an omitted check with no later stage must be not met for both the plan and the brief")
 	}
 	limits, _, _ := strings.Cut(unavailable, "\n")
+	if !strings.Contains(limits, "deployment walk") || strings.Contains(limits, "`Observed in:` names a deployed environment") {
+		t.Error("an operational receipt can prove a result in QA, only a deployment walk must wait for Deploy")
+	}
 	if !strings.Contains(limits, "missing evidence") {
 		t.Error("missing evidence for a specified check must remain cannot verify")
 	}
@@ -264,6 +267,9 @@ func TestRiskyDirectActionVerification(t *testing.T) {
 	}
 	_, action, _ := strings.Cut(string(data), "changes no repository file")
 	rule, _, _ := strings.Cut(action, "\n")
+	if !strings.Contains(rule, "session") || !strings.Contains(rule, "route") || !strings.Contains(rule, "flow-plan") {
+		t.Error("an action spanning sessions or requiring a route cannot bypass progress tracking through the no-file shortcut")
+	}
 	if !strings.Contains(rule, "risky") || !strings.Contains(rule, "../flow-build/SKILL.md") || !strings.Contains(rule, "step 3") {
 		t.Error("a risky direct action without a repository edit must use Build's task verification step")
 	}

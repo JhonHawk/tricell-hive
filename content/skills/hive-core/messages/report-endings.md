@@ -9,7 +9,7 @@ Read before ending a message that reports, hands over or closes, or offering a s
 | Hand-over to another flow | [The next-step block](#the-next-step-block). |
 | Explicit close | The report, then [the close footer](#the-close-footer), then the waiting line of [questions](questions.md) «Format». |
 | Delivery | The single [Delivery](../close/close-report.md#delivery), with no required acknowledgement or automatic close. |
-| A single action that changes no repository file and is not a tracker write «Scope and authorization» already authorizes, such as creating a ticket, closing one as not planned, deleting a merged branch or saving to memory | Never routed through a flow's command: offer it as one more reply of the block, such as `C - Create the ticket`, when the message ends with one, and otherwise ask it as a decision of the round. The answer authorizes only that action; creating the ticket then follows [create-issue](../../create-issue/SKILL.md), in the same turn. An answer to another decision authorizes a ticket or other single action only when the chosen option's label or description, as the question tool shows it, names that action. |
+| A single action outside a plan that changes no repository file and is not a tracker write «Scope and authorization» already authorizes, such as creating a ticket, closing one as not planned, deleting a merged branch or saving to memory | Never routed through a flow's command: offer it as one more reply of the block, such as `C - Create the ticket`, when the message ends with one, and otherwise ask it as a decision of the round. The answer authorizes only that action; creating the ticket then follows [create-issue](../../create-issue/SKILL.md), in the same turn. An answer to another decision authorizes a ticket or other single action only when the chosen option's label or description, as the question tool shows it, names that action. |
 
 ## The reply block
 
@@ -44,7 +44,7 @@ A - <another reply, such as keep investigating or what to change>
 
 Command syntax by host, for the next-step block: `/flow-x` in Claude Code, Grok, Cursor and Antigravity; `$flow-x` in Codex; `/skill:flow-x` in Pi; `@flow-x` in OpenCode. Write the commands of several hosts only when you cannot tell which host you run in.
 
-Offer a flow's command only when the next step needs that flow's procedure: an investigation, a design in Figma, a plan, a requested close, or a change to the repository's files with its delivery. No flow needs a ticket: when the work has none, the command's argument is a short description of the work or its plan file, never a placeholder, and a ticket is proposed only as [scope changes](../plan/scope-changes.md) sets.
+Offer a flow's command only when the next step needs that flow's procedure: an investigation, a design in Figma, a plan, a planned operation, a requested close, or a repository change with its delivery. No flow needs a ticket: when the work has none, the command's argument is a short description of the work or its plan file, never a placeholder, and a ticket is proposed only as [scope changes](../plan/scope-changes.md) sets.
 
 A reply to this block or a typed command starts the named flow. Exceptions: [same-turn continuations](#same-turn-continuations) and fixes sent by a findings round or the close footer.
 
