@@ -154,7 +154,7 @@ VERSION_OF = re.compile(r"(?i)\b(?:versi[oó]n\s*|v)([0-9]{1,9}(?:\.[0-9]{1,9})*
 VERSION_FIRST = re.compile(r"((?!(?:19|20)[0-9]{2}\b)[0-9]{1,9}(?:\.[0-9]{1,9})*)(?:\s*[·:|(–—]|\s-\s|\.\s|\.?$)")  # 3 · 2026-10-07; a year is none
 # The words of “cancelled in version 2, replaced by R5” besides its version and its codes.
 CANCEL_WORDS = re.compile(r"(?i)\b(?:in|en|versi[oó]n|by|por|is|and|y|e|replaced|replaces?|reemplazad[ao]|reemplazan?|l[ao]s?"
-                          r"|R[0-9]+)\b|[\s.,;:()–—-]")
+                          r"|R[0-9]+)\b|[\s.,;:()·–—-]")
 ANSWERS = re.compile(r"(?i)^(?:(.+?)\s+(?:answers?|decides?|responden?|deciden?)|(?:answers?|decides?|responden?|deciden?):?\s+(.+))$")
 LABEL = r"(?i)^[*_]*(?:%s)[*_]*\s*:[*_]*\s*"
 SOURCE, VERDICT = re.compile(LABEL % "source|fuente"), re.compile(LABEL % "verdict|veredicto")
@@ -168,11 +168,13 @@ NOT_HOLDING = re.compile(r"(?i)\b(?:no|not|never|nunca)\s+(?:longer\s+)?(?:holds
 OTHER_PHRASE = re.compile(r"(?i)\b(?:until|unless|because|since|when|while|if|hasta que|salvo|porque|cuando|mientras|si)\b")
 VERDICTS = (("contradicts", re.compile(r"(?i)^(?:contradicts|contradice)\b[\s.,;:–—-]*")),
             ("not-checked", re.compile(r"(?i)^(?:not checked|sin revisar)\b[\s.,;:–—-]*")))
-# Other ways to say that nobody compared the rule with the code.
+# Other ways to say that nobody compared the rule with the code. A name after them says something else, as in “pending orders are kept”.
 NOT_COMPARED = re.compile(
-    r"(?i)(?:(?:not|never)(?: yet)?(?: been)? (?:checked|compared|reviewed|verified)|to be (?:checked|compared|reviewed|verified)|unchecked|pending|pendiente"
-    r"|(?:aún |todavía )?(?:sin|por) (?:revisar|comparar|verificar)|(?:aún |todavía )?no (?:se ha )?(?:revisad|comparad|verificad)[oa])\b"
-    r"|(?:n\.?/?a|s/d|tbd|none|ningun[oa]|[?–—-]+)[\s.]*$")
+    r"(?i)(?:(?:not|never)(?: yet)?(?: been)? (?:checked|compared|reviewed|verified)|to be (?:checked|compared|reviewed|verified)"
+    r"|(?:pending|pendiente)(?: (?:review|de (?:revisar|revisión|comparar|verificar)))?"
+    r"|(?:aún |todavía )?(?:sin|por) (?:revisar|comparar|verificar)|(?:aún |todavía )?no (?:se ha )?(?:revisad|comparad|verificad)[oa])"
+    r"(?=\s*(?:$|[.,;:(–—-])|\s(?:yet|with|against|by|for|until|aún|todavía|con|contra|por|hasta)\b)"
+    r"|(?:n\.?/?a|s/d|tbd|unchecked|none|ningun[oa]|[?–—-]+)[\s.]*$")
 
 OWN_CODE = re.compile(r"^([A-Z]{1,4}-?[0-9]{1,9}[a-z]?)(?:\s*\(([^()]*)\))?\s*(?:[.:·–—]|-\s|$)\s*")
 CODE_START = re.compile(r"(?<!\w)_{0,2}[Rr][0-9]")
@@ -402,16 +404,18 @@ def is_state(part):
     return any(pattern.match(unwrapped(part)) for _, pattern in STATES)
 
 
-def read_state(text, known):
-    """The fields of a rule that its state gives."""
+def read_state(parts, known):
+    """The fields of a rule that its state gives, from the part of its heading that names it and those after it."""
+    text = unwrapped(parts[0]) if parts else ""
     kind, found = next(((kind, pattern.match(text)) for kind, pattern in STATES if pattern.match(text)), ("unknown", None))
-    rest = text[found.end():].strip(" .,;:") if found else ""
+    said = [part for part in [text[found.end():].strip(" .,;:")] + parts[1:] if part] if found else []
+    rest = " · ".join(said)
     fields = {"kind": kind, "who": "", "cancelled_in": "", "replaced_by": (), "state_rest": rest}
-    if kind == "to-decide":
-        inner = re.fullmatch(r"\((.*)\)", rest)
-        who = inner.group(1) if inner else rest
+    if kind == "to-decide" and said:
+        inner = re.fullmatch(r"\((.*)\)", said[0])
+        who = inner.group(1) if inner else said[0]
         answers = ANSWERS.match(who)
-        fields.update(who=(answers.group(1) or answers.group(2)) if answers else who, state_rest="")
+        fields.update(who=(answers.group(1) or answers.group(2)) if answers else who, state_rest=" · ".join(said[1:]))
     elif kind == "cancelled":
         version = VERSION_OF.search(rest)
         fields.update(cancelled_in=version.group(1) if version else "", replaced_by=tuple(cited(rest, known)),
@@ -422,15 +426,16 @@ def read_state(text, known):
 def read_heading(rest, known):
     """The priority of a rule and the fields its state gives, from what follows its code. What is neither goes to `state_rest`.
 
-    The state is the first part after the priority that names one, otherwise the last part that does: a title may start as one.
+    The state starts at the first part after the priority that names one, otherwise at the last part that does: a title may start as one.
     """
     parts = [part.strip() for part in rest.split("·") if part.strip()]
     first = next((at for at, part in enumerate(parts) if PRIORITY.match(part)), None)
     priority, beside = PRIORITY.match(parts.pop(first)).groups() if first is not None else ("", "")
     named = [at for at, part in enumerate(parts) if is_state(part)]
     at = next((at for at in named if first is not None and at >= first), named[-1] if named else None)
-    fields = read_state(unwrapped(parts.pop(at)) if at is not None else "", known)
-    fields["state_rest"] = " · ".join(part for part in [beside] + parts + [fields["state_rest"]] if part)
+    before, state = (parts[:at], parts[at:]) if at is not None else (parts, [])
+    fields = read_state(state, known)
+    fields["state_rest"] = " · ".join(part for part in [beside] + before + [fields["state_rest"]] if part)
     return priority.upper(), fields
 
 

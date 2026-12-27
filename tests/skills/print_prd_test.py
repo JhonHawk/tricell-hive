@@ -416,13 +416,18 @@ class Reader(unittest.TestCase):
                 ("r2 · p1 · decided", "R2", "P1", "decided", "", (), ""),
                 ("R2 · P1 · cancelled 2026-09-16, replaced by R1", "R2", "P1", "cancelled", "", (1,), "2026-09-16, replaced by R1"),
                 ("R2 · P1 · cancelled in 2, replaced by R1", "R2", "P1", "cancelled", "", (1,), "in 2, replaced by R1"),
-                ("R2 · P1 · cancelled in version 2 and version 3, by R1", "R2", "P1", "cancelled", "2", (1,), "in version 2 and version 3, by R1")):
+                ("R2 · P1 · cancelled in version 2 and version 3, by R1", "R2", "P1", "cancelled", "2", (1,), "in version 2 and version 3, by R1"),
+                ("R2 · P1 · Cancelled · version 2 · replaced by R1", "R2", "P1", "cancelled", "2", (1,), ""),
+                ("R2 · P1 · decided (Ana) · Refund limit", "R2", "P1", "decided", "", (), "(Ana) · Refund limit")):
             with self.subTest(heading):
                 two = reader.read_prd(requirements(rule("R1") + "### %s\n\nIt closes.\n" % heading), "t").rules[1]
                 self.assertEqual((code, priority, kind, version, by, rest),
                                  (two.code, two.priority, two.kind, two.cancelled_in, two.replaced_by, two.state_rest))
-        three = reader.read_prd(requirements("### R3 · High · to decide (Ana answers)\n\nIt closes.\n"), "t").rules[0]
-        self.assertEqual(("to-decide", "Ana", "High"), (three.kind, three.who, three.state_rest))
+        for heading, rest in (("High · to decide (Ana answers)", "High"), ("P1 · to decide · (Ana)", ""), ("P1 · To decide · Ana answers · Refund limit", "Refund limit"),
+                              ("P1 · to decide (Ana answers) · Refund limit", "Refund limit")):
+            with self.subTest(heading):
+                three = reader.read_prd(requirements("### R3 · %s\n\nIt closes.\n" % heading), "t").rules[0]
+                self.assertEqual(("to-decide", "Ana", rest), (three.kind, three.who, three.state_rest))
 
     def test_the_codes_at_the_start_of_an_item_stay_with_it(self):
         prd = reader.read_prd(requirements(
@@ -588,6 +593,8 @@ class Links(unittest.TestCase):
 
     def test_a_verdict_that_says_nobody_compared_is_not_counted_as_compared(self):
         for verdict, compared in (("*not checked*", 0), ("Not yet checked", 0), ("pending", 0), ("n/a", 0), ("—", 0), ("sin comparar", 0), ("pendiente de revisar", 0),
+                                  ("not yet compared with the code", 0), ("pending: Luis does it", 0), ("pending orders are checked by the service", 1),
+                                  ("unchecked boxes are saved as false", 1), ("not verified accounts cannot enter", 1),
                                   ("**new**", 1), ("exists since May", 1), ("the code confirms it", 1), ("blocked", 1)):
             with self.subTest(verdict):
                 rules = linked.reader.read_prd(requirements(rule("R1").replace("Verdict: new", "Verdict: " + verdict)), "t").rules
