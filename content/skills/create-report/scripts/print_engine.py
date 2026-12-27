@@ -14,7 +14,9 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import zlib
 from pathlib import Path
@@ -57,6 +59,11 @@ def find_browser(override=None):
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
     return None
+
+
+def clean_up_when_stopped():
+    """A program that is asked to stop closes its browser and removes its temporary files, as when it ends by itself."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
 
 class PrintError(Exception):

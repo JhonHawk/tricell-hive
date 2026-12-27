@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import zlib
 
@@ -505,6 +506,23 @@ class Delivery(Program):
         self.assertEqual(result.returncode, 4)
         self.assertIn("the browser exited with code 7", result.stderr)
         self.assertEqual(len(runs.read_text().splitlines()), 2)
+
+    def test_a_run_that_is_stopped_leaves_no_browser_and_no_temporary_file(self):
+        folder, before = self.new_folder(), set(self.temporary.iterdir())
+        source, started = folder / "doc.html", folder / "started"
+        source.write_text(content("<p>x</p>"), encoding="utf-8")
+        slow = self.browser_script("slow-browser", "#!/bin/sh\necho $$ > '%s'\nexec sleep 30\n" % started)
+        run = subprocess.Popen([sys.executable, "-I", str(SCRIPT), str(source), "--browser", str(slow)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=str(self.temporary)))
+        for _ in range(600):
+            if started.exists() and started.read_text().strip():
+                break
+            time.sleep(.05)
+        run.terminate()
+        self.assertEqual(run.wait(timeout=30), 143)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(started.read_text()), 0)
+        self.assertEqual(set(self.temporary.iterdir()), before)
 
     def test_a_destination_that_cannot_be_written_is_reported(self):
         folder = self.new_folder()
