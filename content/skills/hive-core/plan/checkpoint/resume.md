@@ -8,7 +8,7 @@ For a short record, use the main checkout's support home (the workspace home for
 
 The coordinator records `Work`, `Source`, and `Status` (`active` or `completed`) in the short record, and `Successor` when superseded. Status describes the record; a superseded record is completed without claiming the work was delivered. Keep the objective and where to verify it; decisions with their meaning and source; prohibitions with their source; scope, effect authorization and its validity; pending criteria, latest evidence and review, owned resources, next action, and applicable `Playbook`, `Rules` and `Principles`. An authorization needs the original applicable decision; a short record is not permission or a receipt. Never put secrets or exported data in the record.
 
-When a plan file becomes necessary, keep the original folder and date, transfer the current state and point the prior record to its successor. Keep one current source and one writer. An older plan remains the authority for its work. If an older version cannot read the short record, explicitly hand over its state in the older format without executing an action or granting permission.
+When a plan file becomes necessary, transfer the current state and point the prior record to its successor. Reuse a short record's original folder and date. For a temporary checkpoint, use the [plan folder](../plan-record.md#plan-file) instead of the temporary location. Keep one current source and one writer. An older plan remains the authority for its work. If an older version cannot read the short record, explicitly hand over its state in the older format without executing an action or granting permission.
 
 ## Attempts and resumption
 
