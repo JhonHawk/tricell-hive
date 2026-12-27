@@ -66,7 +66,6 @@ COMMENT_LISTS = ("reviews", "review_comments", "comments")
 GATE_NAMES = 10
 GATE_NAME_LENGTH = 60
 PASSED_CHECKS = ("success", "neutral", "skipped")
-FILE_SCAN_CHUNK = 1024 * 1024
 FILE_SCAN_OVERLAP = 4096
 EMPTY_TREE = {
     "sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
@@ -732,30 +731,39 @@ def scan_line_secret(text):
     return None
 
 
+def gitleaks_findings(path, content):
+    """What gitleaks says of some bytes. It skips those that start as an archive, a font or a database does, so a line goes before them."""
+    gitleaks = shutil.which("gitleaks")
+    if not gitleaks:
+        return []
+    try:
+        code = subprocess.run(
+            [gitleaks, "stdin", "--no-banner", "--exit-code", "1", "--redact=100"],
+            input=b"\n" + content, capture_output=True, timeout=COMMAND_TIMEOUT,
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        code = None
+    return [] if code == 0 else [{"path": path, "rule": "gitleaks" if code == 1 else "gitleaks-failed"}]
+
+
 def scan_file_secrets(abs_path, rel_path):
-    findings = []
-    pending = b""
+    """Scan a whole file by parts that overlap: a binary one whose diff is too large."""
+    before = b""
     try:
         with open(abs_path, "rb") as fh:
-            while True:
-                chunk = fh.read(FILE_SCAN_CHUNK)
-                if not chunk:
-                    break
-                lines = (pending + chunk).split(b"\n")
-                pending = lines.pop()
-                if len(pending) > FILE_SCAN_CHUNK:
-                    lines.append(pending)
-                    pending = pending[-FILE_SCAN_OVERLAP:]
-                for line in lines:
+            while part := fh.read(MAX_OUTPUT):
+                content = before + part
+                for line in content.split(b"\n"):
                     rule = scan_line_secret(line.decode("utf-8", "replace"))
                     if rule:
                         return [{"path": rel_path, "rule": rule}]
+                findings = gitleaks_findings(rel_path, content)
+                if findings:
+                    return findings
+                before = content[-FILE_SCAN_OVERLAP:]
     except FileNotFoundError:
-        return findings
-    rule = scan_line_secret(pending.decode("utf-8", "replace"))
-    if rule:
-        findings.append({"path": rel_path, "rule": rule})
-    return findings
+        pass
+    return []
 
 
 def scan_diff_secrets(diff_text):
@@ -797,23 +805,9 @@ def scan_diff_secrets(diff_text):
     if old_left > 0 or new_left > 0:
         findings.append({"path": current_file, "rule": "diff-unparsed"})
 
-    gitleaks = shutil.which("gitleaks")
-    if gitleaks and not findings and added_by_file:
+    if not findings:
         for path, added_lines in added_by_file.items():
-            try:
-                proc = subprocess.run(
-                    [gitleaks, "stdin", "--no-banner", "--exit-code", "1", "--redact=100"],
-                    input="\n".join(added_lines) + "\n",
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
-                if proc.returncode == 1:
-                    findings.append({"path": path, "rule": "gitleaks"})
-                elif proc.returncode != 0:
-                    findings.append({"path": path, "rule": "gitleaks-failed"})
-            except (OSError, subprocess.TimeoutExpired):
-                findings.append({"path": path, "rule": "gitleaks-failed"})
+            findings += gitleaks_findings(path, ("\n".join(added_lines) + "\n").encode("utf-8", "replace"))
     return findings
 
 
@@ -961,7 +955,7 @@ def run_commit(argv):
             fmt, _ = state.git_out("rev-parse", "--show-object-format")
             head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
         diffs = []
-        binary_findings = []
+        file_findings = []
         for path in norm_paths:
             code, numstat, diff_err = state.git_run(
                 "diff", "--numstat", "--no-ext-diff", "--no-textconv", head, "--", path,
@@ -969,26 +963,31 @@ def run_commit(argv):
             if code != 0:
                 print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
                 return 1
-            if numstat.startswith("-\t-\t"):
-                binary_findings += scan_file_secrets(os.path.join(real_top, path), path)
-                continue
-            code, diff_out, diff_err = state.git_run(
-                "-c", "diff.suppressBlankEmpty=false",
-                "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-                "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
-            )
-            if code != 0:
-                print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
-                return 1
-            if state.runner.truncated:
+            binary = numstat.startswith("-\t-\t")
+            whole = os.path.join(real_top, path)
+            fits = not binary or not os.path.isfile(whole) or os.path.getsize(whole) <= MAX_OUTPUT
+            if fits:
+                code, diff_out, diff_err = state.git_run(
+                    "-c", "diff.suppressBlankEmpty=false",
+                    "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+                    "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
+                )
+                if code != 0:
+                    print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
+                    return 1
+                fits = not state.runner.truncated
+            if fits:
+                diffs.append(diff_out)
+            elif binary:
+                file_findings += scan_file_secrets(whole, path)
+            else:
                 print(
                     f"git_state.py commit: the diff of {path} exceeds {MAX_OUTPUT} bytes, "
                     "too large to scan for secrets whole; scan and commit it another way",
                     file=sys.stderr,
                 )
                 return 1
-            diffs.append(diff_out)
-        findings = binary_findings + scan_diff_secrets("\n".join(diffs))
+        findings = file_findings + scan_diff_secrets("\n".join(diffs))
         if findings:
             print(
                 json.dumps(

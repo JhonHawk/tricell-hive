@@ -691,6 +691,32 @@ class GitStateTest(unittest.TestCase):
         self.assertEqual(data["secret_findings"], [{"path": "plain.txt", "rule": "gitleaks-failed"}])
         self.assertTrue(r.git(r.work, "status", "--porcelain=v1", "--", "plain.txt").startswith("??"))
 
+    def test_commit_scans_what_it_adds_to_a_path_without_a_text_diff(self):
+        r = self.r
+        gitleaks, leak = self.bin / "gitleaks", b"only gitleaks knows this\n"
+        gitleaks.write_text(f"#!{sys.executable}\nimport sys\nread = sys.stdin.buffer.read()\n"
+                            f"sys.exit(not read.startswith(b'PK') and {leak!r} in read)\n")  # it skips an archive
+        gitleaks.chmod(0o755)
+        env = dict(r.env, PATH=str(self.bin))
+        (r.work / ".gitattributes").write_text("*.lock -diff\n")
+        for name, start in (("known.lock", b""), ("known.bin", b"\0")):
+            (r.work / name).write_bytes(start + b"api_token=" + b"Abc1" * 6 + b"\n")
+        r.git(r.work, "add", ".")
+        r.git(r.work, "commit", "-q", "-m", "files without a text diff")
+        filler = b"\1\2" * (5 * 1024 * 1024) + b"\n"
+        for name, content in (("new.lock", leak), ("small.zip", b"PK\3\4\0" + leak), ("large.zip", b"PK\3\4\0" + filler + leak)):
+            with self.subTest(name):
+                (r.work / name).write_bytes(content)
+                code, data, _, _ = run(r.work, "commit", "-m", "leak", "--", name, env=env)
+                self.assertEqual((code, data["secret_findings"]), (1, [{"path": name, "rule": "gitleaks"}]))
+        for name in ("known.lock", "known.bin"):
+            for more, expected in ((b"harmless\n", 0), (b"password=" + b"Zx9!" * 3 + b"\n", 1)):
+                with self.subTest(name, more=more):
+                    with (r.work / name).open("ab") as handle:
+                        handle.write(more)
+                    code, data, _, _ = run(r.work, "commit", "-m", "grow", "--", name, env=env)
+                    self.assertEqual(code, expected, data)
+
     def test_commit_rejects_wildcards_directories_and_hook_bypass(self):
         r = self.r
         sub = r.work / "subdir"
