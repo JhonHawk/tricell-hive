@@ -150,7 +150,7 @@ def rejections(layout, booklet, printed, measures, name):
     """What the measured page and the PDF show; any of it stops the delivery."""
     pages = [("%s, the page of “%s”" % (name, target), target) for target in booklet.targets]
     return engine.measured_findings(measures, report.shown, report.element_name, printed.pdf.scale) + engine.printed_findings(
-        printed.pdf, checks.headings(layout, booklet, printed.numbers), pages, printed.unresolved, report.shown)
+        printed.pdf, checks.headings(layout, booklet, printed.numbers), pages, printed.unresolved, report.shown, True)
 
 
 def deliver_all(pairs):
@@ -222,6 +222,7 @@ def summary(prd, layout, loose, cancelled, unplaced, booklets, results, pdfs, pa
         nearly_empty = [names[key] for key in result.unhelped if key not in first_pages]
         if nearly_empty:
             lines.append("  the last page stays nearly empty at any spacing: %s" % "; ".join(nearly_empty))
+    lines += engine.footer_warning(results[0].pdf)
     lines.append("%d rule%s: %d live and %d cancelled" % (len(prd.rules), "" if len(prd.rules) == 1 else "s", len(layout.live), len(layout.cancelled)))
     repeated = sorted({rule.code for rule in prd.rules if rule.key != rule.code})
     if repeated:

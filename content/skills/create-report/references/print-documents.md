@@ -169,10 +169,11 @@ The program adds the logo or the issuer's name, the drawing of the format and th
 
 A `figure` holds an `svg` with a `viewBox` 700 wide, `role="img"` and an `aria-label` that says what connects with what, and an optional `figcaption`. Shapes take their color from classes, on white:
 
-- `box` is a piece. With `main` it is the center of the drawing, `active` what is in use, `outside` someone or something the work does not change, `zone` a group behind others, `warn` in doubt, `bad` failing or to decide, `later` planned or temporary. They combine: `box warn later` is a temporary piece still to quote, and `box zone warn` a group that is itself a piece to quote.
+- `box` is a piece. With `main` it is the center of the drawing, `active` what is in use, `outside` someone or something the work does not change, `zone` a group behind others, `warn` in doubt, `bad` failing or to decide, `later` planned or temporary. They combine, and `warn` and `bad` keep their color over the others: `box warn later` is a temporary piece still to quote, and `box zone warn` a group that is itself a piece to quote.
 - `wire` is a connection with its arrow. With `main` it is the path that matters and with `soft` a secondary one; `both` points both ways, `plain` has no arrow, `warn` is temporary or in doubt, `later` is dashed.
 - Text: `name`, `detail` under it, `fact` for a cost or a state, `title` for the center piece, `zone-name` for a group; `middle` and `end` anchor it; `on-main`, `on-main-2`, `on-active`, `on-warn` and `on-bad` color it over a box of that kind.
 - `<svg class="map">` has smaller type, for 6 to 12 boxes. A `circle` of class `mark` on the corner of a box, with its number in a `mark-number`, ties it to a step of the list below; both take `bad`.
+- `box`, `wire` and `mark` go on each shape, never on a `<g>` around several.
 - A `legend` under it names the treatments used, and no other: `<i class="active"></i>in use`, and the same with `main`, `box`, `outside`, `warn`, `bad` and `later`.
 
 Before drawing more than five boxes, read [diagram grammar](diagram-grammar.md#10-on-white-paper). Leave 16 units between a text and the edge of its box, and end each wire on an edge, not on a corner. A `main` wire ends 3 units before it, where its point reaches. Keep the drawing under 750 units high: a taller one shrinks to fit the page, its letters with it.

@@ -414,7 +414,8 @@ MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true
     'orient="auto-start-reverse"><path d="%s" style="fill:%s"/></marker>' % (name, box, box, end, box // 2, size, size, shape, color)
     for name, box, end, size, shape, color in (
         ("arrow", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "var(--key)"), ("arrow-warn", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "#a66a00"),
-        ("arrow-main", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
+        ("arrow-main", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-main-warn", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "#a66a00"),
+        ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
 
 
 def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", parts=(), styles=()):
@@ -558,7 +559,9 @@ def sibling(name):
 
 
 Finding = sibling("text_checks").Finding
-PAGE_NUMBER, BOOKMARK, TYPEFACE, SCALE = "page number", "bookmark", "typeface", "page scale"
+PAGE_NUMBER, BOOKMARK, TYPEFACE, SCALE, BROWSER = "page number", "bookmark", "typeface", "page scale", "browser"
+PADDING_SINCE = 130  # the first Chromium that repeats the padding of a block on each of its pages
+FOOTER_SINCE = 131  # the first Chromium that prints the text of the page margins
 
 
 def measured_findings(measures, shown, element_name, scale, key_lines=None):
@@ -600,17 +603,28 @@ def bookmark_findings(headings, outline, shown):
     return found
 
 
-def printed_findings(pdf, headings, pages, unresolved, shown):
-    """What a PDF shows of its typefaces, bookmarks and page numbers.
+def printed_findings(pdf, headings, pages, unresolved, shown, padded):
+    """What a PDF shows of its typefaces, bookmarks, page numbers and browser.
 
     `headings` are the place and the text of each heading, `pages` the place and the id of each page number the
-    document prints, and `unresolved` the ids whose page the PDF does not give.
+    document prints, and `unresolved` the ids whose page the PDF does not give. `padded` tells whether it has
+    parts or chapters, whose padding is the top margin of each of their pages.
     """
     css = (ASSETS / "fonts.css").read_text(encoding="utf-8")
     families = sorted(set(re.findall(r'font-family:"([^"]+)"', css)))
     bare = lambda name: re.sub("[^a-z0-9]", "", name.lower())
-    found = [Finding(TYPEFACE, "the PDF", shown(font), ", ".join(families)) for font in pdf.fonts
+    found = [Finding(TYPEFACE, "the PDF", "%s, for a character those lack" % shown(font), ", ".join(families)) for font in pdf.fonts
              if not bare(font).startswith(tuple(map(bare, families)))]
     found += bookmark_findings(headings, pdf.outline, shown)
-    return found + [Finding(PAGE_NUMBER, place, "the PDF does not say its page", "an id on a heading or a block")
-                    for place, name in pages if name in unresolved]
+    found += [Finding(PAGE_NUMBER, place, "the PDF does not say its page", "an id on a heading or a block") for place, name in pages if name in unresolved]
+    if padded and pdf.browser is not None and pdf.browser < PADDING_SINCE:
+        found.append(Finding(BROWSER, "the PDF", "version %d, which leaves the pages of a part after its first without a top margin" % pdf.browser,
+                             "version %d or later for a document with parts" % PADDING_SINCE))
+    return found
+
+
+def footer_warning(pdf):
+    """A line for the summary when the browser that made the PDF prints no footer."""
+    if pdf.browser is None or pdf.browser >= FOOTER_SINCE:
+        return []
+    return ["Warning: this browser is version %d and prints no footer; %d or later does." % (pdf.browser, FOOTER_SINCE)]

@@ -68,7 +68,7 @@ FAKE_BROWSER = textwrap.dedent("""\
     objects.append("<< /First %d 0 R >>" % first)
     objects += ["<< /Title <FEFF%s> /Next %d 0 R >>" % (title.encode("utf-16-be").hex(), first + at + 1) for at, title in enumerate(titles[:-1])]
     objects.append("<< /Title <FEFF%s> >>" % titles[-1].encode("utf-16-be").hex())
-    objects.append("<< /BaseFont /%s >>" % os.environ.get("FAKE_FONT", "Figtree"))
+    objects += ["<< /BaseFont /%s >>" % os.environ.get("FAKE_FONT", "Figtree"), "<< /Producer (Skia/PDF m%s) >>" % os.environ.get("FAKE_VERSION", "140")]
     data, starts = b"%PDF-1.4\\n", []
     for at, one in enumerate(objects):
         starts.append(len(data))
@@ -831,7 +831,8 @@ class Delivery(Program):
         measured = {"check": "type size", "allowed": "8 pt or more", "found": "7 pt", "text": "Small", "line": 7, "tag": "p", "classes": "note"}
         for name, env, said in (("the measured page", {"FAKE_MEASURE": json.dumps({"findings": [measured]})}, 'line 7, <p class="note">: 7 pt, “Small”'),
                                 ("a repeated bookmark", {"FAKE_REPEATS": "Booking a room"}, "“Booking a room”, one more than the headings"),
-                                ("another typeface", {"FAKE_FONT": "Arial"}, "the PDF: Arial")):
+                                ("another typeface", {"FAKE_FONT": "Arial"}, "the PDF: Arial"),
+                                ("chapters without a top margin", {"FAKE_VERSION": "129"}, "browser, allowed: version 130 or later")):
             with self.subTest(name):
                 result = self.print_it(EXAMPLE.read_text(encoding="utf-8"), folder=self.older(), themes=THEMES, **env)
                 self.assertEqual(5, result.returncode, result.stderr)
@@ -840,6 +841,13 @@ class Delivery(Program):
                 self.assertEqual([b"older"] * 2, [(result.folder / pdf).read_bytes() for pdf in ("doc.pdf", "doc-annexes.pdf")])
                 for rejected in re.search("The rejected PDFs are (.*) and (.*)", result.stderr).groups():
                     self.assertTrue(Path(rejected).read_bytes().startswith(b"%PDF"), rejected)
+
+    def test_a_browser_that_prints_no_footer_is_a_warning(self):
+        for version, warned in (("130", True), ("131", False)):
+            with self.subTest(version):
+                result = self.print_it(requirements(rule("R1")), FAKE_VERSION=version)
+                self.assertEqual((0, ""), (result.returncode, result.stderr))
+                self.assertEqual("this browser is version 130 and prints no footer" in result.stdout, warned)
 
     def test_a_page_that_could_not_be_measured_is_not_delivered(self):
         result = self.print_it(requirements(rule("R1")), FAKE_MEASURE='{"error": "TypeError: x"}')

@@ -460,6 +460,10 @@ class RefusedContent(Program):
 
     def test_parts_that_the_look_would_leave_without_their_place(self):
         self.refuse({
+            "a group of wires": ('<figure><svg viewBox="0 0 700 90" role="img" aria-label="x"><g class="wire"><path d="M160 40H300"/></g></svg></figure>',
+                                 '<g class="wire"> cannot take wire, which goes on <line>, <path> or <polyline>'),
+            "a mark that is not a circle": ('<figure><svg viewBox="0 0 700 90" role="img" aria-label="x"><rect class="mark" width="9" height="9"/></svg></figure>',
+                                            '<rect class="mark"> cannot take mark, which goes on <circle>'),
             "units in a paragraph": ('<p class="units"><span data-count="2"><b>2 h</b>x</span></p>', "<span> cannot be a part of units", "<div>"),
             "shares in a list": ('<ul class="share-bar"><li data-share="1">x</li></ul>', "<li> cannot be a part of share-bar", "<div>"),
             "payments that are not a list": ('<div class="schedule" data-periods="8"><div class="milestones"><p data-at="1">x</p></div></div>', "<p> cannot be a part of milestones", "<li>"),
@@ -714,6 +718,7 @@ class TextChecks(Program):
         places = {"a block": content("<p>By <b>Org</b>-A</p>"), "an address": content('<p><a href="https://org-a.example">Site</a></p>'),
                   "an id": content('<p id="org-a">x</p>'), "a key": content("<p>x</p>", footer="Org-A"),
                   "the id nearest to a wrong one": content('<p id="org-a-plan">x {{p:org-b-plan}}</p>'),
+                  "a label that starts as an address of the page": content('<p><svg viewBox="0 0 9 9" aria-label="#Org-A"></svg></p>'),
                   "content that is not allowed": content('<p class="org-a">x</p>')}
         self.assertEqual(self.print_it(content("<p>x</p>", lang="en-secret"), "--forbid", "secret", browser=self.top / "absent").returncode, 5)
         for name, text in places.items():
@@ -726,11 +731,13 @@ class TextChecks(Program):
                 self.assertEqual([path.name for path in result.folder.iterdir()], ["doc.html"], "a printable page was left")
 
     def test_a_private_term_in_the_name_of_a_part_stops_the_run(self):
-        part = '<section class="part" data-name="Org-A">%s</section>' % COVER
-        result = self.print_it(content(part, cover=""), "--forbid", "org-a", browser=self.top / "absent")
-        self.assertEqual(result.returncode, 5, result.stderr)
-        self.assertRegex(result.stderr, r'line %d, data-name of <section class="part">' % (BODY_LINE - 1))
-        self.assertNotIn("org-a", (result.stdout + result.stderr).lower())
+        for name in ("Org-A", "# Org-A"):
+            with self.subTest(name):
+                part = '<section class="part" data-name="%s">%s</section>' % (name, COVER)
+                result = self.print_it(content(part, cover=""), "--forbid", "org-a", browser=self.top / "absent")
+                self.assertEqual(result.returncode, 5, result.stderr)
+                self.assertRegex(result.stderr, r'line %d, data-name of <section class="part">' % (BODY_LINE - 1))
+                self.assertNotIn("org-a", (result.stdout + result.stderr).lower())
 
     def test_two_hundred_findings_fit_the_output_and_the_file_it_names_has_them_all(self):
         body = "\n".join('<p class="note">Example Person wrote line %d of this text.</p>' % at for at in range(200))
@@ -824,6 +831,18 @@ class Rules(Program):
         self.assertNotIn("zeta", result.stdout)
 
 
+# A part of each component whose first <b> is a line of its own, with another one that cuts a code of its text.
+TWO_BOLDS = {
+    "steps of a cycle": '<ul class="flow-steps">%s</ul>' % ("<li><b>x</b>AB<b>C-90</b></li>" * 3),
+    "shares": '<div class="share-bar"><div data-share="9"><b>x</b>AB<b>C-90</b></div></div>',
+    "units": '<div class="units"><div data-count="2"><b>x</b>AB<b>C-90</b></div></div>',
+    "column chart": '<div class="column-chart"><div data-value="9"><b>x</b>AB<b>C-90</b></div></div>',
+    "milestones": '<div class="schedule" data-periods="4"><ul class="milestones"><li data-at="0"><b>x</b>AB<b>C-90</b></li></ul></div>',
+    "phases": '<ol class="phases"><li><b>x</b>AB<b>C-90</b></li></ol>',
+    "severity": '<div class="severity"><div><p class="label"><b>x</b>AB<b>C-90</b></p></div><ul class="cards"><li><span class="key">F1</span><span class="page">1</span></li></ul></div>',
+}
+
+
 class GluedTexts(Program):
     def test_a_part_the_look_sets_apart_is_a_word_of_its_own(self):
         """Each code touches in the file a text that prints away from it; AB and C-90 print as one word."""
@@ -858,6 +877,15 @@ class GluedTexts(Program):
                 result = self.print_it(content(body or "<p>x</p>", cover=cover), "--source", source)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("%d facts read, 0 not in the document" % len(set(codes)), result.stdout)
+
+    def test_a_bold_word_inside_the_text_of_a_part_does_not_cut_a_code(self):
+        source = self.new_folder() / "notes.md"
+        source.write_text("ABC-90", encoding="utf-8")
+        for name, body in TWO_BOLDS.items():
+            with self.subTest(name):
+                result = self.print_it(content(body), "--source", source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("1 facts read, 0 not in the document", result.stdout)
 
 
 class Brands(Program):
@@ -1011,7 +1039,10 @@ class Parts(Program):
         page = self.seen.read_text(encoding="utf-8")
         self.assertEqual(re.findall('<section class="(part part-[0-9])"', page), ["part part-1", "part part-2"])
         for at, said in ((1, r'"A \22 b\22  \3c /style\3e  c · "'), (2, '"Test · "')):
-            self.assertIn('.part-%d{ page:part-%d } @page part-%d{ margin-top:0; @bottom-right{ content:%s "Page "' % (at, at, at, said), page)
+            own = re.search(r"(?s)@page part-%d\s*\{(.*?)(?=@page|</style>)" % at, page).group(1)
+            self.assertRegex(page, r"\.part-%d\s*\{[^}]*\bpage:\s*part-%d\b" % (at, at))
+            self.assertRegex(own, r"\bmargin-top:\s*0\s*;")
+            self.assertRegex(own, r"@bottom-right\s*\{\s*content:\s*%s[^}]*counter\(page\)" % re.escape(said))
         self.assertEqual(page.count("</style>"), 3)
 
     def test_only_the_first_cover_has_the_name_and_the_drawing(self):
@@ -1144,6 +1175,16 @@ class Measuring(Program):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual("prints no footer" in result.stdout, warned)
 
+    def test_a_browser_that_leaves_the_pages_of_a_part_without_margin_is_refused(self):
+        parts = Parts.FIRST % "Production" + Parts.SECOND
+        for version, body, code in (("129", parts, 5), ("130", parts, 0), ("129", "", 0)):
+            with self.subTest(version, parts=bool(body)):
+                result = self.print_it(content(body or "<p>x</p>", cover="" if body else COVER), FAKE_VERSION=version)
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code:
+                    self.assertIn("browser, allowed: version 130 or later for a document with parts", result.stderr)
+                    self.assertIn("version 129", result.stderr)
+
 
 class RealBrowser(Program):
     """Two documents printed once with the installed browser, and what each PDF holds."""
@@ -1161,10 +1202,12 @@ class RealBrowser(Program):
         (folder / "doc.pdf").write_bytes(b"older")
         cls.letter = cls.print_it(content(
             '<p>Terms on page {{p:terms}}. <a href="https://example.com/terms">Site</a> <img src="logo.png" alt="Logo"></p>\n'
-            '<h2 class="new-page">Second part</h2><div class="scope"><section class="area-1"><h3>Web app <span>120</span></h3></section></div>\n<h2 class="new-page" id="terms">Terms</h2><p>x &lt;script&gt;</p>',
+            '<h2 class="new-page">Second part</h2><div class="scope"><section class="area-1"><h3>Web app <span>120</span></h3></section></div>\n'
+            '<div class="requirements"><section><h3><span class="key">P03</span>Load balancer<small>T3, T6</small></h3><p>x</p></section></div>\n<h2 class="new-page" id="terms">Terms</h2><p>x &lt;script&gt;</p>',
             footer='A "footer" </style><script>document.title = 1</script> \\'), folder=folder, **recorded)
         cls.starts = cls.print_it(content(
-            '<p>{{p:own}} {{p:inside}}</p><h2 class="new-page" id="own">One</h2><p>x</p><section class="new-page"><h2 id="inside">Two</h2><p>x</p></section>'), browser=real)
+            Parts.FIRST % "Test" + '<h2 id="after">One</h2><p>{{p:after}} {{p:own}} {{p:inside}}</p><h2 class="new-page" id="own">Two</h2><p>x</p>'
+            '<section class="new-page"><h2 id="inside">Three</h2><p>x</p></section>', cover=""), browser=real)
         cls.letter_page = cls.seen.read_text(encoding="utf-8")
         cls.a4 = cls.print_it(content("<p>A line of text.</p>\n" * 34, pages="1", paper="a4"), **recorded)
 
@@ -1188,13 +1231,15 @@ class RealBrowser(Program):
     def test_a_bookmark_keeps_the_spaces_between_the_parts_of_a_heading(self):
         data = (self.letter.folder / "doc.pdf").read_bytes()
         self.assertIn(b"/Title (Web app 120)", data)
+        self.assertIn(b"/Title (P03 Load balancer T3, T6)", data)
 
     def test_a_page_starts_at_one_height_whatever_opens_it(self):
         self.assertEqual(self.starts.returncode, 0, self.starts.stderr)
         tops = {name: float(top) for name, top in re.findall(
-            rb"/(own|inside)\s*\[[0-9]+ 0 R\s*/XYZ\s+\S+\s+([0-9.]+)", (self.starts.folder / "doc.pdf").read_bytes())}
-        self.assertEqual(set(tops), {b"own", b"inside"})
+            rb"/(own|inside|after)\s*\[[0-9]+ 0 R\s*/XYZ\s+\S+\s+([0-9.]+)", (self.starts.folder / "doc.pdf").read_bytes())}
+        self.assertEqual(set(tops), {b"own", b"inside", b"after"})
         self.assertAlmostEqual(tops[b"own"], tops[b"inside"], delta=.5)
+        self.assertAlmostEqual(tops[b"own"], tops[b"after"], delta=.5)
 
     def test_the_image_travels_inside_the_page(self):
         self.assertIn('src="data:image/png;base64,', self.letter_page)
@@ -1309,6 +1354,8 @@ DEFECTS = {
                                                        ".item > div{ display:flex; } .item:nth-child(2) .state{ margin-left:9pt; }", 4, "<div>", "alignment of a column, allowed: 1.5 px or less",
                                                        r"8 px apart by the \w+( edge)? in column 2 of its rows, piece 2 of its cell"),
     "a wire across a box": (WIRES % ('<path class="wire" d="M120 50H600"/>', "Rules", 200), "", 1, '<path class="wire">', "wire across a box, allowed: around every box but its start and its end", "crosses the box of “Rules”"),
+    "a wire across a box of a drawing without a figure": (WIRES.replace("figure>", "div>") % ('<path class="wire" d="M120 50H600"/>', "Rules", 200), "", 1, '<path class="wire">',
+                                                           "wire across a box, allowed: around every box but its start and its end", "crosses the box of “Rules”"),
     "a wire of lines across a round box": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x">\n<polyline class="wire plain" points="20,50 600,50"/>\n<circle class="box" cx="300" cy="50" r="30"/></svg></figure>', "", 1, '<polyline class="wire plain">',
                                             "wire across a box, allowed: around every box but its start and its end", "crosses a box without a name"),
     "a wire that leaves its box through another": (WIRES % ('<path class="wire" d="M70 50V95H300V20H600V50"/>', "Rules", 200), "", 1, '<path class="wire">', "wire across a box, allowed: around every box but its start and its end", "crosses the box of “Rules”"),
@@ -1426,6 +1473,7 @@ class MeasuredDefects(Program):
                 '<rect class="box" x="60" y="100" width="100" height="50"/><text class="name" x="70" y="130">Web</text><path class="wire" d="M160 125 H400"/><text class="detail" x="200" y="118">every hour</text>'
                 '<rect class="box" x="400" y="100" width="100" height="50"/><text class="name" x="410" y="130">Mail</text></svg></figure>'),
             "a list of cards and an index of two columns": SEVERITY,
+            "wires that draw nothing": '<figure><svg viewBox="0 0 700 100" role="img" aria-label="x"><path class="wire" d="M160 40H160"/><path class="wire"/><polyline class="wire" points=" "/></svg></figure>',
             "wires that share a stretch, cross a zone, start inside a box and pass by a circle": (
                 '<figure><svg viewBox="0 0 700 220" role="img" aria-label="x"><rect class="box zone" x="150" y="5" width="300" height="200"/><path class="wire" d="M70 50H597"/><path class="wire" d="M120 50H140V170H597"/>'
                 '<path class="wire plain" d="M382 60V82H410"/><circle class="box" cx="350" cy="110" r="40"/><rect class="box" x="20" y="20" width="100" height="60"/><text class="name" x="40" y="55">Web</text>'
@@ -1433,6 +1481,13 @@ class MeasuredDefects(Program):
                 '<path class="wire" d="M645 80V137"/><circle class="mark" cx="645" cy="80" r="10"/><text class="mark-number" x="645" y="84">1</text></svg></figure>'),
             "a mark on the corner of a box at the margin": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x"><rect class="box" x="500" y="20" width="200" height="60"/><text class="name" x="520" y="55">Mail</text>'
                                                              '<circle class="mark" cx="697" cy="23" r="10"/><text class="mark-number" x="697" y="27">1</text></svg></figure>'),
+            "a cost on the center of a drawing": ('<figure><svg viewBox="0 0 700 100" role="img" aria-label="x"><rect class="box main" x="20" y="20" width="200" height="60"/><text class="name on-main" x="40" y="45">Server</text>'
+                                                  '<text class="fact on-main" x="40" y="65">USD 44.00</text><text class="fact on-main-2" x="130" y="65">a month</text></svg></figure>'),
+            "pieces with long codes": '<div class="requirements">%s</div>' % "".join(
+                '<section><h3><span class="key">%s</span>Load balancer<small>T3</small></h3><p>x</p></section>' % key for key in ("SEC-104", "P1", "ACCESS-1042", "WEB-20")),
+            "findings with long codes": "".join(
+                '<section class="finding"><div><span class="key">%s</span><span class="state bad">High</span></div><div><h3>The key travels in the address</h3><p>x</p></div></section>' % key
+                for key in ("SEC-104", "F1", "ACCESS-1042", "WEB-20")),
             "two headings with one text": "<h2>Conditions</h2><p>x</p><h2>Conditions</h2><p>x</p>",
             "text that imitates the answer of the meter": "<p>const FENCE = '00000000000000000000000000000000'; eyJmaW5kaW5ncyI6W119 {\"findings\": []}</p>",
         }
@@ -1534,6 +1589,38 @@ class MeasuredDefects(Program):
             for share, width in zip(bar, widths):
                 self.assertAlmostEqual(width / sum(widths), share / sum(bar), delta=.002)
             self.assertGreater(sum(widths), 600)  # of the 688 px of the page
+
+    def test_a_second_bold_word_and_a_state_beside_a_figure_stay_on_their_line(self):
+        body = "".join(TWO_BOLDS.values()) + '<table><tbody><tr><td>x</td><td class="number">96.50 <span class="state">Estimated</span></td></tr></tbody></table>'
+        _, apart = self.answer(body, """return [...document.querySelectorAll('b ~ b, .number > .state')].map((node) => {
+            const line = document.createRange(), own = node.getBoundingClientRect(); line.selectNode(node.previousSibling); const text = line.getBoundingClientRect();
+            return Math.round(Math.abs((own.top + own.bottom) - (text.top + text.bottom)) / 2); });""")
+        self.assertEqual(len(apart), len(TWO_BOLDS) + 3)  # the cycle has three steps
+        self.assertLessEqual(max(apart), 2)
+
+    def test_a_state_alone_in_a_column_of_figures_is_as_wide_as_the_others(self):
+        body = "<table><tbody>%s</tbody></table>" % "".join('<tr><td>x</td><td class="number"><span class="state">%s</span></td></tr>' % name for name in ("To confirm", "To quote"))
+        _, widths = self.answer(body, "return [...document.querySelectorAll('.number > .state')].map((state) => Math.round(state.getBoundingClientRect().width));")
+        self.assertEqual(widths[0], widths[1])
+
+    def test_the_classes_of_a_drawing_combine(self):
+        """A wire keeps one color from its line to its arrows, and what is in doubt keeps its color on every kind of box."""
+        kinds, boxes = ("", "main", "soft", "warn", "main warn", "soft warn", "warn later"), ("", "outside", "active", "main", "zone")
+        body = '<figure><svg viewBox="0 0 700 900" role="img" aria-label="x">%s</svg></figure>' % "".join(
+            ['<path class="wire %s" d="M20 %dH600"/>' % (kind + more, 10 * at) for at, (kind, more) in enumerate(itertools.product(kinds, ("", " both", " plain")), 1)]
+            + ['<rect class="box %s %s" x="20" y="%d" width="80" height="20"/>' % (kind, state, 300 + 25 * at) for at, (kind, state) in enumerate(itertools.product(boxes, ("warn", "bad")))])
+        _, (wires, painted) = self.answer(body, """const look = (node) => getComputedStyle(node), tip = (value) => {
+              const name = value.match(/#([\\w-]+)/); if (!name) return null; const shape = document.querySelector('#' + name[1] + ' path'); return [name[1], look(shape).fill]; };
+            return [[...document.querySelectorAll('.wire')].map((wire) => [wire.getAttribute('class'), look(wire).stroke, tip(look(wire).markerStart), tip(look(wire).markerEnd)]),
+                    [...document.querySelectorAll('.box')].map((box) => [box.getAttribute('class').split(' ').pop(), look(box).fill, look(box).stroke])];""")
+        doubt = next(color for name, color, _, _ in wires if name.split() == ["wire", "warn"])
+        for name, color, start, end in wires:
+            with self.subTest(name):
+                self.assertEqual(color == doubt, "warn" in name)
+                self.assertEqual(end and end[1], None if "plain" in name else color)
+                self.assertEqual(start, end if "both" in name else None)
+        for state in ("warn", "bad"):
+            self.assertEqual(len({(fill, line) for name, fill, line in painted if name == state}), 1, state)
 
     def test_a_code_stays_on_one_line_and_a_path_does_not(self):
         codes, path = ("ABC-61", "L13-34", "2026-12-26"), "src/app-2/components/example/booking-7.ts"
