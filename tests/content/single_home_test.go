@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"tricell-hive/integrations/mdlinks"
 )
 
 // homePhrase is a literal phrase of one rule and the one file that may state
@@ -87,7 +89,7 @@ func readHomeFiles(t *testing.T, root string) map[string]string {
 		data, readErr := os.ReadFile(path)
 		if readErr == nil {
 			rel, _ := filepath.Rel(root, path)
-			files[filepath.ToSlash(rel)] = strings.Join(strings.Fields(string(data)), " ")
+			files[filepath.ToSlash(rel)] = strings.Join(strings.Fields(mdlinks.OutsideFences(string(data))), " ")
 		}
 		return readErr
 	})
@@ -125,7 +127,7 @@ func homeProblems(files map[string]string, phrases []homePhrase) []string {
 
 // Count the assignment for saved plans, excluding role descriptions and
 // the separate review of a risky group in swarm mode.
-var savedPlanAssignment = regexp.MustCompile("(?i)(?:for (?:a|every|each) (?:saved|written) plan|when the plan has a plan file|with a plan file), (?:assign|have|brief|launch) one (?:independent )?`hive-review-plan` child\\b")
+var savedPlanAssignment = regexp.MustCompile("(?i)(?:^|[.] | - )(?:for (?:a|every|each) (?:saved|written) plan|when the plan has a plan file|with a plan file), (?:assign|have|brief|launch) one (?:independent )?`hive-review-plan` child(?: review (?:it|the plan))?(?:[.]|$)")
 
 func savedPlanReviewProblem(files map[string]string) string {
 	return homeProblem(files, "assign one reviewer to a saved plan", "content/skills/flow-plan/SKILL.md", savedPlanAssignment.MatchString)
@@ -162,6 +164,8 @@ func TestRulesHaveOneHomeForSavedPlanReview(t *testing.T) {
 		{"rephrased", "For a saved plan, assign one independent `hive-review-plan` child.", "", true},
 		{"reflowed", "When the plan has a plan file, have one\n`hive-review-plan` child review it.", "", true},
 		{"optional", "For a saved plan, optionally assign one `hive-review-plan` child.", "", false},
+		{"conditional", "For a saved plan, assign one independent `hive-review-plan` child only if requested.", "", false},
+		{"example", "~~~\nFor a saved plan, assign one independent `hive-review-plan` child.\n~~~", "", false},
 		{"missing", "Read about `hive-review-plan`.", "", false},
 		{"copied", "For a saved plan, assign one `hive-review-plan` child.", "When the plan has a plan file, have one `hive-review-plan` child review it.", false},
 	} {

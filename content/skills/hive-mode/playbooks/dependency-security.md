@@ -1,6 +1,6 @@
 # Playbook: dependency-security
 
-Read from [hive-mode](../SKILL.md#pick-the-playbook) when the user asks whether a published security advisory, CVE or package compromise affects their projects, or asks for an exposure sweep across repositories. This sweep replaces the router's steps 0 to 5 and ends as «After the report» sets.
+Read from [hive-mode](../SKILL.md#pick-the-playbook) when the user asks whether a published security advisory, CVE or package compromise affects their projects, or asks for an exposure sweep across repositories. This sweep replaces the router's usual procedure and ends as «After the report» sets.
 
 **Stages.** `hive-mode` alone, read-only: it changes no repository, dependency, tracker or deployment, except for the writes [local write](../../hive-core/local/local-write.md) authorizes. The fixes run afterward in each affected project's own session, with the playbook of their kind; adding or updating a package is not this sweep, and its package check is the global guidance's «Scope and authorization» one (`check_package.py` of [flow-build](../../flow-build/SKILL.md)). Reviewing a change's security boundaries is the `hive-review-security` role's, recommended as [delivery questions](../../hive-core/git/delivery-ask.md) sets.
 

@@ -4,7 +4,7 @@ Read before [drawing the first example](../SKILL.md#draw-and-record) and again b
 
 ## Nothing stays loose
 
-Every node this work creates on a page sits inside a section this work created: each frame, rule card, label, reference image and component it defines. The one exception is a rule card for a frame this work did not create, as «What this work did not create» sets. Before each review of step 5 and of the mobile phase, read the page's top-level nodes and move any this work created, other than its sections and those cards, inside its section.
+Every node this work creates on a page sits inside a section this work created: each frame, rule card, label, reference image and component it defines. The one exception is a rule card for a frame this work did not create, as «What this work did not create» sets. Before each review of the drawings and of the mobile phase, read the page's top-level nodes and move any this work created, other than its sections and those cards, inside its section.
 
 ## Which sections
 
@@ -51,8 +51,8 @@ After any node is added, moved or resized, in this work's sections or beside the
 
 ## What this work did not create
 
-Never move into a section, move or rename a node this work did not create. The frames a request names as its target change only as [A request for the design itself](special-cases.md#a-request-for-the-design-itself) sets and stay where they are; what this work creates beside them goes in its own sections, and a rule card for one of them stays beside it, outside this work's sections. When those frames sit loose on the page, ask once, as a decision in step 6's round, whether to group them too; under [unattended delegation](../../unattended-delegation/SKILL.md), leave them as they are and name them among what you report unresolved.
+Never move into a section, move or rename a node this work did not create. The frames a request names as its target change only as [A request for the design itself](special-cases.md#a-request-for-the-design-itself) sets and stay where they are; what this work creates beside them goes in its own sections, and a rule card for one of them stays beside it, outside this work's sections. When those frames sit loose on the page, ask once, as a decision when [asking for approval](../SKILL.md#choose-examples), whether to group them too; under [unattended delegation](../../unattended-delegation/SKILL.md), leave them as they are and name them among what you report unresolved.
 
 ## Record and removal
 
-Add one `canvas section: <name> · <node>` line per section, each child section and the mobile twin included, to the example's record, next to the frames' nodes. When a step removes frames (the alternatives not chosen at step 7, the frames of a screen stopped by a `scope` rule), resize their section; delete a section this work created only when it is left empty, and its record line with it. When the connection errors creating a section or has none, draw the frames in the same order without one: each view or flow in a row of its own, 200 px below the one before, with a text node `N · <view or flow>` 80 px above its first frame, and say so in step 6's message.
+Add one `canvas section: <name> · <node>` line per section, each child section and the mobile twin included, to the example's record, next to the frames' nodes. When a step removes frames (the alternatives discarded when [recording approval](../SKILL.md#record-approval), the frames of a screen stopped by a `scope` rule), resize their section; delete a section this work created only when it is left empty, and its record line with it. When the connection errors creating a section or has none, draw the frames in the same order without one: each view or flow in a row of its own, 200 px below the one before, with a text node `N · <view or flow>` 80 px above its first frame, and say so in the approval message.

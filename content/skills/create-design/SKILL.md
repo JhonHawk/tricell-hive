@@ -23,12 +23,18 @@ Enter by the user's typed command, their choice of this stage in the next-step b
 ### Check the connection
 
 1. Check the connection as [design stage](../hive-core/ui/design-stage.md) sets. Without it, draw nothing and report the blocker with what is missing: for a screen that will be built, end with the next-step block toward [flow-plan](../flow-plan/SKILL.md), which draws its text sketches; for a request whose deliverable is the design, the only route is connecting Figma.
-2. **Load before drawing.** Read the usage instructions the Figma connection ships, such as a skill it marks as required before writing to the canvas. Then load the project's design system as [UI criteria](references/ui-criteria.md) sets (the app's `DESIGN.md`, its library and customization layer, and the decisions recorded in its **Decisions**), and gather the sources that settle a business rule, as step 5 uses them: the request, the ticket with its criteria and comments, and research's decisions as the conversation, ticket or work record holds them. Draw nothing before all are read.
+
+### Load before drawing
+
+2. Read the usage instructions the Figma connection ships, such as a skill it marks as required before writing to the canvas. Then load the project's design system as [UI criteria](references/ui-criteria.md) sets (the app's `DESIGN.md`, its library and customization layer, and the decisions recorded in its **Decisions**), and gather the sources that settle a business rule, as step 5 uses them: the request, the ticket with its criteria and comments, and research's decisions as the conversation, ticket or work record holds them. Draw nothing before all are read.
 
 ### Resolve the file
 
 3. Resolve the file as «In the stage» of [design stage](../hive-core/ui/design-stage.md) sets, then read it: when the connection cannot write to it (view-only access), draw nothing and report it as step 1 sets. Read and measure the screen's siblings, the frames of the same module or navigation in that file and the screens of its code: they fix the app shell, header, toolbar, table, row actions, whether a form is a page or a dialog, and spacing. Then follow [design library](references/design-library.md): the siblings' records, the library to bind, the inventory, the pieces to reuse, and how steps 6 and 7 record the file and library.
-4. **Say what the user will do by hand.** Before the first drawing, list each step in Figma only the user can take (publishing or adding the bound library) and when it comes, or say there is none.
+
+### List manual work
+
+4. Before the first drawing, list each step in Figma only the user can take (publishing or adding the bound library) and when it comes, or say there is none.
 
 ### Draw and record
 

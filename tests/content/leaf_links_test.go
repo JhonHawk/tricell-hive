@@ -70,13 +70,60 @@ func TestLeavesAreLinkedCatchesMissingLink(t *testing.T) {
 	}
 }
 
-// markdownLinkDestination matches the destination of an inline Markdown link.
-var markdownLinkDestination = regexp.MustCompile(`\[[^\]\n]*\]\(\s*<?([^)>\s]+)>?(?:\s+"[^"\n]*")?\s*\)`)
+const inlineLink = `\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+"[^"\n]*")?\s*\)`
+
+var (
+	markdownLinkDestination = regexp.MustCompile(inlineLink)
+	referenceDefinition     = regexp.MustCompile(`^ {0,3}\[([^\]\n]+)\]:\s*(<[^>\n]+>|[^\s]+)`)
+	referenceUse            = regexp.MustCompile(`\[([^\]\n]*)\](?:\[([^\]\n]*)\]|\([^\n)]*\))?`)
+)
+
+// Keep source line numbers for diagnostics. A definition alone does not send
+// a reader to the resource, so resolve only references the prose uses.
+func instructionLinks(text string) string {
+	fenced := mdlinks.MapOutsideFences(text, func(string) string { return "" })
+	lines := strings.Split(text, "\n")
+	definitions := map[string]string{}
+	label := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+	for i, code := range strings.Split(fenced, "\n") {
+		if code != "" {
+			lines[i] = ""
+		} else if d := referenceDefinition.FindStringSubmatch(lines[i]); d != nil {
+			if key := label(d[1]); definitions[key] == "" {
+				definitions[key] = d[2]
+			}
+			lines[i] = ""
+		}
+	}
+	text = strings.Join(lines, "\n")
+	if len(definitions) == 0 {
+		return text
+	}
+	return referenceUse.ReplaceAllStringFunc(text, func(ref string) string {
+		if strings.HasSuffix(ref, ")") {
+			return ref
+		}
+		m := referenceUse.FindStringSubmatch(ref)
+		key := m[2]
+		if key == "" {
+			key = m[1]
+		}
+		if dst, ok := definitions[label(key)]; ok {
+			return "[" + m[1] + "](" + dst + ")"
+		}
+		return ref
+	})
+}
+
+func resourcePath(link string) string {
+	target, _, _ := strings.Cut(strings.Trim(link, "<>"), "#")
+	return target
+}
 
 func linkedDestinations(root, from, text string) map[string]bool {
 	links := map[string]bool{}
-	for _, m := range markdownLinkDestination.FindAllStringSubmatch(mdlinks.OutsideFences(text), -1) {
-		target, _, _ := strings.Cut(m[1], "#")
+	for _, m := range markdownLinkDestination.FindAllStringSubmatch(instructionLinks(text), -1) {
+		target := resourcePath(m[2])
 		if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:") {
 			continue
 		}
@@ -191,6 +238,12 @@ func TestLeavesAreLinkedByDestination(t *testing.T) {
 	}{
 		{"renamed", "[terminology](../hive-core/principles/naming-language.md#how-to-name)", true},
 		{"locator", "[terms](skill:hive-core/principles/naming-language.md)", true},
+		{"definition", "[naming][Terms]\n\n[terms]: ../hive-core/principles/naming-language.md", true},
+		{"collapsed", "[terms][]\n\n[terms]: <../hive-core/principles/naming-language.md>", true},
+		{"shortcut", "[terms]\n\n[terms]: ../hive-core/principles/naming-language.md", true},
+		{"inline has priority", "[terms](other.md)\n\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"unused", "[terms]: ../hive-core/principles/naming-language.md", false},
+		{"example reference", "~~~\n[naming][terms]\n~~~\n[terms]: ../hive-core/principles/naming-language.md", false},
 		{"same suffix", "[terms](../other/principles/naming-language.md)", false},
 		{"not a link", "See ../hive-core/principles/naming-language.md", false},
 		{"example", "~~~\n[terms](../hive-core/principles/naming-language.md)\n~~~", false},

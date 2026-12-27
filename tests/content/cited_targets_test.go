@@ -6,26 +6,23 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"tricell-hive/integrations/mdlinks"
 )
 
-// citedLink matches a Markdown link to a Markdown file, relative or through
-// the skill: locator, followed by the section or step the text cites next to
-// it: «Section» right after the link, or "step N" in the link text or right
-// after it. stepBeforeLink also covers "steps 1, 3 and 5 of [link]".
-var citedLink = regexp.MustCompile(`\[([^\]]*)\]\(((?:skill:)?[^)#\s]+\.md)(#[^)\s]*)?\)(\s*«([^»]+)»|\s+` + stepList + `)?`)
-
-var citedBefore = regexp.MustCompile(`«([^»]+)»\s+of\s+(?:the\s+)?\[[^\]]*\]\(((?:skill:)?[^)#\s]+\.md)(?:#[^)\s]*)?\)`)
-
 const stepList = `(?i)\bsteps?\s+(\d+(?:(?:,\s*(?:and\s+)?|\s+(?:and|to)\s+)\d+)*)\b`
 
 var (
+	citedLink      = regexp.MustCompile(inlineLink + `(?:\s*«([^»]+)»|\s+` + stepList + `)?`)
+	citedBefore    = regexp.MustCompile(`«([^»]+)»\s+of\s+(?:the\s+)?` + inlineLink)
 	stepInLinkText = regexp.MustCompile(stepList)
 	stepBeforeLink = regexp.MustCompile(stepList + `\s+of\s+(?:the\s+)?$`)
-	stepNumber     = regexp.MustCompile(`\d+`)
+	indirectStep   = regexp.MustCompile(`(?i)\b(?:its|the (?:router|stage)'s) ` + stepList)
+	stepSpan       = regexp.MustCompile(`(?i)(\d+)(?:\s+to\s+(\d+))?`)
+	numberedStep   = regexp.MustCompile(`(?m)^(?:#{1,6} +)?(\d+)\.\s`)
 )
 
 // A reused number can silently redirect a reader to a different procedure.
@@ -85,7 +82,7 @@ func citedProblems(root string) ([]string, citationCounts, error) {
 		if err != nil {
 			return err
 		}
-		text := string(data)
+		text := instructionLinks(string(data))
 		rel, _ := filepath.Rel(root, path)
 		check := func(at int, targetLink, section, step string, counter *int) {
 			target := resolveCitedTarget(root, path, targetLink)
@@ -100,37 +97,75 @@ func citedProblems(root string) ([]string, citationCounts, error) {
 					problems = append(problems, fmt.Sprintf("content/%s:%d cites «%s» of %s, which has no heading or bold label with that name: link the file that holds it, with its anchor, or rename the citation", rel, line, section, target))
 				}
 			}
-			if step != "" {
+			if step == "" {
+				return
+			}
+			if target != path && usesNamedSections(root, target) {
 				found.steps++
-				if target != path && usesNamedSections(root, target) {
-					problems = append(problems, fmt.Sprintf("content/%s:%d cites step %s of %s: link the named section so renumbering preserves the instruction", rel, line, step, target))
-				} else if !hasCitedStep(string(body), step) {
-					problems = append(problems, fmt.Sprintf("content/%s:%d cites step %s of %s, which has no numbered item or heading %s.: cite the step that exists, or link the file that holds the rule", rel, line, step, target, step))
+				problems = append(problems, fmt.Sprintf("content/%s:%d cites step %s of %s: link the named section so renumbering preserves the instruction", rel, line, step, target))
+				return
+			}
+			present := map[string]bool{}
+			for _, n := range numberedStep.FindAllStringSubmatch(mdlinks.OutsideFences(string(body)), -1) {
+				present[n[1]] = true
+			}
+			for _, span := range stepSpan.FindAllStringSubmatch(step, -1) {
+				first, err := strconv.Atoi(span[1])
+				last := first
+				if err == nil && span[2] != "" {
+					last, err = strconv.Atoi(span[2])
+				}
+				if err != nil || last < first {
+					problems = append(problems, fmt.Sprintf("content/%s:%d invalid step range %s", rel, line, span[0]))
+					continue
+				}
+				// Stop at the first gap, so even a very large bound costs at most
+				// one more lookup than the number of steps in the target.
+				for n := first; ; n++ {
+					found.steps++
+					if !present[strconv.Itoa(n)] {
+						problems = append(problems, fmt.Sprintf("content/%s:%d cites step %d of %s, which has no such step: cite an existing step or the file that holds the rule", rel, line, n, target))
+						break
+					}
+					if n == last {
+						break
+					}
 				}
 			}
 		}
 		for _, m := range citedLink.FindAllStringSubmatchIndex(text, -1) {
-			linkText := text[m[2]:m[3]]
-			var section, step string
-			if m[10] >= 0 {
-				section = strings.TrimSpace(text[m[10]:m[11]])
+			linkText, raw := text[m[2]:m[3]], text[m[4]:m[5]]
+			resource := resourcePath(raw)
+			if !strings.HasSuffix(resource, ".md") || strings.Contains(resource, "://") {
+				continue
 			}
-			if m[12] >= 0 {
-				step = text[m[12]:m[13]]
+			var section, step string
+			if m[6] >= 0 {
+				section = strings.TrimSpace(text[m[6]:m[7]])
+			}
+			if m[8] >= 0 {
+				step = text[m[8]:m[9]]
 			} else if s := stepInLinkText.FindStringSubmatch(linkText); s != nil {
 				step = s[1]
 			} else if s := stepBeforeLink.FindStringSubmatch(text[:m[0]]); s != nil {
 				step = s[1]
+			} else if strings.Contains(raw, "#") && usesNamedSections(root, resolveCitedTarget(root, path, resource)) {
+				rest, _, _ := strings.Cut(text[m[1]:], "\n")
+				rest, _, _ = strings.Cut(rest, ". ")
+				rest, _, _ = strings.Cut(rest, "[")
+				if s := indirectStep.FindStringSubmatch(rest); s != nil {
+					step = s[1]
+				}
 			}
-			if section != "" {
-				check(m[0], text[m[4]:m[5]], section, "", &found.after)
-			}
-			for _, n := range stepNumber.FindAllString(step, -1) {
-				check(m[0], text[m[4]:m[5]], "", n, &found.after)
+			if section != "" || step != "" {
+				check(m[0], resource, section, step, &found.after)
 			}
 		}
 		for _, m := range citedBefore.FindAllStringSubmatchIndex(text, -1) {
-			check(m[0], text[m[4]:m[5]], strings.TrimSpace(text[m[2]:m[3]]), "", &found.before)
+			resource := resourcePath(text[m[6]:m[7]])
+			if strings.HasSuffix(resource, ".md") && !strings.Contains(resource, "://") {
+				check(m[0], resource, strings.TrimSpace(text[m[2]:m[3]]), "", &found.before)
+			}
 		}
 		return nil
 	})
@@ -182,10 +217,6 @@ func hasCitedSection(body, name string) bool {
 	return heading.MatchString(body) || label.MatchString(body)
 }
 
-func hasCitedStep(body, n string) bool {
-	return regexp.MustCompile(fmt.Sprintf(`(?m)^(?:#{1,6} +)?%s\.\s`, regexp.QuoteMeta(n))).MatchString(mdlinks.OutsideFences(body))
-}
-
 func TestWorkflowCitationsSurviveRenumbering(t *testing.T) {
 	root := t.TempDir()
 	skills := filepath.Join(root, "skills")
@@ -200,6 +231,14 @@ func TestWorkflowCitationsSurviveRenumbering(t *testing.T) {
 		{"old number reused", "See [Build](../flow-build/SKILL.md) step 3.", "step 3"},
 		{"before link", "Use step 3 of [Build](skill:flow-build/SKILL.md).", "step 3"},
 		{"inside link", "Use [Build step 3](../flow-build/SKILL.md).", "step 3"},
+		{"titled", "Use [Build](../flow-build/SKILL.md \"Build\") step 3.", "step 3"},
+		{"bracketed", "Use [Build](<skill:flow-build/SKILL.md>) step 3.", "step 3"},
+		{"reference", "Use [Build][run] step 3.\n\n[run]: ../flow-build/SKILL.md", "step 3"},
+		{"range gap", "Use [other](other.md) steps 1 to 5.", "step 2"},
+		{"indirect step", "See [the check](../flow-build/SKILL.md#task-verification), then at its step 3, act.", "step 3"},
+		{"large bound", "See [other](other.md) steps 1 to 999999999.", "step 2"},
+		{"descending", "Use [other](other.md) steps 5 to 1.", "invalid step range"},
+		{"fenced", "~~~\nSee [Build](../flow-build/SKILL.md) step 3.\n~~~", ""},
 		{"middle missing", "Use steps 1, 3 and 5 of [other](other.md).", "step 3"},
 		{"legacy steps", "Use steps 1 and 5 of [other](other.md).", ""},
 	} {
