@@ -66,7 +66,7 @@ Sessions in this repository require the deployed Hive global guidance, whose sup
 
 ## Checks by path
 
-This table is the scope `content/skills/hive-core/build/checks.md` reads: list each changed path's command in the plan task's `Verification:` line and run it after the fix. The full suite, `go run ./tooling/checks full` (`CONTRIBUTING.md` «Run the full local test suite»), gives the candidate its passing evidence right before each push, as `checks.md` «Local CI» sets, and also runs after a fix that renames or removes a skill or resource, as `_support/docs/architecture/instruction-resources.md` sets.
+This table is the scope `content/skills/hive-core/build/checks.md` reads: list each changed path's command in the plan task's `Verification:` line and run it after the fix. The full suite, `go run ./tooling/checks full` (`CONTRIBUTING.md` «Run the full local test suite»), gives the candidate its passing evidence right before each push, as `checks.md` «Local CI» sets, and also runs after a fix that renames or removes a skill or resource, as `_support/docs/architecture/instruction-resources.md` sets. It skips the tests that print with a real browser, which load the computer: run them, with `pdf`, only for a change to the paths its row names.
 
 | Changed paths | Check |
 | --- | --- |
@@ -75,6 +75,7 @@ This table is the scope `content/skills/hive-core/build/checks.md` reads: list e
 | `tooling/viewer/frontend/**` | `go run ./tooling/checks viewer`, after its `pnpm install` in `CONTRIBUTING.md` |
 | `content/skills/**/assets/**` | the text check and `go run ./tooling/checks skills` |
 | `content/skills/**/scripts/**`, `tests/skills/**` | `go run ./tooling/checks skills` |
+| `content/skills/create-report/scripts/**`, `content/skills/create-report/assets/print/**`, `content/skills/create-prd/scripts/**`, `tests/skills/print_*_test.py`, `tests/skills/shared_browser.py`, `tests/skills/net_log.py` | also `go run ./tooling/checks pdf`, once, on the final candidate |
 | `tests/content/**` | `go run ./tooling/checks content` |
 | `tests/pilot/**` | `go run ./tooling/checks pilot` |
 | Any other path | `go vet` and `go test -count=1` of the edited packages |

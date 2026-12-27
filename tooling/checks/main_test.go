@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,18 @@ func TestDryRunPrintsEachCommandWithoutRunningIt(t *testing.T) {
 	}
 	if strings.Contains(got, "log: ") {
 		t.Errorf("dry run ran a check:\n%s", got)
+	}
+}
+
+// Opening a browser is asked for by hand, so a group that runs before each push
+// must not ask for it.
+func TestOnlyThePDFGroupOpensABrowser(t *testing.T) {
+	for name, steps := range groups {
+		for _, s := range steps {
+			if opens := slices.Contains(s.env, "HIVE_CHECKS_PDF=1"); opens != (name == "pdf") {
+				t.Errorf("group %q opens a browser: %t, with %s", name, opens, s)
+			}
+		}
 	}
 }
 

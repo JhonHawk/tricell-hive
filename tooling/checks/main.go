@@ -70,7 +70,10 @@ var groups = map[string][]step{
 		{argv: []string{"go", "test", "-count=1", "-run", "TestFrozenInputsIncludeRuntimeAndLocalDependencies", "./tooling/package/"}},
 		{argv: []string{"go", "test", "-count=1", "-run", "TestVoiceListShowsRepositoryVoices", "./tooling/cli/"}},
 	},
-	"skills":  {{env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}}},
+	"skills": {{env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}}},
+	// The tests of what create-report prints. HIVE_CHECKS_PDF gives them a real
+	// browser, which loads the computer: the other groups skip those that need it.
+	"pdf":     {{env: append([]string{"HIVE_CHECKS_PDF=1"}, noBytecode...), argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "print_*_test.py"}}},
 	"content": {{argv: []string{"go", "test", "-count=1", "./tests/content/..."}}},
 	"pilot":   {{argv: []string{"go", "test", "-count=1", "./tests/pilot/"}}},
 	"site": {

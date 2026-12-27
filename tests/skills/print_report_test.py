@@ -19,7 +19,7 @@ import unittest
 import zlib
 
 from net_log import missing_net_log_names, proxy_configs, read_net_log, remote_contacts
-from shared_browser import open_browser
+from shared_browser import installed_browser, open_browser
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -161,15 +161,6 @@ def whole_pdf(path):
         except zlib.error:
             pass
     return b"\n".join(opened)
-
-
-def installed_browser():
-    """The browser of this machine; without one the tests that measure or read a real PDF are skipped."""
-    code = "import sys; sys.path.insert(0, sys.argv[1]); import print_engine; print(print_engine.find_browser() or '')"
-    found = subprocess.run([sys.executable, "-B", "-I", "-c", code, str(SKILL / "scripts")], stdout=subprocess.PIPE, encoding="utf-8", check=True)
-    if not found.stdout.strip():
-        raise unittest.SkipTest("no Chromium-family browser on this machine: the printed PDF was not checked")
-    return found.stdout.strip()
 
 
 def processor_time():
