@@ -87,6 +87,8 @@ PARENTS = {"thead": {"table"}, "tbody": {"table"}, "tfoot": {"table"}, "tr": {"t
 # The tag by which base.css reaches the parts of a component: with another one they print without their look or their place.
 PARTS = dict({name: "div" for name in ("units", "share-bar", "column-chart", "compare", "facts", "finding")}, choices="span", requirements="section",
              **{name: "li" for name in ("milestones", "flow-steps", "steps", "checks", "checklist", "phases", "cards", "index")})
+# The shapes that take a class of a drawing: page_checks.mjs measures their outline, and a group has none.
+SHAPES = {"wire": ("line", "path", "polyline"), "box": ("circle", "ellipse", "path", "polygon", "rect"), "mark": ("circle",)}
 DEEPEST = 60
 
 # Classes of base.css that only this program writes.
@@ -496,6 +498,9 @@ def place_problem(node):
             return "belongs inside an element of class %s" % home
     if "bar" in node.classes and not node.inside_tag("table"):
         return "belongs in a cell of a table"
+    for name, tags in SHAPES.items() if node.tag in DRAWING_TAGS else ():
+        if name in node.classes and node.tag not in tags:
+            return "cannot take %s, which goes on %s" % (name, " or ".join(", ".join("<%s>" % tag for tag in tags).rsplit(", ", 1)))
     if PART in node.classes and parent is not None:
         return "belongs at the top of the document, inside no other element"
     for name in node.parent.classes:

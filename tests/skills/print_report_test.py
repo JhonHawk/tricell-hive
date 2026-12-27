@@ -460,6 +460,10 @@ class RefusedContent(Program):
 
     def test_parts_that_the_look_would_leave_without_their_place(self):
         self.refuse({
+            "a group of wires": ('<figure><svg viewBox="0 0 700 90" role="img" aria-label="x"><g class="wire"><path d="M160 40H300"/></g></svg></figure>',
+                                 '<g class="wire"> cannot take wire, which goes on <line>, <path> or <polyline>'),
+            "a mark that is not a circle": ('<figure><svg viewBox="0 0 700 90" role="img" aria-label="x"><rect class="mark" width="9" height="9"/></svg></figure>',
+                                            '<rect class="mark"> cannot take mark, which goes on <circle>'),
             "units in a paragraph": ('<p class="units"><span data-count="2"><b>2 h</b>x</span></p>', "<span> cannot be a part of units", "<div>"),
             "shares in a list": ('<ul class="share-bar"><li data-share="1">x</li></ul>', "<li> cannot be a part of share-bar", "<div>"),
             "payments that are not a list": ('<div class="schedule" data-periods="8"><div class="milestones"><p data-at="1">x</p></div></div>', "<p> cannot be a part of milestones", "<li>"),
@@ -1360,6 +1364,7 @@ class MeasuredDefects(Program):
                 '<rect class="box" x="60" y="100" width="100" height="50"/><text class="name" x="70" y="130">Web</text><path class="wire" d="M160 125 H400"/><text class="detail" x="200" y="118">every hour</text>'
                 '<rect class="box" x="400" y="100" width="100" height="50"/><text class="name" x="410" y="130">Mail</text></svg></figure>'),
             "a list of cards and an index of two columns": SEVERITY,
+            "wires that draw nothing": '<figure><svg viewBox="0 0 700 100" role="img" aria-label="x"><path class="wire" d="M160 40H160"/><path class="wire"/><polyline class="wire" points=" "/></svg></figure>',
             "wires that share a stretch, cross a zone, start inside a box and pass by a circle": (
                 '<figure><svg viewBox="0 0 700 220" role="img" aria-label="x"><rect class="box zone" x="150" y="5" width="300" height="200"/><path class="wire" d="M70 50H597"/><path class="wire" d="M120 50H140V170H597"/>'
                 '<path class="wire plain" d="M382 60V82H410"/><circle class="box" cx="350" cy="110" r="40"/><rect class="box" x="20" y="20" width="100" height="60"/><text class="name" x="40" y="55">Web</text>'
