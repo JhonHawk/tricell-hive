@@ -90,10 +90,10 @@ These routes and an explicit [E2E grant](../../flow-build/references/e2e-coordin
 
 - During research, a request to perform a named action on a stated scope, including selection of an option offering that action, authorizes its normal route once prerequisites are settled. “Plan both changes” starts planning; “include both” settles scope. Carry the request through intervening scope questions. Delivery and effect gates still apply.
 - Research into `flow-build`, when the user's own request asked for a change and named it with its target, not whether or how to make one, and no [planning condition](../plan/proportionality.md#when-to-plan) applies, unless offering `create-design` first.
-- Research into create-design, for a request whose deliverable is the design, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
-- Research into [create-prd](../../create-prd/SKILL.md), for a request whose deliverable is a requirement document, as [hive-mode](../../hive-mode/SKILL.md) step 0 sets.
+- Research into create-design for a design as the [requested deliverable](../../hive-mode/SKILL.md#complete-requests).
+- Research into [create-prd](../../create-prd/SKILL.md) for a [requested requirement document](../../hive-mode/SKILL.md#complete-requests).
 - Each step of an approved [route](../../flow-plan/references/route.md), through verify, deploy and the tasks of the next step, until its end point; a route not yet approved starts no build.
-- Build into verify, as [flow-build](../../flow-build/SKILL.md) step 5 sets.
+- Build into Verify at [handoff](../../flow-build/SKILL.md#handoff).
 - Plan into build, after the plan's summary, when [unattended delegation](../../unattended-delegation/SKILL.md) is active and its objective reaches the build, or when no round of the plan is unanswered, no prerequisite is missing but those the user accepted starting without, no message of the user asked to stop before the build, and either the user's own message asked beforehand to build after the plan, or the user requested the change and named its target and Hive mode led to the plan, without a separate request for a plan or an unprompted `flow-plan` command. The summary then says that the build starts on its criteria and that a correction stops it.
 
 Typing a flow's command loads that skill whole for that flow, and a flow or skill entered by continuation is read whole before its first step.

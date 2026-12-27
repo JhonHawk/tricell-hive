@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Link workflow guidance to named responsibilities so renumbering a step keeps
+  its readers on the right procedure. Check the timing of security review for
+  operations that make no repository edit.
 - Start fully specified local edits in Build when planning and specialized
   procedures do not take precedence. Estimate any expansion before acting on it.
 

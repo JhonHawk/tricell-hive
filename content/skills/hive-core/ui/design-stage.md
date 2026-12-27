@@ -1,6 +1,6 @@
 # Design stage: offer, file and examples
 
-Read when a route ends in a screen to design, when routing a screen to Figma, or choosing how many examples. Also read at steps 1, 3 and 5 of [create-design](../../create-design/SKILL.md).
+Read when a route ends in a screen to design, when routing a screen to Figma, or choosing how many examples. In create-design, read when [checking the connection](../../create-design/SKILL.md#check-the-connection), [resolving the file](../../create-design/SKILL.md#resolve-the-file) and [drawing](../../create-design/SKILL.md#draw-and-record).
 
 - **Connection.** Check yourself that the host has a connection that can write to Figma; never ask which tool to use.
 - **When to offer the stage.** Skip the offer for a screen if the user already chose a path for its current scope or an approved example covers it. For a change the user asked for or a ticket they picked, when the connection exists, the project's Figma file is known and either of these holds:

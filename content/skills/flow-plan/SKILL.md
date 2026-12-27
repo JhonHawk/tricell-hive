@@ -9,21 +9,38 @@ At entry, read `stage.md` in this skill's folder whole: it holds the leaves veri
 
 For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before defining units and grants. When planning project checks or affected feature coverage, read [project verification](../hive-core/build/project-verification.md).
 
-1. Read the relevant sources. For a repository, read its code, `## Hive` settings (as [project settings](../hive-core/plan/project-settings.md) sets) and any applicable contract specs. For a change a spec describes, read [plan record](../hive-core/plan/plan-record.md), in a plan kept in the conversation too. A solution hint in the work's ticket is a claim to verify against the code, not a decision of the plan. Before writing the tasks, search the literal name and callers of each contract, stored field, symbol or rule text the change alters: each consumer goes in a task's `Locations:` or, read and unaffected, in `## Verified context` with its search command (a conversation plan: in its summary). When a repository is relevant, record in the `Git` field what `git worktree list` and `git status` show; [git-workflow](../git-workflow/SKILL.md) step 3 still decides where the work happens. Read relevant repository gates, each `Verification:` tool and the tracker's states as external facts, «Verification lines» and the trackers leaf set.
-2. When the how has more than one sensible way, present two or three approaches in a message of their own before the tasks, each grounded in what the project already does and with its tradeoff, recommend the one on the earliest rung of [Reuse before writing](../hive-core/plan/reuse-before-writing.md) that fully works, and ask which as a decision; when only one way is sensible, say so and why. An approach whose code would call a paid external service, or one reached only after a promotion, follows [local stand-in](../hive-core/plan/external-facts.md#local-stand-in). Record the approaches in the plan's `## Design`. Then resolve with the user the other decisions that are theirs, asked as [questions](../hive-core/messages/questions.md) sets. A change to what a consumer of a public interface sends or receives is a contract change: decide in the plan whether it stays compatible. Read:
+## Sources
+
+1. Read the relevant sources. For a repository, read its code, `## Hive` settings (as [project settings](../hive-core/plan/project-settings.md) sets) and any applicable contract specs. For a change a spec describes, read [plan record](../hive-core/plan/plan-record.md), in a plan kept in the conversation too. Treat a ticket's proposed solution as a hypothesis. Verify it against the code. Before writing the tasks, search the literal name and callers of each contract, stored field, symbol or rule text the change alters: each consumer goes in a task's `Locations:` or, read and unaffected, in `## Verified context` with its search command (a conversation plan: in its summary). When a repository is relevant, record in the `Git` field what `git worktree list` and `git status` show; [git-workflow](../git-workflow/SKILL.md) step 3 still decides where the work happens. Read relevant repository gates, each `Verification:` tool and the tracker's states as external facts, «Verification lines» and the trackers leaf set.
+
+## Approaches
+
+2. Before listing tasks, ask the user to choose between two or three viable approaches in a separate round. Ground each in the project and explain its tradeoff. Recommend the earliest [reuse option](../hive-core/plan/reuse-before-writing.md) that works. If only one approach fits, explain why without a round. An approach whose code would call a paid external service, or one reached only after a promotion, follows [local stand-in](../hive-core/plan/external-facts.md#local-stand-in). Record the approaches in the plan's `## Design`. Then resolve with the user the other decisions that are theirs, asked as [questions](../hive-core/messages/questions.md) sets. A change to what a consumer of a public interface sends or receives is a contract change: decide in the plan whether it stays compatible. Read:
    - [route](references/route.md), before the approaches, when the user asks to deploy or names a place after the merge to the base branch, a criterion's `Observed in:` is reached only after that merge, or a task reads or changes an external system;
    - [no test runner](../hive-core/build/tests-no-runner.md) and follow it when the repository has none and the change fixes a defect or changes consequential logic;
    - [form validation](../hive-core/build/form-validation.md) for a change that adds or changes a form field, or an endpoint input that a user types, and settle each field's limits before the plan is approved;
    - [UI decisions](../hive-core/ui/ui-plan.md) for a change to a screen, and settle them before the plan is approved;
    - [naming language](../hive-core/principles/naming-language.md) when the plan fixes a name the build will implement as written, before writing it in a decision, a criterion, the design or a task;
    - [infrastructure naming](../hive-core/plan/infra-naming.md) when the plan chooses or creates the name of an infrastructure resource or a repository, or existing infrastructure code generates it.
+
+## Draft
+
 3. Write the plan:
    1. Put it where [Where the plan lives](#where-the-plan-lives) sets, with acceptance criteria as [Acceptance criteria](#acceptance-criteria) sets and, when it has a plan file, as [plan record](../hive-core/plan/plan-record.md) sets.
    2. Write each task's `Verification:` line as [Verification lines](#verification-lines) sets.
    3. With a route, write its `## Route` and a promotion task for each deployment, even of an existing version. When the work ends at the merge to the base branch, the summary says in one line that the change waits for the grouped promotion.
-   4. When the plan has a plan file, run the check of [Revise a plan in progress](../hive-core/plan/plan-record.md#revise-a-plan-in-progress) step 3 on it and fix each line it prints before step 5's review.
-4. Once the plan is written, launch step 5's review when it applies. Without waiting for a review, ask the applicable [delivery questions](../hive-core/git/delivery-ask.md) and, when a route or task foresees external effects, the [effects round](../hive-core/plan/external-effects.md), with the route in its message.
-5. When the plan has a plan file, have one `hive-review-plan` child review it, or, when its tasks change files in two or more repositories, one per repository as [plan review](references/plan-review.md) sets. Brief each as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, launch several together as [delegation](../hive-core/delegation/delegation.md#when-children-run-at-the-same-time) sets, and apply what holds before step 6: one that names a failure the build can introduce or a consumer the plan missed becomes a criterion, a `Locations:` entry or a `Verification:` line, named in the progress line. Resolve decisions and findings affecting protection before implementation.
+   4. When the plan has a plan file, run the check of [Revise a plan in progress](../hive-core/plan/plan-record.md#revise-a-plan-in-progress) step 3 on it and fix each line it prints before review.
+
+## Delivery questions
+
+4. Launch [plan review](#plan-review) when applicable. Without waiting for it, ask the applicable [delivery questions](../hive-core/git/delivery-ask.md) and, when a route or task foresees external effects, the [effects round](../hive-core/plan/external-effects.md), with the route in its message.
+
+## Plan review
+
+5. For a saved plan, assign one independent `hive-review-plan` child. For changes in multiple repositories, use [one per repository](references/plan-review.md) within its cap. Brief each as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, launch several together as [delegation](../hive-core/delegation/delegation.md#when-children-run-at-the-same-time) sets, and apply supported findings before handoff. Record any failure the build could introduce or missed consumer in a criterion, a `Locations:` entry or a `Verification:` line and name it in progress. Resolve decisions and findings affecting protection before implementation.
+
+## Handoff
+
 6. With a plan file, first run `tasks.py <plan-file> status-set "Ready for flow-build"`; a refusal names what to ask. Read and follow [plan handoff](references/plan-handoff.md). The work state saved when the plan is ready names this session's host, ID and first message on the ticket, as [time](../hive-core/tracker/trackers/time.md) sets.
 
 ## Acceptance criteria

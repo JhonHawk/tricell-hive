@@ -1,6 +1,6 @@
 # Design library
 
-Read at step 3 of [create-design](../SKILL.md), before step 4, whatever the app's `DESIGN.md` declares. This file is the only home of five rules: which records of the sibling screens to read, which Figma library the frames are drawn with, the inventory written before the first drawing, how each piece is drawn, and how a yes to recording the file and the library is kept for the plan. [Design record](design-record.md) defines the two fields.
+Read when [resolving the file](../SKILL.md#resolve-the-file), before listing manual work, whatever the app's `DESIGN.md` declares. This file is the only home of five rules: which records of the sibling screens to read, which Figma library the frames are drawn with, the inventory written before the first drawing, how each piece is drawn, and how a yes to recording the file and the library is kept for the plan. [Design record](design-record.md) defines the two fields.
 
 ## Sibling records
 

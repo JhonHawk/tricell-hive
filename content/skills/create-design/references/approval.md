@@ -1,6 +1,6 @@
 # Choose, record and close
 
-Read at step 6 of [create-design](../SKILL.md), when the frames are drawn and reviewed, again at step 7, in the mobile phase it sets, and at step 8.
+Read when [choosing examples](../SKILL.md#choose-examples) after drawing and review, again when [recording approval](../SKILL.md#record-approval), during the mobile phase below and at [stage close](../SKILL.md#close-the-stage).
 
 ## Choose
 
@@ -36,7 +36,7 @@ A correction to a web screen that the user asks for during the mobile phase redr
 
 ## Close the stage
 
-When the record holds a `scope` rule, ask the approval of the other screens as the choice above sets and, for a web app served on mobile, run the [mobile phase](#mobile-phase) for them, then end with the next-step block toward [hive-mode](../../hive-mode/SKILL.md) naming those rules instead of the block toward the plan. When the stage runs again for this work, step 5 resumes from its record. A request whose deliverable is the design ends as [A request for the design itself](special-cases.md#a-request-for-the-design-itself) sets, not here.
+When the record holds a `scope` rule, ask the approval of the other screens as the choice above sets and, for a web app served on mobile, run the [mobile phase](#mobile-phase) for them, then end with the next-step block toward [hive-mode](../../hive-mode/SKILL.md) naming those rules instead of the block toward the plan. When the stage runs again for this work, [drawing](../SKILL.md#draw-and-record) resumes from the record. A request whose deliverable is the design ends as [A request for the design itself](special-cases.md#a-request-for-the-design-itself) sets, not here.
 
 Otherwise, once every screen and, for a web app served on mobile, its mobile frames are approved, end with the next-step block toward [flow-plan](../../flow-plan/SKILL.md), as [the next-step block](../../hive-core/messages/report-endings.md#the-next-step-block) sets, naming the approved example and its record. Recommend `flow-build` instead only when all of these hold:
 

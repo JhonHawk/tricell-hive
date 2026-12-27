@@ -1,6 +1,6 @@
 # First rendered view
 
-Read at the start of a build whose change adds or rearranges a screen, as [flow-build](../SKILL.md) step 4 sets.
+Read at the start of a build whose change adds or rearranges a screen, as [first view](../SKILL.md#first-view) sets.
 
 When the UI task is the plan's last task, the walkthrough in `flow-verify` validates the screen once. Otherwise, as soon as the UI task is done, compare the first render with the [approved example](../../hive-core/ui/ui-example.md) for the regions and states it covers, and with the plan's sketch for the rest. Correct visible deviations the reference settles and share the rendered view through the walkthrough.
 

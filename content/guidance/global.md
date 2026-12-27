@@ -143,7 +143,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 ### Close
 
 - When the user asks to close an identified work item or only signs it off: [close modes](skill:hive-core/close/close-modes.md).
-- At steps 4 and 5 of flow-close: [close hygiene](skill:hive-core/close/close-hygiene.md).
+- For cleanup and the receipt in flow-close: [close hygiene](skill:hive-core/close/close-hygiene.md).
 - At a work item's close, before removing, stopping or deleting anything: [close cleanup](skill:hive-core/close/close-cleanup.md).
 - At the agreed delivery endpoint, before a close report or when classifying a finding: [close report](skill:hive-core/close/close-report.md).
 

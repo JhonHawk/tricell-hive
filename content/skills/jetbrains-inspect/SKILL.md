@@ -12,7 +12,7 @@ The JetBrains IDEs run hundreds of inspections that no compiler or linter runs: 
 
 Run only when the user typed this skill's command or asked by name for it to run. A message that only mentions it, such as a question about what it does, is not a start: answer it and run nothing, since a host that cannot hide this skill may still offer it.
 
-The command is a complete request, as [hive-mode](../hive-mode/SKILL.md) step 0 sets: it changes no file of the repository, so it runs and reports with no plan, no delivery round and no review question. It fixes nothing. When the user then asks to fix some findings, that request takes the normal route.
+The command is a [complete request](../hive-mode/SKILL.md#complete-requests). It changes no file of the repository, so it runs and reports with no plan, no delivery round and no review question. It fixes nothing. When the user then asks to fix some findings, that request takes the normal route.
 
 ## Arguments
 

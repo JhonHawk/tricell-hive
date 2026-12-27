@@ -1,6 +1,6 @@
 # Draw the frames
 
-Read at step 5 of [create-design](../SKILL.md), before the first drawing. This file is the only home of five rules: the width of each frame, how a screen's states and variants are drawn, which validation frames a form gets, what the stage may change in the Figma file, and how the main thread draws.
+Read when [drawing and recording](../SKILL.md#draw-and-record), before the first drawing. This file is the only home of five rules: the width of each frame, how a screen's states and variants are drawn, which validation frames a form gets, what the stage may change in the Figma file, and how the main thread draws.
 
 ## Width
 

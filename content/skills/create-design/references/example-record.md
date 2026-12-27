@@ -1,6 +1,6 @@
 # Example record and review
 
-Read at step 5 of [create-design](../SKILL.md) as soon as the frames are drawn, before the review and before asking anything, and in the [mobile phase](approval.md#mobile-phase) when its frames are drawn: it sets the rules to list, the record to write and the review that follows.
+Read when [drawing and recording](../SKILL.md#draw-and-record) as soon as the frames are drawn, before the review and before asking anything, and in the [mobile phase](approval.md#mobile-phase) when its frames are drawn: it sets the rules to list, the record to write and the review that follows.
 
 ## Rules the frames show
 

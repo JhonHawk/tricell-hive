@@ -12,7 +12,7 @@ A request that grows by "also do this" collects gaps, and each addition takes co
 
 Run only when the user typed this skill's command or asked by name for it to run. A message that only mentions it, such as a question about what it does, is not a start: answer it and run nothing, since a host that cannot hide this skill may still offer it. Choosing the reply of this skill's own reply block that sharpens the rewrite again is a start too.
 
-The command is a complete request, as [hive-mode](../hive-mode/SKILL.md) step 0 sets: it changes no file, takes no effect and starts none of the task's work, so it runs with no plan, no delivery round and no review question. When the arguments hold no task, ask for it in one line and stop.
+The command is a [complete request](../hive-mode/SKILL.md#complete-requests). It changes no file, takes no effect and starts none of the task's work, so it runs with no plan, no delivery round and no review question. When the arguments hold no task, ask for it in one line and stop.
 
 ## Steps
 

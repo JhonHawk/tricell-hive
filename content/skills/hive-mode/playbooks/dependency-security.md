@@ -19,7 +19,7 @@ Requests to advisory databases, registries and search engines carry advisory IDs
    - Record the current branch (only the working tree is read), the version the lockfile resolves, not the manifest range, with its `path:line`, runtime pins when the advisory affects a runtime (`.nvmrc`, `engines`, Dockerfile base images, CI and hosting build settings), and whether the advisory's conditions appear.
    - Run no install, audit, networked scan, Git fetch or checkout; never print a file that may hold secrets.
    - Report what cannot be seen from the repository, such as deployed versions, images behind a digest or hosting settings.
-4. **Check the deciding claims.** Open the locators behind each affected or mitigated verdict, as [hive-mode step 4](../SKILL.md) sets.
+4. **Check the deciding claims.** Open the locators behind each affected or mitigated verdict, as [investigation](../SKILL.md#investigation) sets.
 5. **Assess reachability where it sets priority.** For an affected application whose exposure depends on how the code reaches the vulnerable path, mark that in the report and offer a reachability assessment by a `hive-review-security` child, which runs when the user asks for it or accepts it; it traces untrusted input to that path without exploiting anything, under step 3's limits on commands and web lookups, and updates the application's verdict and priority in a follow-up report.
 
 ## Report
