@@ -10,6 +10,13 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Changed
+
+- Build now assigns an independent verifier to each risky task even when
+  there is no plan file. Hive mode applies the same check to risky direct
+  actions such as granting access. The verifier reports evidence for each criterion
+  and can check an operation's receipts without repeating the operation.
+
 ### Fixed
 
 - The `monorepo` inventory gives only the date of each repository's base commit

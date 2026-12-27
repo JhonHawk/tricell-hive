@@ -210,6 +210,65 @@ func TestAgentBoundaryBlock(t *testing.T) {
 	}
 }
 
+func TestTaskVerifierInputs(t *testing.T) {
+	data, err := os.ReadFile("../../content/agents/quality/hive-verify-task.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if profile, ok, err := frontmatterScalar(text, "access_profile"); err != nil || !ok || profile != "verify" {
+		t.Errorf("hive-verify-task must retain verify access, got %q (error %v)", profile, err)
+	}
+	if !strings.Contains(text, "Do not modify source, tests or the plan file") {
+		t.Error("hive-verify-task must forbid edits for both inputs")
+	}
+	const briefPath = "hive-core/delegation/reviewer-brief.md"
+	if !strings.Contains(text, "skill:"+briefPath+"#task-verification") {
+		t.Error("hive-verify-task must use the same inputs as the parent briefing it")
+	}
+	inputs, err := os.ReadFile("../../content/skills/" + briefPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, handoff, ok := strings.Cut(string(inputs), "## Task verification")
+	if !ok {
+		t.Fatal("the parent needs the task verification inputs in its own brief")
+	}
+	withPlan, withoutPlan, ok := strings.Cut(handoff, "Without a plan file")
+	if !ok {
+		t.Fatal("hive-verify-task lacks an input for tasks without a plan file")
+	}
+	if !strings.Contains(withPlan, "plan file's path") || !strings.Contains(withPlan, "task ID") || !strings.Contains(withPlan, "diff base") {
+		t.Error("hive-verify-task must still accept the plan path, task ID and diff base")
+	}
+	brief, _, _ := strings.Cut(withoutPlan, "\n")
+	if !strings.Contains(brief, "criteria") || !strings.Contains(brief, "candidate") || !strings.Contains(brief, "permitted checks") {
+		t.Error("without a plan file, the brief must identify the criteria, candidate and permitted checks")
+	}
+
+	_, verdicts, _ := strings.Cut(text, "- `not met`:")
+	omission, unavailable, _ := strings.Cut(verdicts, "- `cannot verify`:")
+	if !strings.Contains(omission, "plan or brief") || !strings.Contains(omission, "omit") || !strings.Contains(omission, "no stage") {
+		t.Error("an omitted check with no later stage must be not met for both the plan and the brief")
+	}
+	limits, _, _ := strings.Cut(unavailable, "\n")
+	if !strings.Contains(limits, "missing evidence") {
+		t.Error("missing evidence for a specified check must remain cannot verify")
+	}
+}
+
+func TestRiskyDirectActionVerification(t *testing.T) {
+	data, err := os.ReadFile("../../content/skills/hive-mode/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, action, _ := strings.Cut(string(data), "changes no repository file")
+	rule, _, _ := strings.Cut(action, "\n")
+	if !strings.Contains(rule, "risky") || !strings.Contains(rule, "../flow-build/SKILL.md") || !strings.Contains(rule, "step 3") {
+		t.Error("a risky direct action without a repository edit must use Build's task verification step")
+	}
+}
+
 func TestAgentBoundaryBlockCatchesMissingPermissions(t *testing.T) {
 	withReturn := "Write your full report to a new file readable only by your user. Return one final reply: a secret exposure first, then your verdict.\n"
 	full := boundaryByProfile["implement"] + withReturn
