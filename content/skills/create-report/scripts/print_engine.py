@@ -159,10 +159,11 @@ class Pdf(NamedTuple):
 
 class Printed(NamedTuple):
     pdf: Pdf
-    level: int  # the spacing it was printed with, 0 to TIGHTEST
-    tried: List[int]  # the pages it took at each level, from 0 to `level`
-    unresolved: List[str]  # ids whose page the PDF does not give, or that kept moving
-    numbers: Dict[str, int]  # the page of each id, as printed
+    levels: List[int]  # the spacing of each section
+    starts: List[int]  # the page where each section starts, and one past the last page
+    tried: List[int]  # the pages of the whole document at each level that was printed
+    unresolved: List[str]
+    numbers: Dict[str, int]
 
 
 def pdf_objects(data):
@@ -254,28 +255,60 @@ def read_pdf(path):
     return Pdf(sizes, targets, outline, sorted(fonts), int(version.group(1)) if version else None, scale)
 
 
-def print_fitted(browser, render, stem, pdf, goal=None, targets=()):
-    """Print to `pdf` with the loosest spacing that takes `goal` pages or fewer; the tightest one when none does.
+MOST_PRINTS = 6  # one per spacing level, and the choice
 
-    `render(level, numbers)` returns the page for a spacing level and the page number of each id in `targets`;
-    it is printed again until the numbers it shows are those of the PDF. Raise PrintError when the browser fails.
+
+def section_starts(read, names):
+    """The page where each section starts, and one past the last page; one section when the PDF gives no place."""
+    return [1] + [read.targets[name][0] for name in names if name in read.targets] + [len(read.sizes) + 1]
+
+
+def section_pages(starts):
+    return [after - first for first, after in zip(starts, starts[1:])]
+
+
+def print_fitted(browser, render, stem, pdf, choose, names=(), targets=(), widest=None):
+    """Print to `pdf` with the spacing that `choose` gives to each section, in MOST_PRINTS prints or fewer.
+
+    A section starts a page of its own, at the first page or at an id of `names`, so its pages do not depend on the
+    spacing of the others and one print per level tells those of every section. `choose` receives them by level, a
+    list with a number per section, and returns the level of each one, or None to see the next level.
+    `render(levels, numbers)` returns the page for the level of each section and the page number of each id in
+    `targets`; the first print shows `widest` in their place. Raise PrintError when the browser fails.
     """
-    numbers, tried = {}, []
-    for level in range(TIGHTEST + 1):
-        for _ in range(4):
-            error = print_pdf(browser, render(level, numbers), stem, pdf, (OUTLINE,))
-            if error:
-                raise PrintError(error)
-            read = read_pdf(pdf)
-            found = {name: read.targets[name][0] for name in targets if name in read.targets}
-            unresolved = [name for name in targets if name not in found or found[name] != numbers.get(name)]
-            if found == numbers:
-                break
-            numbers = found
-        tried.append(len(read.sizes))
-        if goal is None or tried[-1] <= goal:
-            break
-    return Printed(read, level, tried, unresolved, numbers)
+    def once(levels, numbers):
+        error = print_pdf(browser, render(levels, numbers), stem, pdf, (OUTLINE,))
+        if error:
+            raise PrintError(error)
+        read = read_pdf(pdf)
+        return read, {name: read.targets[name][0] for name in targets if name in read.targets}
+
+    numbers = dict.fromkeys(targets, widest) if widest else {}
+    tried, chosen = [], None  # by level: where the sections start and the page of each target
+    while chosen is None:
+        levels, used = [len(tried)] * (len(names) + 1), numbers
+        read, numbers = once(levels, used)
+        tried.append((section_starts(read, names), numbers))
+        chosen = choose([section_pages(starts) for starts, _ in tried])
+    if chosen != levels[:len(chosen)]:
+        numbers = pages_at(tried, chosen)
+    prints = len(tried)
+    while prints < MOST_PRINTS and (chosen != levels[:len(chosen)] or numbers != used):
+        levels, used = chosen, numbers
+        read, numbers = once(levels, used)
+        prints += 1
+    unresolved = [name for name in targets if name not in numbers or numbers[name] != used.get(name)]
+    return Printed(read, chosen, section_starts(read, names), [starts[-1] - 1 for starts, _ in tried], unresolved, used)
+
+
+def pages_at(tried, levels):
+    """The page each target takes when each section has its level, from the prints where all have the same one."""
+    pages, first = {}, 1
+    for section, level in enumerate(levels):
+        starts, found = tried[level]
+        pages.update({name: first + page - starts[section] for name, page in found.items() if starts[section] <= page < starts[section + 1]})
+        first += starts[section + 1] - starts[section]
+    return pages
 
 
 # What starts a part of a JPEG. Inside the image, that byte is followed by 00 when it is a color and by D0 to D7 in a restart.
@@ -371,19 +404,24 @@ def css_string(text):
     return '"%s"' % re.sub(r"[\"\\<>&\x00-\x1f\x7f]", lambda found: "\\%x " % ord(found.group()), text)
 
 
-# The arrowheads that `.wire` of base.css names.
+# The arrowheads that `.wire` of base.css names: the size of the drawing, the end of the path in it, the printed size and the color.
+# The point of `arrow-main` goes 3 units past the end of its wire, or the square end of a line that wide would show around it.
 MARKERS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>%s</defs></svg>' % "".join(
-    '<marker id="%s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
-    'orient="auto-start-reverse"><path d="M0 .8L9.4 5 0 9.2z" style="fill:%s"/></marker>' % marker
-    for marker in (("arrow", "var(--key)"), ("arrow-warn", "#a66a00")))
+    '<marker id="%s" viewBox="0 0 %s %s" refX="%s" refY="%s" markerWidth="%s" markerHeight="%s" '
+    'orient="auto-start-reverse"><path d="%s" style="fill:%s"/></marker>' % (name, box, box, end, box // 2, size, size, shape, color)
+    for name, box, end, size, shape, color in (
+        ("arrow", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "var(--key)"), ("arrow-warn", 10, 9, 7, "M0 .8L9.4 5 0 9.2z", "#a66a00"),
+        ("arrow-main", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "var(--accent)"), ("arrow-main-warn", 8, 6.46, 5.2, "M0 0L8 4 0 8z", "#a66a00"),
+        ("arrow-soft", 8, 8, 7, "M0 0L8 4 0 8z", "#7d8ba0")))
 
 
-def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script=""):
+def page_html(body, lang, title, footer, paper, format_name, level=0, variables=None, targets=(), script="", parts=()):
     """The whole page around a body that is already safe markup.
 
     `variables` are CSS custom properties without their dashes. Each id in `targets` gets a hidden link,
     because the browser writes to the PDF only the position of an element that something links to.
     `script` is the one the content policy allows, by its hash; only the copy that is measured carries it.
+    Each name in `parts` goes beside the page number on the pages of the element of class part-N, from 1.
     """
     size, width = PAPERS[paper]
     labels = json.loads((ASSETS / "labels.json").read_text(encoding="utf-8"))
@@ -394,7 +432,12 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
     values = dict({"page-width": width}, **(variables or {}))
     own = "@page{ size:%s; @bottom-left{ content:%s } @bottom-right{ content:%s } } :root{ %s }" % (
         size, css_string(footer), count, " ".join("--%s:%s;" % pair for pair in values.items()))
-    styles = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")] + [own]
+    own += "".join(" .part-%d{ page:part-%d } @page part-%d{ margin-top:0; @bottom-right{ content:%s %s } }" % (
+        at, at, at, css_string(name + " · "), count) for at, name in enumerate(parts, 1))
+    styles = [(ASSETS / name).read_text(encoding="utf-8") for name in ("fonts.css", "base.css")]
+    # The same levels for one block; a class would take from a list without one the look that only those have.
+    own += "".join(' [data-tight="%s"]%s' % rule for rule in re.findall(r"\.tight-([0-9]+)(\{[^}]*\})", styles[1]))
+    styles.append(own)
     policy = "; script-src 'sha256-%s'" % base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") if script else ""
     return ("<!doctype html>\n<html lang=\"%s\"><head><meta charset=\"utf-8\"><title>%s</title>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
@@ -402,7 +445,7 @@ def page_html(body, lang, title, footer, paper, format_name, level=0, variables=
             "<span class=\"footer-font\"%s>.</span>%s%s%s%s</body></html>\n") % (
                 html.escape(lang), html.escape(title), policy, "".join("<style>%s</style>" % style for style in styles),
                 format_name, " tight-%d" % level if level else "",
-                ' data-footer="%s" data-number="%s"' % (html.escape(footer), html.escape(label)) if script else "",
+                ' data-footer="%s" data-number="%s" data-parts="%s"' % (html.escape(footer), html.escape(label), html.escape(json.dumps(list(parts)))) if script else "",
                 "".join('<a href="#%s" hidden></a>' % name for name in targets), MARKERS, body,
                 "<script type=\"module\">%s</script>" % script if script else "")
 

@@ -176,9 +176,9 @@ function pastShape(line, shape) {
   return held.flat().includes(true) ? 2 * held.filter((places) => places.includes(false)).length : null;
 }
 
-/** A text of a drawing is whole inside each box it touches, but those its own box is drawn over. */
+/** A text of a drawing is whole inside each box it touches, but those its own box or its mark is drawn over. */
 function checkDrawnBox(line) {
-  const past = all('rect, circle.box, ellipse.box, polygon.box, path.box', line.parent.closest('svg')).map((shape) => pastShape(line, shape));
+  const past = all('rect, circle.box, ellipse.box, polygon.box, path.box, .mark', line.parent.closest('svg')).map((shape) => pastShape(line, shape));
   const own = past.reduce((last, length, at) => length !== null && length <= MARGIN ? at : last, -1);
   const crossed = past.slice(own + 1).find((length) => length !== null);
   if (crossed !== undefined) report('text past its box', 'inside its box', line.parent, line.text, `${round(crossed)} px past the edge of its box`);
@@ -196,7 +196,9 @@ function checkWidth() {
       right = Math.min(right, box.getBoundingClientRect().right);
     }
     const past = Math.max(page.left - left, right - page.right);
-    if (past > MARGIN && !element.parentElement.closest('[data-past]')) {
+    // A mark sits on the corner of a box, which may end at the margin: up to half of it is outside.
+    const allowed = element.matches('.mark') ? (right - left) / 2 : MARGIN;
+    if (past > allowed && !element.parentElement.closest('[data-past]')) {
       element.dataset.past = ''; // what it holds passes the margin because it does
       report('block past the page margin', 'inside the margins', element, '', `${round(past)} px past the margin`);
     }
@@ -212,8 +214,9 @@ function pageEdges() {
 function checkFooter() {
   const holder = document.querySelector('.footer-font'), { left, right } = pageEdges();
   const width = (text) => letterWidth(text.replace(/\s+/g, ' '), style(holder));
+  const names = ['', ...JSON.parse(holder.dataset.parts).map((name) => `${name} · `)];
   const numbers = Array.from({ length: PAGES }, (_, at) => holder.dataset.number.replace('{page}', at + 1).replace('{pages}', PAGES));
-  const needed = width(holder.dataset.footer) + FOOTER_GAP * MILLIMETER + Math.max(...numbers.map(width));
+  const needed = width(holder.dataset.footer) + FOOTER_GAP * MILLIMETER + Math.max(...numbers.map(width)) + Math.max(...names.map(width));
   if (needed <= right - left) return;
   findings.push({ check: 'footer', allowed: `${round((right - left) / MILLIMETER)} mm or less, one line`, key: 'footer', text: '',
     found: `${round(needed / MILLIMETER)} mm with the page number and ${FOOTER_GAP} mm between them` });
@@ -318,6 +321,41 @@ function checkCoverDrawing() {
   }
 }
 
+/** The points of a wire on the page, one per unit of its drawing. */
+function pointsOf(wire) {
+  const matrix = wire.getScreenCTM(), length = wire.getTotalLength(), steps = Math.ceil(length);
+  return Array.from({ length: steps + 1 }, (_, at) => wire.getPointAtLength(length * at / steps).matrixTransform(matrix));
+}
+
+const isIn = (box, slack) => (point) => box.left - slack < point.x && point.x < box.right + slack && box.top - slack < point.y && point.y < box.bottom + slack;
+
+/** Whether a drawn box holds one of the points. */
+function holds(box, points) {
+  const matrix = box.getScreenCTM().inverse();
+  return points.filter(isIn(box.getBoundingClientRect(), 0)).some((point) => box.isPointInFill(point.matrixTransform(matrix)));
+}
+
+/** The wires of a drawing go around its boxes and its texts. A zone holds other boxes, so wires cross it. One without length draws nothing. */
+function checkWires() {
+  for (const drawing of all('svg')) {
+    const wires = all('.wire', drawing).filter((wire) => wire.getTotalLength() > 0).map((wire) => ({ wire, points: pointsOf(wire) }));
+    const boxes = all('.box', drawing), texts = lines(drawing);
+    for (const { wire, points } of wires) {
+      const ends = [points[0], points[points.length - 1]];
+      const crossed = boxes.find((box) => !box.matches('.zone') && holds(box, points) && !ends.some(isIn(box.getBoundingClientRect(), MARGIN)));
+      if (!crossed) continue;
+      const name = texts.find((line) => beyond(line, crossed.getBoundingClientRect()) <= MARGIN);
+      report('wire across a box', 'around every box but its start and its end', wire, '', `crosses ${name ? `the box of “${brief(name.text)}”` : 'a box without a name'}`);
+    }
+    const covers = all('.box, .mark', drawing);
+    for (const line of texts) {
+      const hides = (wire) => covers.some((shape) => wire.compareDocumentPosition(shape) & Node.DOCUMENT_POSITION_FOLLOWING && beyond(line, shape.getBoundingClientRect()) <= MARGIN);
+      const near = ({ wire, points }) => points.some(isIn(line, parseFloat(style(wire).strokeWidth) * wire.getScreenCTM().a / 2)) && !hides(wire);
+      if (wires.some(near)) report('text on a wire', 'beside it', line.parent, line.text, 'a wire passes through it');
+    }
+  }
+}
+
 function checkTypeSize(texts) {
   for (const line of texts) {
     const points = line.size * 72 / 96;
@@ -355,9 +393,12 @@ function piecesOf(cell) {
   return pieces;
 }
 
+/** Whether a cell lays out blocks of its own, whose columns are compared by themselves. */
+const isLaidOut = (cell) => /^(grid|flex)$/.test(style(cell).display) && flowing(cell).length > 1;
+
 /** Compare the cells of one column piece by piece, by the edge or the center that fits them best. */
 function checkColumn(cells, name, only = Infinity) {
-  const rows = cells.map((cell) => ({ cell, pieces: piecesOf(cell).slice(0, only) })).filter((row) => row.pieces.length);
+  const rows = cells.map((cell) => ({ cell, pieces: piecesOf(cell).slice(0, isLaidOut(cell) ? 1 : only) })).filter((row) => row.pieces.length);
   for (let at = 0; at < Math.max(0, ...rows.map((row) => row.pieces.length)); at++) {
     const column = rows.filter((row) => row.pieces[at]).map((row) => ({ cell: row.cell, piece: row.pieces[at] }));
     if (column.length < 2) continue;
@@ -637,6 +678,7 @@ async function measure() {
   checkOverlaps(texts);
   checkImages();
   checkCoverDrawing();
+  checkWires();
   checkTypeSize(texts);
   checkColumns();
   checkSiblings();

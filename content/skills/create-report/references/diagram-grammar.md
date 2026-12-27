@@ -38,4 +38,16 @@ Dark mode with cyan or purple glow; mono as a blanket "dev" font (names are sans
 - [ ] Checked in both themes and in print preview.
 - [ ] `python3 <skill-dir>/scripts/verify_geometry.py <file>` and `python3 <skill-dir>/scripts/self_check.py <file>` exit clean.
 
+## 10. On white paper
+
+A drawing of a [printed document](print-documents.md#drawings) follows §1, §2, §6 and §7 with these differences:
+
+- **Widths and gaps** are free on the 4-unit grid: boxes of one row share their height and, when they do the same job, their width, and each gap leaves room for the label of its wire.
+- **Color says state.** A plain outline is estimated or included, `active` is filled because it carries the work today, `warn` is to quote or confirm, `bad` is failing or to decide, `later` is temporary or planned, and `outside` is gray. The word in the box says it too, so the drawing holds when it prints in gray.
+- **In a `map`, one path stands out.** `main` goes on the way of a visit or of the datum that matters, `soft` on every other connection. A drawing of 6 boxes or fewer uses the plain `wire`.
+- **Budget:** 12 boxes and 3 zones in a `map`, 6 boxes in a plain drawing. A drawing of which task waits for which takes a box per task and a wire per dependency, up to 20 of each. The width is 700 units, the full column: the outer boxes or zones start at 0 and end at 700, so the drawing lines up with the text above and below it. The height is at most 440, so the map fits under its cover.
+- **Shared lines.** Wires that leave the same box, or reach the same one, may share their line until they part. Draw the `main` one last, so it covers the part they share.
+- **Labels** sit on white 6 to 10 units beside their line, with no mask.
+- Of the checklist, the lines about `d-*` classes, the `<title>` and its IDs, themes, `verify_geometry.py` and `self_check.py` are for HTML reports. `print_report.py` measures the drawing instead: a text past its box, over another text or on a wire, and a wire across a box.
+
 The complete MIT notice is in [diagram-design license](license-diagram-design.md).

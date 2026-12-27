@@ -85,18 +85,21 @@ CHILDREN = {"table": {"thead", "tbody", "tfoot", "tr"}, "thead": {"tr"}, "tbody"
 PARENTS = {"thead": {"table"}, "tbody": {"table"}, "tfoot": {"table"}, "tr": {"table", "thead", "tbody", "tfoot"},
            "th": {"tr"}, "td": {"tr"}, "li": {"ul", "ol"}, "figcaption": {"figure"}, "tspan": {"text", "tspan"}}
 # The tag by which base.css reaches the parts of a component: with another one they print without their look or their place.
-PARTS = dict({name: "div" for name in ("units", "share-bar", "column-chart", "compare", "facts")}, choices="span",
-             **{name: "li" for name in ("milestones", "flow-steps", "steps", "checks", "checklist")})
+PARTS = dict({name: "div" for name in ("units", "share-bar", "column-chart", "compare", "facts", "finding")}, choices="span", requirements="section",
+             **{name: "li" for name in ("milestones", "flow-steps", "steps", "checks", "checklist", "phases", "cards", "index")})
+# The shapes that take a class of a drawing: page_checks.mjs measures their outline, and a group has none.
+SHAPES = {"wire": ("line", "path", "polyline"), "box": ("circle", "ellipse", "path", "polygon", "rect"), "mark": ("circle",)}
 DEEPEST = 60
 
 # Classes of base.css that only this program writes.
-PROGRAM_CLASS = re.compile(r"cover-art|logo|wordmark|footer-font|unit-blocks|at-start|at-end"
-                           r"|label-left|label-right|art-.+|title-[0-9]+|tight-[0-9]+|format-.+")
+PROGRAM_CLASS = re.compile(r"cover-art|logo|wordmark|footer-font|unit-blocks|at-start|at-end|alone"
+                           r"|label-left|label-right|art-.+|title-[0-9]+|tight-[0-9]+|part-[0-9]+|format-.+")
 NEW_PAGE = "new-page"
 NEW_PAGE_TAGS = HEADINGS | {"main", "section", "div", "p", "ul", "ol", "table", "figure"}
-PROGRAM_IDS = {"arrow", "arrow-warn"}
+PROGRAM_ID = re.compile("arrow(-warn|-main|-main-warn|-soft)?|page-start-[0-9]+")
+PART, PHASES = "part", 5  # the columns of `phases` in base.css without data-cols
 
-PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES, SCALE = "page number", "bookmark", "typeface", "pages", "page scale"  # the checks of this file
+PAGE_NUMBER, BOOKMARK, TYPEFACE, PAGES, SCALE, BROWSER = "page number", "bookmark", "typeface", "pages", "page scale", "browser"  # the checks of this file
 PAGE_OF = re.compile(r"\{\{p:([^{}]*)\}\}")
 
 
@@ -158,6 +161,7 @@ CELL = {"colspan": whole(1, 20), "rowspan": whole(1, 100), "scope": one_of("row"
 DRAWING = {"transform": SHAPE["transform"], "role": one_of("img", "presentation", "none"), "aria-label": FILLED,
            "aria-hidden": one_of("true", "false")}
 MILLIMETERS = ", millimeters"
+PART_NAME = Kind("1 to 30 characters", lambda text: (lambda name: name if 1 <= len(name) <= 30 else None)(" ".join(text.split())))
 
 
 private_terms = []  # (name, term) pairs no message may repeat; main sets them before it reads the content
@@ -324,6 +328,10 @@ class Document(NamedTuple):
     def targets(self):
         return sorted({name for _, name in self.pages})
 
+    @property
+    def parts(self):
+        return [node for node in self.root.nodes() if PART in node.classes]
+
 
 class Reading(NamedTuple):
     document: Document
@@ -335,8 +343,10 @@ def data_rules(node):
     """The data-* attributes this element takes, without their prefix: their kind and whether it needs them."""
     names, parent = set(node.classes), set(node.parent.classes)
     rules = {}
-    if names & {"columns", "tiles", "steps", "checks", "signatures"}:
+    if names & {"columns", "tiles", "steps", "phases", "checks", "signatures"}:
         rules["cols"] = (whole(1, 6), False)
+    if PART in names:
+        rules["name"] = (PART_NAME, True)
     if "split" in names:
         rules["side"] = (number(20, 140, MILLIMETERS), False)
     if node.tag in ("th", "td"):
@@ -488,6 +498,11 @@ def place_problem(node):
             return "belongs inside an element of class %s" % home
     if "bar" in node.classes and not node.inside_tag("table"):
         return "belongs in a cell of a table"
+    for name, tags in SHAPES.items() if node.tag in DRAWING_TAGS else ():
+        if name in node.classes and node.tag not in tags:
+            return "cannot take %s, which goes on %s" % (name, " or ".join(", ".join("<%s>" % tag for tag in tags).rsplit(", ", 1)))
+    if PART in node.classes and parent is not None:
+        return "belongs at the top of the document, inside no other element"
     for name in node.parent.classes:
         if node.tag != PARTS.get(name, node.tag):
             return "cannot be a part of %s, which takes <%s>" % (name, PARTS[name])
@@ -495,8 +510,10 @@ def place_problem(node):
         if node.tag not in NEW_PAGE_TAGS:
             return "cannot take new-page; put it on a heading or a block"
         holder = next((up for up in node.ancestors() if [name for name in up.classes if not name.startswith("area-")]), None)
-        if holder:
+        if holder and PART not in holder.classes:
             return "cannot take new-page inside %s; put it on that element or on a block outside it" % holder
+        if holder and holder is not node.parent:
+            return "cannot take new-page inside <%s>; put it on a block directly inside the part" % parent
     return None
 
 
@@ -537,10 +554,20 @@ def data_problems(node):
             yield 'does not start with its code; write <span class="code"></span> when it has none'
     counts = {"flow-steps": (3, 5, "steps"), "milestones": (0, 3, "milestones"), "panel-columns": (1, 3, "columns"),
               "track": (0, 2, "periods"), "tile": (1, 4, "blocks besides its tile-foot")}
+    if node.inside("strip"):
+        counts["facts"] = (3, 4, "columns")
     pieces = [child for child in node.nodes() if "tile-foot" not in child.classes]
     for name, (low, high, what) in counts.items():
         if name in names and not low <= len(pieces) <= high:
             yield "has %d %s; allowed: %d to %d" % (len(pieces), what, low, high)
+    if "schedule-row" in names and node.inside("lanes"):
+        if [child for child in node.children if (child.strip() if isinstance(child, str) else "block" not in child.classes)]:
+            yield "a row of lanes has no name; it holds only blocks"
+    if "phases" in names:
+        before = node.parent.nodes()[:node.parent.nodes().index(node)][-1:]
+        count = data.get("cols", PHASES)
+        if before and "lanes" in before[0].classes and before[0].data.get("periods", 2 * count) != 2 * count:
+            yield "data-periods of the schedule before it is %d; allowed: %d, twice its %d phases" % (before[0].data["periods"], 2 * count, count)
     if "milestones" in names and periods:
         spots = sorted(item.data["at"] for item in pieces if "at" in item.data)
         for left, right in zip(spots, spots[1:]):
@@ -575,8 +602,9 @@ def table_rows(table):
             held = [(down - 1, across) for down, across in held + [(span(cell, "rowspan"), span(cell, "colspan")) for cell in row.nodes()] if down > 1]
 
 
-# Components whose look gives a box to each of their children.
+# What the look gives a box to each child of: an element by its class, or by its tag inside a component.
 BOXES = {"item", "timeline-row", "track", "block", "tile", "tile-foot", "heading-row", "masthead"}
+BOXES_IN = {"li": ("cards", "index"), "h3": ("scope", "requirements")}
 PHRASE = INLINE - {"span", "img", "svg"}
 
 
@@ -586,7 +614,8 @@ def boxes_of(node):
         code = next(at for at, child in enumerate(node.children, 1) if isinstance(child, Node))
         groups = [node.children[:code], node.children[code:]]
     else:
-        in_text = lambda child: isinstance(child, str) or (child.tag in PHRASE and not child.classes)
+        in_text = lambda child: isinstance(child, str) or (
+            child.tag in PHRASE and not child.classes and not (child.tag == "small" and any(map(child.inside, SECOND_LINE))))
         groups = []
         for joined, run in itertools.groupby(node.children, in_text):
             run = list(run)
@@ -596,7 +625,7 @@ def boxes_of(node):
 
 
 def gives_boxes(node):
-    return bool(BOXES & set(node.classes)) or (node.tag == "h3" and node.inside("scope") is not None)
+    return bool(BOXES & set(node.classes)) or any(node.inside(name) for name in BOXES_IN.get(node.tag, ()))
 
 
 def uneven_rows(node):
@@ -620,17 +649,36 @@ def order_problems(data, limits, allowed):
         yield "data-from, %s, is after data-to, %s" % (data["from"], data["to"])
 
 
+def part_problems(root, parts):
+    """What stands before the parts of a document or between them; only the end matter goes outside, after the last one."""
+    for at, child in enumerate(root.children[:root.children.index(parts[-1])]):
+        if child not in parts and (isinstance(child, Node) or child.strip()):
+            line = child.line if isinstance(child, Node) else next(node.line for node in root.children[at:] if isinstance(node, Node))
+            yield line, "%s is outside the parts; only what follows the last one goes there" % (
+                child if isinstance(child, Node) else "a text before this line")
+
+
 def document_problems(root):
-    """What the whole document needs: its cover first, one panel, ids that exist once."""
+    """What the whole document needs: a cover first in it or in each part, one panel, ids that exist once."""
     problems, everything = [], list(root.walk())
-    covers = [node for node in everything if "cover" in node.classes]
-    first = root.nodes()[0] if root.nodes() else None
-    if first is None or first.tag != "header" or "cover" not in first.classes:
-        problems.append((first.line if first else 1, "the document does not start with its cover, <header class=\"cover\">"))
-    problems += [(node.line, "%s: a document has one cover" % node) for node in covers[1:]]
-    for cover in covers[:1]:
+    parts = [node for node in root.nodes() if PART in node.classes]
+    problems += part_problems(root, parts) if parts else []
+    covers = []
+    for holder in parts or [root]:
+        first = holder.nodes()[0] if holder.nodes() else None
+        if first and first.tag == "header" and "cover" in first.classes:
+            covers.append(first)
+        else:
+            problems.append((holder.line if parts else first.line if first else 1,
+                             "%s does not start with its cover, <header class=\"cover\">" % (holder if parts else "the document")))
+    problems += [(node.line, "%s: a document has one cover, first in it, or one first in each part" % node)
+                 for node in everything if "cover" in node.classes and node not in covers]
+    for at, cover in enumerate(covers):
         inner = list(cover.walk())
-        if len([node for node in inner if "masthead" in node.classes]) != 1:
+        mastheads = len([node for node in inner if "masthead" in node.classes])
+        if at and mastheads:
+            problems.append((cover.line, "only the first cover has a masthead"))
+        elif not at and mastheads != 1:
             problems.append((cover.line, "the cover needs one <div class=\"masthead\">, where the issuer's name goes"))
         if not any(node.tag == "h1" for node in inner):
             problems.append((cover.line, "the cover needs its <h1>"))
@@ -639,7 +687,7 @@ def document_problems(root):
     ids = {}
     for node in everything:
         name = node.attrs.get("id")
-        if name in PROGRAM_IDS:
+        if name is not None and PROGRAM_ID.fullmatch(name):
             problems.append((node.line, "id=\"%s\" is one the program uses; choose another" % name))
         elif name in ids:
             problems.append((node.line, "id=\"%s\" is already on line %d; an id is used once" % (shown(name), ids[name])))
@@ -693,9 +741,9 @@ def read_document(raw, folder, brand=None, brand_error=None):
 
 # Inline elements that base.css prints as blocks of their own, by the class of their parent.
 OWN_LINE = {"choices", "schedule-head", "schedule-row"}
-# Components whose <b> is a line of its own, and those whose <small> is.
-FIRST_LINE = ("flow-steps", "share-bar", "units", "column-chart", "milestones")
-SECOND_LINE = ("item", "timeline-name")
+# Components each of whose parts opens with a <b> on a line of its own, and those whose <small> is on one.
+FIRST_LINE = {"flow-steps", "share-bar", "units", "column-chart", "milestones", "phases"}
+SECOND_LINE = ("item", "timeline-name", "requirements")
 
 
 def is_apart(node):
@@ -704,13 +752,21 @@ def is_apart(node):
         bool(OWN_LINE & set(node.parent.classes)) or (node.tag == "span" and node.inside("timeline-head") is not None))
 
 
+def is_first_line(node):
+    """Whether it is the <b> that base.css prints as the first line of a part of a component. Another one stays inside its text."""
+    part = node.parent
+    opens = part.tag is not None and (bool(FIRST_LINE & set(part.parent.classes)) or ("label" in part.classes and part.inside("severity") is not None))
+    return node.tag == "b" and opens and next(child for child in part.nodes() if child.tag == "b") is node
+
+
 def is_spaced(node):
     """Whether base.css prints an inline element away from the text beside it, on its own line or in its own box."""
     within = lambda names: any(node.inside(name) for name in names)
-    return (gives_boxes(node.parent) and any(group == [node] for group in boxes_of(node.parent))) or "count" in node.classes or (
-        node.tag == "b" and within(FIRST_LINE + ("legend",))) or (node.tag == "i" and within(("legend",))) or (
+    return (gives_boxes(node.parent) and any(group == [node] for group in boxes_of(node.parent))) or "count" in node.classes or is_first_line(node) or (
+        node.tag in ("b", "i") and within(("legend",))) or (
         node.tag == "small" and (within(SECOND_LINE) or node.inside_tag("td") is not None)) or (
-        node.tag == "em" and node.inside("value") is not None and within(("compare",)))
+        node.tag == "em" and node.inside("value") is not None and within(("compare",))) or (
+        "key" in node.classes and within(("finding",))) or "evidence" in node.classes
 
 
 def own_text(node):
@@ -738,8 +794,9 @@ def passages(document):
     for node in document.root.walk():
         if is_apart(node) and clean(own_text(node)):
             found.append(Passage(node.line, str(node), clean(own_text(node)), node.tag not in ("title", "desc")))
-        for name in ("alt", "aria-label", "href"):
-            if node.attrs.get(name, "").strip() and not node.attrs[name].startswith("#"):
+        for name in ("alt", "aria-label", "href", "data-name"):
+            in_page = name == "href" and node.attrs.get(name, "").startswith("#")  # it goes to an id, which id_passages gives
+            if node.attrs.get(name, "").strip() and not in_page:
                 found.append(Passage(node.line, "%s of %s" % (name, node), clean(node.attrs[name]), False))
     return found
 
@@ -785,6 +842,9 @@ def lay_out(document):
     """
     root, keys = document.root, document.keys
     logos = document.brand.logos if document.brand else {}
+    opening = next(node for node in root.walk() if "cover" in node.classes)  # of its parts, only the first has the drawing
+    for at, part in enumerate(document.parts, 1):
+        part.mark("part-%d" % at)
     measure_codes(root)
     for node in list(root.walk()):
         if gives_boxes(node):
@@ -796,9 +856,9 @@ def lay_out(document):
                 node.set(name, plain(data[name]))
         if node.tag in HEADINGS:
             settle_spaces(node)
-        if "cover" in names and "mark" in logos:
+        if node is opening and "mark" in logos:
             node.add(Node("img", {"class": "cover-art", "src": logos["mark"], "alt": ""}), 0)
-        elif "cover" in names and not any("cover-split" in inner.classes for inner in node.walk()):
+        elif node is opening and not any("cover-split" in inner.classes for inner in node.walk()):
             art = cover_art(keys["format"])
             if art:
                 node.add(art, 0)
@@ -814,6 +874,8 @@ def lay_out(document):
         if "bar" in names:
             values = [bar.data["value"] for bar in node.inside_tag("table").walk() if "bar" in bar.classes]
             node.set("share", percent(data["value"], max(values)))
+        if "state" in names and "number" in node.parent.classes and node.parent.text().strip() == node.text().strip():
+            node.mark("alone")
         if "share-bar" in names:
             shares = [part.data["share"] for part in node.nodes()]
             node.set("tracks", " ".join("minmax(0,%sfr)" % percent(share, sum(shares)) for share in shares))
@@ -854,13 +916,15 @@ def join_sentences(node):
 
 
 def measure_codes(root):
-    """Give each list the length of its longest code; the lists of one group of columns share it, so their texts align."""
+    """Give each list the length of its longest code. The lists of one group of columns share it, and so do all the findings and the
+    cards that list them, so their texts align and their codes print alike."""
     groups = {}
     for node in root.walk():
-        if "items" in node.classes:
-            groups.setdefault(node.inside("columns") or node, []).append(node)
-    for lists in groups.values():
-        codes = [len(node.text().strip()) for items in lists for node in items.walk() if "code" in node.classes]
+        for name, code in (("items", "code"), ("index", "key"), ("requirements", "key"), ("cards", "key"), ("finding", "key")):
+            if name in node.classes:
+                groups.setdefault((root if name in ("cards", "finding") else node.inside("columns") or node, code), []).append(node)
+    for (_, code), lists in groups.items():
+        codes = [len(node.text().strip()) for items in lists for node in items.walk() if code in node.classes]
         for items in lists if codes else ():
             items.set("code", max(codes))
 
@@ -907,6 +971,14 @@ def settle_spaces(heading):
                 after_space = settle(child, after_space)
         return after_space
 
+    if gives_boxes(heading):  # each part is a box, and the content file may leave no space between them
+        groups = boxes_of(heading)
+        for group in groups[:-1]:
+            if isinstance(group[-1], str):
+                group[-1] += " "
+            else:
+                group[-1].add(" ")
+        heading.children = [child for group in groups for child in group]
     settle(heading, True)
     heading.attrs["style"] = ";".join(filter(None, [heading.attrs.get("style", ""), "white-space:pre-wrap"]))
 
@@ -991,18 +1063,72 @@ def markup_of(node, numbers, with_lines=False):
     return head if node.tag in VOID else "%s%s</%s>" % (head, inner, node.tag)
 
 
-def renderer(document, paper):
-    """The function that writes the document's page for a spacing level and the page number of each target.
+def sections(root):
+    """The blocks of each section, from one page start to the next: a new-page, a part, or what follows a part."""
+    starts_page = lambda node: NEW_PAGE in node.classes
+    found = [[]]
 
-    With a script it writes the copy that is measured.
+    def visit(holder):
+        after = None
+        for node in holder.nodes():
+            if found[-1] and (starts_page(node) or (after and PART in after.classes)):
+                found.append([])
+            if any(map(starts_page, node.walk())):
+                visit(node)
+            else:
+                found[-1].append(node)
+            after = node
+
+    visit(root)
+    return found
+
+
+def renderer(document, paper):
+    """The function that writes the document's page, and the ids where its sections start, but the first.
+
+    It takes the spacing level of each section and the page number of each target. With a script it writes the copy
+    that is measured.
     """
     variables = lay_out(document)
-    keys = document.keys
+    keys, blocks = document.keys, sections(document.root)
+    starts = [section[0].attrs.setdefault("id", "page-start-%d" % at) for at, section in enumerate(blocks[1:], 2)]
+    targets = sorted(set(document.targets + starts))
 
-    def render(level, numbers, script=""):
+    def render(levels, numbers, script=""):
+        same = len(set(levels)) == 1
+        for section, level in zip(blocks, levels):
+            for node in section:
+                node.attrs.pop("data-tight", None)
+                if level and not same:
+                    node.attrs["data-tight"] = str(level)
         return engine.page_html(markup_of(document.root, numbers, bool(script)), keys["lang"], keys["title"], keys["footer"], paper,
-                                keys["format"], level, variables, document.targets, script)
-    return render
+                                keys["format"], levels[0] if same else 0, variables, targets, script, [part.data["name"] for part in document.parts])
+    return render, starts
+
+
+def lowest_levels(goal):
+    """How engine.print_fitted chooses: the lowest levels that bring the document down to `goal` pages.
+
+    No section is tighter than one level for the whole document would make it. Among the choices with the same
+    highest level, the one that tightens fewer sections wins, and then the one whose levels add up to less.
+    """
+    def choose(tried):
+        highest, count = len(tried) - 1, len(tried[0])
+        if goal is None:
+            return [0] * count
+        best = {0: (0, 0, [])}  # by the pages so far: how many sections are tightened, the sum of the levels, the levels
+        for section in range(count):
+            step = {}
+            for pages, (tight, total, levels) in best.items():
+                for level in range(highest + 1):
+                    choice, taken = (tight + bool(level), total + level, levels + [level]), pages + tried[level][section]
+                    step[taken] = min(step.get(taken, choice), choice)
+            best = step
+        found = [choice for pages, choice in best.items() if pages <= goal]
+        if found:
+            return min(found)[-1]
+        return [highest] * count if highest == engine.TIGHTEST else None
+    return choose
 
 
 def measured_findings(document, measures):
@@ -1052,12 +1178,17 @@ def pdf_findings(document, printed, goal):
     found += bookmark_findings(heading_texts(document, printed.numbers), printed.pdf.outline)
     found += [Finding(PAGE_NUMBER, "line %d, {{p:%s}}" % (line, name), "the PDF does not say its page", "an id on a heading or a block")
               for line, name in sorted(document.pages) if name in printed.unresolved]
-    if goal is not None and printed.tried[-1] > goal:
-        found.append(Finding(PAGES, "the document", "%d at the tightest spacing, %d at the normal one; shorten the text or raise the key pages" % (
-            printed.tried[-1], printed.tried[0]), "%d" % goal))
+    if document.parts and printed.pdf.browser is not None and printed.pdf.browser < PART_MARGIN_SINCE:
+        found.append(Finding(BROWSER, "the PDF", "version %d, which leaves the pages of a part after its first without a top margin" % printed.pdf.browser,
+                             "version %d or later for a document with parts" % PART_MARGIN_SINCE))
+    pages = len(printed.pdf.sizes)
+    if goal is not None and pages > goal:
+        found.append(Finding(PAGES, "the document", "%d (%s), %d with the normal spacing; shorten the text or raise the key pages" % (
+            pages, spacing(printed), printed.tried[0]), "%d" % goal))
     return found
 
 
+PART_MARGIN_SINCE = 130  # the first Chromium that repeats the padding of a block on each of its pages
 FOOTER_SINCE = 131  # the first Chromium that prints the text of the page margins
 SOURCES_LIMIT = 2500  # bytes of the default output for what the sources say
 
@@ -1092,8 +1223,15 @@ def named(path):
     return path if masked(str(path)) == str(path) else path.name
 
 
-def spacing(level):
-    return "spacing level %d of %d%s" % (level, engine.TIGHTEST, " (normal)" if level == 0 else "")
+def spacing(printed):
+    """The spacing of a printed document, by the pages of its sections when they differ."""
+    levels = printed.levels
+    if len(set(levels)) == 1:
+        return "spacing level %d of %d%s" % (levels[0], engine.TIGHTEST, "" if levels[0] else " (normal)")
+    pages = lambda first, last: "page %d" % first if first == last else "pages %d %s %d" % (first, "and" if last == first + 1 else "to", last)
+    said = ["%s at level %d of %d" % (pages(first, after - 1), level, engine.TIGHTEST)
+            for first, after, level in zip(printed.starts, printed.starts[1:], levels) if level]
+    return "spacing: %s" % ", ".join(said + (["the rest normal"] if 0 in levels else []))
 
 
 def refusal(reading, source):
@@ -1167,13 +1305,13 @@ def main(argv=None):
         return refuse(["%s: %s; nothing was printed." % (source, counted(failed))], failed, sources)
     paper = args.paper or document.keys.get("paper", "letter")
     goal = int(document.keys["pages"]) if "pages" in document.keys else None
-    render = renderer(document, paper)
+    render, starts = renderer(document, paper)
 
     # Its own name: the page never replaces the content file.
     fallback = source.with_name(source.stem + ".print.html")
 
     def leave_page(reason, code):
-        engine.put(render(0, {}).encode("utf-8"), fallback)
+        engine.put(render([0], {}).encode("utf-8"), fallback)
         say("%s. No PDF was written." % reason,
             "The printable page is at %s: open it in any browser and print it to PDF (Cmd+P or Ctrl+P, then Save as PDF)." % named(fallback),
             "It was not measured: check its pages%s%s." % (
@@ -1190,8 +1328,8 @@ def main(argv=None):
                               else "no Chromium-family browser found (Chrome, Edge, Chromium or Brave)", 3)
         made = work / (source.stem + ".pdf")
         try:
-            printed = engine.print_fitted(browser, render, source.stem, made, goal, document.targets)
-            measures = engine.measure(browser, lambda script: render(printed.level, printed.numbers, script), source.stem, len(printed.pdf.sizes))
+            printed = engine.print_fitted(browser, render, source.stem, made, lowest_levels(goal), starts, document.targets, goal)
+            measures = engine.measure(browser, lambda script: render(printed.levels, printed.numbers, script), source.stem, len(printed.pdf.sizes))
         except engine.PrintError as error:
             return leave_page("%s. Run it again, since a loaded computer can stop the browser too soon" % error, 4)
         failed = measured_findings(document, measures) + pdf_findings(document, printed, goal)
@@ -1205,7 +1343,7 @@ def main(argv=None):
         except OSError as error:
             return leave_page("cannot write %s: %s" % (named(pdf), error.strerror or error), 4)
         count = len(printed.pdf.sizes)
-        lines = ["%s · %d page%s · %s · %s" % (named(pdf), count, "" if count == 1 else "s", paper, spacing(printed.level))]
+        lines = ["%s · %d page%s · %s · %s" % (named(pdf), count, "" if count == 1 else "s", paper, spacing(printed))]
         if printed.pdf.browser is not None and printed.pdf.browser < FOOTER_SINCE:
             lines.append("Warning: this browser is version %d and prints no footer; %d or later does." % (printed.pdf.browser, FOOTER_SINCE))
         print(engine.capped([masked(line) for line in lines], "print-report"))

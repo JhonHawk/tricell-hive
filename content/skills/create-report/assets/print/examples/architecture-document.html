@@ -1,0 +1,211 @@
+<!--
+format: architecture-document
+lang: en
+title: Room Booking, architecture of December 15, 2026
+issuer: Example Company
+footer: Example Company · Room Booking, architecture · December 15, 2026
+pages: 7
+-->
+<section class="part" data-name="Production">
+<header class="cover">
+<div class="masthead"><p><b>Software architecture</b> · December 15, 2026<br>Production, on this page · Test, on page {{p:test}}</p></div>
+<h1>How Room Booking goes live</h1>
+<p class="cover-text">One server answers the web app and the door tablets, behind the library’s content network. Each new version is tried in private on a second server before it takes visits, and the previous one stays ready to return.</p>
+<div class="strip"><div class="facts">
+<div><p class="value">USD 96.50</p><p class="label">a month, the known cost</p></div>
+<div><p class="value">USD 0.24</p><p class="label">each release: 4 hours of the second server</p></div>
+<div><p class="value">4 pieces</p><p class="label">still to quote or confirm, on page {{p:cost}}</p></div>
+<div><p class="value">8 tasks</p><p class="label">5 of development and 3 of infrastructure</p></div>
+</div></div>
+</header>
+<figure><svg class="map" viewBox="0 -8 700 440" role="img" aria-label="Members, librarians and door tablets enter through the content network, which serves the web app and sends the rest to a load balancer. The balancer reaches the active server, which uses the database and the photos, and during a release also the candidate, in private. The cloud sends notices to the messages, metrics to the monitoring and copies to the backups, which stay outside. The provider of the messages and the place of the backups are still to be decided.">
+<rect class="box zone" x="40" y="100" width="468" height="328" rx="10"/><text class="zone-name" x="56" y="122">Example Cloud</text>
+<path class="wire soft" d="M372 36H562"/><path class="wire soft later" d="M274 164V180Q274 188 282 188H383Q391 188 391 196V212"/><path class="wire soft" d="M508 148H562"/><path class="wire soft" d="M508 254H562"/><path class="wire soft" d="M508 384H562"/>
+<path class="wire main" d="M124 36H173"/><path class="wire main" d="M274 68V113"/><path class="wire main" d="M274 164V180Q274 188 266 188H165Q157 188 157 196V209"/><path class="wire main" d="M157 296V349"/><path class="wire main" d="M157 316Q157 324 165 324H383Q391 324 391 332V349"/>
+<text class="detail middle" x="146" y="23">HTTPS</text><text class="detail middle" x="466" y="28">static files</text><text class="detail" x="284" y="90">booking.example.org</text><text class="fact middle" x="213" y="181">all the visits</text><text class="detail middle" x="334" y="181">private test</text><text class="detail middle" x="274" y="317">reads and writes</text><text class="detail middle" x="534" y="140">notices</text><text class="detail middle" x="534" y="246">metrics</text><text class="detail middle" x="534" y="376">copies</text>
+<rect class="box outside" x="0" y="4" width="124" height="64" rx="7"/><text class="name middle" x="62" y="32">Members, staff</text><text class="name middle" x="62" y="49">and tablets</text>
+<rect class="box warn" x="176" y="4" width="196" height="64" rx="7"/><text class="name middle" x="274" y="25">P01 · Content network</text><text class="detail middle" x="274" y="42">DNS, TLS and cache</text><text class="fact on-warn middle" x="274" y="59">plan to confirm</text><circle class="mark" cx="369" cy="7" r="10"/><text class="mark-number" x="369" y="11">3</text>
+<rect class="box" x="562" y="4" width="138" height="64" rx="7"/><text class="name middle" x="631" y="25">P02 · Web app</text><text class="detail middle" x="631" y="42">Static files</text><text class="fact middle" x="631" y="59">USD 0</text>
+<rect class="box" x="176" y="116" width="196" height="48" rx="7"/><text class="name middle" x="274" y="136">P03 · Load balancer</text><text class="fact middle" x="274" y="153">USD 12.00</text>
+<rect class="box active" x="56" y="212" width="202" height="84" rx="7"/><text class="name on-active middle" x="157" y="234">P04-A · Active server</text><text class="detail on-active middle" x="157" y="251">P05 Booking API</text><text class="detail on-active middle" x="157" y="268">P06 Notices process</text><text class="fact on-active middle" x="157" y="285">USD 44.00</text>
+<rect class="box later" x="290" y="212" width="202" height="84" rx="7"/><text class="name middle" x="391" y="234">P04-B · Candidate</text><text class="detail middle" x="391" y="251">Same API, same process</text><text class="detail middle" x="391" y="268">Only during a release</text><text class="fact middle" x="391" y="285">USD 0.24 each time</text>
+<rect class="box" x="56" y="352" width="202" height="64" rx="7"/><text class="name middle" x="157" y="373">P07 · Database</text><text class="detail middle" x="157" y="390">PostgreSQL 18, managed</text><text class="fact middle" x="157" y="407">USD 38.50</text>
+<rect class="box" x="290" y="352" width="202" height="64" rx="7"/><text class="name middle" x="391" y="373">P08 · Photos</text><text class="detail middle" x="391" y="390">Object storage</text><text class="fact middle" x="391" y="407">USD 2.00</text>
+<rect class="box bad" x="562" y="116" width="138" height="64" rx="7"/><text class="name middle" x="631" y="137">P09 · Messages</text><text class="detail middle" x="631" y="154">Mail and push</text><text class="fact on-bad middle" x="631" y="171">to decide</text><circle class="mark bad" cx="697" cy="119" r="10"/><text class="mark-number bad" x="697" y="123">1</text>
+<rect class="box warn" x="562" y="222" width="138" height="64" rx="7"/><text class="name middle" x="631" y="243">P10 · Monitoring</text><text class="detail middle" x="631" y="260">Errors and times</text><text class="fact on-warn middle" x="631" y="277">to quote</text><circle class="mark" cx="697" cy="225" r="10"/><text class="mark-number" x="697" y="229">3</text>
+<rect class="box bad" x="562" y="352" width="138" height="64" rx="7"/><text class="name middle" x="631" y="373">P11 · Backups</text><text class="detail middle" x="631" y="390">Another provider</text><text class="fact on-bad middle" x="631" y="407">to decide</text><circle class="mark bad" cx="697" cy="355" r="10"/><text class="mark-number bad" x="697" y="359">2</text>
+</svg></figure>
+<p class="legend"><i class="active"></i>in use <i class="box"></i>estimated or included <i class="warn"></i>to quote or confirm <i class="bad"></i>to decide <i class="later"></i>only during a release</p>
+<h2>What is left to decide before opening</h2>
+<ol class="steps" data-cols="3">
+<li class="bad"><b>Who sends the messages.</b> The library’s mail allows 500 a day and the rooms need about 900.</li>
+<li class="bad"><b>How much can be lost, and for how long.</b> The backups and their cost depend on both.</li>
+<li class="warn"><b>The complete budget.</b> 4 of 12 pieces are still to quote or confirm.</li>
+</ol>
+
+<h2 class="new-page">Risks</h2>
+<table><thead><tr><th data-width="48">Risk</th><th>Effect</th><th data-width="62">What answers it</th></tr></thead><tbody>
+<tr><td><b>A single server in use</b></td><td>A fault stops the bookings. The tablets keep the list of the day.</td><td>Rehearse its loss and time the return (T6)</td></tr>
+<tr><td><b>Going back does not undo the data</b></td><td>The previous version must read what the new one wrote.</td><td>Run both versions at once (T4)</td></tr>
+<tr><td><b>The site confirms every sign-in</b></td><td>Without it nobody new can enter.</td><td>Session of 8 hours and a notice on screen (T2)</td></tr>
+<tr><td><b>Backups in the same provider</b></td><td>A closed account takes the data and its copy.</td><td>Copy outside, with a tested restore (T5)</td></tr>
+</tbody></table>
+
+<h2 id="cost">Pieces and cost</h2>
+<table><thead><tr><th data-width="17">Code</th><th>Piece</th><th data-width="40">Provider</th><th data-width="46">What raises it</th><th class="number" data-width="28">USD a month</th></tr></thead><tbody>
+<tr><td class="key">P01</td><td>Entry, TLS and cache</td><td>Content network</td><td>More than 5 access rules</td><td class="number"><span class="state warn">To confirm</span></td></tr>
+<tr><td class="key">P02</td><td>Web app, static files</td><td>Content network</td><td>More than 20,000 files</td><td class="number">0.00</td></tr>
+<tr><td class="key">P03</td><td>Load balancer</td><td>Example Cloud, east</td><td>More than 1 TB of traffic</td><td class="number">12.00</td></tr>
+<tr><td class="key">P04-A</td><td>Active server, 4 vCPU and 8 GB</td><td>Example Cloud, east</td><td>The next size costs 88.00</td><td class="number">44.00</td></tr>
+<tr><td class="key">P04-B</td><td>Candidate server, same size</td><td>Example Cloud, east</td><td>Each hour of a release</td><td class="number">0.06 an hour</td></tr>
+<tr><td class="key">P05</td><td>Booking API, in Node 24</td><td>In P04-A and P04-B</td><td></td><td class="number">Included</td></tr>
+<tr><td class="key">P06</td><td>Notices process</td><td>In P04-A and P04-B</td><td></td><td class="number">Included</td></tr>
+<tr><td class="key">P07</td><td>Database, PostgreSQL 18</td><td>Example Cloud, east</td><td>More than 50 GB, 0.12 each</td><td class="number">38.50</td></tr>
+<tr><td class="key">P08</td><td>Photos of the rooms</td><td>Example Cloud, east</td><td>Each download outside the cache</td><td class="number">2.00</td></tr>
+<tr><td class="key">P09</td><td>Mail and push messages</td><td><span class="state bad">To decide</span></td><td>Messages a day</td><td class="number"><span class="state warn">To quote</span></td></tr>
+<tr><td class="key">P10</td><td>Errors, times and alerts</td><td>By choosing</td><td>Days of history</td><td class="number"><span class="state warn">To quote</span></td></tr>
+<tr><td class="key">P11</td><td>Backups outside the provider</td><td><span class="state bad">To decide</span></td><td>Copies kept and their size</td><td class="number"><span class="state warn">To quote</span></td></tr>
+</tbody><tfoot><tr class="total"><td class="label" colspan="4">Known cost, before tax, without the 4 pieces to quote or confirm</td><td class="number">96.50</td></tr></tfoot></table>
+
+<h2 class="new-page">What each piece must meet</h2>
+<div class="requirements">
+<section><h3><span class="key">P01</span>Content network<small>T1, T7</small></h3><ul><li>TLS from the visitor to the balancer, with no direct way to the server.</li><li>Keep only public files with a version. Never a session or an answer of the API.</li></ul></section>
+<section><h3><span class="key">P02</span>Web app<small>T1, T3</small></h3><ul><li>Publish from the pipeline, with the version visible at the foot of the page.</li></ul></section>
+<section><h3><span class="key">P03</span>Load balancer<small>T3, T6</small></h3><ul><li>Ask <code>/health</code> every 10 seconds and drain a server before removing it.</li></ul></section>
+<section><h3><span class="key">P04-A</span>Active server<small>T3, T6</small></h3><ul><li>Rebuilt from the pipeline in less than 20 minutes.</li><li>Only the balancer and the team’s access reach it.</li></ul></section>
+<section><h3><span class="key">P04-B</span>Candidate<small>T4, T6</small></h3><ul><li>Private access and no notices sent while it is under test.</li></ul></section>
+<section><h3><span class="key">P05</span>Booking API<small>T1, T2, T4</small></h3><ul><li>One booking per room and time, even when two people confirm at once.</li><li>Answers in less than 300 ms at the 95th percentile.</li></ul></section>
+<section><h3><span class="key">P06</span>Notices process<small>T4, T8</small></h3><ul><li>Send each notice once, even if two versions run at the same time.</li></ul></section>
+<section><h3><span class="key">P07</span>Database<small>T4, T5</small></h3><ul><li>Copy every night, and a restore rehearsed before opening.</li></ul></section>
+<section><h3><span class="key">P08</span>Photos<small>T3</small></h3><ul><li>Private storage. The web app receives a signed link that lasts 10 minutes.</li></ul></section>
+<section><h3><span class="key">P09</span>Messages<small>T8</small></h3><ul><li>900 messages a day, with a record of each one and of the rejected ones.</li></ul></section>
+<section><h3><span class="key">P10</span>Monitoring<small>T6, T7</small></h3><ul><li>An alert reaches two people when the API fails for 2 minutes.</li></ul></section>
+<section><h3><span class="key">P11</span>Backups<small>T5</small></h3><ul><li>Encrypted, in another provider, with 30 days of history.</li></ul></section>
+</div>
+<h2>Public routes</h2>
+<table><thead><tr><th data-width="36">Who uses it</th><th data-width="52">Route</th><th>What to check</th></tr></thead><tbody>
+<tr><td>Web app</td><td><code>/</code></td><td>A deep link opens its screen and not the start.</td></tr>
+<tr><td>Booking API</td><td><code>/api/</code></td><td>Without a session it answers 401 and never a page.</td></tr>
+<tr><td>Door tablets</td><td><code>/api/rooms/{id}/today</code></td><td>Each tablet reads only its own room.</td></tr>
+<tr><td>Balancer</td><td><code>/health</code></td><td>It includes the database, and it is not public.</td></tr>
+</tbody></table>
+
+<h2 class="new-page">How a version is released</h2>
+<div class="schedule lanes" data-periods="10">
+<div class="schedule-row"><span class="block closing" data-from="1" data-to="5">A · takes the visits</span><span class="block closing later" data-from="6" data-to="9">A · ready to return</span></div>
+<div class="schedule-row"><span class="block later" data-from="2" data-to="5">B · candidate, in private</span><span class="block" data-from="6" data-to="10">B · takes the visits</span></div>
+</div>
+<ol class="phases" data-cols="5"><li><b>Raise</b>B starts with the new version.</li><li><b>Test</b>In private, with no real notices.</li><li><b>Switch</b>The balancer passes the visits from A to B.</li><li><b>Watch</b>A stays ready while errors and times are watched.</li><li><b>Remove</b>A is turned off when its work ends.</li></ol>
+<p class="callout"><b>If something fails in step 4,</b> the visits return to A in less than a minute. That does not undo what was already written, so T4 proves that A can read it.</p>
+
+<h2>Tasks</h2>
+<figure><svg class="map" viewBox="0 0 700 128" role="img" aria-label="T1 leads to T2 and T3, and both lead to T4. T4 leads to T8. T5 depends on nothing and leads to T6. T6 and T8 lead to T7, and T7 to the opening.">
+<path class="wire soft" d="M72 40H128"/><path class="wire soft" d="M96 40V88Q96 96 104 96H128"/><path class="wire soft" d="M200 40H256"/><path class="wire soft" d="M200 96H220Q228 96 228 88V64Q228 56 236 56H256"/><path class="wire soft" d="M328 48H384"/><path class="wire soft" d="M456 48H512"/><path class="wire soft" d="M456 104H476Q484 104 484 96V72Q484 64 492 64H512"/><path class="wire soft" d="M584 56H628"/><path class="wire soft" d="M328 104H384"/>
+<rect class="box active" x="0" y="24" width="72" height="32" rx="6"/><text class="name on-active middle" x="36" y="45">T1</text>
+<rect class="box active" x="128" y="24" width="72" height="32" rx="6"/><text class="name on-active middle" x="164" y="45">T2</text>
+<rect class="box active" x="128" y="80" width="72" height="32" rx="6"/><text class="name on-active middle" x="164" y="101">T3</text>
+<rect class="box active" x="256" y="32" width="72" height="32" rx="6"/><text class="name on-active middle" x="292" y="53">T4</text>
+<rect class="box" x="256" y="88" width="72" height="32" rx="6"/><text class="name middle" x="292" y="109">T5</text>
+<rect class="box active" x="384" y="32" width="72" height="32" rx="6"/><text class="name on-active middle" x="420" y="53">T8</text>
+<rect class="box" x="384" y="88" width="72" height="32" rx="6"/><text class="name middle" x="420" y="109">T6</text>
+<rect class="box" x="512" y="40" width="72" height="32" rx="6"/><text class="name middle" x="548" y="61">T7</text>
+<rect class="box outside" x="628" y="40" width="72" height="32" rx="6"/><text class="name middle" x="664" y="61">Open</text>
+</svg><figcaption>Order and dependencies. Filled, development; outlined, infrastructure.</figcaption></figure>
+<table><thead><tr><th data-width="13">Task</th><th>What is done</th><th data-width="58">What it delivers</th><th data-width="24">Depends on</th></tr></thead><tbody>
+<tr><td class="key">T1</td><td><b>Close the routes.</b> What each one keeps in the cache.</td><td>List of routes, with examples</td><td class="muted">Nothing</td></tr>
+<tr><td class="key">T2</td><td><b>Connect the sign-in.</b> Session of 8 hours, and its notice.</td><td>Tests of entry, expiry and failure</td><td>T1</td></tr>
+<tr><td class="key">T3</td><td><b>Build the pipeline.</b> One number for the API and the web.</td><td>Repeatable release to test</td><td>T1</td></tr>
+<tr><td class="key">T4</td><td><b>Run two versions at once.</b> Bookings and notices.</td><td>No booking duplicated or lost</td><td>T2, T3</td></tr>
+<tr><td class="key">T5</td><td><b>Copy and restore.</b> Outside the provider, in an empty server.</td><td>Time of the return and data lost</td><td class="muted">Nothing</td></tr>
+<tr><td class="key">T6</td><td><b>Rehearse the loss of the server.</b> Build it again.</td><td>Record with times</td><td>T5</td></tr>
+<tr><td class="key">T7</td><td><b>Watch and open.</b> Alerts, and the first visits.</td><td>Record of the opening</td><td>T6, T8</td></tr>
+<tr><td class="key">T8</td><td><b>Send the messages.</b> Provider, and record of rejections.</td><td>900 messages in a day of test</td><td>T4</td></tr>
+</tbody></table>
+<h2>When to open</h2>
+<div class="columns" data-cols="2">
+<section><h3>Ready to open <span class="code">T1 to T8</span></h3><ul><li>A booking works from the web app to the tablet, in the version that will open.</li><li>The return and the restore were rehearsed, with their times written.</li></ul></section>
+<section><h3>Stable <span class="code">one week later</span></h3><ul><li>No alert without an owner, and 95 % of the answers under 300 ms.</li><li>The team knows who authorizes a release and who can return it.</li></ul></section>
+</div>
+</section>
+
+<section class="part" data-name="Test" id="test">
+<header class="cover">
+<h1>Where each version is tested</h1>
+<p class="cover-text">Everything on one small server, with invented members and no real notices. It costs the same every month and can be erased and built again.</p>
+<div class="strip"><div class="facts">
+<div><p class="value">USD 14.00</p><p class="label">a month, one server</p></div>
+<div><p class="value">1 server</p><p class="label">with web app, API and database</p></div>
+<div><p class="value">20 minutes</p><p class="label">to build it again from zero</p></div>
+</div></div>
+</header>
+<figure><svg class="map" viewBox="0 0 700 176" role="img" aria-label="The team enters through a private network to one server that holds the web app, the API and the database. Notices go to a mailbox of the team.">
+<rect class="box zone" x="176" y="8" width="332" height="160" rx="10"/><text class="zone-name" x="192" y="32">Q02 · Test server, USD 14.00</text>
+<path class="wire soft" d="M508 88H562"/><path class="wire main" d="M124 88H173"/><path class="wire main" d="M332 104H357"/>
+<text class="detail middle" x="534" y="80">notices</text>
+<rect class="box outside" x="0" y="56" width="124" height="64" rx="7"/><text class="name middle" x="62" y="84">Q01 · Team</text><text class="detail middle" x="62" y="101">Private network</text>
+<rect class="box" x="192" y="64" width="140" height="80" rx="7"/><text class="name middle" x="262" y="93">Q03 · Application</text><text class="detail middle" x="262" y="110">Web app and API</text><text class="fact middle" x="262" y="127">included</text>
+<rect class="box" x="360" y="64" width="132" height="80" rx="7"/><text class="name middle" x="426" y="93">Q04 · Database</text><text class="detail middle" x="426" y="110">Invented data</text><text class="fact middle" x="426" y="127">included</text>
+<rect class="box" x="562" y="56" width="138" height="64" rx="7"/><text class="name middle" x="631" y="84">Q05 · Mailbox</text><text class="detail middle" x="631" y="101">Of the team</text>
+</svg></figure>
+<h2>What changes from production</h2>
+<table><thead><tr><th data-width="40">What</th><th>In production</th><th>In test</th></tr></thead><tbody>
+<tr><td><b>Entry</b></td><td>Public, through the content network</td><td>Only from the team’s private network</td></tr>
+<tr><td><b>Data</b></td><td>Real members</td><td>200 invented members and 12 rooms</td></tr>
+<tr><td><b>Notices</b></td><td>To each member</td><td>All to one mailbox of the team</td></tr>
+<tr><td><b>Return</b></td><td>To the server that stays ready</td><td>The server is built again</td></tr>
+</tbody></table>
+<h2>Pieces and cost</h2>
+<table><thead><tr><th data-width="17">Code</th><th>Piece</th><th data-width="40">Provider</th><th data-width="46">What raises it</th><th class="number" data-width="28">USD a month</th></tr></thead><tbody>
+<tr><td class="key">Q01</td><td>Entry of the team</td><td>Private network of the office</td><td></td><td class="number">Included</td></tr>
+<tr><td class="key">Q02</td><td>Server, 2 vCPU and 4 GB</td><td>Example Cloud, east</td><td>More than 80 GB of disk</td><td class="number">14.00</td></tr>
+<tr><td class="key">Q03</td><td>Web app and API, in Node 24</td><td>In Q02</td><td></td><td class="number">Included</td></tr>
+<tr><td class="key">Q04</td><td>Database, PostgreSQL 18</td><td>In Q02</td><td></td><td class="number">Included</td></tr>
+<tr><td class="key">Q05</td><td>Mailbox for the notices</td><td>Mail of the office</td><td></td><td class="number">0.00</td></tr>
+</tbody><tfoot><tr class="total"><td class="label" colspan="4">Known cost, before tax</td><td class="number">14.00</td></tr></tfoot></table>
+</section>
+
+<h2 class="new-page">What it is built with</h2>
+<table><thead><tr><th data-width="36">Layer</th><th>Technology</th><th data-width="26">Version</th><th data-width="70">Why</th></tr></thead><tbody>
+<tr><td><b>Web app</b></td><td>React</td><td>20.1</td><td>The one of the library’s site</td></tr>
+<tr><td><b>API</b></td><td>Node with Fastify</td><td>24 and 6.2</td><td>Same language as the web app</td></tr>
+<tr><td><b>Database</b></td><td>PostgreSQL</td><td>18</td><td>Its exclusion rule stops two bookings at once</td></tr>
+<tr><td><b>Tablets</b></td><td>The web app, in kiosk mode</td><td>the same</td><td>No store and no installation in each branch</td></tr>
+</tbody></table>
+<h2>What happens when someone books</h2>
+<ol class="steps" data-cols="2">
+<li><b>The web app asks for the free rooms.</b> The API answers with those of the date, time and size.</li>
+<li><b>The member confirms.</b> The API writes the booking, and the database rejects it if another one took the room.</li>
+<li><b>The process sends the notice.</b> It marks each message before sending it, so it never goes out twice.</li>
+<li><b>The tablet reads the change.</b> It asks every 30 seconds and shows the name and the time.</li>
+</ol>
+<h2>Where the server goes</h2>
+<table class="bars"><thead><tr><th data-width="40">Region</th><th>Time to the first byte</th><th class="number" data-width="26">Median</th><th class="number" data-width="22">95th percentile</th></tr></thead><tbody>
+<tr><td><b>East</b></td><td><span class="bar" data-value="41"></span></td><td class="figure">41 ms</td><td class="number">58 ms</td></tr>
+<tr class="soft"><td><b>Center</b></td><td><span class="bar" data-value="78"></span></td><td class="figure">78 ms</td><td class="number">96 ms</td></tr>
+<tr class="soft"><td><b>West</b></td><td><span class="bar" data-value="143"></span></td><td class="figure">143 ms</td><td class="number">171 ms</td></tr>
+</tbody></table>
+<p class="note">30 requests to each region on December 14, 2026, from the network of one branch and with a new connection. It does not measure the booking itself.</p>
+<h2>Alternatives that were compared</h2>
+<table><thead><tr><th data-width="44">Option</th><th>What it gives</th><th>What it costs</th><th class="number" data-width="22">USD a month</th><th data-width="22">Result</th></tr></thead><tbody>
+<tr><td><b>Two servers, one in use</b></td><td>Release and return without a stop</td><td>One fault still stops the service</td><td class="number">96.50</td><td class="status"><span class="state good">Chosen</span></td></tr>
+<tr><td><b>Two servers always in use</b></td><td>A fault goes unnoticed</td><td>Double server and shared sessions</td><td class="number">140.50</td><td class="status"><span class="state">Later</span></td></tr>
+<tr><td><b>Functions on demand</b></td><td>Pays only for use</td><td>The first visit of the day takes 3 seconds</td><td class="number">61.00</td><td class="status"><span class="state">Rejected</span></td></tr>
+</tbody></table>
+<h2>Decisions already taken</h2>
+<table><thead><tr><th data-width="15">Code</th><th data-width="50">Decision</th><th>Why, and what it closes</th><th data-width="24">Date</th></tr></thead><tbody>
+<tr><td class="key">D1</td><td><b>The tablets use the web app</b></td><td>One code for both. A tablet without a browser cannot be used.</td><td>October 12</td></tr>
+<tr><td class="key">D2</td><td><b>The site keeps the sign-in</b></td><td>Members keep their password. Its failures reach Room Booking.</td><td>October 14</td></tr>
+</tbody></table>
+<h2>Where everything lives</h2>
+<table><thead><tr><th data-width="50">Folder</th><th>What it holds</th></tr></thead><tbody>
+<tr><td><code>apps/web</code></td><td>Web app and screen of the tablets</td></tr>
+<tr><td><code>apps/api</code></td><td>API, rules of the bookings and notices process</td></tr>
+<tr><td><code>infra/</code></td><td>Servers, balancer and alerts, for test and production</td></tr>
+</tbody></table>
+<h2>How sure each fact is</h2>
+<table><thead><tr><th>Fact</th><th data-width="70">Where it was seen</th><th data-width="24">Certainty</th></tr></thead><tbody>
+<tr><td>Prices of the servers, balancer and database</td><td>Calculator of the provider, December 14</td><td class="status"><span class="state good">Confirmed</span></td></tr>
+<tr><td>900 messages a day</td><td>Bookings of two branches in November, times four</td><td class="status"><span class="state warn">Estimated</span></td></tr>
+<tr><td>Return in less than a minute</td><td>Documentation of the balancer. Not rehearsed</td><td class="status"><span class="state warn">Not tested</span></td></tr>
+</tbody></table>
+<p class="sources"><b>Sources on December 15, 2026:</b> repository of Room Booking, version 0.9.4; quote of October 7, 2026; prices of the provider, read on December 14; board of the project. The account of the content network was not read.</p>
