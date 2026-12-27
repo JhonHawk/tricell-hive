@@ -111,7 +111,7 @@ that assert a limit:
 - `plan-build-packets`: the same route read through the stage packets, with at
   most 26 file reads (decision D6 A).
 
-`direct-build-entry` measures a separate interval through the first delivery round for a fully specified local backend feature. It counts the global guidance, writing and decision resources, shared planning criteria, project settings, Build and its packet from the manifest. It excludes implementation, later verification and project inputs. It has no byte ceiling and changes neither historical scenario.
+`direct-build-entry` measures a separate interval through the first delivery round for a fully specified local backend feature. It counts the global guidance, writing and decision resources, shared planning criteria, project settings, Build and its packet from the manifest. The delegation check precedes the Build packet that includes it. Both count toward reads and the source counts once toward unique bytes. The interval excludes implementation, later verification and project inputs. It has no byte ceiling and changes neither historical scenario.
 
 The scenarios that asserted no limit (`global-only`, `simple-query`, `question`,
 `plan-build-cycle`, `e2e` and `executable-resources`) were removed in #588; the

@@ -7,7 +7,7 @@ Hive mode checks your code, documents and project state to answer a question or 
 
 ## When it starts
 
-Use Hive mode when the scope is unclear or the next step depends on missing facts. A fully specified local edit can start in [Build](/flows/build/) directly. If a URL replacement turns out to require retiring a contract across consumers, the agent comes back here to estimate the larger change and choose a route before expanding the work.
+Use Hive mode when the scope is unclear or the next step depends on missing facts. A specified local edit can start in [Build](/flows/build/) when no plan, design offer or specialized procedure applies. If a URL replacement turns out to require retiring a contract across consumers, the agent comes back here to estimate the larger change and choose a route before expanding the work.
 
 - The agent checks for blockers even when your request is complete. Deliverables, pull request reviews and promotions keep their own procedures. Operations that span sessions, change stored data or require an external route go to [Plan](/flows/plan/). A short record can carry a conversation plan across sessions. A direct action still requires permission, a checked result and a receipt. Risky actions receive independent verification. Operations without repository changes skip Git delivery.
 
@@ -32,7 +32,7 @@ Audit this codebase and tell me what is worth improving.
 
 After it plays your request back, the agent classifies the work by kind. Six kinds have a playbook, a short page with the steps specific to them (`ui-change`, `data-change`, `dependency-security`, `ticket-status`, `refactor` and `perf`); for the others, the [shared guidance](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/proportionality.md#playbook) or Hive mode’s table carries what is specific to them. The kinds are `feature`, `ui-change`, `bugfix`, `hotfix`, `data-change`, `dependency-security`, `infra-ci`, `investigate`, `ticket-status`, `deliverable`, `pr-review-deploy`, `refactor` and `perf`. When none fits, or the work crosses two or more kinds and no single kind covers most of the changes the request names, it records `none` and follows the applicable entry criteria.
 
-- The stages stay commands (Create design, Plan, Build, Verify, Close, Deploy); a playbook only orders them and adds the steps of its kind, such as a baseline and a threshold before the first change in `perf`; a kind without a playbook, such as `bugfix`, carries its steps in the router's table row.
+- Create design, Plan, Build, Verify, Close and Deploy remain commands. A playbook orders the stages and adds steps for that kind of work. For example, `perf` asks for a baseline and a threshold before the first change.
 - A playbook never picks your delivery mode: each stop, push, pull request, merge and promotion it names happens under the delivery mode in force.
 - Changing playbook in the middle of the work, such as an investigation that confirms a defect you want fixed, is an explicit handoff that the agent states in one line as a change of scope, never a silent jump.
 - The chosen playbook is recorded in the `Playbook` field of the plan file's header table, or in a `- Playbook:` line of the current checkpoint when there is no plan file, so each later stage reads it from there.

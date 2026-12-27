@@ -397,7 +397,7 @@ flowchart TD
     Entry{"What is needed?"}
     Entry -->|Status or what's next| Status["hive-mode (status)"]
     Entry -->|Unresolved scope, investigation or ticket assessment| HiveMode["hive-mode"]
-    Entry -->|Specified local edit without planning or design prerequisites| Build
+    Entry -->|Specified local edit without a plan, design offer or specialized route| Build
     Entry -.->|You ask for a plan| Plan["flow-plan"]
 
     Status -->|User picks a ticket| HiveMode

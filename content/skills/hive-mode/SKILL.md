@@ -52,7 +52,7 @@ Settle a not-ready ticket's scope here: the plan settles how, never what enters.
 
 ## Pick the playbook
 
-Before step 5 use the [shared selection and local rows](../hive-core/plan/proportionality.md#playbook), including `infra-ci`. Use the rows below for specialized work.
+Before step 5 use the [shared selection and local rows](../hive-core/plan/proportionality.md#playbook). Use the rows below for specialized work.
 
 | Playbook | Work and what is specific to it |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Playbook: perf
 
-Read from [hive-mode](../SKILL.md#pick-the-playbook) when the goal is a measured improvement in speed, size, memory or another resource, with no intended change of behavior. A slowness that is a defect against a stated requirement is a `bugfix`.
+Read from [playbook selection](../../hive-core/plan/proportionality.md#playbook) when the goal is a measured improvement in speed, size, memory or another resource, with no intended change of behavior. A slowness that is a defect against a stated requirement is a `bugfix`.
 
 **Stages.** Apply [when to plan](../../hive-core/plan/proportionality.md#when-to-plan). Include the measurement in any plan and keep the same baseline and threshold requirements without one. Then use `flow-build` and `flow-verify`.
 

@@ -1,6 +1,6 @@
 # Playbook: refactor
 
-Read from [hive-mode](../SKILL.md#pick-the-playbook) when the work restructures code and keeps its behavior: renaming, moving, splitting, merging, simplifying or replacing an internal design. If any observable behavior is meant to change, it is a `feature` or a `bugfix`.
+Read from [playbook selection](../../hive-core/plan/proportionality.md#playbook) when the work restructures code and keeps its behavior: renaming, moving, splitting, merging, simplifying or replacing an internal design. If any observable behavior is meant to change, it is a `feature` or a `bugfix`.
 
 **Stages.** Follow [when to plan](../../hive-core/plan/proportionality.md#when-to-plan) before `flow-build` and apply the [verification floor](../../hive-core/build/verification-floor.md).
 

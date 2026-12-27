@@ -32,7 +32,7 @@ Honor the user's command or ready plan within its authority. For work without ei
 
 ## Playbook
 
-Apply the matching row and linked playbook before choosing a route. For stored data, urgent production fixes, dependencies, advisories or CVEs, inquiries, status, ticket assessments, multiple tickets, deliverables, PR reviews and promotions use [specialized entries](../../hive-mode/SKILL.md#pick-the-playbook). Pick one kind covering most changes or `none` if none does. State a switch as a [scope change](scope-changes.md) and update the record.
+Apply the matching row and linked playbook before choosing a route. For stored data, urgent production fixes, exposure to an advisory, CVE or package compromise, inquiries, status, ticket assessments, multiple tickets, deliverables, PR reviews and promotions use [specialized entries](../../hive-mode/SKILL.md#pick-the-playbook). Pick one kind covering most changes or `none` if none does. State a switch as a [scope change](scope-changes.md) and update the record.
 
 | Kind | Local work |
 | --- | --- |
