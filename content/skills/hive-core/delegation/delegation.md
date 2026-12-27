@@ -13,8 +13,8 @@ Keep explicit assignments and the procedure of each special mode. Otherwise appl
 
 - Children that run side by side are all launched before the main thread waits on any of them. When the host's launch call returns only once its child finishes, put all the launches in one response with no other tool call between them: launching one per response makes them run one after another. While they run, work as [waits](../build/background-wait.md) sets.
 - Read-only children run side by side: reviews, research aspects, and the collections or sweeps a flow sends to parallel children. A child whose only write is its own output file in the host's temporary location, which no other child writes, such as an audit lane's ledger, runs side by side as a read-only one does.
-- Children that write run side by side only when all of these hold. Otherwise run their tasks in sequence:
+- Run a writing child alongside another writer only when all of these hold. Otherwise run the tasks in sequence:
   - the contract they share is written as a typed artifact, such as types, a schema or an API definition, and does not change while they run;
-  - their writes touch disjoint files;
+  - the writers, including the main thread, touch disjoint files;
   - the main thread does not need either result to continue;
   - an integration check across the seam, such as a contract test or a walk of the flow that crosses it, runs after both finish.
