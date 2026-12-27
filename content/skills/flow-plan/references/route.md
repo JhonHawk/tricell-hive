@@ -8,7 +8,7 @@ A route is the list of steps from today's state to the end point. A work item ha
 
 ## End point
 
-The end point is the place the user names, such as QA or production, or, when they name none, the last place a criterion's `Observed in:` names; when they ask to deploy without saying where and more than one environment fits, ask it with the approaches. Write it with the observation that shows it, such as "production sends through the new provider and the old one receives nothing". When that place is reached before the merge, such as the candidate served locally, the end point is the merge to the base branch. A ticket's text is not the user naming a place. A missing permission, access or budget is asked in the round and does not move the end point closer.
+The end point is the place the user names, such as QA or production, or, when they name none, the last place a criterion's `Observed in:` names; when they ask to deploy without saying where and more than one environment fits, ask it with the approaches. Write it with the observation that shows it, such as "production sends through the new provider and the old one receives nothing". For a repository change to deliver, when that place is reached before the merge, such as the candidate served locally, the end point is the merge to the base branch. For an [operational task](../../hive-core/plan/proportionality.md), the end point is the checked result at its destination and its receipt. A ticket's text is not the user naming a place. A missing permission, access or budget is asked in the round and does not move the end point closer.
 
 ## Steps
 
@@ -28,7 +28,7 @@ Before writing the tasks, follow each step on paper against its real target, rea
 - what only a person gives, such as a key, a sign-in, a phone or a text, how long it takes and how long it stays valid;
 - the result that passes, as a number, and what follows when it is not met.
 
-What is missing becomes a line of `## Prerequisites`, a scope, a decision of the round or an unknown. Each step has at least one task, and each environment the route reaches is a task run through [flow-deploy](../../flow-deploy/SKILL.md), with `**Execution:** flow-deploy`. A step whose check uses the product in a deployed environment declares the [functional walk](../../flow-deploy/references/deployment-checks.md#functional-walk) there. Write in full the tasks up to the next result the user can use; a later task keeps its title, `Closes:`, target and check until the route reaches it.
+What is missing becomes a line of `## Prerequisites`, a scope, a decision of the round or an unknown. Each step has at least one task. For each target environment, a deployment, even of an existing version, is a task run through [flow-deploy](../../flow-deploy/SKILL.md), with `**Execution:** flow-deploy`. A step whose check uses the product in a deployed environment declares the [functional walk](../../flow-deploy/references/deployment-checks.md#functional-walk) there. Write in full the tasks up to the next result the user can use; a later task keeps its title, `Closes:`, target and check until the route reaches it.
 
 ## Unknowns first
 

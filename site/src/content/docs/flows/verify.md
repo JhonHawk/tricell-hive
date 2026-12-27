@@ -7,7 +7,7 @@ Verify is the step between a built change and a finished one. [Build](/flows/bui
 
 ## When it starts
 
-Verify starts when a candidate exists: commits, or the working tree when your delivery answer is to hold. It follows Build in the same turn, with no command to type, unless you asked to stop after Build or to skip Verify. You can also start it on a change that is already built. Without a candidate, it says what is missing and returns the work to Build.
+Repository Verify starts when a candidate exists: commits, or the working tree when your delivery answer is to hold. It follows Build in the same turn, with no command to type, unless you asked to stop after Build or to skip Verify. You can also start it on a change that is already built. Without a candidate, it says what is missing and returns the work to Build.
 
 Verify also answers a walkthrough or demo you ask for of an interface that is already built: it follows only its [walkthrough](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/ui/walkthrough.md), publishing the captures to the [viewer](/viewer/) and walking you through them, without the suite, reviews or delivery.
 
@@ -18,7 +18,7 @@ Skip verify for this one; I will check it myself.
 
 The [project verification contract](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/build/project-verification.md), which Verify reads for end-to-end work or when a verification command changes, indexes existing commands and feature journeys for launch, readiness, exercise, evidence and cleanup. A structurally valid contract or a recorded pass is not proof the behavior was exercised: the agent checks the actual results and reports gaps.
 
-During [Build](/flows/build/), a verifier independent of the implementer checks each risky task, even without a plan file. That verdict covers the result it examined. Verify still checks the whole change and runs the applicable code and security reviews.
+During [Build](/flows/build/), a verifier independent of the implementer checks each risky task, even without a plan file. That verdict covers the result it examined. An operation without an authorized repository change ends in Build after checking the result and receipt, without repository Verify. For a repository candidate, Verify still checks the whole change and runs the applicable code and security reviews.
 
 For E2E units, an independent verifier checks the exact returned head. The coordinator integrates verified heads into the declared target and checks them together; local integration is reported separately from remote publication. See [E2E coordination](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-build/references/e2e-coordination.md).
 
