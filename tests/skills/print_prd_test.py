@@ -979,6 +979,17 @@ class Delivery(Program):
         for said in ("5 findings in 4 checks. It was printed as it is.", "line 8, R1: 90 words", "line 15, R2: “[Name]”", "line 22, R3: “\U0001F984” U+1F984", "the PDF: Arial"):
             self.assertIn(said, result.stdout)
 
+    def test_a_list_of_codes_the_program_writes_is_no_text_of_the_owner(self):
+        rules = "".join(rule("R%d" % number, priority="P0" if number % 2 else "P2") for number in range(1, 201))
+        links = self.new_folder() / "links.json"
+        links.write_text(json.dumps(tickets(("T-1", True, {"covers": "Covers: " + ", ".join("R%d" % number for number in range(2, 201, 2))}))), encoding="utf-8")
+        result = self.print_it(requirements(rules), "--links", links)
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+        annexes = re.sub("<[^>]*>", "", result.pages["annexes"])
+        self.assertIn("of 200R1, R3, R5", annexes)
+        self.assertIn("Of these, P0 or P1: R1, R3, R5", annexes)
+        self.assertNotIn("for the owner", result.stdout)
+
     def test_a_large_document_says_little(self):
         rules = "".join(rule("R%d" % number, text="Rule %d of [Name]. " % number + "It says more. " * 9) for number in range(1, 801))
         result = self.print_it(requirements(rules, before="## Non-goals\n\n%s" % "".join(
@@ -1240,7 +1251,7 @@ class Crossing(Program):
         for one in annex.split('<div class="section-head">')[1:]:
             name, count, side = re.match('<h2>(.*?) <span class="count">(.*?)</span></h2>(.*?)</div>', one).groups()
             note = re.search('<p class="note">(.*?)</p>', one)
-            found.append((text(name), count, text(side), text(note.group(1)) if note else "", self.table(one) if "<tbody>" in one else []))
+            found.append((text(name), count, text(side), re.sub("<[^>]*>", "", note.group(1)) if note else "", self.table(one) if "<tbody>" in one else []))
         return found
 
     def test_the_example_with_its_links(self):

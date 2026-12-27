@@ -125,7 +125,7 @@ def gaps(layout, rows, whole):
     def listed(area, kind, lacks, read="", note=""):
         found = [row.gaps[kind] for row in rows]
         count = labels["noData"] if None in found else sum(map(len, found))
-        lines = "".join('<tr><td>%d</td><td class="theme-name">%s</td><td class="number">%d</td><td>%s</td><td>%s</td></tr>' % (
+        lines = "".join('<tr><td>%d</td><td class="theme-name">%s</td><td class="number">%d</td><td>%s</td><td class="codes">%s</td></tr>' % (
             at, html.escape(row.name), len(row.gaps[kind]), layout.label("ofTotal", n=row.rules),
             ", ".join(run.replace(" ", "\u00a0") for run in layout.codes(row.gaps[kind]).split(", "))) for at, row in enumerate(rows, 1) if row.gaps[kind])
         note = note if lines else labels["notRead"] + "." if None in found else labels["gapNone"]
@@ -146,4 +146,4 @@ def gaps(layout, rows, whole):
         out.append(listed("Development", "Development", lacks("Development"), read))
     if whole.unknown:
         out.append(listed("Development", "Unknown", labels["gapUnknown"], read, labels["gapUnknownNote"]))
-    return "".join(out) + listed("Testing", "Testing", lacks("Testing"), note=layout.label("gapUrgent", codes=layout.codes(urgent)) if urgent else "")
+    return "".join(out) + listed("Testing", "Testing", lacks("Testing"), note=layout.label("gapUrgent", codes='<span class="codes">%s</span>' % layout.codes(urgent)) if urgent else "")

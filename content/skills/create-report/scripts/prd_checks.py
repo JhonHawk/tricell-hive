@@ -81,25 +81,27 @@ HEADING = re.compile(r"(?s)<h[1-4]([^>]*)>(.*?)</h[1-4]>")
 
 
 def pieces(markup):
-    """The line, 0 when it has none, and the text of each piece of a markup with lines; an address comes as (line, address, False)."""
-    lines, text, at = [0], "", 0
+    """Of each piece of a markup with lines: its line, 0 when it has none, its text, and whether it is prose, which an address
+    and a list of codes that the layout writes are not."""
+    within, text, at = [(0, True)], "", 0  # the line of each open element, and whether its text is prose
     for token in TOKEN.finditer(markup):
+        line, is_prose = within[-1]
         text += markup[at:token.start()]
         at = token.end()
         closes, tag, attributes = token.groups()
         address = ADDRESS.search(attributes)
         if address:
-            yield lines[-1], html.unescape(address.group(1)), False
+            yield line, html.unescape(address.group(1)), False
         if tag in WITHIN_A_WORD:
             continue
         if text.strip():
-            yield lines[-1], " ".join(html.unescape(text).split()), True
+            yield line, " ".join(html.unescape(text).split()), is_prose
         text = ""
         if closes:
-            lines.pop()
+            within.pop()
         elif tag not in VOID:
-            line = LINE.search(attributes)
-            lines.append(int(line.group(1)) if line else lines[-1])
+            own = LINE.search(attributes)
+            within.append((int(own.group(1)) if own else line, is_prose and 'class="codes"' not in attributes))
 
 
 def places(prd):
