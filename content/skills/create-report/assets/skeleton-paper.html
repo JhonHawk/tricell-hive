@@ -40,11 +40,10 @@
   the HTML, is what circulates.
 
   PRINT — what CSS can and cannot do here
-  @page controls paper size and margins, and that works. Page NUMBERS do not:
-  Chrome does not implement @page margin boxes (@bottom-center), so numbering
-  comes from the browser's own print dialog ("Headers and footers"). A table
-  of contents with page numbers is likewise impossible without a paged-media
-  engine (Prince, Paged.js) — the TOC uses internal links instead.
+  @page controls paper size and margins. Page numbers come from the browser's
+  own print dialog ("Headers and footers"); Chrome 131 and later can also print
+  them from an @page margin box (@bottom-center). CSS alone gives no table of
+  contents with page numbers, so the TOC uses internal links instead.
   ============================================================================
 -->
 <script>
@@ -359,9 +358,9 @@
   }
 
   /* ---- PRINT: this archetype's primary medium, not an afterthought ----
-     @page controls paper size and margins and works. Page NUMBERS come from
-     the browser's print dialog ("Headers and footers"): Chrome does not
-     implement @page margin boxes, so CSS cannot place them. ---- */
+     @page controls paper size and margins. Page numbers come from the
+     browser's print dialog ("Headers and footers"), or from an @page margin
+     box in Chrome 131 and later. ---- */
   @page{ size:A4; margin:16mm 18mm 18mm; }
   @media print{
     /* A collapsed <details> prints as its summary alone — the content is gone.
@@ -467,8 +466,8 @@
       doc: the problem, the proposed shape, and the one tradeoff accepted.</p>
   </section>
 
-  <!-- ===== CONTENTS: hierarchical. Internal links only — page numbers are
-       impossible without a paged-media engine. ===== -->
+  <!-- ===== CONTENTS: hierarchical. Internal links only — CSS alone cannot
+       print the page of a section. ===== -->
   <nav class="contents">
     <strong>Contents</strong>
     <ol>
