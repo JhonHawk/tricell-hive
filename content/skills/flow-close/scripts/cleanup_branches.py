@@ -424,6 +424,8 @@ def rescue_files(main, wt_path, branch, rels):
     """Copies only: `git worktree remove` deletes the originals, so a refused removal keeps both copies."""
     if not rels:
         return None, []
+    if not main:  # a bare repository has no checkout to keep them in
+        return "rescue_failed", []
     try:
         target = ensure_secret_dir(main, [rescue_name(branch, rel) for rel in rels])
     except OSError:
@@ -569,7 +571,7 @@ def plan_cleanup(
     lsof_runner = lsof_runner or default_process_state
 
     worktrees = parse_worktrees(repo)
-    main_checkout = worktrees[0]["path"] if worktrees and not worktrees[0].get("bare") else None
+    main_checkout = first_checkout(worktrees)
     protected = {base, "master", "main"} | env_branches
     origin, origin_issue = single_origin(repo) if scopes or read_origin else (None, None)
     current_destination = fingerprint(origin) if origin else None
@@ -690,7 +692,7 @@ def apply_cleanup(repo, plan):
             continue
         for path, wt in planned.items():
             item = inventory[path]
-            main = next(iter(inventory), None)
+            main = first_checkout(inventory.values())
             current, head, _ = run_git(path, "symbolic-ref", "--quiet", "HEAD")
             located, root, _ = run_git(path, "rev-parse", "--show-toplevel")
             if (
@@ -770,10 +772,13 @@ def apply_cleanup(repo, plan):
 
 
 def main_checkout_of(repo):
-    worktrees = parse_worktrees(repo)
-    if worktrees and not worktrees[0].get("bare"):
-        return worktrees[0]["path"]
-    return None
+    return first_checkout(parse_worktrees(repo))
+
+
+def first_checkout(worktrees):
+    """The main checkout, which Git lists before the other worktrees, or None in a bare repository."""
+    main = next(iter(worktrees), None)
+    return main["path"] if main and not main.get("bare") else None
 
 
 STRAY_CLONE_DIRS = (".worktrees", ".claude/worktrees", ".grok/worktrees")
@@ -1341,7 +1346,7 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
         for path, item in inventory.items():
             if item.get("branch") in scopes:
                 paths.setdefault(item["branch"], set()).add(path)
-    main = next(iter(inventory), None) if inventory else None
+    main = first_checkout((inventory or {}).values())
     processes = default_process_state() if any(paths.values()) else (0, "")
     heads = remote_heads(repo, origin) if origin and not issue and scopes else None
     rows = []
@@ -1440,7 +1445,7 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
         return unverified(issue or IDENTITY_CHANGED)
 
     inventory = worktree_inventory(repo)
-    main = next(iter(inventory), None) if inventory else None
+    main = first_checkout((inventory or {}).values())
 
     def observe():
         blocker = None
@@ -1473,7 +1478,7 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
     if current_inventory is None or detached_operation_present(current_inventory):
         row["reason"] = "worktree_unverified"
         return finish(row)
-    current_main = next(iter(current_inventory), None)
+    current_main = first_checkout(current_inventory.values())
     attached = [item for item in current_inventory.values() if item.get("branch") == branch]
     processes = default_process_state() if attached else (0, "")
     for item in attached:

@@ -892,6 +892,22 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "push", "-q", "origin", "development")
         return wt, self.git(wt, "rev-parse", "HEAD")
 
+    def test_a_bare_repository_lets_its_clean_worktrees_go(self):
+        mod, bare = load_module(), self.tmp / "bare.git"
+        self.git(self.tmp, "clone", "-q", "--bare", str(self.origin), str(bare))
+        heads = {}
+        for name in ("clean", "secret"):
+            self.git(bare, "worktree", "add", "-q", "-b", f"feat/{name}", str(self.tmp / name), "development")
+            self.git(self.tmp / name, "commit", "-q", "--allow-empty", "-m", name)
+            heads[f"feat/{name}"] = self.git(self.tmp / name, "rev-parse", "HEAD")
+            self.git(bare, "update-ref", "refs/heads/development", heads[f"feat/{name}"])
+            self.git(bare, "push", "-q", "origin", "development", f"feat/{name}")
+        (self.tmp / "secret" / ".env").write_text("PORT=1\n")
+        plan = mod.plan_cleanup(str(bare), base="development", merged_prs=heads, lsof_runner=lambda: (0, ""))
+        result = mod.apply_cleanup(str(bare), plan)
+        self.assertFalse((self.tmp / "clean").exists(), result)
+        self.assertTrue((self.tmp / "secret" / ".env").exists(), "no main checkout can keep its copy")
+
     def plan_for(self, mod, branch, head):
         plan = mod.plan_cleanup(str(self.main_repo), base="development", merged_prs={branch: head},
                                 lsof_runner=lambda: (0, ""))
