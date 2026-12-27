@@ -26,7 +26,13 @@ Copy an asset and replace its placeholders with accurate content in the session 
 
 ## Printed documents
 
-Before writing or changing a document that prints as PDF from a content file, read [printed documents](references/print-documents.md): its markup, its components and how to compose it to be read.
+Before writing or changing a document that prints as PDF from a content file, read [printed documents](references/print-documents.md), its markup, its components and how to compose it to be read, and then the guide of its type:
+
+| The reader receives | Guide |
+| --- | --- |
+| A quote for a project, or a short commercial proposal | [quote](references/formats/quote.md) |
+| The progress of a plan, and whether its date holds | [status report](references/formats/status-report.md) |
+| Finished work to review and accept | [delivery report](references/formats/delivery-report.md) |
 
 ## HTML reports
 

@@ -1,0 +1,81 @@
+<!--
+format: delivery-report
+lang: en
+title: Room Booking, delivery of January 22, 2027
+issuer: Example Company
+footer: Example Company · Room Booking, delivery to Example Library · January 22, 2027
+pages: 3
+-->
+<header class="cover">
+<div class="masthead"><p><b>Delivery report</b> · January 22, 2027<br>For Example Library · Quote of October 7, 2026</p></div>
+<div class="cover-split">
+<div><h1>Three branches already book online</h1>
+<p class="cover-text">Since January 4, members search, book and check in on their own. Each branch keeps its rooms, its hours and its rules.</p></div>
+<div class="score"><p class="score-value">8 <small>of 8</small></p><p class="label">quoted items delivered</p>
+<div class="segments" data-done="8" data-total="8"></div>
+<p class="label">The acceptance of Example Library is missing, page {{p:acceptance}}</p></div>
+</div>
+</header>
+
+<h2>What was delivered</h2>
+<table class="bars"><tbody>
+<tr><td data-width="86"><b>Member’s web app</b><small>Free rooms by date and size, with a code for each booking.</small></td><td><span class="bar" data-value="64"></span></td><td class="figure">64 h</td><td class="number">$3,200.00</td></tr>
+<tr><td><b>Bookings and rules</b><small>One booking per room and time, with limits by member.</small></td><td><span class="bar" data-value="60"></span></td><td class="figure">60 h</td><td class="number">$3,000.00</td></tr>
+<tr><td><b>Librarian’s web app</b><small>Day and week by branch, with closings and changes.</small></td><td><span class="bar" data-value="56"></span></td><td class="figure">56 h</td><td class="number">$2,800.00</td></tr>
+<tr><td><b>Door tablets</b> <span class="state warn">Two in test</span><small>State of the room, check-in and extension.</small></td><td><span class="bar" data-value="56"></span></td><td class="figure">56 h</td><td class="number">$2,800.00</td></tr>
+<tr><td><b>Notices and history</b><small>Mail and push message, with a record of each change.</small></td><td><span class="bar" data-value="36"></span></td><td class="figure">36 h</td><td class="number">$1,800.00</td></tr>
+<tr><td><b>Tests</b><small>Critical flows, two people booking at once included.</small></td><td><span class="bar" data-value="20"></span></td><td class="figure">20 h</td><td class="number">$1,000.00</td></tr>
+<tr><td><b>Release</b><small>Test and production, with a rehearsed way back.</small></td><td><span class="bar" data-value="16"></span></td><td class="figure">16 h</td><td class="number">$800.00</td></tr>
+<tr><td><b>Design and documentation</b><small>Technical manual and a guide of one page for each branch.</small></td><td><span class="bar" data-value="12"></span></td><td class="figure">12 h</td><td class="number">$600.00</td></tr>
+</tbody><tfoot><tr class="total"><td class="label">8 items at $50.00 USD per hour</td><td></td><td class="figure">320 h</td><td class="number">$16,000.00</td></tr></tfoot></table>
+<p class="note">Amounts in USD, before tax. The optional features of the quote were not contracted.</p>
+
+<section class="panel new-page" id="acceptance"><h2>How this delivery is accepted</h2>
+<div class="panel-columns">
+<div><h3>Who reviews</h3><p>Example Library, with the person who signs at the end.</p><h3>In how long</h3><p class="value">One week</p><p class="label">The time the quote gives for corrections.</p></div>
+<div><h3>What to check</h3><ul class="checklist">
+<li><b>Booking.</b> Search for a room, book it and see it on the tablet of that room.</li>
+<li><b>Release.</b> Book and do not arrive: after 15 minutes the room shows as free.</li>
+<li><b>Closing.</b> Close a room for a day and confirm that whoever had booked gets the notice.</li></ul></div>
+<div><h3>What happens next</h3><p>The acceptance starts the last payment:</p><p class="value">$4,800.00</p><p class="label">USD, before tax</p></div>
+</div></section>
+<h2>Payments of the quote</h2>
+<div class="share-bar">
+<div data-share="40"><b>$6,400.00</b>40 %, at signing</div>
+<div data-share="30"><b>$4,800.00</b>30 %, with the booking working end to end</div>
+<div class="open" data-share="30"><b>$4,800.00</b>30 %, with the formal acceptance</div>
+</div>
+<p class="legend"><b>Solid bar:</b> milestone reached. <b>Outline:</b> the acceptance is missing. Amounts agreed, in USD before tax. The payments received are reconciled apart.</p>
+<h2>Beyond the scope <span class="count">6</span></h2>
+<p>The project includes two features that the scope left out and four that the proposal did not list. They do not add to the amount.</p>
+<div class="columns" data-cols="2">
+<section><h3>Left out of the quote</h3>
+<p class="row"><b>Waiting list.</b> Whoever finds the room taken gets a notice if it is released.</p>
+<p class="row"><b>Booking of equipment.</b> Projector and screen, together with the room.</p></section>
+<section><h3>With no item of their own</h3>
+<p class="row"><b>Dark mode</b> on the tablets, by time of day.</p>
+<p class="row"><b>Two languages</b> in the web app and on the tablets.</p>
+<p class="row"><b>Print of the day</b> for the front desk.</p>
+<p class="row"><b>Backups</b> every night, with a tested restore.</p></section>
+</div>
+
+<h2 class="new-page">How Room Booking connects</h2>
+<figure><svg viewBox="0 0 700 220" role="img" aria-label="Web app, door tablets and the library’s site connect to Room Booking, which sends mail and push messages">
+<rect class="box" x="0" y="0" width="200" height="60" rx="8"/><text class="name" x="16" y="26">Web app</text><text class="detail" x="16" y="45">Members and librarians</text>
+<rect class="box warn" x="0" y="80" width="200" height="60" rx="8"/><text class="name on-warn" x="16" y="106">Door tablets</text><text class="detail on-warn" x="16" y="125">Two of eight in test</text>
+<rect class="box" x="0" y="160" width="200" height="60" rx="8"/><text class="name" x="16" y="186">Library site</text><text class="detail" x="16" y="205">Sign-in and members</text>
+<rect class="box main" x="274" y="56" width="152" height="108" rx="8"/><text class="title on-main middle" x="350" y="106">Booking</text><text class="detail on-main-2 middle" x="350" y="128">Rules and calendar</text>
+<rect class="box" x="500" y="72" width="200" height="76" rx="8"/><text class="name middle" x="600" y="105">Mail and push</text><text class="detail middle" x="600" y="125">Notices to members</text>
+<path class="wire both" d="M200 30H222Q236 30 236 44V74Q236 88 250 88H274"/>
+<path class="wire warn both" d="M200 110H274"/>
+<path class="wire both" d="M200 190H222Q236 190 236 176V146Q236 132 250 132H274"/>
+<path class="wire" d="M426 110H500"/>
+</svg><figcaption>The site confirms who each member is. The tablets keep the bookings of the day if the connection is lost.</figcaption></figure>
+<p><b>To connect another system,</b> use the contracts of the version in production. The technical manual keeps the notes on errors and limits.</p>
+<h2>Acceptance of Example Library</h2>
+<p>After its review, Example Library accepts the delivery or attaches its remarks.</p>
+<div class="choices"><span>Accepted</span><span>With remarks, detail attached</span></div>
+<div class="signatures" data-cols="3">
+<div><p class="line">Name and position</p></div><div><p class="line">Signature</p></div><div><p class="line">Date</p></div>
+</div>
+<p class="sources"><b>Sources on January 22, 2027:</b> quote of October 7, 2026 and its scope, version in production, test record and board of the project.</p>

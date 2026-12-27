@@ -1,0 +1,74 @@
+<!--
+format: status-report
+lang: en
+title: Room Booking, status report of December 18, 2026
+issuer: Example Company
+footer: Example Company · Room Booking, status report · December 18, 2026
+pages: 2
+-->
+<header class="cover">
+<div class="masthead"><p><b>Status report</b> · December 18, 2026<br>For Ana and Luis · From November 16 to December 18</p></div>
+<div class="cover-split">
+<div><h1>The opening moves to January 4</h1>
+<p class="cover-text">Search, booking and the calendar already work. The opening, planned for December 14, still needs 4 of its 9 tasks. Two wait for a mail account and for the stands of the tablets.</p></div>
+<div class="score"><p class="score-value">5 <small>of 9</small></p><p class="label">tasks for the opening, due in 17 days</p>
+<div class="segments" data-done="5" data-partial="1" data-total="9"></div>
+<p class="label">Complete plan: <b>38 of 50</b> tasks</p></div>
+</div>
+</header>
+
+<h2>Plan against progress</h2>
+<div class="timeline" data-start="2026-10-12" data-end="2027-01-08">
+<div class="timeline-head"><div><span data-on="2026-10-12">Oct 12</span><span data-on="2026-10-26">Oct 26</span><span data-on="2026-11-09">Nov 9</span><span data-on="2026-11-23">Nov 23</span><span data-on="2026-12-07">Dec 7</span><span data-on="2026-12-21">Dec 21</span></div></div>
+<div class="timeline-row"><p class="timeline-name">Design<small>data model and contracts</small></p><div class="track"><span class="period" data-from="2026-10-12" data-to="2026-10-19"></span></div><p class="figure">4 of 4</p><span class="state good">Done</span></div>
+<div class="timeline-row"><p class="timeline-name">Search and booking<small>member’s web app</small></p><div class="track"><span class="period" data-from="2026-10-19" data-to="2026-11-09"></span></div><p class="figure">12 of 12</p><span class="state good">Done</span></div>
+<div class="timeline-row"><p class="timeline-name">Calendar<small>librarian’s web app</small></p><div class="track"><span class="period" data-from="2026-11-02" data-to="2026-11-27"></span></div><p class="figure">10 of 10</p><span class="state good">Done</span></div>
+<div class="timeline-row"><p class="timeline-name">Door tablets<small>the stands are missing</small></p><div class="track"><span class="period open" data-from="2026-11-16" data-to="2026-12-28" data-done="71"></span></div><p class="figure">5 of 7</p><span class="state bad">Late</span></div>
+<div class="timeline-row"><p class="timeline-name">Notices<small>the mail account is missing</small></p><div class="track"><span class="period open" data-from="2026-11-23" data-to="2026-12-24" data-done="50"></span></div><p class="figure">2 of 4</p><span class="state warn">Waiting</span></div>
+<div class="timeline-row"><p class="timeline-name">Opening<small>three branches</small></p><div class="track"><span class="period open" data-from="2026-12-07" data-to="2027-01-04" data-done="56"></span></div><p class="figure">5 of 9</p><span class="state bad">Late</span></div>
+<div class="timeline-row"><p class="timeline-name">Use reports<small>optional, not contracted yet</small></p><div class="track">No date in the plan</div><p class="figure">0 of 4</p><span class="state">No date</span></div>
+<div class="timeline-mark goal" data-on="2026-12-14"><b>Planned opening</b></div>
+<div class="timeline-mark" data-on="2026-12-18"><b>Today</b></div>
+</div>
+<p class="legend"><i class="done"></i>done <i class="open"></i>open <i class="partial"></i>done part of an open term</p>
+
+<div class="heading-row"><h2>What stops progress</h2><span class="state warn">4 open, 2 with no date</span></div>
+<table><thead><tr><th>What is missing</th><th>What it stops</th><th>Who answers</th><th>By</th></tr></thead><tbody>
+<tr><td><b>Mail account for the notices</b></td><td>Message of change, <code>ABC-58</code></td><td>Ana, with the library’s IT</td><td>December 21</td></tr>
+<tr><td><b>Stands of the tablets</b></td><td>Installation in two branches, <code>ABC-66</code></td><td>Luis</td><td>December 28</td></tr>
+<tr><td><b>Text of the reminder</b></td><td>Reminder one hour before, <code>ABC-57</code></td><td>Ana</td><td><span class="state warn">No date</span></td></tr>
+<tr><td><b>Whether to contract the use reports</b></td><td>Use reports, 4 tasks</td><td>Ana</td><td><span class="state warn">No date</span></td></tr>
+</tbody></table>
+<p class="callout"><b>The opening can be split.</b> The main branch has its tablets and could open on December 28, a week before the other two. <b>Proposal:</b> confirm by December 21 whether the library prefers one opening or two.</p>
+
+<h2 class="new-page">The 4 tasks open for the opening</h2>
+<p>One is half done: the message of change, which only needs the mail account. Two of the other three can start today.</p>
+<div class="columns" data-cols="2">
+<section><p><span class="state good">Can start</span></p>
+<ul class="items">
+<li class="item"><span class="code">ABC-61</span><div><b>Load the rooms of the three branches</b><small>Name, size, equipment and photos.</small></div></li>
+<li class="item"><span class="code">ABC-64</span><div><b>Guide of one page per branch</b><small>How to book, check in and ask for help.</small></div></li>
+</ul></section>
+<section><p><span class="state warn">Waits for a decision</span></p>
+<ul class="items">
+<li class="item"><span class="code">ABC-58</span><div><b>Message when a booking changes</b><small>Written and tested, without the mail account.</small></div></li>
+<li class="item"><span class="code">ABC-66</span><div><b>Install the tablets in two branches</b><small>The stands arrive on December 28.</small></div></li>
+</ul></section>
+</div>
+<h2>The other 8 open tasks</h2>
+<div class="columns" data-cols="2">
+<section>
+<h3>Door tablets</h3>
+<ul class="items"><li class="item"><span class="code">ABC-49</span>State when the connection is lost</li><li class="item"><span class="code">ABC-52</span>Brightness by time of day</li></ul>
+<h3>Notices</h3>
+<ul class="items"><li class="item"><span class="code">ABC-57</span>Reminder one hour before</li><li class="item"><span class="code">ABC-59</span>Record of the notices sent</li></ul>
+<h3>Use reports</h3>
+<ul class="items"><li class="item"><span class="code">ABC-71</span>Hours booked and used by room</li><li class="item"><span class="code">ABC-72</span>Absences by type of member</li><li class="item"><span class="code">ABC-73</span>Export to a spreadsheet</li><li class="item"><span class="code">ABC-74</span>Who can see each report</li></ul>
+</section>
+<section class="callout"><h3>Tasks closed per week</h3>
+<div class="column-chart">
+<div data-value="5"><b>5</b>Nov 16</div><div data-value="6"><b>6</b>Nov 23</div><div data-value="3"><b>3</b>Nov 30</div><div class="warn" data-value="3"><b>3</b>Dec 7</div><div class="warn" data-value="2"><b>2</b>Dec 14</div>
+</div>
+<p class="note"><b>Projection:</b> the last two weeks, in amber, closed 5 tasks. At that pace the 4 of the opening end before January 4.</p></section>
+</div>
+<p class="sources"><b>Source:</b> board of the project, read on December 18, 2026. A canceled task does not count. Each finished bar goes from the first start to the last real close.</p>
