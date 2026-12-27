@@ -43,7 +43,7 @@ Draw them in the same pass as the annotations.
 - Group the rows in blocks by origin, each headed by its origin and its count, in this order, since the reader first needs what they must answer; leave out a block with no rows:
   1. still to decide, for a `proposed` rule, each row opening with its number in the accent color, from 1 in the order the rows are first drawn, so the user can point to one, such as «F-01 · 3». A number stays with its rule: when a rule is answered or cancelled the other rows keep theirs, and a rule added later takes the card's next unused number;
   2. assumptions;
-  3. decisions and 4. specification, only for the rules of a frame this work did not create, each row ending with its date or its source's own identifiers, such as `· R559, R610`, in a muted color;
+  3. decisions and 4. specification, only for the rules that «Which rules go on the canvas» keeps off a frame, each row ending with its date or its source's own identifiers, such as `· R559, R610`, in a muted color;
   5. cancelled, for a rule «After the design stage» cancels, each row ending with the date, the source that cancelled it and the reason.
 - Write each row as one paragraph that opens, in bold, with the element of the frame it governs, or the screen when it governs no single element, then the rule in one or two sentences of plain words, never a decision ID alone. A row of a state or a crop opens with that state's name before its element, such as `**Edit · Price:**`, and a rule that holds only on the 440 px frames with «on mobile», such as `**On mobile · Actions column:**`; each keeps its prefix when its row is rewritten or cancelled.
 - Put on a card no rule of another screen. A `proposed` or `assumption` rule whose line names several screens is a row of the first named screen's card only, so its number stays one.
@@ -57,7 +57,7 @@ When a run of the stage changes a page, to draw, correct or regroup, and a card 
 
 ## When the user answers a rule
 
-At step 7, in the same turn the record's line becomes `approved`, remove that rule's row from the card and write it as an annotation on each screen its line names, with the answer as its text and the date, as «Write the annotations» sets; a rule of a frame this work did not create moves to the card's decisions block instead. When the answer replaces a rule the canvas shows as stated, correct it as «After the design stage» sets. When step 7 removes the alternatives not chosen, remove their cards and `card:` lines with them.
+At step 7, in the same turn the record's line becomes `approved`, remove that rule's row from the card and write it as an annotation on each screen its line names, with the answer as its text and the date, as «Write the annotations» sets; a rule that «Which rules go on the canvas» keeps off a frame moves to the card's decisions block instead. Remove a card this leaves with no row, and its `card:` line. When the answer replaces a rule the canvas shows as stated, correct it as «After the design stage» sets. When step 7 removes the alternatives not chosen, remove their cards and `card:` lines with them.
 
 ## After the design stage
 

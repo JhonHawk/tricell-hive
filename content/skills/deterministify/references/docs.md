@@ -25,4 +25,4 @@ For each statement, record:
 
 A document that contradicts itself, or that existing code cannot follow, is no reason to ask: take the reading that its examples and the existing code support. A statement in one document and its exception in another do not contradict each other: encode the exception. Two convertible statements that no code can follow at once do: hold the pair for step 4.
 
-Done when every statement of every source is enforced and proven, convertible, skipped, or held.
+Done when every statement of every source is enforced and marked for that check, convertible, skipped, or held.
