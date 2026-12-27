@@ -540,9 +540,10 @@ raise the minor or the patch version.
   `(★)`, the card is sent back to the agent with how to fix it before you see it.
   Run `hive update` and restart open sessions. Grok runs the same entry for its
   `ask_user_question`; that it denies there is not measured yet.
-- `create-report` prints a quote, a short commercial proposal, a status report
-  or a delivery report as a PDF laid out for its type. It asks in one round for
-  what is missing, and writes no PDF while a check of the printed result fails.
+- `create-report` prints a quote, a short commercial proposal, a status or
+  delivery report, an architecture document or an audit report as a PDF laid out
+  for its type. It asks in one round for what is missing, and writes no PDF while
+  a check of the printed result fails.
   You get the PDF, its content file, a message to send with it and the figures,
   codes and dates of the sources that it leaves out. It uses a Chromium-family
   browser already installed (131 or later for the page footer) and installs
