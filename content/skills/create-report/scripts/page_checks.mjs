@@ -286,21 +286,23 @@ function lostOnCover(image, least) {
       && printed[at].some((value, channel) => Math.abs(value - (printed[one][channel] + printed[other][channel]) / 2) > BEND);
   });
   const alike = (one, other) => printed[one].every((value, channel) => Math.abs(value - printed[other][channel]) <= SAME_COLOR);
-  const walk = (ground, may) => {
+  const reach = Array.from({ length: 2 * BEND_REACH + 1 }, (_, step) => step - BEND_REACH);
+  const clear = (ground) => {
     for (const at of ground) {  // it grows while it is walked
-      for (const next of lostAround(at)) if (may(next) && alike(next, at) && lost.delete(next)) ground.push(next);
+      for (const next of lostAround(at)) if (!bends(next) && alike(next, at) && lost.delete(next)) ground.push(next);
+    }
+    // The walk ends BEND_REACH pixels before what is drawn, and what has the color of the ground up to there is ground too.
+    for (const at of [...ground]) for (const down of reach) for (const across of reach) {
+      const near = away(at, across, down);
+      if (lost.has(near) && alike(near, at) && lost.delete(near)) ground.push(near);
     }
     return ground;
   };
-  const ground = walk(edges.slice(1).flat(), (next) => !bends(next));
-  // The walk ends BEND_REACH pixels before what is drawn, and what has the color of the ground up to there is ground too.
-  const reach = Array.from({ length: 2 * BEND_REACH + 1 }, (_, step) => step - BEND_REACH);
-  const before = ground.flatMap((at) => reach.flatMap((down) => reach.map((across) => away(at, across, down)))
-    .filter((near) => lost.has(near) && alike(near, at) && lost.delete(near)));
-  // A gradient changes pace at each of its stops too, but what follows one reaches the edge of the tile.
-  const open = new Set([...lost].filter((at) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([across, down]) => !printed[away(at, across, down)])));
-  for (const at of open) for (const next of lostAround(at)) open.add(next);
-  walk([...ground, ...before], (next) => open.has(next));
+  // A gradient changes pace at each of its stops too. What follows one reaches the edge of the tile, so it is walked from there.
+  const beyond = new Set(clear(edges.slice(1).flat()));
+  for (const at of beyond) for (const next of lostAround(at)) if (alike(next, at)) beyond.add(next);
+  const rim = (at) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([across, down]) => !printed[away(at, across, down)]);
+  clear([...beyond].filter((at) => rim(at) && !bends(at) && lost.delete(at)));
   return drawn.size ? Math.round(100 * columns(lost).size / drawn.size) : 100;
 }
 

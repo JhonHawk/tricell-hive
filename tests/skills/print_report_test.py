@@ -1604,8 +1604,8 @@ class MeasuredDefects(Program):
         icon, name, inside = "M0 0h3v3H0z", "M4 0h1v3H4z M6 0h1v3H6z M8 0h1v3H8z", "M1 1h1v1H1z"
         down = "<linearGradient id='down' gradientTransform='rotate(90)'><stop stop-color='#0a0a1a'/><stop offset='1' stop-color='#1c1c80'/></linearGradient>"
         back = "<linearGradient id='back' x2='.25' spreadMethod='reflect'><stop/><stop offset='1' stop-color='#404040'/></linearGradient>"
-        # A white square and six strokes in dark gray on a black tile. The browser draws it smaller, which softens the edges.
-        pixels = png([b"".join(bytes(3 * [255 if 40 <= x < 160 else 17 if x >= 240 and x % 88 < 20 else 0] if 50 <= y < 150 else 3 * [0]) for x in range(800)) for y in range(200)])
+        # A white square and six strokes in dark gray on a tile. The browser draws it smaller, which softens the edges.
+        named = lambda tile: png([b"".join(bytes(3 * [tile(x) if not 50 <= y < 150 else 255 if 40 <= x < 160 else 17 if x >= 240 and x % 88 < 20 else tile(x)]) for x in range(800)) for y in range(200)])
         file = lambda name, data: {"XDG_CONFIG_HOME": self.config(colors={"deep": "#1f2a37"}, logos={"onDark": name}, files={name: data})}
         results = self.side_by_side({
             "neutral": (text, SCRIPT, colors("#1f2a37")), "red": (text, SCRIPT, colors("#8a1f1f")), "amber": (text, SCRIPT, colors("#7a4a00")),
@@ -1620,7 +1620,8 @@ class MeasuredDefects(Program):
             "tile that fades": (symbol, SCRIPT, logo(("url(#fade)", whole), ("#ffffff", inside))),
             "tile that fades down": (symbol, SCRIPT, file("logo.svg", SVG % ("9 3", "%s<path fill='url(#down)' d='%s'/><path fill='#ffffff' d='%s'/>" % (down, whole, inside)))),
             "tile that fades and back": (symbol, SCRIPT, file("logo.svg", SVG % ("9 3", "%s<path fill='url(#back)' d='%s'/><path fill='#ffffff' d='%s'/>" % (back, whole, inside)))),
-            "soft name on a black tile": (symbol, SCRIPT, file("logo.png", pixels)),
+            "soft name on a black tile": (symbol, SCRIPT, file("logo.png", named(lambda x: 0))),
+            "soft name on a tile that fades and back": (symbol, SCRIPT, file("logo.png", named(lambda x: round(64 * (1 - abs(x % 400 / 200 - 1)))))),
             "black name on a tile": (symbol, SCRIPT, logo(("#1f2a37", whole), ("#ffffff", inside), ("#111111", name.replace("0h1v3", "1h1v1")))),
             "violet icon beside a white name": (symbol, SCRIPT, logo(("#6d28d9", icon), ("#ffffff", name))),
             "name of the color of the cover": (symbol, SCRIPT, logo(("#f28c28", icon), ("#1f2a37", name))),
@@ -1637,6 +1638,7 @@ class MeasuredDefects(Program):
                            ("dark logo", "logo, allowed: every part of it at 2:1 or more against the cover, or on one that is"), ("name of the color of the cover", "50 % of its width cannot be seen on the cover"),
                            ("black name", "50 % of its width cannot be seen on the cover"), ("black name on a tile", "35 % of its width cannot be seen on the cover"),
                            ("soft name on a black tile", "of its width cannot be seen on the cover"),
+                           ("soft name on a tile that fades and back", "of its width cannot be seen on the cover"),
                            ("symbol of the color of the cover", "100 % of its width cannot be seen on the cover")):
             with self.subTest(name):
                 self.assertEqual(results[name].returncode, 5, results[name].stderr)
