@@ -998,6 +998,11 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertEqual(item["action"], "keep")
             self.assertIn(".env (main checkout link into the worktree)", item["reason"])
             self.assertNotIn("node_modules", item["reason"])
+            (self.main_repo / "api").mkdir()
+            (self.main_repo / "api" / ".env").write_text("API=1\n")
+            _, item = self.plan_for(mod, "feat/links", head)
+            self.assertIn(".env (main checkout link into the worktree)", item["reason"], "also with nothing to rescue")
+            shutil.rmtree(self.main_repo / "api")
             (self.main_repo / ".env").unlink()
             (self.main_repo / ".env").write_text("PORT=3000\n")
             (wt / "api" / ".env").unlink()
@@ -1088,6 +1093,8 @@ class CleanupBranchesTests(unittest.TestCase):
                 if reason:
                     self.assertIn(reason, item["reason"])
                     self.assertEqual(mod.safe_blocker(item["reason"]), "worktree_in_use")
+        busy, reason = mod.worktree_has_active_path(str(wt), 0, "", (1, None))
+        self.assertEqual((busy, mod.safe_blocker(reason)), (True, "worktree_unverified"), "mounts that docker does not say")
 
     def test_container_mounts_read_docker_desktop_and_bind_volumes(self):
         mod = load_module()
@@ -1101,8 +1108,11 @@ desktop = args[:2] == ["--context", "desktop-linux"]
 args = args[2:] if desktop else args
 if mode == "fail" or (desktop and mode == "no-desktop"):
     sys.exit(1)
-if desktop and mode == "garbage" and args[0] == "inspect":
+if args[0] == "inspect" and mode == ("garbage" if desktop else "unread"):
     print("not json"); sys.exit(0)
+if mode == "gone" and not desktop and args[0] == "ps" and not os.path.exists(sys.argv[0] + ".listed"):
+    open(sys.argv[0] + ".listed", "w").close()
+    print("c2 gone"); sys.exit(0)
 if args == ["ps", "-aq"]:
     print("c1" if desktop else "c2")
 elif args == ["inspect", "c1"]:
@@ -1121,7 +1131,9 @@ else:
         cases = {
             "": (0, sorted([("db", "/w/a\tb/initdb"), ("db", "/w/data"), engine])),
             "no-desktop": (1, [engine]),
-            "garbage": (1, [engine]),
+            "garbage": (1, None),
+            "unread": (1, None),
+            "gone": (0, sorted([("db", "/w/a\tb/initdb"), ("db", "/w/data"), engine])),
             "fail": (1, []),
         }
         for mode, expected in cases.items():
