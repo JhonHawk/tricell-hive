@@ -13,7 +13,7 @@ A rule is **stated** when the request, the ticket (description, criteria or comm
 In any flow, use the [rule record](business-record.md) in the same turn a decision or assumption adds, replaces or cancels a rule:
 
 - Record a new user decision absent from the sources or replacing a stated or recorded rule as `approved`. Follow the record's replacement procedure.
-- Apply [what to ask](../messages/questions.md#what-to-ask). When the main thread may decide, record `assumption` and list it until the user decides. Otherwise ask a [decision](../messages/questions.md#format). On an approved route use [when to stop](../build/background-wait.md#when-to-stop).
+- For an undecided rule, follow [what to ask and list](../messages/questions.md#what-to-ask) and, on an approved route, [when to stop](../build/background-wait.md#when-to-stop). Record a choice made without asking as `assumption`. Ask any required [decision](../messages/questions.md#format).
 - A child reports a rule it had to assume: check it against the sources, record it the same way and state it. A child never writes the record, the ticket or the design file; the brief of a child that builds or draws asks it to report each such rule.
 - A flow starts after research: write as `approved` each rule the user decided in research that no source states. Research itself writes no record and no ticket.
 

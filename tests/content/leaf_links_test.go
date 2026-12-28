@@ -387,18 +387,24 @@ func publicationProblem(body string) string {
 	trees := regexp.MustCompile(`\btrees?\b`)
 	revision := regexp.MustCompile(`\b(?:commit|revision|sha)\b`)
 	directive := regexp.MustCompile(`(?:^|[-,] | and )(?:include|provide|give|show|supply|cite|publish|record|state|share|with)\b`)
-	reproduce := regexp.MustCompile(`\b(?:reproduc|regenerat|recreat|(?:rerun|repeat) (?:it|them|the (?:check|count|measurement|calculation)))`)
-	conflict := regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|not|without|may|can wait|after publication)\b`)
+	const action = `(?:reproduc|regenerat|recreat)es?|rerun|repeat`
+	const target = `it|them|(?:(?:each|the|these|those|that|this|both) )?(?:result|claim|figure|count|tree|check|measurement|calculation)s?`
+	reproduce := regexp.MustCompile(`\b(?:` + action + `) (?:` + target + `)\b`)
+	negative := regexp.MustCompile(`\b(?:not|without)\b`)
+	exception := regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|may|not required|only (?:for|in|on|when|if)|on request|if requested|can wait|after publication)\b`)
+	negatedAction := regexp.MustCompile(`\bnot (?:` + action + `)\b`)
 	var checked, reproducible bool
 	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(".!?;", r) }) {
 		sentence = strings.TrimSpace(sentence)
-		hasCommand := strings.Contains(sentence, "command")
+		prefix, purpose, hasCommand := strings.Cut(sentence, "command")
 		hasClaim := counts.MatchString(sentence) && trees.MatchString(sentence)
-		if (hasCommand || hasClaim) && conflict.MatchString(sentence) {
+		if (hasCommand || hasClaim) && (negative.MatchString(prefix) || negatedAction.MatchString(purpose) || exception.MatchString(sentence)) {
 			return "remove the conflicting publication instruction"
 		}
 		checked = checked || hasClaim && claim.MatchString(sentence) && revision.MatchString(sentence)
-		reproducible = reproducible || hasCommand && directive.MatchString(sentence) && reproduce.MatchString(sentence)
+		if hasCommand && directive.MatchString(prefix) {
+			reproducible = reproducible || reproduce.MatchString(purpose) || strings.HasSuffix(prefix, "reproduction ")
+		}
 	}
 	if !checked {
 		return "verify each count or tree claim at the revision that carries it"
@@ -421,6 +427,18 @@ func TestPublicationRequiresReproducibleClaims(t *testing.T) {
 		{"reordered claims", "Confirm the tree and file count claims against the exact commit and provide an executable command readers can use to reproduce the figures.", true},
 		{"negated result", check + "Include a command that does not reproduce it.", false},
 		{"same clause", "Make each count or tree claim true at the commit that lands it, with the command that regenerates it.", true},
+		{"credentials unnecessary", check + "Include the command that reproduces the result without credentials.", true},
+		{"omitted output", check + "Include the command that reproduces it, not its output.", true},
+		{"named purpose", check + "Give readers the reproduction command.", true},
+		{"only the command", check + "Provide only the command to reproduce the claim.", true},
+		{"commit exception", check + "Provide a command to reproduce the result only for commits.", false},
+		{"on request", check + "Include the command that reproduces it only on request.", false},
+		{"conditional prefix", check + "Include, on request, the command that reproduces it.", false},
+		{"conditional suffix", check + "Include the command that reproduces it if requested.", false},
+		{"optional after command", check + reproduce + " For pull requests, the command is optional.", false},
+		{"permission to omit", check + reproduce + " For commits, the command may be omitted.", false},
+		{"waived requirement", check + reproduce + " The command is not required for a merge.", false},
+		{"unrelated object", check + "Include the command that reproduces the bug.", false},
 		{"one missing subject", "Verify each tree or tree claim at the commit. " + reproduce, false},
 		{"unrelated subject", "Verify each account or tree claim at the commit. " + reproduce, false},
 		{"unrelated repeat", check + "Include a command to repeat the login.", false},

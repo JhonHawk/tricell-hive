@@ -37,8 +37,8 @@ Before routing, apply the matching row and any file it links. Use [specialized e
 
 | Kind | Local work |
 | --- | --- |
-| `feature` | new behavior without a screen change, or a copy or field edit that leaves layout and interactions intact. Use `flow-deploy` for a requested promotion or when the route reaches an environment |
-| `ui-change` | a new screen or a change to its layout, presentation or interaction beyond the `feature` case. Check the [design offer](../ui/design-stage.md) before Plan or Build. Apply the screen checks to older plans too. Classify defects under `bugfix` |
+| `feature` | new behavior without a screen change, or an edit that keeps the screen's layout, such as a label or field change. Use `flow-deploy` for a requested promotion or when the route reaches an environment |
+| `ui-change` | a new screen or a change to an existing screen's layout. Check the [design offer](../ui/design-stage.md) before Plan or Build. Apply the screen checks to older plans too. Classify defects under `bugfix` |
 | `bugfix` | a defect to fix. If stored data changes or caused it, use `data-change`. A required restructuring is a separate `refactor` |
 | `infra-ci` | infrastructure, CI or tooling: use `flow-deploy` for deployment. Name the run of the changed pipeline as the place a criterion is observed, and read [infrastructure naming](infra-naming.md) before choosing or creating a resource or repository name, or when infrastructure code generates it |
 | `refactor` | restructuring that keeps behavior: [playbook](../../hive-mode/playbooks/refactor.md) |
