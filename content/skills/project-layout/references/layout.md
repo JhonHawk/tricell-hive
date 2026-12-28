@@ -52,7 +52,7 @@ Keep source plans, user-selected output, unique evidence of work not yet integra
 
 ## Retain evidence
 
-Verification material serves the review of its work. Keep it unversioned in the work's `workspace/` folder while the work is open; once the work is integrated, its pull request body (each acceptance criterion with its evidence) or its ticket's attachment list is the record that replaces it, or the final report when it has neither. A capture is replaced when its uploaded URL is in the merged body, read again at the close with `gh pr view <n> --json body`, as [pull request captures](../../git-workflow/references/pr-captures.md#read-back) sets, or in the attachment list; keep every other capture.
+Verification material serves the review of its work. Keep it unversioned in the work's `workspace/` folder while the work is open; once the work is integrated, its pull request body (each acceptance criterion with its evidence) or its ticket's attachment list is the record that replaces it, or the final report when it has neither. A capture is replaced when its uploaded URL is in the merged body, verified against the PR state and references on resume and at close, as [pull request captures](../../git-workflow/references/pr-captures.md#read-back) sets, or in the attachment list; keep every other capture.
 
 Promote a conclusion from that material, as project-layout's [inventory](inventory.md#promote-a-conclusion) sets, only when it is one of these, since later work reuses only these:
 

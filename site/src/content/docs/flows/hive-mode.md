@@ -37,7 +37,7 @@ After it plays your request back, the agent classifies the work by kind. Six kin
 - Create design, Plan, Build, Verify, Close and Deploy remain commands. A playbook orders the stages and adds steps for that kind of work. For example, `perf` asks for a baseline and a threshold before the first change.
 - A playbook never picks your delivery mode: each stop, push, pull request, merge and promotion it names happens under the delivery mode in force.
 - Changing playbook in the middle of the work, such as an investigation that confirms a defect you want fixed, is an explicit handoff that the agent states in one line as a change of scope, never a silent jump.
-- The chosen playbook is recorded in the `Playbook` field of the plan file's header table, or in a `- Playbook:` line of the current checkpoint when there is no plan file, so each later stage reads it from there.
+- Later stages find the selected playbook in the conversation, the short record or the plan file's `Playbook` field.
 
 ## What it asks you
 

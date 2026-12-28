@@ -215,7 +215,11 @@ class ChangeCheckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = self.run_check(self.folder(tmp, tasks=evidence))
             self.assertEqual(result.returncode, 0, result.stdout)
-        for bad in ("- Rules:", "- Rules: hive-core/build/checks.md", "- Rules: stage.md", "- Rules: flow-build/stage.md · extra:", "- Principles:", "- Principles: none, tests", "- Principles: Tests"):
+        for bad in (
+            "- Rules:", "- Rules: hive-core/build/checks.md", "- Rules: stage.md",
+            "- Rules: flow-build/stage.md · extra:", "- Rules: extra: tests",
+            "- Principles:", "- Principles: none, tests", "- Principles: Tests",
+        ):
             with tempfile.TemporaryDirectory() as tmp:
                 result = self.run_check(self.folder(tmp, tasks=with_lines(bad)))
                 self.assertEqual(result.returncode, 1, bad)

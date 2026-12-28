@@ -36,6 +36,9 @@ var leafLinks = []leafLink{
 	{"hive-core/build/background-wait", "content/skills/hive-core/git/merge-gate.md"},
 	{"hive-core/build/background-wait", "content/skills/flow-deploy/SKILL.md"},
 	{"hive-core/build/background-wait", "content/skills/unattended-delegation/SKILL.md"},
+	{"hive-core/messages/reasons-and-blockers", "content/skills/hive-core/plan/checkpoint/resume.md"},
+	{"git-workflow/references/pr-captures", "content/skills/hive-core/plan/checkpoint/resume.md"},
+	{"hive-core/plan/checkpoint/resume", "content/skills/hive-core/ui/before-captures.md"},
 }
 
 func linkProblems(root string, links []leafLink) []string {
@@ -300,22 +303,22 @@ func TestLeavesAreLinkedByDestination(t *testing.T) {
 	}
 }
 
-func entryProblems(root string, flow string, before string, required ...string) []string {
-	from := filepath.Join(root, "content", "skills", flow, "SKILL.md")
+func entryProblems(root, guide, before string, required ...string) []string {
+	from := filepath.Join(root, "content", "skills", guide)
 	data, err := os.ReadFile(from)
 	if err != nil {
 		return []string{err.Error()}
 	}
 	prefix, _, found := strings.Cut(string(data), "\n## "+before+"\n")
 	if !found {
-		return []string{fmt.Sprintf("%s: missing action %q", flow, before)}
+		return []string{fmt.Sprintf("%s: missing action %q", guide, before)}
 	}
 	links := linkedDestinations(root, from, prefix)
 	var problems []string
 	for _, leaf := range required {
 		want := filepath.Join(root, "content", "skills", coreSkillName, leaf+".md")
 		if !links[want] {
-			problems = append(problems, fmt.Sprintf("%s: link %s before %s", flow, leaf, before))
+			problems = append(problems, fmt.Sprintf("%s: link %s before %s", guide, leaf, before))
 		}
 	}
 	return problems
@@ -323,16 +326,17 @@ func entryProblems(root string, flow string, before string, required ...string) 
 
 func TestDirectEntryGuards(t *testing.T) {
 	for _, scope := range []struct {
-		flow, before string
-		leaves       []string
+		guide, before string
+		leaves        []string
 	}{
-		{"flow-build", "Start the build", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries"}},
-		{"flow-verify", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "plan/checkpoint"}},
-		{"flow-verify", "Reviews and validation", []string{"build/verification-floor", "review/no-comments", "review/suppression-review"}},
-		{"git-workflow", "Publication", []string{"git/foreign-commits", "git/git-commit", "build/prose"}},
-		{"flow-plan", "Approaches", []string{"plan/scope-changes", "plan/external-effects"}},
+		{"flow-build/SKILL.md", "Start the build", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries", "plan/checkpoint"}},
+		{"flow-verify/SKILL.md", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "plan/checkpoint"}},
+		{"flow-verify/SKILL.md", "Reviews and validation", []string{"build/verification-floor", "review/no-comments", "review/suppression-review"}},
+		{"git-workflow/SKILL.md", "Publication", []string{"git/foreign-commits", "git/git-commit", "build/prose"}},
+		{"git-workflow/references/pr-captures.md", "Upload and edit", []string{"plan/checkpoint/resume"}},
+		{"flow-plan/SKILL.md", "Approaches", []string{"plan/scope-changes", "plan/external-effects"}},
 	} {
-		for _, problem := range entryProblems("../..", scope.flow, scope.before, scope.leaves...) {
+		for _, problem := range entryProblems("../..", scope.guide, scope.before, scope.leaves...) {
 			t.Error(problem)
 		}
 	}
@@ -355,7 +359,7 @@ func TestEntryChecksThePointOfUse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFile(t, filepath.Join(root, "content", "skills", "flow", "SKILL.md"), tc.before+"\n## "+step+"\n"+tc.after)
-			if got := entryProblems(root, "flow", step, leaf); (len(got) == 0) != tc.want {
+			if got := entryProblems(root, "flow/SKILL.md", step, leaf); (len(got) == 0) != tc.want {
 				t.Errorf("entry problems: %v, want reachable %v", got, tc.want)
 			}
 		})

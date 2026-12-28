@@ -71,6 +71,6 @@ Write the plan file, at the path [plan record](../hive-core/plan/plan-record.md)
 - there are multiple deliveries or repositories, or a handoff cannot capture the required order and recovery steps;
 - the work involves designing a risky change (global «Proportionality»), including decisions on access or data recovery. Retain the file after choosing the approach because a risky design needs review even for one person in one session.
 
-Otherwise keep the plan in the conversation. Write the file if a condition later applies. For continuity alone or checkpoint transfer, proceed as [resume](../hive-core/plan/checkpoint/resume.md) sets.
+Otherwise keep the plan in the conversation. Write the file if a condition later applies. For continuity alone use [checkpoint](../hive-core/plan/checkpoint.md).
 
 Reply: the summary and the ending [plan handoff](references/plan-handoff.md) sets, the next-step block or the continuation into `flow-build`.

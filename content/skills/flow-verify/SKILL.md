@@ -11,7 +11,7 @@ For explicit E2E work, read [coordination](../flow-build/references/e2e-coordina
 
 Enter with a built candidate: commits, or the working tree under `hold`. Without one, say what is missing and return the work to `flow-build`. A walkthrough or demo the user asks for, with or without a candidate, follows only [walkthrough](../hive-core/ui/walkthrough.md), on what is already built, and none of the steps below.
 
-At repository entry read the [checkpoint](../hive-core/plan/checkpoint.md). Read the [playbook](../hive-core/plan/proportionality.md#playbook) from the plan header or current checkpoint. If absent, identify it from the candidate and request. Apply its row and file if any.
+At entry follow [checkpoint](../hive-core/plan/checkpoint.md). Read the recorded [playbook](../hive-core/plan/proportionality.md#playbook). If absent, identify it from the candidate and request. Apply its row and file if any.
 
 Compare the candidate and prerequisites with the agreed work before the walk or review. For any change follow [scope changes](../hive-core/plan/scope-changes.md). Identify [external effects](../hive-core/plan/external-effects.md) before setup and verify [shared resources](../hive-core/build/checks.md#shared-resources) at use. Read [test accounts](../hive-core/local/test-accounts.md) before signing in or using existing records.
 
@@ -24,7 +24,7 @@ Compare the candidate and prerequisites with the agreed work before the walk or 
    4. Check each `AC<n>` by its observation, in the place its `Observed in:` names when it names one, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets. Report deployment criteria as unverified until the deployment's functional walk.
    5. Open each changed screen as the user would. One that shows a sign-in page, an error or an empty list is a setup failure to fix, not evidence, and neither is a capture taken before the last change it should show.
    6. During this walk, capture the screens and states that [UI verification](../hive-core/ui/ui-verification.md) sets, filling its coverage block; those are the walkthrough's captures.
-   7. When the work has an approved example ([create-design](../create-design/SKILL.md)), recorded in the plan's `UI` section or, without a plan file, in its checkpoint file, compare the capture of each region it shows against the example's frame image. Read the frame again from its recorded location and node when the image is not on disk, and report the comparison as not run when it cannot be read.
+   7. When the work has an approved example ([create-design](../create-design/SKILL.md)), recorded in the plan's `UI` section or the short record, compare the capture of each region it shows against the example's frame image. Read the frame again from its recorded location and node when the image is not on disk, and report the comparison as not run when it cannot be read.
       In that comparison, a region, component, action placement or order that differs is a UI defect the change introduced, at least P2. Rendering variance between the design tool and the built screen is not one, and neither is what the plan records as decided otherwise or a correction the user asked for after approving the example.
 
 ## Reviews and validation

@@ -1,6 +1,6 @@
 # Pull request captures
 
-Read at [git-workflow](../SKILL.md) step 6 when the verification walk produced captures, and again before editing the body of a pull request that holds them. The images go to the pull request, never to a commit, so they neither fill the repository nor stay behind in the work's folder once the merged body holds them.
+Read at [git-workflow](../SKILL.md) step 6 when the verification walk produced captures, on resume and at close for a PR with captures, and before editing its body. The images go to the pull request, never to a commit, so they neither fill the repository nor stay behind in the work's folder once the merged body holds them.
 
 ## Where they may go
 
@@ -23,6 +23,8 @@ Put one table per changed screen in the body, after the acceptance criteria. Eac
 
 When a side is missing, its cell says why: `New screen`, or `No before capture` with the reason. When the before capture used other data than the verification, say so under the table.
 
+Before each authorized creation or edit, record the [attempt](../../hive-core/plan/checkpoint/resume.md#attempts-and-resumption) with the repository, branch pair or PR number and each capture's file and table position. Keep the originals.
+
 ## Upload and edit
 
 - Write the body file in the work's `workspace/YYYY-MM-DD-<work>/` folder and reference each image by its path relative to that folder, since `gh` resolves a body file's paths from its own directory. Pass each image to `--attach` by its absolute path, since `--attach` resolves from the working directory, up to 50 per command: `gh pr create --body-file <file> --attach <absolute path> …`. `gh` uploads each one and rewrites its reference to the uploaded URL. Never stage an image.
@@ -31,4 +33,6 @@ When a side is missing, its cell says why: `New screen`, or `No before capture` 
 
 ## Read back
 
-After each create or edit, read the body with `gh pr view <n> --json body` and check that every image reference is a URL on the repository's GitHub host, such as `https://github.com/user-attachments/assets/…` on github.com, and that no local path remains. Record which captures have a read-back URL as one `--check` line of the checkpoint, which later checkpoint writes keep. At the close, read the merged body again: a capture whose URL is still in it, or whose attachment the ticket's attachment list shows, counts as replaced, as [layout](../../project-layout/references/layout.md#retain-evidence) sets.
+After each create or edit, including a partial upload, read the body with `gh pr view <n> --json body`. Match each expected capture to its uploaded URL in the right cell on the repository's GitHub host. Confirm no local path remains. Save each verified URL, capture identity, PR and attempt ID as [evidence](../../hive-core/plan/checkpoint/resume.md#saving-evidence). A missing, wrong or unconfirmed reference stays pending with its original. If the command outcome is unclear, reconcile the existing PR and uploads before retrying.
+
+On resume and again at close, check `gh pr view <n> --json state,mergedAt,body`. Compare the exact references in the published body. An open PR, an unmerged close or an uncertain state leaves the originals pending. Only the URL still present in the merged body, or the independently verified ticket attachment, can replace its original under [retention](../../project-layout/references/layout.md#retain-evidence).

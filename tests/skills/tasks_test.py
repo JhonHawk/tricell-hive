@@ -187,6 +187,40 @@ class TasksScriptTest(unittest.TestCase):
             self.assertIn("- lint · pass · def5678", text)
             self.assertIn("Plan written.", text)
 
+    def test_handoff_keeps_upload_results_and_the_remaining_finding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scope = (
+                "## Effects\n\n- production · target: org-a · includes: promotion · warnings: none"
+                " · ceiling: 0 · tasks: T2 · answer: refused\n\n"
+            )
+            plan = self.folder(tmp, PLAN_MD.replace("## Tareas", scope + "## Tareas"))
+            attempt = "attempt upload-1: preview, screen.png"
+            receipt = "receipt upload-1: PR 1, screen.png, https://example.org/asset"
+            unknown = "attempt upload-2: preview, second.png, result unknown"
+            open_item = "H2: missing second image"
+            first = self.checkpoint(
+                plan, "build", "T2", "check uploads",
+                "--finding", "H1: check first image", "--finding", open_item,
+                "--check", attempt, "--check", unknown,
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertIn("- Open findings: H1: check first image; H2: missing second image", self.text(plan))
+
+            resolution = "H1 resolved by upload-1 read-back"
+            for stage in ("verify", "build"):
+                result = self.checkpoint(
+                    plan, stage, "T2", "retry operation",
+                    "--finding", open_item, "--check", receipt, "--check", resolution,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                current, evidence = self.text(plan).split("### Evidence\n")
+                self.assertIn(scope, current)
+                self.assertIn("- Next: retry operation\n", current)
+                self.assertIn("- Open findings: H2: missing second image\n", current)
+                for item in (attempt, unknown, receipt, resolution):
+                    self.assertEqual(evidence.splitlines().count("- " + item), 1, item)
+                self.assertNotIn("receipt upload-2", evidence)
+
     def test_checkpoint_keeps_the_worktree_until_a_new_one_is_given(self):
         with tempfile.TemporaryDirectory() as tmp:
             change = self.folder(tmp)
@@ -229,6 +263,13 @@ class TasksScriptTest(unittest.TestCase):
             self.assertTrue(marker)
             self.assertIn("- " + evidence + "\n", kept)
             self.assertIn("- " + source + "\n", kept)
+            invalid = self.checkpoint(plan, "verify", "T2", "review", "--rules", "extra: tests")
+            self.assertEqual(invalid.returncode, 2)
+            self.assertEqual(self.text(plan), text)
+            later = self.checkpoint(plan, "verify", "T2", "walk")
+            self.assertEqual(later.returncode, 0, later.stderr)
+            self.assertNotIn("- Rules:", self.text(plan))
+            self.assertEqual(self.text(plan).partition("### Evidence")[2], kept)
 
     def test_checkpoint_keeps_the_rules_line_until_a_new_one_is_given(self):
         with tempfile.TemporaryDirectory() as tmp:

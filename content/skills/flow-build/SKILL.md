@@ -7,7 +7,7 @@ description: Implement or resume authorized work with or without a plan. Exclude
 
 Read `stage.md` here at Build entry.
 
-Apply the [verification floor](../hive-core/build/verification-floor.md) in every mode. Write the [checkpoint](../hive-core/plan/checkpoint.md) at entry and after each task. Resume from it after compaction. Use its [playbook](../hive-core/plan/proportionality.md#playbook) or select one if missing.
+Apply the [verification floor](../hive-core/build/verification-floor.md) in every mode. Follow [checkpoint](../hive-core/plan/checkpoint.md) from entry. Use its [playbook](../hive-core/plan/proportionality.md#playbook) or select one if missing.
 
 For explicit E2E work, read [coordination](references/e2e-coordination.md) before dispatch, and [execution record](../flow-plan/references/execution-record.md) for its multiunit checkpoint. When adding or changing project verification commands or feature coverage, read [project verification](../hive-core/build/project-verification.md).
 
@@ -51,9 +51,8 @@ Before editing or operating, check dependencies. Reassess [scope changes](../hiv
    - for a repository candidate, continue into `flow-verify` as [same-turn continuations](../hive-core/messages/report-endings.md#same-turn-continuations) sets, with no next-step block: read its skill whole, then hand it the candidate and that evidence;
    - for a repository candidate, when the user asked to stop after build, end instead with the next-step block toward `flow-verify`; when they asked to skip verify, integrate as the delivery mode says and write the [delivery report](../hive-core/close/close-report.md#delivery);
    - for a mechanical change or [operation](../hive-core/plan/proportionality.md), complete the approved route if any, then give the [delivery report](../hive-core/close/close-report.md#delivery);
-   - when a principle read from the code principles changes a decision, record it in the checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, and at this step record `none` when no line holds one, so the line survives a compaction;
-   - carry that line into the [delivery report](../hive-core/close/close-report.md#delivery) when this flow owns delivery, or hand it to `flow-verify` otherwise.
+   - record principles that changed decisions or `none` in the current checkpoint and include them in the delivery report or handoff.
 
 Repair the local environment the work needs within its assigned resources, such as regenerating a client or relinking isolated dependencies. For seeding read [test accounts](../hive-core/local/test-accounts.md) first. Report the repair and record verified machine facts as [local record](../hive-core/local/local-record.md) sets. Before naming, writing or running a local script, read [local script](../hive-core/local/local-script.md).
 
-Between tasks, continue with the next tool call instead of ending the turn with a progress report; [when to stop](../hive-core/build/background-wait.md#when-to-stop) lists the only reasons to stop for the user. Record in the checkpoint each decision you take without asking, when you take it, and add no approval step of your own to the work.
+Between tasks continue with the next tool call. Record decisions taken without asking as they happen. Follow [when to stop](../hive-core/build/background-wait.md#when-to-stop) without adding approvals.

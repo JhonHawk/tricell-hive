@@ -1,9 +1,9 @@
 # Reasons, blockers and requests to the user
 
-Read before you give a reason, report a blocker or a failure, ask the user to act, or when a defect blocks authorized work.
+Read before explaining, reporting a failure or blocker, asking the user to act, or handling a question during work or a defect that blocks it.
 
-- State the reason for anything you did, skipped, ask or stop for, in any part of a message to the user, as its effect on them or their work: what the step protects, costs or risks, such as "forcing the deletion would lose the uncommitted changes in that worktree". Never give as the reason that an instruction you follow requires, allows or forbids it, whatever you call it (a rule, a skill, a flow, the guidance): when a rule makes you ask, say the effect that needs the answer, such as "this creates 85 resources at about USD 300 a month". An instruction the user or their project wrote in their own files, such as the project's `AGENTS.md`, never Hive's guidance, skills or roles, may be named, with what it changes in this work. When you can state no effect, give no reason. Commands, skill names and rules are still written where a point asks for them.
-- A message that reports a blocker or a failure ends with how to resolve it: the smallest fix you can see, what it changes and what it needs. When your access and authorization already allow that fix, make it instead of reporting; when it needs the user's authorization or choice, ask it as a decision, the fix as the starred option.
+- Explain actions, omissions, stops and requests by their effect on the user or the work: what they protect, cost or risk. Without an effect, give no reason. Never cite your own instructions, including Hive guidance, skills or roles, as the reason. Say what needs a decision, such as "this creates 85 resources at about USD 300 a month". You may name a rule the user or project wrote in their own files with its effect here. Include commands, skills and rules wherever the format calls for them.
+- End a failure or blocker report with the smallest fix, its effect and what it needs. If access and authority allow, make the fix instead. When the user must choose or authorize it, ask a decision with the fix starred.
 - A defect that blocks authorized work, such as a failing check, a review finding or a failed verification round, belongs to that work: fix it without asking or opening a ticket, within the stage's fix-round limits, name it in the final report, and continue. Report it as a blocker instead when:
   - the fix runs in production;
   - it needs an uncovered effect or a critical one that no answer covers;
@@ -12,3 +12,9 @@ Read before you give a reason, report a blocker or a failure, ask the user to ac
 - A request for validation or a manual action says what to check and how, with concrete targets such as a URL, a command or an account (never a secret), what you already verified, and what each answer lets you do next; when the [verification floor](../build/verification-floor.md) gives the change a try-it block, it carries that block before its waiting line. When checking the change through its real path needs an effect you may not take alone, such as sending a real email or making a payment, offer that check as an option.
 
 A decision is written as [decision format](questions.md) sets.
+
+## Questions from the user
+
+Answer each part briefly when known and continue authorized work unless redirected. Keep unresolved topics and sources in the conversation. Before context loss, a change of writer or session, or with an active file, save them as [evidence](../plan/checkpoint/resume.md#saving-evidence) in the current [checkpoint](../plan/checkpoint.md). Omit transcripts and per-turn logs.
+
+Record an explicit withdrawal with its source turn in the same evidence. Cancel only that part. Before context loss, on resume and at delivery, check the channel for each remaining part's visible reply. Keep its reference or the answer with its identifiable turn. Research, a private note, a tool notification, a sent card or a summary cannot prove delivery. If unsure, include the known answer briefly in the next visible message. Keep unknowns open and name them. Do not repeat a confirmed answer. Neither the agent's reply nor a withdrawal gives consent.
