@@ -30,6 +30,8 @@ var leafLinks = []leafLink{
 	{"hive-core/build/form-validation", "content/skills/hive-core/ui/ui-plan.md"},
 	{"hive-core/build/form-validation", "content/agents/development/hive-build-code.md"},
 	{"flow-build/references/first-view", "content/skills/flow-build/SKILL.md"},
+	{"hive-core/ui/ui-example", "content/skills/flow-verify/SKILL.md"},
+	{"hive-core/ui/ui-example", "content/skills/hive-core/ui/design-stage.md"},
 	{"hive-core/build/background-wait", "content/skills/hive-core/build/checks.md"},
 	{"hive-core/build/background-wait", "content/skills/hive-core/delegation/child-brief.md"},
 	{"hive-core/build/background-wait", "content/skills/hive-core/messages/questions.md"},
@@ -142,6 +144,9 @@ func linkedDestinations(root, from, text string) map[string]bool {
 		resolved := resolveCitedTarget(filepath.Join(root, "content"), from, target)
 		if resolved != from {
 			links[resolved] = true
+			if _, section, ok := strings.Cut(strings.Trim(m[2], "<>"), "#"); ok && section != "" {
+				links[resolved+"#"+section] = true
+			}
 		}
 	}
 	return links
@@ -316,7 +321,11 @@ func entryProblems(root, guide, before string, required ...string) []string {
 	links := linkedDestinations(root, from, prefix)
 	var problems []string
 	for _, leaf := range required {
-		want := filepath.Join(root, "content", "skills", coreSkillName, leaf+".md")
+		name, section, _ := strings.Cut(leaf, "#")
+		want := filepath.Join(root, "content", "skills", coreSkillName, name+".md")
+		if section != "" {
+			want += "#" + section
+		}
 		if !links[want] {
 			problems = append(problems, fmt.Sprintf("%s: link %s before %s", guide, leaf, before))
 		}
@@ -335,6 +344,16 @@ func TestDirectEntryGuards(t *testing.T) {
 		{"git-workflow/SKILL.md", "Publication", []string{"git/foreign-commits", "git/git-commit", "build/prose"}},
 		{"git-workflow/references/pr-captures.md", "Upload and edit", []string{"plan/checkpoint/resume"}},
 		{"flow-plan/SKILL.md", "Approaches", []string{"plan/scope-changes", "plan/external-effects"}},
+		{"create-design/SKILL.md", "Repeat a pattern", []string{"../create-design/references/example-record", "../create-design/references/approval#choose", "../create-design/references/approval#record-the-approval"}},
+		{"create-design/references/approval.md", "Record the approval", []string{"ui/ui-example#coverage", "messages/questions#format"}},
+		{"flow-build/SKILL.md", "First view", []string{"ui/walkthrough#where-captures-go"}},
+		{"flow-verify/SKILL.md", "Acceptance walk", []string{"ui/walkthrough#where-captures-go"}},
+		{"hive-core/ui/viewer.md", "Publish captures", []string{"ui/walkthrough#where-captures-go", "plan/checkpoint/resume"}},
+		{"hive-core/ui/viewer-close.md", "Close and input hygiene", []string{"ui/walkthrough#where-captures-go"}},
+		{"swarm/SKILL.md", "Caps and end", []string{"ui/walkthrough#where-captures-go", "../git-workflow/references/pr-captures"}},
+		{"unattended-delegation/SKILL.md", "Decision log", []string{"ui/walkthrough#where-captures-go"}},
+		{"create-report/SKILL.md", "Printed documents", []string{"close/close-report#delivery"}},
+		{"hive-core/close/close-report.md", "Close report", []string{"ui/viewer-close#close-and-input-hygiene", "build/verification-floor#what-the-report-carries", "messages/reasons-and-blockers#questions-from-the-user"}},
 	} {
 		for _, problem := range entryProblems("../..", scope.guide, scope.before, scope.leaves...) {
 			t.Error(problem)
@@ -361,6 +380,9 @@ func TestEntryChecksThePointOfUse(t *testing.T) {
 			writeFile(t, filepath.Join(root, "content", "skills", "flow", "SKILL.md"), tc.before+"\n## "+step+"\n"+tc.after)
 			if got := entryProblems(root, "flow/SKILL.md", step, leaf); (len(got) == 0) != tc.want {
 				t.Errorf("entry problems: %v, want reachable %v", got, tc.want)
+			}
+			if got := entryProblems(root, "flow/SKILL.md", step, leaf+"#another-section"); len(got) == 0 {
+				t.Error("a link to the file alone satisfied a required section")
 			}
 		})
 	}

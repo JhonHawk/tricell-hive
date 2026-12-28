@@ -445,15 +445,14 @@ lists where each flow loops.
 - [Create design](https://hive.tricell.tech/flows/create-design/) ([skill](content/skills/create-design/SKILL.md)) is an optional
   stage between Hive mode and Plan for a new or recomposed screen: it draws one example
   as frames in the project's Figma file, following your existing screens, has a reviewer
-  agent check it, asks you to approve or correct the completed set once, and records
-  the approved examples that
-  Plan, Build and Verify compare against, with a rule card beside each frame for the
-  business rules it does not say. A work's business rules are written to its ticket
-  when you approve the example, when the build starts and at delivery. It draws alternatives only for a screen you
-  name. Applicable mobile frames are ready before approval; corrections return only
-  the affected screens for approval. Hive mode recommends it only when the host can
-  write to Figma. A web app is drawn at its desktop width plus 440 px when served on
-  mobile; an app that runs only on mobile is drawn once at 440 px. A yes to recording the
+  agent check it and waits for your approval before repeating a new layout.
+  You decide only what remains open after that. Plan, Build and Verify use the
+  approved region, state, platform and revision. Business rules have separate
+  decisions and cards. Hive writes rules to the ticket after phase approval, at
+  Build entry and at the ticket's completion point. You get alternatives only for
+  screens you name. Hive mode recommends this stage only when the host can write
+  to Figma. For web apps served on mobile, 440 px designs follow desktop approval.
+  A mobile-only app is drawn once at 440 px. A yes to recording the
   Figma file or library in `DESIGN.md` stays pending and the plan writes it. The same skill
   also corrects frames you name, reviews a design someone else drew (a Figma link or an
   image; a reviewer agent returns findings and a verdict, and nothing is drawn), and creates
@@ -520,10 +519,14 @@ Close this work item and clean up only the temporary resources it created.
 
 ### Review UI walkthroughs in one place
 
-The local viewer brings a shared work's research, plan, build, verification and
-delivery together in an ascending timeline. Several native sessions can
-contribute using their own identities and accepted producer IDs. Start and stop
-the service explicitly:
+Review captures inline in the host or follow the links to local files. To keep
+an iteration history, ask for the viewer. Hive also uses it when the project
+requires it or to continue the same active viewer work. A demo alone stays
+local. PR and ticket attachments have separate permissions.
+
+The local viewer groups published evidence by work. Several native sessions
+can contribute under their own identities after the lead accepts them.
+Start and stop the service explicitly:
 
 ```sh
 hive view start      # 127.0.0.1:4483, or a free port if that port is busy
@@ -533,14 +536,15 @@ hive view restart    # same port and access token: open tabs keep working
 hive view stop
 ```
 
-The viewer holds only UI captures and the iteration each belongs to. Build and
-Verify publish a batch of captures of one screen with one command, `hive view
-work capture --stage build|verify --view-title SCREEN --image FILE[:caption]`;
-it opens the work and stage when needed, links the current commit and numbers
-each later capture of the same title as `SCREEN · #N`, superseding the previous
-one. Plan and Hive mode publish nothing, and a flow without captures creates no
-work. A stable key and retained work ID keep two works separate within one
-native session; `work list` lists them with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
+For selected publications, Build and Verify send each batch with
+`hive view work capture --candidate COMMIT --branch BRANCH --base BASE --stage build|verify --view-title SCREEN --image FILE[:caption]`.
+Use a fresh `--key KEY --summary TEXT` to open a new work or `--work-id ID` to
+continue one. A matching key in another session does not select that work.
+Use the commit, branch and base of the captured build. Without `--candidate`,
+the CLI uses `HEAD` when you run the command. Keep captures without a matching
+commit local. A correction supersedes the earlier
+view as `SCREEN · #N` and keeps its history. Before images stay out of the
+viewer. Plan and Hive mode do not publish. `work list` lists works with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
 evidence and Markdown publication (`work open|sync|evidence|tasks|publish`) as
 advanced operations, described by `hive view work contract`.
 Everything the browser manages also has a command: `hive view work rename`,
@@ -548,11 +552,11 @@ Everything the browser manages also has a command: `hive view work rename`,
 join request, with a reason) and `delete` (with `--confirm` set to the work ID).
 They act as the local viewer, not as a producer, and an agent runs them only
 when you ask for that action on a named work.
-The agent passes no host or session identity, because the binary resolves it,
-and finishes a work with `work close` (or one `work sync` to leave it in review,
-paused or awaiting validation). With the viewer stopped, `capture` answers
-`queued` and the next command or hook run sends it in order. Nothing watches
-your files, and editing a checklist does not change live task status. Source
+The binary normally resolves the host and session. Explicit close uses
+`work close` (or `work sync` for review, pause or validation). With the
+viewer stopped, `capture` answers `queued`. The originating session's next
+applicable command or hook sends it in order once the viewer is running.
+Nothing watches your files. Editing a checklist does not change task status. Source
 files stay in the repository.
 
 #### Host hooks

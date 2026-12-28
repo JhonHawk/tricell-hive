@@ -7,7 +7,7 @@ description: "Verify a built candidate before it is accepted: current evidence f
 
 For a repository candidate read `stage-entry.md` here before the acceptance walk and `stage-exit.md` here before launching reviews or asking for validation, including reviews launched at entry.
 
-For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before accepting owner returns. Before the real-path walk of E2E work, or of a change that adds or changes a project verification command, read [project verification](../hive-core/build/project-verification.md). For a UI change, the primary producer publishes the walk's captures as [walkthrough](../hive-core/ui/walkthrough.md) sets, and reads [UI verification](../hive-core/ui/ui-verification.md) for the verification and capture scope.
+For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before accepting owner returns. Before the real-path walk of E2E work, or of a change that adds or changes a project verification command, read [project verification](../hive-core/build/project-verification.md). For UI changes follow [UI verification](../hive-core/ui/ui-verification.md) for scope and [walkthrough](../hive-core/ui/walkthrough.md#where-captures-go) before taking or showing captures.
 
 Enter with a built candidate: commits, or the working tree under `hold`. Without one, say what is missing and return the work to `flow-build`. A walkthrough or demo the user asks for, with or without a candidate, follows only [walkthrough](../hive-core/ui/walkthrough.md), on what is already built, and none of the steps below.
 
@@ -24,7 +24,7 @@ Compare the candidate and prerequisites with the agreed work before the walk or 
    4. Check each `AC<n>` by its observation, in the place its `Observed in:` names when it names one, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets. Report deployment criteria as unverified until the deployment's functional walk.
    5. Open each changed screen as the user would. One that shows a sign-in page, an error or an empty list is a setup failure to fix, not evidence, and neither is a capture taken before the last change it should show.
    6. During this walk, capture the screens and states that [UI verification](../hive-core/ui/ui-verification.md) sets, filling its coverage block; those are the walkthrough's captures.
-   7. When the work has an approved example ([create-design](../create-design/SKILL.md)), recorded in the plan's `UI` section or the short record, compare the capture of each region it shows against the example's frame image. Read the frame again from its recorded location and node when the image is not on disk, and report the comparison as not run when it cannot be read.
+   7. Compare each capture with the matching [approved example](../hive-core/ui/ui-example.md#coverage) in the plan or record, and uncovered parts with the agreed sketches. Recover a missing image only from its verified revision. Report a comparison you cannot make as not run. Check behavior independently.
       In that comparison, a region, component, action placement or order that differs is a UI defect the change introduced, at least P2. Rendering variance between the design tool and the built screen is not one, and neither is what the plan records as decided otherwise or a correction the user asked for after approving the example.
 
 ## Reviews and validation

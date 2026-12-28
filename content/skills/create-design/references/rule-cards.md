@@ -24,7 +24,7 @@ A screen with no card row gets no card. A `scope` rule has stopped its screens, 
 
 ## Write the annotations
 
-Write them after the first review's findings are fixed and its unsettled rules recorded, never before: the first reviewer must list the unsettled rules without seeing yours. For several screens, that review is the one of the whole set, not the earlier review of the first screen alone, which gets no annotations, no cards and no follow-up.
+Write them after the first review's findings are fixed and its unsettled rules recorded, never before: the first reviewer must list the unsettled rules without seeing yours. Work on the [current selection](approval.md#before-repeating-a-pattern), including a representative on its own. Add the same rule to later frames as they are drawn.
 
 - Use one annotation category for business rules, named in the session language, such as «Business rule»; create it in the file once, in orange, when it is missing.
 - Write one annotation per rule, in that category, on the node of the element it governs, such as a column, an action, a field or a button, or on the frame when it governs no single element. A layer inside a component instance takes no annotation: use the instance.
@@ -57,7 +57,7 @@ When a run of the stage changes a page, to draw, correct or regroup, and a card 
 
 ## When the user answers a rule
 
-In the same turn the record's line becomes `approved`, remove that rule's row from the card and write it as an annotation on each screen its line names, with the answer as its text and the date, as «Write the annotations» sets; a rule that «Which rules go on the canvas» keeps off a frame moves to the card's decisions block instead. Remove a card this leaves with no row, and its `card:` line. When the answer replaces a rule the canvas shows as stated, correct it as «After the design stage» sets. When removing the unchosen alternatives as part of approval, remove their cards and `card:` lines with them.
+In the same turn the record's line becomes `approved`, remove that rule's row from the card and write it as an annotation on each drawn screen its line names, with the answer as its text and the date, as «Write the annotations» sets; a rule that «Which rules go on the canvas» keeps off a frame moves to the card's decisions block instead. Remove a card this leaves with no row, and its `card:` line. When the answer replaces a rule the canvas shows as stated, correct it as «After the design stage» sets. When removing the unchosen alternatives as part of approval, remove their cards and `card:` lines with them.
 
 ## After the design stage
 

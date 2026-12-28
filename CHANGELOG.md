@@ -12,6 +12,12 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Review one representative design before repeating a new layout in Figma.
+  Wait for approval and reuse it only for the parts and revision shown.
+- Show captures inline or as local files. Use the viewer on request, when
+  required by the project or to continue the same active work. Report what
+  was verified and what remains, without printing a routine delivery PDF.
+
 - Resume reconstructible edits from the conversation and live state. Keep a
   local record when evidence could be lost. Recheck visible answers, active
   operations and uploaded captures before relying on a previous session.

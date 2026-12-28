@@ -5,7 +5,7 @@ Read before briefing a reviewing or verifying child. It also applies when a revi
 Give each reviewer only what it needs to judge the work:
 
 - the artifact: the diff, plan files, captures or operational evidence. A code review's diff leaves out the files `git diff -M --name-status` reports as `R100`, named in one line. A native review mechanism that accepts paths gets every changed path except those `R100` files, so added files and files renamed with changes are included;
-- the requirements it must meet: the request, the ticket's criteria and the acceptance criteria, the diff base's `## Skills` lines [child brief](child-brief.md) copies, or the current ones without a diff, and for a UX review the image of the approved example when the work has one;
+- the requirements it must meet: the request, the ticket's criteria and the acceptance criteria, the diff base's `## Skills` lines [child brief](child-brief.md) copies, or the current ones without a diff, and for a UX review the image and [coverage](../ui/ui-example.md#coverage) of any approved example;
 - the output of the checks already run, as their commands and results;
 - for a reviewer that signs in, the account rows and saved browser state paths of [child brief](child-brief.md), never a value.
 

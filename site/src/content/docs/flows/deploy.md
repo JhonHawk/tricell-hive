@@ -34,7 +34,7 @@ When a deployment fails because of a defect, the fix goes through [Build](/flows
 
 ## How it ends
 
-The agent reports the delivery with the observed identity, health and functional acceptance for each environment, each as met, failed, blocked or not run. It names the remaining actions and their owners. [Close](/flows/close/) runs when you explicitly ask to close the work. The steps and checks are in the [flow-deploy skill](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/SKILL.md) and its [deployment checks](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/references/deployment-checks.md).
+The agent reports the delivery with the observed identity, health and functional acceptance for each environment, each as met, failed, blocked or not run. It lists remaining actions with owners and blockers, or says none remain. It reports skipped checks separately. [Close](/flows/close/) runs when you explicitly ask to close the work. The steps and checks are in the [flow-deploy skill](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/SKILL.md) and its [deployment checks](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/references/deployment-checks.md).
 
 ## What it does not do
 
