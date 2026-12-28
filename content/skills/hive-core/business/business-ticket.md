@@ -4,7 +4,7 @@ Read before writing rules to a ticket.
 
 The main thread writes the record's rules to the work's ticket at three moments, without asking the user:
 
-1. when the user approves a design example, when [recording approval](../../create-design/SKILL.md#record-approval);
+1. at [recording approval](../../create-design/SKILL.md#record-approval) when the user approves the completed design phase. An intermediate pattern choice does not trigger this write.
 2. when the build starts, with the ticket's move to in progress, at [Build entry](../../flow-build/SKILL.md#start-the-build);
 3. when the work reaches the completion point [ticket state](../tracker/ticket-state.md) defines.
 

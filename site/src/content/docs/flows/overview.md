@@ -37,7 +37,7 @@ When you ask for something that would change work already open, the agent first 
 | Flow | Where it iterates | Where the work returns |
 | --- | --- | --- |
 | Hive mode | One open question per message, rounds of investigation, and, for a new or reorganized screen, a recommendation of the Create design stage in its next-step block | A clarification can lead to Build. [Planning conditions](/flows/plan/) apply even to complete requests. A design offer can come first |
-| Create design | The example redrawn after each correction you give | You approve each screen's example, which goes to Plan, or to Build when offered, as the screen's reference; a correction stays in the stage |
+| Create design | A reviewed example before the agent repeats a new layout | Approve or correct it, then decide only what remains open. The approved parts guide Plan or Build. |
 | Plan | Decision rounds and plan revisions | The plan is revised; a change of intent becomes a new change |
 | Build | Task by task toward a built candidate, with first-render questions for uncovered design choices or conflicting behavior; with an approved route, step by step until its end point | Returns to Plan if the changed scope requires it |
 | Verify | One round of fixes after your validation and the reviews | A correction can stay in Verify. Added work returns to Build or Plan according to the revised scope |

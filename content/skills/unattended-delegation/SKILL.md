@@ -27,7 +27,7 @@ For explicit E2E work, read [coordination](../flow-build/references/e2e-coordina
      - the open answers of step 4, which stay unauthorized;
      - a security review, which runs only when the user asked for it or accepted it;
      - skipping [flow-verify](../flow-verify/SKILL.md), which only the user's own message can do;
-     - the choice or the approval of a screen example, which stays unanswered and is reported as unresolved, as [create-design](../create-design/SKILL.md#unattended-delegation) sets.
+     - a pending choice or approval of a screen example. Follow [create-design](../create-design/references/special-cases.md#unattended-delegation) for dependent frames and unresolved decisions.
    - Research offers no proposals while active: the plan settles the UI.
    - While the delegation is active, capture and publish the first rendered view through [walkthrough](../hive-core/ui/walkthrough.md) without waiting for human validation; this replaces the visual acceptance question of [first view](../flow-build/references/first-view.md). If the design and plan conflict on behavior, record the question for the user, leave only the work that needs the answer pending and continue independent tasks. The evidence and review requirements still apply.
    - Follow [delegation](../hive-core/delegation/delegation.md) for children, [background waits](../hive-core/build/background-wait.md#background-waits) before watching jobs and [merge gate](../hive-core/git/merge-gate.md) for CI.

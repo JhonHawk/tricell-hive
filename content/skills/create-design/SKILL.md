@@ -38,9 +38,9 @@ Enter by the user's typed command, their choice of this stage in the next-step b
 
 ### Draw and record
 
-5. When this work's record already lists screens stopped by a `scope` rule, as after research settled it, write each such rule research settled as `approved <date>: <answer>` and draw only those screens; the others keep their status. Otherwise, draw the examples per screen that [design stage](../hive-core/ui/design-stage.md) sets, following its siblings and the recorded decisions. Read [draw](references/draw.md) before drawing: each frame's width, how states and variants are drawn, which validation frames a form gets, what you may change in the file, and how the main thread draws. Draw with the project's tokens and components, the real labels and data of realistic volume, on the page [draw](references/draw.md#what-the-stage-may-change-in-the-file) sets, grouped as [sections](references/sections.md) sets.
+5. Before drawing, apply [which frames to draw](references/approval.md#before-repeating-a-pattern) to the eligible screens. On return from research for a `scope` rule, write each rule research settled as `approved <date>: <answer>`. Resume only the screens it releases and preserve the other statuses. Within that selection, draw the examples per screen that [design stage](../hive-core/ui/design-stage.md) sets, following its siblings and the recorded decisions. Read [draw](references/draw.md) before drawing: each frame's width, how states and variants are drawn, which validation frames a form gets, what you may change in the file, and how the main thread draws. Draw with the project's tokens and components, the real labels and data of realistic volume, on the page [draw](references/draw.md#what-the-stage-may-change-in-the-file) sets, grouped as [sections](references/sections.md) sets.
 
-   - When the work has more than one screen, first draw, at its main width only, the one that uses the most inventory pieces. Record it, have it alone reviewed and that review reconciled as this step sets for the set, without annotations, cards or a follow-up, and give the user its location without asking or ending the turn. Then draw the others from its pieces; the 440 px frames wait for the mobile phase of [approval](references/approval.md#mobile-phase). The review below covers the whole set of the phase, that screen too.
+   - Work at the main width first. Use the [mobile phase](references/approval.md#mobile-phase) for the mobile copies of a web app.
    - As soon as the frames are drawn, before the review and before asking anything, read [example record](references/example-record.md) and follow it, in this order:
      - list the business rules, as [business rules](../hive-core/business/business-rules.md) defines them, that the frames show and step 2's sources leave unsettled, and record each as `proposed`, `assumption` or `scope` as [business record](../hive-core/business/business-record.md) sets (a `scope` rule stops the screens it shapes);
      - write the record in `examples.md`;
@@ -51,16 +51,20 @@ Enter by the user's typed command, their choice of this stage in the next-step b
 
 ### Choose examples
 
-6. Choose as [approval](references/approval.md) sets: finish drawing and reviewing every frame [draw](references/draw.md) sets, list screens stopped by a `scope` rule apart, and ask the approval of the completed set of the phase in course and, in the same round, each `proposed` rule as a decision of its own, once per convention whether to record it in `DESIGN.md`, and whether to record the file or the library.
+6. After independent review, follow [the approval round](references/approval.md#choose) for the selection, including a representative on its own. Wait for any required decisions.
 
 ### Record approval
 
-7. Record the approval in the turn the user answers, as [approval](references/approval.md#record-the-approval) sets: each rule's and approved screen's line, the answers about conventions, the file and the library, and the work's rules in its ticket, as [business rules ticket](../hive-core/business/business-ticket.md) sets; the alternatives not chosen are removed. A web app served on mobile continues, once the web set's approval is recorded, with the [mobile phase](references/approval.md#mobile-phase).
+7. [Record each answer](references/approval.md#record-the-approval) in the turn it arrives.
 
-### Close the stage
+## Repeat a pattern
+
+Apply [the decision to the next drawings](references/approval.md#before-repeating-a-pattern) before reusing any pieces. Run steps 5 to 7 for what remains. For a web app served on mobile, continue with the [mobile phase](references/approval.md#mobile-phase) once the web set is approved.
+
+## Close the stage
 
 8. Close the stage as [approval](references/approval.md#close-the-stage) sets: with a `scope` rule in the record, end toward [hive-mode](../hive-mode/SKILL.md) naming it; otherwise, once every screen and, for a web app served on mobile, its mobile frames are approved, end toward `flow-plan`. A request whose deliverable is the design is the instruction for these steps, and its target, not-done state and close follow [special cases](references/special-cases.md#a-request-for-the-design-itself).
 
 ## Unattended delegation
 
-While [unattended delegation](../unattended-delegation/SKILL.md) is active, ask none of the questions of steps 3 and 6, and follow [special cases](references/special-cases.md#unattended-delegation).
+While [unattended delegation](../unattended-delegation/SKILL.md) is active, replace the questions and wait in steps 3 and 6 with [special cases](references/special-cases.md#unattended-delegation).

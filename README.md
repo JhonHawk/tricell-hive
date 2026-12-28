@@ -445,15 +445,14 @@ lists where each flow loops.
 - [Create design](https://hive.tricell.tech/flows/create-design/) ([skill](content/skills/create-design/SKILL.md)) is an optional
   stage between Hive mode and Plan for a new or recomposed screen: it draws one example
   as frames in the project's Figma file, following your existing screens, has a reviewer
-  agent check it, asks you to approve or correct the completed set once, and records
-  the approved examples that
-  Plan, Build and Verify compare against, with a rule card beside each frame for the
-  business rules it does not say. A work's business rules are written to its ticket
-  when you approve the example, when the build starts and at delivery. It draws alternatives only for a screen you
-  name. Applicable mobile frames are ready before approval; corrections return only
-  the affected screens for approval. Hive mode recommends it only when the host can
-  write to Figma. A web app is drawn at its desktop width plus 440 px when served on
-  mobile; an app that runs only on mobile is drawn once at 440 px. A yes to recording the
+  agent check it and waits for your approval before repeating a new layout.
+  You decide only what remains open after that. Plan, Build and Verify use the
+  approved region, state, platform and revision. Business rules have separate
+  decisions and cards. Hive writes rules to the ticket after phase approval, at
+  Build entry and at the ticket's completion point. You get alternatives only for
+  screens you name. Hive mode recommends this stage only when the host can write
+  to Figma. For web apps served on mobile, 440 px designs follow desktop approval.
+  A mobile-only app is drawn once at 440 px. A yes to recording the
   Figma file or library in `DESIGN.md` stays pending and the plan writes it. The same skill
   also corrects frames you name, reviews a design someone else drew (a Figma link or an
   image; a reviewer agent returns findings and a verdict, and nothing is drawn), and creates

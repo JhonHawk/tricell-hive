@@ -4,7 +4,7 @@ Read when [resolving the file](../SKILL.md#resolve-the-file), before listing man
 
 ## Sibling records
 
-Search the plan files and the `examples.md` files of the work folders under `_support/workspace/` for the file's location together with each sibling's frame node, since node identifiers repeat across files; use a filtered read. Read the record of the example a sibling was approved from when one is found: its corrections are decisions too.
+Search the plan files and the `examples.md` files of the work folders under `_support/workspace/` for the file's location together with each sibling's frame node, since node identifiers repeat across files; use a filtered read. When a sibling has a record, read it for decisions and corrections. Apply [coverage](../../hive-core/ui/ui-example.md#coverage) before reusing an approval.
 
 ## Which library binds
 
@@ -41,7 +41,7 @@ Define a piece or a variable in the file only when neither gives it, place the p
 
 ## Record it
 
-In the approval round, ask once per work whether to record the file and library in the app's `DESIGN.md`. Cover every applicable case in one decision.
+In the first applicable [approval round](approval.md#choose), ask once per work whether to record the file and library in the app's `DESIGN.md`. Cover every applicable case in one decision.
 
 - it has no `**Design file:**` field, or one that names a Figma file other than the resolved file;
 - a library is bound, and it has no `**Design library:**` field, or one that names a Figma library other than the bound one;
