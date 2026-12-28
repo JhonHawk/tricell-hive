@@ -388,17 +388,16 @@ func publicationProblem(body string) string {
 	revision := regexp.MustCompile(`\b(?:commit|revision|sha)\b`)
 	directive := regexp.MustCompile(`(?:^|[-,] | and )(?:include|provide|give|show|supply|cite|publish|record|state|share|with)\b`)
 	const action = `(?:reproduc|regenerat|recreat)es?|rerun|repeat`
-	const target = `it|them|(?:(?:each|the|these|those|that|this|both) )?(?:result|claim|figure|count|tree|check|measurement|calculation)s?`
+	const target = `it|them|(?:[a-z-]+ )*(?:result|claim|figure|count|tree|check|measurement|calculation)s?`
 	reproduce := regexp.MustCompile(`\b(?:` + action + `) (?:` + target + `)\b`)
-	negative := regexp.MustCompile(`\b(?:not|without)\b`)
-	exception := regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|may|not required|only (?:for|in|on|when|if)|on request|if requested|can wait|after publication)\b`)
-	negatedAction := regexp.MustCompile(`\bnot (?:` + action + `)\b`)
+	outputContrast := regexp.MustCompile(`, not (?:its|their|the) (?:output|logs?)\b`)
+	exception := regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|may|not|only (?:for|in|on|when|if)|on request|if requested|can wait|after publication)\b`)
 	var checked, reproducible bool
 	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(".!?;", r) }) {
-		sentence = strings.TrimSpace(sentence)
+		sentence = strings.TrimSpace(outputContrast.ReplaceAllString(sentence, ""))
 		prefix, purpose, hasCommand := strings.Cut(sentence, "command")
 		hasClaim := counts.MatchString(sentence) && trees.MatchString(sentence)
-		if (hasCommand || hasClaim) && (negative.MatchString(prefix) || negatedAction.MatchString(purpose) || exception.MatchString(sentence)) {
+		if (hasCommand || hasClaim) && (strings.Contains(prefix, "without ") || exception.MatchString(sentence)) {
 			return "remove the conflicting publication instruction"
 		}
 		checked = checked || hasClaim && claim.MatchString(sentence) && revision.MatchString(sentence)
@@ -435,6 +434,10 @@ func TestPublicationRequiresReproducibleClaims(t *testing.T) {
 		{"on request", check + "Include the command that reproduces it only on request.", false},
 		{"conditional prefix", check + "Include, on request, the command that reproduces it.", false},
 		{"conditional suffix", check + "Include the command that reproduces it if requested.", false},
+		{"negated destination", check + "Include the command that reproduces it in commits but not in pull requests.", false},
+		{"unnecessary command", check + reproduce + " The command is not necessary for a merge.", false},
+		{"every claim", check + "Include the command that reproduces every claim.", true},
+		{"descriptive modifier", check + "Include the command that reproduces the published count.", true},
 		{"optional after command", check + reproduce + " For pull requests, the command is optional.", false},
 		{"permission to omit", check + reproduce + " For commits, the command may be omitted.", false},
 		{"waived requirement", check + reproduce + " The command is not required for a merge.", false},
