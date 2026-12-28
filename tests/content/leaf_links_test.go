@@ -369,6 +369,60 @@ func TestDirectEntryGuards(t *testing.T) {
 			t.Error(problem)
 		}
 	}
+	const publisher = "../../content/skills/hive-core/git/git-commit.md"
+	data, err := os.ReadFile(publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := sectionText(mdlinks.OutsideFences(string(data)), "## Publication text")
+	if problem := publicationProblem(body); problem != "" {
+		t.Errorf("%s: %s", publisher, problem)
+	}
+}
+
+func publicationProblem(body string) string {
+	text := strings.ToLower(strings.Join(strings.Fields(literalMarkup.ReplaceAllString(body, "")), " "))
+	const start = `(?:^|[.!?] | - )(?:- )?`
+	const claim = `(?:each|every|all) (?:counts? (?:or|and) trees?|trees? (?:or|and) counts?) claims?`
+	const check = `(?:check|verify|confirm|validate) `
+	const verify = `(?:(?:` + check + claim + `|make ` + claim + ` true) (?:at|against|on) |for ` + claim + `, ` + check + `)`
+	if !regexp.MustCompile(start + verify + `(?:the |its )?(?:revision|commit)\b`).MatchString(text) {
+		return "verify each count or tree claim at the revision that carries it"
+	}
+	const directive = `(?:(?:` + start + `| and )(?:include|provide|give|show|supply|cite) |, with )`
+	const command = `(?:the |a )?(?:reproduction command|command (?:to |that |which )(?:reproduce|regenerate|verify|recreate)s?)\b`
+	if !regexp.MustCompile(directive + command).MatchString(text) {
+		return "require the command that reproduces the claim"
+	}
+	if regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|do not|without|may)\b[^.]*\b(?:command|claim|verify|check)\b|\bcommand (?:is optional|can wait)\b`).MatchString(text) {
+		return "remove the conflicting publication instruction"
+	}
+	return ""
+}
+
+func TestPublicationRequiresReproducibleClaims(t *testing.T) {
+	const check = "For every count or tree claim, check the revision that publishes it. "
+	const reproduce = "Provide a command to reproduce the result."
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"equivalent", check + reproduce, true},
+		{"same clause", "Make each count or tree claim true at the commit that lands it, with the command that regenerates it.", true},
+		{"one missing subject", "Verify each tree or tree claim at the commit. " + reproduce, false},
+		{"only a link", "[Publication](../../git-workflow/SKILL.md#publication)", false},
+		{"omit", check + "Omit the command that reproduces it.", false},
+		{"different command", check + "Include the command to start the app.", false},
+		{"optional", check + "Optionally include the command that reproduces it.", false},
+		{"contradiction", check + reproduce + " For pull requests, skip the reproduction command.", false},
+		{"late", "Verify every count or tree claim after publication. " + reproduce, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if problem := publicationProblem(tc.body); (problem == "") != tc.want {
+				t.Errorf("want reproducible claims = %v, problem = %q", tc.want, problem)
+			}
+		})
+	}
 }
 
 func TestEntryChecksThePointOfUse(t *testing.T) {
