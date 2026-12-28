@@ -7,7 +7,7 @@ description: Implement or resume authorized work with or without a plan. Exclude
 
 At entry, read `stage.md` in this skill's folder whole: it holds the leaves verification-floor, checkpoint, checks, tests, reuse-before-writing, delegation, git-commit, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
 
-Read the [verification floor](../hive-core/build/verification-floor.md) at the start: it sets what always runs for the change's kind, in every delivery mode. Keep a checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, written at the start and after each task, and resume from it after a compaction. Apply the recorded [playbook](../hive-core/plan/proportionality.md#playbook), selecting it at entry if missing.
+Apply the [verification floor](../hive-core/build/verification-floor.md) in every mode. Write the [checkpoint](../hive-core/plan/checkpoint.md) at entry and after each task. Resume from it after compaction. Use its [playbook](../hive-core/plan/proportionality.md#playbook) or select one if missing.
 
 For explicit E2E work, read [coordination](references/e2e-coordination.md) before dispatch, and [execution record](../flow-plan/references/execution-record.md) for its multiunit checkpoint. When adding or changing project verification commands or feature coverage, read [project verification](../hive-core/build/project-verification.md).
 
@@ -23,7 +23,7 @@ For [direct entry](../hive-core/plan/proportionality.md#entry) or any other star
 
 2. For each task:
    1. At the first task that depends on an unconfirmed verification prerequisite, check it before implementation, or as soon as it exists if the task supplies it. Implement the task, or delegate it as [delegation](../hive-core/delegation/delegation.md) sets.
-   2. Run the checks that cover the task, reading their results and ordering the reruns of a round of fixes as [check reuse](../hive-core/build/checks.md#check-reuse) sets.
+   2. Run the task's [checks](../hive-core/build/checks.md). Before waiting on any, follow [background waits](../hive-core/build/background-wait.md#background-waits).
    3. Commit a repository change when the delivery makes commits, reading [git commit](../hive-core/git/git-commit.md) before its first `git add`.
    4. Apply [task verification](#task-verification) before marking the task. When the work has a plan file, tick the task's boxes in it and add one line: done, its commit, and anything left unverified, including substitute-only checks and deployment criteria awaiting their walk, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets.
       Use `python3 -I <flow-plan-dir>/scripts/tasks.py <plan-file> done T<n> --commit <sha> --unverified "<what>"` ([tasks](../flow-plan/scripts/tasks.py)), passing `none` as the commit when the delivery makes none and as the text when nothing stayed unverified, or write the line by hand when it cannot run; write one progress line in the message, such as `✓ T3 · 3/5 · export button`, which the script prints.

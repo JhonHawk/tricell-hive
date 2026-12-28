@@ -12,7 +12,7 @@ A round of fixes is every fix made for the failures, corrections and findings kn
 
 ## Long checks
 
-A check that spends money or third-party quota, changes shared or remote resources, or runs over 30 minutes needs the user's confirmation first. Estimate a check's duration from evidence, such as a previous run, the same job's time in CI or a timed partial run, never from an unmeasured guess. With no evidence, a check that needs no other confirmation starts in the background, and you ask whether to continue once it has run 30 minutes (a child reports it to its parent instead, and unattended work follows its delegation's ceiling).
+Get confirmation before a check that spends money or third-party quota, changes shared or remote resources or exceeds 30 minutes. Estimate from a prior run, CI or a timed sample, never from an unmeasured guess. Without evidence, start an otherwise authorized check in the background and ask at 30 minutes whether to continue. A child asks its parent. Unattended work keeps its ceiling. Before waiting, follow [background waits](background-wait.md#background-waits).
 
 ## Local CI
 

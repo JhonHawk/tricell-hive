@@ -27,6 +27,8 @@ One authorization question per environment the run reaches, with production kept
 - The promotion itself, through a pull request between environment branches or through the mechanism your project documents. The [promotion path rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/git/promotion-path.md) says that changes reach an environment after the base only through the declared promotion path, and the [merge gate rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/git/merge-gate.md) sets the CI wait, the current-base check and the reviewer hold before a pull request merges.
 - After each deployment, a check that the served version is the one you promoted and that the targets are healthy. A mismatch, an unfinished rollout or an error is reported as not verified, never as healthy.
 
+During a rollout the agent monitors the original run. If the watch expires, it checks the run before proceeding. A stalled job alone gives it no permission to restart a service, switch environments or repeat the deployment.
+
 When a deployment fails because of a defect, the fix goes through [Build](/flows/build/) and the run starts again with it.
 
 ## How it ends

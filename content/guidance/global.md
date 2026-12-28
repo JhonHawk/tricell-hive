@@ -71,7 +71,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - Before validation or push, and before a merge or a `ready` stop, with commits not this work item's: [foreign commits](skill:hive-core/git/foreign-commits.md).
 - Before the first `git add` or commit of a task, in any flow: [git commit](skill:hive-core/git/git-commit.md).
 - After a pull request's push, before its merge or a `ready` stop: [merge gate](skill:hive-core/git/merge-gate.md).
-- When a pull request's CI wait ends: [PR reviews](skill:hive-core/git/pr-reviews.md).
+- When a pull request's CI reaches its final state: [PR reviews](skill:hive-core/git/pr-reviews.md).
 - Before a push, merge or branch on an environment branch after the base: [promotion path](skill:hive-core/git/promotion-path.md).
 
 ### Plan
@@ -94,7 +94,7 @@ A rule leaf is a file of `hive-core`, a skill the model does not load on its own
 - In a repository without a test runner, before a defect fix or consequential logic: [no test runner](skill:hive-core/build/tests-no-runner.md).
 - Before the first edit of a defect fix: [defect fix](skill:hive-core/build/defect-fix.md).
 - Before running or repeating a check, after a build's last task, and before the push: [checks](skill:hive-core/build/checks.md).
-- When the user says how far to go without asking, before ending a turn with the requested work unfinished, such as to wait on the user, a child, CI or a deploy, and before a polling loop or a background wait on a process or job: [waits](skill:hive-core/build/background-wait.md).
+- On a user objective, before waiting on a process, job or polling loop, before blocking another active wait, and before ending a turn with work unfinished: [waits](skill:hive-core/build/background-wait.md).
 - When adding or changing a project verification command: [project verification](skill:hive-core/build/project-verification.md).
 - When writing or checking the JSON of the project verification contract: [verification format](skill:hive-core/build/project-verification-format.md).
 - Before a change to stored data: [stored data](skill:hive-core/build/stored-data.md).

@@ -21,7 +21,7 @@ type leafLink struct {
 }
 
 // Destinations are relative to content/skills. They cover the naming-language
-// (0af323ce), form-validation (7a6a7289) and first-view (84ea0449) incidents.
+// (0af323ce), form-validation (7a6a7289), first-view (84ea0449) and CI waits.
 var leafLinks = []leafLink{
 	{"hive-core/principles/naming-language", "content/skills/flow-verify/SKILL.md"},
 	{"hive-core/principles/naming-language", "content/skills/flow-plan/SKILL.md"},
@@ -32,6 +32,12 @@ var leafLinks = []leafLink{
 	{"hive-core/build/form-validation", "content/skills/hive-core/ui/ui-plan.md"},
 	{"hive-core/build/form-validation", "content/agents/development/hive-build-code.md"},
 	{"flow-build/references/first-view", "content/skills/flow-build/SKILL.md"},
+	{"hive-core/build/background-wait", "content/skills/hive-core/build/checks.md"},
+	{"hive-core/build/background-wait", "content/skills/hive-core/delegation/child-brief.md"},
+	{"hive-core/build/background-wait", "content/skills/hive-core/messages/questions.md"},
+	{"hive-core/build/background-wait", "content/skills/hive-core/git/merge-gate.md"},
+	{"hive-core/build/background-wait", "content/skills/flow-deploy/SKILL.md"},
+	{"hive-core/build/background-wait", "content/skills/unattended-delegation/SKILL.md"},
 }
 
 func linkProblems(root string, links []leafLink) []string {

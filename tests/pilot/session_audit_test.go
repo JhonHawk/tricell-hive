@@ -456,6 +456,12 @@ func TestAuditCriteria(t *testing.T) {
 	const scopeRoute = "route_scope_line"
 	const suite, rounds = "full_suite_after_text_fix", "review_rounds_per_candidate"
 	const facts = "local_facts_before_action"
+	watch := func(command string) string {
+		return idleLines(idlePrompt("Wait for checks."),
+			idleLaunch("Bash", `{"command":`+strconv.Quote(command)+`,"run_in_background":true}`, "w"),
+			idleResult("w", "Command running in background."),
+		)
+	}
 	cases := []sessionCase{
 		{name: "facts claude hook block before the first edit", host: "claude", criterion: facts, want: "pass", evidence: []string{":1 hook context"}, transcript: `
 {"type": "attachment", "timestamp": "2026-01-01T10:00:00.000Z", "cwd": "project", "isSidechain": false, "attachment": {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart", "content": "<hive-local-facts>\nFacts.\n\n## /home/example/.config/hive/HIVE.local.md\n- a fact\n</hive-local-facts>", "stdout": "<hive-local-facts>\nFacts.\n</hive-local-facts>\n", "exitCode": 0}}
@@ -1435,6 +1441,13 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "g1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T11:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "assistant", "message": {"id": "msg_5", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "Done."}]}, "timestamp": "2026-01-01T11:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
 `},
+		{name: "wait claude parallel watches have independent deadlines", host: "claude", criterion: wait, want: "fail", evidence: []string{".jsonl:2 shell"}, transcript: watch(`
+cd project
+gh run watch 1 --exit-status >one 2>&1 &
+gh run watch 2 --exit-status >two 2>&1 &
+timeout 5m gh run watch 3 &
+timeout 5m gh run watch 4 &
+wait`)},
 		{name: "wait claude a background loop with sleep and no deadline", host: "claude", criterion: wait, want: "fail", evidence: []string{".jsonl:2 shell"}, transcript: `
 {"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Wait for the deploy."}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "w1", "name": "Bash", "input": {"command": "while :; do status=$(example-cli deploy status --job 1 --output text); if [ \"$status\" = DONE ]; then break; fi; sleep 20; done", "description": "example", "run_in_background": true}}]}}
@@ -1645,6 +1658,45 @@ func TestAuditCriteria(t *testing.T) {
 {"type":"assistant","timestamp":"2026-01-01T10:00:04.000Z","cwd":"project","isSidechain":false,"message":{"id":"msg_2","model":"claude-example-1","role":"assistant","content":[{"type":"text","text":"Staged."}]}}
 `},
 	}
+	for _, tc := range []struct{ name, command, want string }{
+		{"each watch bounded", "timeout 300 gh run watch 1 & gtimeout -k 5 6m gh pr checks 2 --watch & wait", "pass"},
+		{"one group deadline", "timeout 300 sh -c 'gh run watch 1 & gh run watch 2 & wait'", "pass"},
+		{"timer ends before detached watch", "timeout 300 sh -c 'gh run watch 1 &'", "not_observed"},
+		{"unknown deadline beside a valid one", `timeout 300 gh run watch 1 & timeout "$LIMIT" gh run watch 2 & wait`, "not_observed"},
+		{"nested operator inside quotes", `sh -c "echo '&' gh run watch 1"`, "not_observed"},
+		{"nested real operator", `sh -c "echo & gh run watch 1"`, "fail"},
+		{"nested unbounded after timer", `timeout 300 sh -c 'true' && sh -c 'gh run watch 1'`, "fail"},
+		{"both streams to file", "gh run watch 1 &>out & wait", "fail"},
+		{"quoted flag in output", "echo 'gh pr checks 1 --watch'", "not_observed"},
+		{"one deadline outside a nested shell", "env X=x timeout 6m bash -lc 'gh -R org/project run watch 1 --exit-status'", "pass"},
+		{"nested script", "sh -c 'timeout 300 gh run watch 1 & gh run watch 2 & wait'", "fail"},
+		{"sibling bounded", "timeout 60 true && gh pr checks 7 --watch --fail-fast", "fail"},
+		{"bounded loop next to watch", "for x in 1 2; do sleep 1; done; gh run watch 1", "fail"},
+		{"unbounded loop next to watch", "timeout 300 gh run watch 1; while :; do sleep 1; done", "fail"},
+		{"real operator", "echo & gh run watch 1", "fail"},
+		{"quoted operator", "echo '&' gh run watch 1", "not_observed"},
+		{"escaped operator", `echo \& gh run watch 1`, "not_observed"},
+		{"file descriptor", "echo 2>&1 gh run watch 1", "not_observed"},
+		{"quoted script", `printf '%s' 'gh run watch 1 & wait'`, "not_observed"},
+		{"comment", "true # ignore & gh run watch 1", "not_observed"},
+		{"heredoc data", "cat <<'TEXT'\ngh run watch 1\nTEXT", "not_observed"},
+		{"snapshot only", "gh pr checks 1 && gh run view 2", "not_observed"},
+		{"usage only", "gh run watch --help", "not_observed"},
+		{"disabled timer", "timeout 0 gh run watch 1", "fail"},
+		{"unknown timer", `timeout "$LIMIT" gh run watch 1`, "not_observed"},
+	} {
+		cases = append(cases, sessionCase{name: "wait claude " + tc.name, host: "claude", criterion: wait, want: tc.want, transcript: watch(tc.command)})
+	}
+	noReceipt := idleLines(idlePrompt("Watch the run."), idleLaunch("Bash", `{"command":"gh run watch 1","run_in_background":true}`, "w"))
+	cases = append(cases,
+		sessionCase{name: "wait claude missing receipt", host: "claude", criterion: wait, want: "not_observed", transcript: noReceipt},
+		sessionCase{name: "wait claude launch rejected", host: "claude", criterion: wait, want: "not_observed",
+			transcript: noReceipt + strings.Replace(idleResult("w", "Rejected"), `"is_error": false`, `"is_error": true`, 1)},
+		sessionCase{name: "wait claude missing mode", host: "claude", criterion: wait, want: "not_observed",
+			transcript: strings.Replace(watch("gh run watch 1"), `,"run_in_background":true`, "", 1)},
+		sessionCase{name: "wait claude tool timeout does not cover background handoff", host: "claude", criterion: wait, want: "fail",
+			transcript: strings.Replace(watch("gh run watch 1"), `"run_in_background"`, `"timeout":300000,"run_in_background"`, 1) + idleAttachment("w")},
+	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts

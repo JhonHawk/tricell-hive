@@ -41,9 +41,8 @@ func runsInBackground(host string, e traceEvent) bool {
 	return false
 }
 
-// unboundedBackgroundWait fails when a shell command launched in the
-// background holds a while, until or for loop with sleep and no deadline. It
-// does not judge whether the loop's exit condition covers every outcome.
+// A sleep loop or a confirmed CI watch without a deadline fails the call.
+// This cannot establish progress or how the agent reacted to a timeout.
 // Codex's unified exec does not mark which command runs in the background, so
 // it reports not_observed.
 func unboundedBackgroundWait(s auditSession) criterionAssessment {
@@ -53,6 +52,7 @@ func unboundedBackgroundWait(s auditSession) criterionAssessment {
 	}
 	events := s.Trace.Events
 	var bounded string
+	var uncertain bool
 	var unbounded []string
 	for i := range events {
 		e := &events[i]
@@ -60,20 +60,122 @@ func unboundedBackgroundWait(s auditSession) criterionAssessment {
 			continue
 		}
 		withDeadline, without := waitLoopCounts(e.Command)
+		var watches watchEvidence
+		if strings.Contains(e.Command, "watch") {
+			if _, launched := resultTextOf(events, i); launched {
+				watches.scan(e.Command, noTimer, 0)
+			}
+		}
+		uncertain = uncertain || watches.unknown
 		switch {
-		case without > 0:
+		case without > 0 || watches.unbounded:
 			unbounded = append(unbounded, regressionEvidence(*e))
-		case withDeadline > 0 && bounded == "":
+		case (withDeadline > 0 || watches.bounded) && bounded == "":
 			bounded = regressionEvidence(*e)
 		}
 	}
 	switch {
 	case len(unbounded) > 0:
 		c.Status, c.Evidence = "fail", unbounded
-	case bounded != "":
+	case bounded != "" && !uncertain:
 		c.Status, c.Evidence = "pass", []string{bounded}
 	}
 	return c
+}
+
+type watchEvidence struct {
+	bounded, unbounded, unknown bool
+}
+
+func stripWatchComments(script string) string {
+	if strings.Contains(script, "#") {
+		mask := shellMask(script)
+		b := []byte(script)
+		for i := 0; i < len(b); i++ {
+			if b[i] == '#' && mask[i] && (i == 0 || !mask[i-1]) {
+				for ; i < len(b) && b[i] != '\n'; i++ {
+					b[i] = ' '
+				}
+			}
+		}
+		return string(b)
+	}
+	return script
+}
+
+// Keep the raw separators until pipelineStages has distinguished a background
+// operator from quoted data, an escape or a descriptor such as 2>&1.
+func (w *watchEvidence) scan(script string, outer waitTimer, depth int) {
+	if depth > 3 {
+		w.unknown = true
+		return
+	}
+	script = strings.TrimRight(stripWatchComments(inlineShellHeredocs(script)), " \t\n;")
+	pipelines := pipelineStages(script)
+	// A timer around a shell covers its background group only when that
+	// shell waits for the group. Leave other job-control forms for review.
+	if outer == activeTimer && hasBackground(script) {
+		last := pipelines[len(pipelines)-1]
+		if len(last) != 1 || strings.TrimSpace(last[0]) != "wait" {
+			outer = unknownTimer
+		}
+	}
+	for _, pipeline := range pipelines {
+		for _, stage := range pipeline {
+			if !strings.Contains(stage, "watch") {
+				continue
+			}
+			words, _ := stageWords(watchWords(stage))
+			cmd, timer := unwrapLauncher(commandOf(words))
+			if len(cmd) == 0 {
+				continue
+			}
+			deadline := max(outer, timer)
+			if filepath.Base(cmd[0]) == "gh" {
+				args := ghSubcommand(cmd[1:])
+				if len(args) < 2 || containsField(args, "--help") || containsField(args, "-h") {
+					continue
+				}
+				if args[0] == "run" && args[1] == "watch" ||
+					args[0] == "pr" && args[1] == "checks" && containsField(args[2:], "--watch") {
+					switch deadline {
+					case activeTimer:
+						w.bounded = true
+					case unknownTimer:
+						w.unknown = true
+					default:
+						w.unbounded = true
+					}
+				}
+				continue
+			}
+			for _, nested := range runnerScripts(cmd) {
+				w.scan(nested, deadline, depth+1)
+			}
+		}
+	}
+}
+
+// Decode one word at a time. Applying shellSegments to a whole sh -c would
+// unwrap its script before the nested operators and deadlines are inspected.
+func watchWords(stage string) []string {
+	mask := shellMask(stage)
+	var words []string
+	for i := 0; i < len(stage); {
+		start := i
+		for i < len(stage) && (mask[i] || stage[i] != ' ' && stage[i] != '\t') {
+			i++
+		}
+		if i > start {
+			parts := shellSegments(stage[start:i], 0)
+			if len(parts) != 1 || len(parts[0]) != 1 {
+				return nil
+			}
+			words = append(words, parts[0][0])
+		}
+		i++
+	}
+	return words
 }
 
 // waitLoopCounts counts the loops with sleep in a command, split by whether
@@ -113,7 +215,7 @@ func scanWaitLoops(segs [][]string, wrapped bool, depth int, withDeadline, witho
 				markSleep()
 			}
 			if depth < 3 && waitLoopWord.MatchString(script) {
-				scanWaitLoops(shellSegments(script, 0), wrapped || timeout, depth+1, withDeadline, without)
+				scanWaitLoops(shellSegments(script, 0), wrapped || timeout != noTimer, depth+1, withDeadline, without)
 			}
 		}
 		switch strings.TrimRight(seg[0], "&)") {
@@ -152,11 +254,22 @@ func scanWaitLoops(segs [][]string, wrapped bool, depth int, withDeadline, witho
 	}
 }
 
+type waitTimer int
+
+const (
+	noTimer waitTimer = iota
+	disabledTimer
+	unknownTimer
+	activeTimer
+)
+
+var literalTimeout = regexp.MustCompile(`^(?:[0-9]+\.?[0-9]*|\.[0-9]+)[smhd]?$`)
+
 // unwrapLauncher drops the launchers that run another command with the same
 // arguments (timeout, nohup, env, exec, command, setsid, nice, stdbuf), their
 // flags and leading assignments, and reports whether one of them was timeout
 // or gtimeout.
-func unwrapLauncher(cmd []string) (rest []string, timeout bool) {
+func unwrapLauncher(cmd []string) (rest []string, timeout waitTimer) {
 	valued := map[string]bool{"-s": true, "-k": true, "-n": true, "-u": true, "--signal": true, "--kill-after": true}
 	for len(cmd) > 0 {
 		t := cmd[0]
@@ -166,7 +279,6 @@ func unwrapLauncher(cmd []string) (rest []string, timeout bool) {
 			if strings.Contains(t, "=") {
 				return cmd, timeout
 			}
-			timeout = timeout || base == "timeout" || base == "gtimeout"
 			cmd = cmd[1:]
 			for len(cmd) > 0 && strings.HasPrefix(cmd[0], "-") {
 				flag := cmd[0]
@@ -177,6 +289,14 @@ func unwrapLauncher(cmd []string) (rest []string, timeout bool) {
 			}
 			if base == "timeout" || base == "gtimeout" {
 				if len(cmd) > 0 {
+					switch {
+					case !literalTimeout.MatchString(cmd[0]):
+						timeout = max(timeout, unknownTimer)
+					case strings.ContainsAny(cmd[0], "123456789"):
+						timeout = activeTimer
+					default:
+						timeout = max(timeout, disabledTimer)
+					}
 					cmd = cmd[1:]
 				}
 			}

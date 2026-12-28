@@ -30,7 +30,7 @@ For explicit E2E work, read [coordination](../flow-build/references/e2e-coordina
      - the choice or the approval of a screen example, which stays unanswered and is reported as unresolved, as [create-design](../create-design/SKILL.md#unattended-delegation) sets.
    - Research offers no proposals while active: the plan settles the UI.
    - While the delegation is active, capture and publish the first rendered view through [walkthrough](../hive-core/ui/walkthrough.md) without waiting for human validation; this replaces the visual acceptance question of [first view](../flow-build/references/first-view.md). If the design and plan conflict on behavior, record the question for the user, leave only the work that needs the answer pending and continue independent tasks. The evidence and review requirements still apply.
-   - Delegate and wait as [delegation](../hive-core/delegation/delegation.md) and [merge gate](../hive-core/git/merge-gate.md) set (a completion signal, no polling).
+   - Follow [delegation](../hive-core/delegation/delegation.md) for children, [background waits](../hive-core/build/background-wait.md#background-waits) before watching jobs and [merge gate](../hive-core/git/merge-gate.md) for CI.
 6. **Take effects within bounds.** Before each effect, read [unattended effects](../hive-core/delegation/unattended-effects.md): allowed effects, the unforeseen-spend test, what stays forbidden, what to report for a skipped one.
 7. **Support artifacts.** Before writing or cleaning one, read [layout and retention](../project-layout/references/layout.md).
 8. **Loops.** Before the first cycle of work that repeats acting and measuring until a condition holds, read [loops](../hive-core/plan/loops.md) and follow it.
