@@ -18,7 +18,7 @@ For an explicit close read `stage.md` here at entry.
 
 ## Cleanup
 
-4. Clean this work's eligible resources and sweep earlier eligible merged branches in its repositories as [close hygiene](../hive-core/close/close-hygiene.md) and [close cleanup](../hive-core/close/close-cleanup.md) set. Keep items requiring the user with their questions.
+4. Apply [close hygiene](../hive-core/close/close-hygiene.md) within [cleanup authority](../hive-core/close/close-cleanup.md). Keep items that need the user's decision with their questions.
 
 ## Receipt
 

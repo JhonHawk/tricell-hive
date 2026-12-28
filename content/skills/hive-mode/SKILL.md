@@ -70,7 +70,7 @@ Settle a not-ready ticket's scope here: the plan settles how, never what enters.
 
 ## Pick the playbook
 
-Before choosing a route, use the [shared selection and local rows](../hive-core/plan/proportionality.md#playbook). Use the rows below for specialized work.
+Use [shared selection](../hive-core/plan/proportionality.md#playbook) before routing. Specialized work follows these rows.
 
 | Playbook | Work and what is specific to it |
 | --- | --- |

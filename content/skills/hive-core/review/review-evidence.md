@@ -1,5 +1,10 @@
 # Review evidence
 
-Read before treating a code finding as confirmed. Read it in the code review and when the main thread adjudicates findings.
+Read in code review and before confirming a finding from a child or review, including native review. UX, security and PR bots keep their own evidence rules.
 
-It applies to the code reviewer and to the main thread, native review output included. A code finding here is a finding about the code that a review or a child reports to the main thread; the findings of a UX or security review and of a bot on a pull request keep the evidence their own leaves ask. Read the affected code and cited sources against the current candidate. A code finding is confirmed only when the main thread ran a focused reproduction itself, within authorized effects and without changing another task's work, and reports its command, expected result and actual output; or, for a contradiction that reading establishes between documents, instructions or project rules, or between the code and a project rule or standard it must follow, such as `CODING_STANDARDS.md`, when it cites the conflicting sources, the code's `path:line` among them. A reproduction the reviewer reports is evidence for the main thread to rerun, not a confirmation. Every other code finding is plausible, however likely the source makes it; when a reproduction is unavailable or needs an unauthorized effect, state that limit. A reviewer's assertion alone does not confirm a finding. Say whether the failing input existed before the review or the reviewer built it, which [close report](../close/close-report.md#findings) «Findings» uses to cap a finding's priority.
+Check the code and cited sources on the current candidate. A reviewer's assertion alone does not confirm a finding. The main thread confirms it only by one of these means:
+
+- Run a focused reproduction yourself, rerunning a case the reviewer supplied when available. Stay within authorized effects and preserve other work. Report the command, expected result and actual output.
+- For a contradiction between documents, instructions or project rules, or between code and a binding rule or standard, cite both sources, including `path:line` for code.
+
+Otherwise report it as plausible and say what prevented reproduction, including missing permission. Record whether the input predates the review or the reviewer created it. Use this distinction for [priority](../close/close-report.md#findings).

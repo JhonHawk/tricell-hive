@@ -4,7 +4,7 @@ Read for [cleanup](../../flow-close/SKILL.md#cleanup) and the [receipt](../../fl
 
 ## Clean up
 
-Clean up the branches and worktrees of each repository the work touched as [branch cleanup](../../flow-close/references/branch-cleanup.md) sets (using [cleanup_branches.py](../../flow-close/scripts/cleanup_branches.py)), and stop and remove only what [close cleanup](close-cleanup.md) authorizes. Keep the receipt and any checkpoint needed to resume pending work. List each remote resource the work created (storage objects, registry images, task definitions) with its removal command and its question: each is a critical effect, removed only when the user asks.
+For each resource, check [cleanup authority](close-cleanup.md) before stopping or removing it. Run [branch cleanup](../../flow-close/references/branch-cleanup.md) for Git resources. Keep the receipt and checkpoints needed to resume. For each remote resource the work created, list its removal command and question. Removing that resource is a critical effect requiring the user's request.
 
 ## Pending work
 

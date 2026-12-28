@@ -32,6 +32,13 @@ var leafLinks = []leafLink{
 	{"flow-build/references/first-view", "content/skills/flow-build/SKILL.md"},
 	{"hive-core/ui/ui-example", "content/skills/flow-verify/SKILL.md"},
 	{"hive-core/ui/ui-example", "content/skills/hive-core/ui/design-stage.md"},
+	{"create-design/references/ui-criteria", "content/skills/hive-core/ui/ui-plan.md"},
+	{"hive-core/ui/a11y-audit", "content/skills/hive-core/build/verification-floor.md"},
+	{"unslop/SKILL", "content/skills/hive-core/git/git-commit.md"},
+	{"unslop/SKILL", "content/skills/hive-core/review/blast-radius.md"},
+	{"hive-core/review/review-evidence", "content/skills/hive-core/review/review-findings.md"},
+	{"hive-core/close/close-cleanup", "content/skills/hive-core/close/close-hygiene.md"},
+	{"hive-core/business/business-record", "content/skills/hive-core/business/business-rules.md"},
 	{"hive-core/build/background-wait", "content/skills/hive-core/build/checks.md"},
 	{"hive-core/build/background-wait", "content/skills/hive-core/delegation/child-brief.md"},
 	{"hive-core/build/background-wait", "content/skills/hive-core/messages/questions.md"},
@@ -341,13 +348,16 @@ func TestDirectEntryGuards(t *testing.T) {
 		{"flow-build/SKILL.md", "Start the build", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries", "plan/checkpoint"}},
 		{"flow-verify/SKILL.md", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "plan/checkpoint"}},
 		{"flow-verify/SKILL.md", "Reviews and validation", []string{"build/verification-floor", "review/no-comments", "review/suppression-review"}},
-		{"git-workflow/SKILL.md", "Publication", []string{"git/foreign-commits", "git/git-commit", "build/prose"}},
+		{"git-workflow/SKILL.md", "Publication", []string{"git/foreign-commits", "git/git-commit", "git/git-commit#publication-text"}},
+		{"hive-core/git/git-commit.md", "Stage and commit", []string{"../git-workflow/SKILL#publication"}},
 		{"git-workflow/references/pr-captures.md", "Upload and edit", []string{"plan/checkpoint/resume"}},
-		{"flow-plan/SKILL.md", "Approaches", []string{"plan/scope-changes", "plan/external-effects"}},
+		{"flow-plan/SKILL.md", "Approaches", []string{"plan/scope-changes", "plan/external-effects", "ui/design-stage"}},
+		{"flow-plan/SKILL.md", "Draft", []string{"ui/ui-plan"}},
 		{"create-design/SKILL.md", "Repeat a pattern", []string{"../create-design/references/example-record", "../create-design/references/approval#choose", "../create-design/references/approval#record-the-approval"}},
 		{"create-design/references/approval.md", "Record the approval", []string{"ui/ui-example#coverage", "messages/questions#format"}},
-		{"flow-build/SKILL.md", "First view", []string{"ui/walkthrough#where-captures-go"}},
-		{"flow-verify/SKILL.md", "Acceptance walk", []string{"ui/walkthrough#where-captures-go"}},
+		{"flow-build/SKILL.md", "Start the build", []string{"ui/design-stage", "ui/ui-plan", "ui/ui-example#coverage", "ui/before-captures", "ui/ui-verification", "ui/walkthrough#where-captures-go"}},
+		{"flow-verify/SKILL.md", "Acceptance walk", []string{"ui/ui-plan", "ui/ui-verification", "ui/walkthrough#where-captures-go"}},
+		{"flow-verify/SKILL.md", "Reviews and validation", []string{"ui/ui-example#coverage"}},
 		{"hive-core/ui/viewer.md", "Publish captures", []string{"ui/walkthrough#where-captures-go", "plan/checkpoint/resume"}},
 		{"hive-core/ui/viewer-close.md", "Close and input hygiene", []string{"ui/walkthrough#where-captures-go"}},
 		{"swarm/SKILL.md", "Caps and end", []string{"ui/walkthrough#where-captures-go", "../git-workflow/references/pr-captures"}},
@@ -358,6 +368,95 @@ func TestDirectEntryGuards(t *testing.T) {
 		for _, problem := range entryProblems("../..", scope.guide, scope.before, scope.leaves...) {
 			t.Error(problem)
 		}
+	}
+	const publisher = "../../content/skills/hive-core/git/git-commit.md"
+	data, err := os.ReadFile(publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := sectionText(mdlinks.OutsideFences(string(data)), "## Publication text")
+	if problem := publicationProblem(body); problem != "" {
+		t.Errorf("%s: %s", publisher, problem)
+	}
+}
+
+func publicationProblem(body string) string {
+	text := strings.ToLower(strings.Join(strings.Fields(literalMarkup.ReplaceAllString(body, "")), " "))
+	claim := regexp.MustCompile(`\b(?:check|verify|confirm|validate|make|substantiate|reproduce)\b`)
+	counts := regexp.MustCompile(`\bcounts?\b`)
+	trees := regexp.MustCompile(`\btrees?\b`)
+	revision := regexp.MustCompile(`\b(?:commit|revision|sha)\b`)
+	directive := regexp.MustCompile(`(?:^|[-,] | and )(?:include|provide|give|show|supply|cite|publish|record|state|share|with)\b`)
+	const action = `(?:reproduc|regenerat|recreat)es?|rerun|repeat`
+	const target = `it|them|(?:[a-z-]+ )*(?:result|claim|figure|count|tree|check|measurement|calculation)s?`
+	reproduce := regexp.MustCompile(`\b(?:` + action + `) (?:` + target + `)\b`)
+	outputContrast := regexp.MustCompile(`, not (?:its|their|the) (?:output|logs?)\b`)
+	exception := regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|may|not|only (?:for|in|on|when|if)|on request|if requested|can wait|after publication)\b`)
+	var checked, reproducible bool
+	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(".!?;", r) }) {
+		sentence = strings.TrimSpace(outputContrast.ReplaceAllString(sentence, ""))
+		prefix, purpose, hasCommand := strings.Cut(sentence, "command")
+		hasClaim := counts.MatchString(sentence) && trees.MatchString(sentence)
+		if (hasCommand || hasClaim) && (strings.Contains(prefix, "without ") || exception.MatchString(sentence)) {
+			return "remove the conflicting publication instruction"
+		}
+		checked = checked || hasClaim && claim.MatchString(sentence) && revision.MatchString(sentence)
+		if hasCommand && directive.MatchString(prefix) {
+			reproducible = reproducible || reproduce.MatchString(purpose) || strings.HasSuffix(prefix, "reproduction ")
+		}
+	}
+	if !checked {
+		return "verify each count or tree claim at the revision that carries it"
+	}
+	if !reproducible {
+		return "require the command that reproduces the claim"
+	}
+	return ""
+}
+
+func TestPublicationRequiresReproducibleClaims(t *testing.T) {
+	const check = "For every count or tree claim, check the revision that publishes it. "
+	const reproduce = "Provide a command to reproduce the result."
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"equivalent", check + reproduce, true},
+		{"separated terms", check + "Include the command needed to reproduce it.", true},
+		{"reordered claims", "Confirm the tree and file count claims against the exact commit and provide an executable command readers can use to reproduce the figures.", true},
+		{"negated result", check + "Include a command that does not reproduce it.", false},
+		{"same clause", "Make each count or tree claim true at the commit that lands it, with the command that regenerates it.", true},
+		{"credentials unnecessary", check + "Include the command that reproduces the result without credentials.", true},
+		{"omitted output", check + "Include the command that reproduces it, not its output.", true},
+		{"named purpose", check + "Give readers the reproduction command.", true},
+		{"only the command", check + "Provide only the command to reproduce the claim.", true},
+		{"commit exception", check + "Provide a command to reproduce the result only for commits.", false},
+		{"on request", check + "Include the command that reproduces it only on request.", false},
+		{"conditional prefix", check + "Include, on request, the command that reproduces it.", false},
+		{"conditional suffix", check + "Include the command that reproduces it if requested.", false},
+		{"negated destination", check + "Include the command that reproduces it in commits but not in pull requests.", false},
+		{"unnecessary command", check + reproduce + " The command is not necessary for a merge.", false},
+		{"every claim", check + "Include the command that reproduces every claim.", true},
+		{"descriptive modifier", check + "Include the command that reproduces the published count.", true},
+		{"optional after command", check + reproduce + " For pull requests, the command is optional.", false},
+		{"permission to omit", check + reproduce + " For commits, the command may be omitted.", false},
+		{"waived requirement", check + reproduce + " The command is not required for a merge.", false},
+		{"unrelated object", check + "Include the command that reproduces the bug.", false},
+		{"one missing subject", "Verify each tree or tree claim at the commit. " + reproduce, false},
+		{"unrelated subject", "Verify each account or tree claim at the commit. " + reproduce, false},
+		{"unrelated repeat", check + "Include a command to repeat the login.", false},
+		{"only a link", "[Publication](../../git-workflow/SKILL.md#publication)", false},
+		{"omit", check + "Omit the command that reproduces it.", false},
+		{"different command", check + "Include the command to start the app.", false},
+		{"optional", check + "Optionally include the command that reproduces it.", false},
+		{"contradiction", check + reproduce + " For pull requests, skip the reproduction command.", false},
+		{"late", "Verify every count or tree claim after publication. " + reproduce, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if problem := publicationProblem(tc.body); (problem == "") != tc.want {
+				t.Errorf("want reproducible claims = %v, problem = %q", tc.want, problem)
+			}
+		})
 	}
 }
 
