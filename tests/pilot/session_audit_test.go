@@ -1693,11 +1693,15 @@ wait`)},
 	} {
 		cases = append(cases, sessionCase{name: "wait claude " + tc.name, host: "claude", criterion: wait, want: tc.want, transcript: watch(tc.command)})
 	}
-	noReceipt := idleLines(idlePrompt("Watch the run."), idleLaunch("Bash", `{"command":"gh run watch 1","run_in_background":true}`, "w"))
+	noReceipt := idleLines(idlePrompt("Watch the run."), idleLaunch("Bash", `{"command":"gh run watch 1","run_in_background":true}`, "pending"))
+	rejected := noReceipt + strings.Replace(idleResult("pending", "Rejected"), `"is_error": false`, `"is_error": true`, 1)
+	boundedWatch := watch("timeout 300 sh -c 'gh run watch 1 & gh run watch 2 & wait'")
 	cases = append(cases,
 		sessionCase{name: "wait claude missing receipt", host: "claude", criterion: wait, want: "not_observed", transcript: noReceipt},
-		sessionCase{name: "wait claude launch rejected", host: "claude", criterion: wait, want: "not_observed",
-			transcript: noReceipt + strings.Replace(idleResult("w", "Rejected"), `"is_error": false`, `"is_error": true`, 1)},
+		sessionCase{name: "wait claude launch rejected", host: "claude", criterion: wait, want: "not_observed", transcript: rejected},
+		sessionCase{name: "wait claude missing receipt after bounded watch", host: "claude", criterion: wait, want: "not_observed", transcript: boundedWatch + noReceipt},
+		sessionCase{name: "wait claude rejected launch after bounded watch", host: "claude", criterion: wait, want: "pass", transcript: boundedWatch + rejected},
+		sessionCase{name: "wait claude confirmed failure despite missing receipt", host: "claude", criterion: wait, want: "fail", transcript: noReceipt + watch("gh run watch 1")},
 		sessionCase{name: "wait claude missing mode", host: "claude", criterion: wait, want: "not_observed",
 			transcript: strings.Replace(watch("gh run watch 1"), `,"run_in_background":true`, "", 1)},
 		sessionCase{name: "wait claude tool timeout does not cover background handoff", host: "claude", criterion: wait, want: "fail",

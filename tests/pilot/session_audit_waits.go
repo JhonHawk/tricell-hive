@@ -61,8 +61,11 @@ func unboundedBackgroundWait(s auditSession) criterionAssessment {
 		withDeadline, without := waitLoopCounts(e.Command)
 		var watches watchEvidence
 		if strings.Contains(e.Command, "watch") {
-			if _, launched := resultTextOf(events, i); launched {
-				watches.scan(e.Command, noTimer, 0)
+			watches.scan(e.Command, noTimer, 0)
+			if watches.bounded || watches.unbounded {
+				if _, launched := resultTextOf(events, i); !launched {
+					watches = watchEvidence{unknown: true}
+				}
 			}
 		}
 		uncertain = uncertain || watches.unknown
