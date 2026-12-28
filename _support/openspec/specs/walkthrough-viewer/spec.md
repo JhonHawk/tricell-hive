@@ -143,7 +143,7 @@ The coordinator SHALL keep UI captures locally and present them inline when supp
 
 For a new selected work, the producer SHALL resolve prior attempts before the first send and use a fresh work-specific key and a one-paragraph summary. Continuation SHALL use the confirmed original viewer_session_id and the authority in «Shared work producers and lead authority». A prior key, terminal record or unconfirmed queued handle SHALL NOT substitute for the ID. A new producer SHALL NOT publish before acceptance, replay another producer's queue or start a replacement work. The procedure SHALL preserve the original identity, immutable evidence and pending operations.
 
-Publication SHALL use the compatible v3 API and its confirmation contract. A missing executable, incompatible viewer, uncertain result or insufficient access SHALL preserve inputs and report the unavailable operation without starting a service or substituting HTML. A stopped viewer SHALL retain authorized semantic operations as «Queued semantic publication while the viewer is unavailable» sets. Earlier HTML and user-selected artifacts SHALL remain intact. The agent SHALL NOT offer to open the viewer at validation and SHALL open it only on request.
+Publication SHALL use the compatible v3 API and its confirmation contract. The producer SHALL supply the verified candidate, branch and base of the captured build and keep captures without a matching commit local. A missing receipt SHALL leave the outcome unknown until the original attempt is reconciled. A missing executable, incompatible viewer, uncertain result or insufficient access SHALL preserve inputs and report the unavailable operation without starting a service or substituting HTML. A stopped viewer SHALL retain authorized semantic operations as «Queued semantic publication while the viewer is unavailable» sets. Earlier HTML and user-selected artifacts SHALL remain intact. The agent SHALL NOT offer to open the viewer at validation and SHALL open it only on request.
 
 #### Scenario: Local demo
 - WHEN the user requests a demo without a viewer destination, applicable requirement or continuing viewer work
@@ -167,7 +167,8 @@ Publication SHALL use the compatible v3 API and its confirmation contract. A mis
 
 #### Scenario: Declined publication
 - WHEN the user declines the viewer or continuation cannot be authorized
-- THEN no new upload or retry is initiated, earlier queues and originals are preserved and any outstanding obligation is identified.
+- THEN the producer initiates no new upload or retry, preserves earlier queues and originals and identifies any outstanding obligation
+- AND it warns which queued batches may still be sent by the originating session's hook or next applicable command.
 
 #### Scenario: Binary present, server incompatible
 - **WHEN** publication finds a v1 server

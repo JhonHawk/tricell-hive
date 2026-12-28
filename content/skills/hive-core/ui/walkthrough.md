@@ -4,11 +4,11 @@ Read before taking or showing UI captures, including a first render, and for a w
 
 ## Where captures go
 
-Keep captures in the [work folder](../../project-layout/references/layout.md). Show the current images inline when the host supports it, otherwise link the local files. Name the view, state and revision. Keep the originals and any earlier iterations. A child returns paths and observations to the coordinator and never publishes. Keep [before captures](before-captures.md) out of the viewer.
+Keep captures in the [work folder](../../project-layout/references/layout.md). Show the current images inline when the host supports it, otherwise link the local files. Name the view, state and revision. Retain the build identity, commit if applicable, branch and base with the captures. Keep the originals and any earlier iterations. A child returns paths and observations to the coordinator and never publishes. Keep [before captures](before-captures.md) out of the viewer.
 
 For Build, Verify or a requested walkthrough, the primary producer selects viewer publication only when the user asks for that destination, the project requires it, or the record identifies an existing viewer work to continue for this same scope. Confirm that continuation under [viewer authority](viewer.md#authority) before writing. A demo, a matching key, an old history or an available viewer alone selects nothing. Research and Plan do not publish.
 
-With no such reason, stay local through delivery and close. Run no viewer command and create no viewer work, queue, sync, cleanup or pending item. Keep native host hooks independent. If the user declines a destination, send nothing there. Preserve earlier publications and pending inputs. Report a conflicting obligation or unresolved prior operation separately.
+With no such reason, stay local through delivery and close. Run no viewer command and create no viewer work, queue, sync, cleanup or pending item. Keep native host hooks independent. If the user declines a destination, stop new submissions and retries there. This does not cancel a queued batch. Identify any pending captures that the originating session's hook or next applicable command may still send. Preserve earlier publications and pending inputs. Report a conflicting obligation or unresolved prior operation separately.
 
 For a selected destination follow [viewer publication](viewer.md) before the first send, on resumption and after compaction. Keep the viewer closed unless the user asks to open it. A viewer choice grants no other publication. Apply [PR captures](../../git-workflow/references/pr-captures.md) and [ticket evidence](../tracker/trackers.md) separately when those actions are due.
 
