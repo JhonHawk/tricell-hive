@@ -141,7 +141,7 @@ v3 API delivery events SHALL accept only verified PR/commit links, distinguish c
 ### Requirement: Capture destinations
 The coordinator SHALL keep UI captures locally and present them inline when supported or link their files. Build, Verify and requested walkthroughs SHALL select viewer publication only on user request for that destination, an applicable project requirement or verified continuation of the same active viewer work. They SHALL honor an explicit refusal, retaining prior evidence and reporting any conflicting obligation. Research, planning, before images and child producers SHALL NOT publish. PR and tracker uploads SHALL require their own authority. This policy SHALL NOT change native host hooks.
 
-For a new selected work, the first eligible publication SHALL supply a work key and a one-paragraph summary. Continuation SHALL use the confirmed original viewer_session_id and the authority in «Shared work producers and lead authority». A prior key, terminal record or unconfirmed queued handle SHALL NOT substitute for the ID. A new producer SHALL NOT publish before acceptance, replay another producer's queue or start a replacement work. The procedure SHALL preserve the original identity, immutable evidence and pending operations.
+For a new selected work, the producer SHALL resolve prior attempts before the first send and use a fresh work-specific key and a one-paragraph summary. Continuation SHALL use the confirmed original viewer_session_id and the authority in «Shared work producers and lead authority». A prior key, terminal record or unconfirmed queued handle SHALL NOT substitute for the ID. A new producer SHALL NOT publish before acceptance, replay another producer's queue or start a replacement work. The procedure SHALL preserve the original identity, immutable evidence and pending operations.
 
 Publication SHALL use the compatible v3 API and its confirmation contract. A missing executable, incompatible viewer, uncertain result or insufficient access SHALL preserve inputs and report the unavailable operation without starting a service or substituting HTML. A stopped viewer SHALL retain authorized semantic operations as «Queued semantic publication while the viewer is unavailable» sets. Earlier HTML and user-selected artifacts SHALL remain intact. The agent SHALL NOT offer to open the viewer at validation and SHALL open it only on request.
 
@@ -154,6 +154,11 @@ Publication SHALL use the compatible v3 API and its confirmation contract. A mis
 - WHEN the user requests the viewer or the project requires it and the work has no predecessor or restriction
 - THEN the primary producer publishes eligible current captures and confirms the receipt
 - AND comparison originals stay outside the viewer and external uploads have independent permissions.
+
+#### Scenario: Distinct scopes in one session
+- WHEN two independent assignments share a ticket and screen title in the same project and native session
+- THEN the producer uses distinct keys and each work starts at iteration 1
+- AND correcting the second by ID leaves the first unchanged. If the producer cannot distinguish a new assignment from an earlier attempt, the files stay local until the destination is clear.
 
 #### Scenario: Same key in another session
 - WHEN a second session with the same key has a pending request to join an active viewer work
