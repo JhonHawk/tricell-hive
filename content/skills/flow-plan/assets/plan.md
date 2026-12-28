@@ -149,7 +149,7 @@ None: the tasks take no effect on an external system.
 
 ## Checkpoint
 
-<Written by `scripts/tasks.py checkpoint`: Updated, Stage, Last commit, Open findings, Next, Worktree when the work has one (`- Worktree: <path> · <branch>`), Unwritten at a pause (`--unwritten`), Rules with the stage packets read (`--rules`), Principles with the code principles that changed a decision (`--principles`), the `- Execution record:` link when an E2E execution exists, then `### Evidence` with the checks recorded so far.>
+<Written by `scripts/tasks.py checkpoint`: Updated, Stage, Last commit, Open findings, Next, Worktree when the work has one (`- Worktree: <path> · <branch>`), Unwritten at a pause (`--unwritten`), Rules with the stage packets read (`--rules`), Principles with the code principles that changed a decision (`--principles`), the `- Execution record:` link when an E2E execution exists, then `### Evidence` with checks, attempt IDs, results and question references as applicable.>
 
 ## Review status and progress
 

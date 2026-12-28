@@ -12,6 +12,10 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Resume reconstructible edits from the conversation and live state. Keep a
+  local record when evidence could be lost. Recheck visible answers, active
+  operations and uploaded captures before relying on a previous session.
+
 - Choose the starting flow by the requested result. Recheck access, shared
   resources and the actual release contents before an affected action.
 - Bound each watch independently and investigate a stall at the first deadline.

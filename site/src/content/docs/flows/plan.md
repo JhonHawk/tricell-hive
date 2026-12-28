@@ -43,7 +43,7 @@ The rules for questions are in the [questions leaf](https://github.com/JhonHawk/
 
 Plan publishes nothing to the [viewer](/viewer/); a plan with a file stays on your machine, and you review it there or in the message.
 
-A plan can stay in the conversation with a checkpoint. A [short local record](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/checkpoint/resume.md) suffices for continuity alone. You get a plan file on request, when implementation is delegated, when the work waits on an external dependency, spans repositories or deliveries, or needs more sequencing and recovery detail than a handoff can hold. An operation can have a plan file without Git delivery. Without a ticket, the record uses a short work name.
+A plan can stay in the conversation while the request, limits, state and next action are recoverable. A [short local record](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/checkpoint/resume.md) suffices for continuity alone. You get a plan file on request, when implementation is delegated, when the work waits on an external dependency, spans repositories or deliveries, or needs more sequencing and recovery detail than a handoff can hold. An operation can have a plan file without Git delivery. Without a ticket, the record uses a short work name.
 
 A risky design gets a file and independent review before implementation. For example, deciding who can read another owner's data or how to recover it gets that review even in one session. The agent resolves protection decisions and findings first. Applying an already agreed local permission can go straight to Build when no other planning condition applies. A separate verifier still checks the result.
 
