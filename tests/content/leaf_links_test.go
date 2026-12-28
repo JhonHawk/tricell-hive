@@ -346,6 +346,14 @@ func TestDirectEntryGuards(t *testing.T) {
 		{"flow-plan/SKILL.md", "Approaches", []string{"plan/scope-changes", "plan/external-effects"}},
 		{"create-design/SKILL.md", "Repeat a pattern", []string{"../create-design/references/example-record", "../create-design/references/approval#choose", "../create-design/references/approval#record-the-approval"}},
 		{"create-design/references/approval.md", "Record the approval", []string{"ui/ui-example#coverage", "messages/questions#format"}},
+		{"flow-build/SKILL.md", "First view", []string{"ui/walkthrough#where-captures-go"}},
+		{"flow-verify/SKILL.md", "Acceptance walk", []string{"ui/walkthrough#where-captures-go"}},
+		{"hive-core/ui/viewer.md", "Publish captures", []string{"ui/walkthrough#where-captures-go", "plan/checkpoint/resume"}},
+		{"hive-core/ui/viewer-close.md", "Close and input hygiene", []string{"ui/walkthrough#where-captures-go"}},
+		{"swarm/SKILL.md", "Caps and end", []string{"ui/walkthrough#where-captures-go", "../git-workflow/references/pr-captures"}},
+		{"unattended-delegation/SKILL.md", "Decision log", []string{"ui/walkthrough#where-captures-go"}},
+		{"create-report/SKILL.md", "Printed documents", []string{"close/close-report#delivery"}},
+		{"hive-core/close/close-report.md", "Close report", []string{"ui/viewer-close#close-and-input-hygiene", "build/verification-floor#what-the-report-carries", "messages/reasons-and-blockers#questions-from-the-user"}},
 	} {
 		for _, problem := range entryProblems("../..", scope.guide, scope.before, scope.leaves...) {
 			t.Error(problem)

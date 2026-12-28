@@ -7,7 +7,7 @@ description: "Verify a built candidate before it is accepted: current evidence f
 
 For a repository candidate read `stage-entry.md` here before the acceptance walk and `stage-exit.md` here before launching reviews or asking for validation, including reviews launched at entry.
 
-For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before accepting owner returns. Before the real-path walk of E2E work, or of a change that adds or changes a project verification command, read [project verification](../hive-core/build/project-verification.md). For a UI change, the primary producer publishes the walk's captures as [walkthrough](../hive-core/ui/walkthrough.md) sets, and reads [UI verification](../hive-core/ui/ui-verification.md) for the verification and capture scope.
+For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before accepting owner returns. Before the real-path walk of E2E work, or of a change that adds or changes a project verification command, read [project verification](../hive-core/build/project-verification.md). For UI changes follow [UI verification](../hive-core/ui/ui-verification.md) for scope and [walkthrough](../hive-core/ui/walkthrough.md#where-captures-go) before taking or showing captures.
 
 Enter with a built candidate: commits, or the working tree under `hold`. Without one, say what is missing and return the work to `flow-build`. A walkthrough or demo the user asks for, with or without a candidate, follows only [walkthrough](../hive-core/ui/walkthrough.md), on what is already built, and none of the steps below.
 

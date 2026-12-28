@@ -46,4 +46,4 @@ For a correction, check and recapture only the affected screens and states, incl
   - When a project's sign-in needs more than an identifier, a password and a code, such as single sign-on or a link sent by email, `flow-build` writes a sign-in script for it, as [local script](../local/local-script.md) sets, that ends by saving the state as above.
 - Give each flow its own `--session` and close every session you opened with `agent-browser close --session <name>` when the flow ends, except the window of [open the browser](browser-open.md#the-window), which stays open until [close cleanup](../close/close-cleanup.md) closes it.
 
-The caller owns acceptance and review. For publishing captures, use [walkthrough](walkthrough.md); follow [layout and retention](../../project-layout/references/layout.md) for the evidence destination.
+The caller owns acceptance and review. Before sharing captures use [walkthrough](walkthrough.md#where-captures-go) and follow [layout and retention](../../project-layout/references/layout.md) for the evidence destination.

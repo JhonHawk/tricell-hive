@@ -138,8 +138,31 @@ v3 API delivery events SHALL accept only verified PR/commit links, distinguish c
 - WHEN a delivery contains an executable, relative or credential-bearing URL
 - THEN validation rejects it and no unsafe browser link is created.
 
-### Requirement: Viewer-first walkthrough publication
-Substantive publication SHALL use only the compatible v3 API and confirmed readback. A missing executable or an incompatible viewer SHALL preserve inputs and report publication unavailable without starting a daemon or producing any other format; a stopped viewer SHALL do the same, except that semantic open, stage, evidence and capture declarations SHALL be queued as «Queued semantic publication while the viewer is unavailable» sets. Previously generated HTML pages and user-selected artifact units SHALL not be deleted or rewritten by the removal of the renderer. Research and plan SHALL NOT publish to the viewer; a work's viewer session SHALL start at its first UI capture in a build or verify flow that was explicitly invoked (its command typed, its route accepted, research continuing into build at the user's request, or build continuing into verify), created with a summary of about one paragraph on what the work is about. The agent SHALL NOT open the viewer on its own and SHALL NOT offer it at a stop where the user reviews captures (a UI walkthrough, including the build's first rendered view, or a validation request); it SHALL open the work in the viewer only when the user asks for it.
+### Requirement: Capture destinations
+The coordinator SHALL keep UI captures locally and present them inline when supported or link their files. Build, Verify and requested walkthroughs SHALL select viewer publication only on user request for that destination, an applicable project requirement or verified continuation of the same active viewer work. They SHALL honor an explicit refusal, retaining prior evidence and reporting any conflicting obligation. Research, planning, before images and child producers SHALL NOT publish. PR and tracker uploads SHALL require their own authority. This policy SHALL NOT change native host hooks.
+
+For a new selected work, the first eligible publication SHALL supply a work key and a one-paragraph summary. Continuation SHALL use the confirmed original viewer_session_id and the authority in «Shared work producers and lead authority». A prior key, terminal record or unconfirmed queued handle SHALL NOT substitute for the ID. A new producer SHALL NOT publish before acceptance, replay another producer's queue or start a replacement work. The procedure SHALL preserve the original identity, immutable evidence and pending operations.
+
+Publication SHALL use the compatible v3 API and its confirmation contract. A missing executable, incompatible viewer, uncertain result or insufficient access SHALL preserve inputs and report the unavailable operation without starting a service or substituting HTML. A stopped viewer SHALL retain authorized semantic operations as «Queued semantic publication while the viewer is unavailable» sets. Earlier HTML and user-selected artifacts SHALL remain intact. The agent SHALL NOT offer to open the viewer at validation and SHALL open it only on request.
+
+#### Scenario: Local demo
+- WHEN the user requests a demo without a viewer destination, applicable requirement or continuing viewer work
+- THEN the user sees inline images or local links and the evidence remains available
+- AND no viewer command, work, queue, sync, pending viewer action or viewer cleanup results, even at delivery or explicit close.
+
+#### Scenario: Chosen or required publication
+- WHEN the user requests the viewer or the project requires it and the work has no predecessor or restriction
+- THEN the primary producer publishes eligible current captures and confirms the receipt
+- AND comparison originals stay outside the viewer and external uploads have independent permissions.
+
+#### Scenario: Same key in another session
+- WHEN a second session with the same key has a pending request to join an active viewer work
+- THEN it keeps the inputs without publishing or opening another work
+- AND after acceptance it uses its own identity and the original work ID, observing lead restrictions and preserving earlier iterations.
+
+#### Scenario: Declined publication
+- WHEN the user declines the viewer or continuation cannot be authorized
+- THEN no new upload or retry is initiated, earlier queues and originals are preserved and any outstanding obligation is identified.
 
 #### Scenario: Binary present, server incompatible
 - **WHEN** publication finds a v1 server
@@ -260,16 +283,16 @@ Opening a thumbnail SHALL open that image. Selecting a revision SHALL change onl
 - THEN the new iteration contains Chat evidence and links its predecessor while Profile retains its earlier evidence.
 
 ### Requirement: Proportional identity-aware publication procedure
-Shared walkthrough instructions SHALL name host capabilities rather than concrete host tool identifiers. Identity acquisition SHALL belong to the manager, which resolves it from verified host sources; on the semantic path the procedure SHALL NOT ask the agent to discover, guess or pass its own native ID, except as each host's one conditional identity reference, verified against current official documentation and installed versions, sets when the manager reports identity unresolved; unsupported discovery SHALL not be represented as a native ID. The canonical walkthrough procedure SHALL publish to the viewer only UI captures: a flow that produces no capture SHALL create no viewer work, and a flow that does SHALL publish each batch of captures with one capture command. At delivery it SHALL keep the work available for review and declare its actual state when needed. An explicit request to close that work SHALL initiate its closure, or declare it in_review, paused or awaiting validation as its actual state requires. The procedure SHALL NOT ask the agent to declare stages or stage states during the flow, register or update tasks, publish documents, read the publication contract or read the session back after a capture; the capture command's receipt SHALL confirm that write, and the completion declaration's read-back SHALL confirm the work at close. The procedure SHALL be read once per session and again after a compaction. Initial affected-layout verification SHALL cover relevant desktop/mobile widths and supported themes; correction rounds SHALL check affected regions/neighbors, relevant states/widths and theme-sensitive behavior only. Navigation changes SHALL exercise their affected sequence. Publication consumers SHALL follow the walkthrough reference of flow-verify; review/capture consumers SHALL follow the single verify-owned conditional UI policy without a conflicting full-matrix iteration instruction. Human responses SHALL continue through native host questions in this delivery.
+Shared walkthrough instructions SHALL name host capabilities rather than concrete host tool identifiers. Identity acquisition SHALL belong to the manager, which resolves it from verified host sources; on the semantic path the procedure SHALL NOT ask the agent to discover, guess or pass its own native ID, except as each host's one conditional identity reference, verified against current official documentation and installed versions, sets when the manager reports identity unresolved; unsupported discovery SHALL not be represented as a native ID. Only viewer publications selected by «Capture destinations» SHALL use the publication procedure. The procedure SHALL send only UI captures, one command per eligible batch. No capture means no new viewer work. At delivery it SHALL keep existing work available for review and declare its actual state when needed. An explicit request to close that work SHALL initiate its closure, or declare it in_review, paused or awaiting validation as its actual state requires. The procedure SHALL NOT ask the agent to declare stages or stage states during the flow, register or update tasks, publish documents, read the publication contract or read the session back after a capture; the capture command's receipt SHALL confirm that write, and the completion declaration's read-back SHALL confirm the work at close. Read the procedure before a selected publication and again on a change of work or producer, on resumption or after compaction. Initial affected-layout verification SHALL cover relevant desktop/mobile widths and supported themes; correction rounds SHALL check affected regions/neighbors, relevant states/widths and theme-sensitive behavior only. Navigation changes SHALL exercise their affected sequence. Publication consumers SHALL follow the walkthrough reference of flow-verify; review/capture consumers SHALL follow the single verify-owned conditional UI policy without a conflicting full-matrix iteration instruction. Human responses SHALL continue through native host questions in this delivery.
 
 #### Scenario: Flow without captures
-- WHEN a producer plans, builds and closes a change with no UI capture
+- WHEN a producer plans, builds and closes a change with no UI capture and no existing viewer work
 - THEN no viewer command runs during the flow and the viewer shows no work for it.
 
 #### Scenario: Publication without per-write reads
 - WHEN a producer publishes two batches of captures in the same work
-- THEN each batch is one capture command confirmed by its receipt, with no session read in between
-- AND the work is read back once, by the completion declaration.
+- THEN each batch is one capture command confirmed by its receipt, without a per-capture session read
+- AND completion requires a readback. A change of producer or an uncertain operation requires separate reconciliation before acting.
 
 ### Requirement: Declared flow stages and immutable documents
 Stages SHALL include research, plan, build, verify and delivery. Stage states SHALL include in_progress, in_review, awaiting_validation, paused, completed and failed. Work states SHALL distinguish active, in_review, awaiting_validation, paused, closed and failed. Labels SHALL be short, reasons separate. One accepted lead SHALL control at most one foreground; global/foreground review or validation changes SHALL be atomic. Parallel review SHALL NOT change that foreground. completed/failed occurrences SHALL be terminal; re-entry SHALL create a linked occurrence.
@@ -349,7 +372,8 @@ Pending, foreign-project and unauthorized publishers SHALL fail unchanged. Produ
 
 #### Scenario: Continue elsewhere
 - WHEN the user authorizes continuation of an explicit work in another native session
-- THEN the session joins under its own identity, the lead accepts/transfers authority, and future content stays in one timeline with correct attribution.
+- THEN the session requests to join under its own identity, waits for lead acceptance and uses the original ID
+- AND a reserved operation requires lead authority by transfer or explicit recovery. Future content stays in one timeline with correct attribution.
 
 #### Scenario: Unauthorized transfer
 - WHEN a pending member or stale transfer attempts control

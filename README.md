@@ -519,10 +519,14 @@ Close this work item and clean up only the temporary resources it created.
 
 ### Review UI walkthroughs in one place
 
-The local viewer brings a shared work's research, plan, build, verification and
-delivery together in an ascending timeline. Several native sessions can
-contribute using their own identities and accepted producer IDs. Start and stop
-the service explicitly:
+Review captures inline in the host or follow the links to local files. To keep
+an iteration history, ask for the viewer. Hive also uses it when the project
+requires it or to continue the same active viewer work. A demo alone stays
+local. PR and ticket attachments have separate permissions.
+
+The local viewer groups published evidence by work. Several native sessions
+can contribute under their own identities after the lead accepts them.
+Start and stop the service explicitly:
 
 ```sh
 hive view start      # 127.0.0.1:4483, or a free port if that port is busy
@@ -532,14 +536,13 @@ hive view restart    # same port and access token: open tabs keep working
 hive view stop
 ```
 
-The viewer holds only UI captures and the iteration each belongs to. Build and
-Verify publish a batch of captures of one screen with one command, `hive view
-work capture --stage build|verify --view-title SCREEN --image FILE[:caption]`;
-it opens the work and stage when needed, links the current commit and numbers
-each later capture of the same title as `SCREEN · #N`, superseding the previous
-one. Plan and Hive mode publish nothing, and a flow without captures creates no
-work. A stable key and retained work ID keep two works separate within one
-native session; `work list` lists them with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
+For selected publications, Build and Verify send each batch with
+`hive view work capture --stage build|verify --view-title SCREEN --image FILE[:caption]`.
+Use `--key KEY --summary TEXT` to open a new work or `--work-id ID` to
+continue one. A matching key in another session does not select that work.
+The command links the current commit. A correction supersedes the earlier
+view as `SCREEN · #N` and keeps its history. Before images stay out of the
+viewer. Plan and Hive mode do not publish. `work list` lists works with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
 evidence and Markdown publication (`work open|sync|evidence|tasks|publish`) as
 advanced operations, described by `hive view work contract`.
 Everything the browser manages also has a command: `hive view work rename`,
@@ -547,11 +550,11 @@ Everything the browser manages also has a command: `hive view work rename`,
 join request, with a reason) and `delete` (with `--confirm` set to the work ID).
 They act as the local viewer, not as a producer, and an agent runs them only
 when you ask for that action on a named work.
-The agent passes no host or session identity, because the binary resolves it,
-and finishes a work with `work close` (or one `work sync` to leave it in review,
-paused or awaiting validation). With the viewer stopped, `capture` answers
-`queued` and the next command or hook run sends it in order. Nothing watches
-your files, and editing a checklist does not change live task status. Source
+The binary normally resolves the host and session. Explicit close uses
+`work close` (or `work sync` for review, pause or validation). With the
+viewer stopped, `capture` answers `queued`. The originating session's next
+applicable command or hook sends it in order once the viewer is running.
+Nothing watches your files. Editing a checklist does not change task status. Source
 files stay in the repository.
 
 #### Host hooks

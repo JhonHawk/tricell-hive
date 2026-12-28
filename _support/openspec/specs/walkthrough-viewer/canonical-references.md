@@ -4,6 +4,8 @@ This contract extends the already authorized build. The user requested one origi
 
 ## One mutable origin, explicit historical context
 
+These rules apply to published content. Local captures have no viewer entity, and a local file path or matching work key conveys no membership. Follow the [walkthrough contract](spec.md#requirement-capture-destinations) before publishing.
+
 A work owns typed registries. Current projections resolve IDs against those registries; a producer updates the entity once. Do not introduce a generic entity framework, duplicate stage-owned task collections, URL-keyed render caches or a second mutable catalog.
 
 - Tasks remain in `session.tasks`; segments retain their independent stage states and bindings. The toolbar Popover is the live plan catalog. Build projects its six bound segments; Verify and Delivery reference the same T7. Do not add a second live list inside the document Sheet.

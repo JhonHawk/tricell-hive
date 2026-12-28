@@ -11,7 +11,7 @@ Apply the [verification floor](../hive-core/build/verification-floor.md) in ever
 
 For explicit E2E work, read [coordination](references/e2e-coordination.md) before dispatch, and [execution record](../flow-plan/references/execution-record.md) for its multiunit checkpoint. When adding or changing project verification commands or feature coverage, read [project verification](../hive-core/build/project-verification.md).
 
-When the build captures an interface, the primary producer publishes the captures as [walkthrough](../hive-core/ui/walkthrough.md) sets, except the before captures; for a changed interface read [UI verification](../hive-core/ui/ui-verification.md) for capture scope, and [before captures](../hive-core/ui/before-captures.md) before the first edit.
+For UI work read [UI verification](../hive-core/ui/ui-verification.md) for scope, [before captures](../hive-core/ui/before-captures.md) before the first edit and [walkthrough](../hive-core/ui/walkthrough.md#where-captures-go) before taking or showing captures.
 
 At [direct entry](../hive-core/plan/proportionality.md#entry), including an explicit Build command, check [when to plan](../hive-core/plan/proportionality.md#when-to-plan) if no [plan](../flow-plan/SKILL.md#where-the-plan-lives) covers the scope. Check the [design offer](../hive-core/ui/design-stage.md) for an unplanned screen. Enter Plan before acting when it applies.
 
