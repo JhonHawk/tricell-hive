@@ -6,6 +6,6 @@
   "stage-exit": [
     "hive-core/delegation/reviewer-brief.md",
     "hive-core/review/review-findings.md",
-    "hive-core/close/close-report.md"
+    "hive-core/review/review-evidence.md"
   ]
 }

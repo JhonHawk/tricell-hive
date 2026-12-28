@@ -95,6 +95,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		skills + "hive-core/build/checks.md", skills + "hive-core/plan/plan-record.md",
 		skills + "project-layout/references/layout.md", skills + "hive-core/delegation/child-brief.md",
 		skills + "hive-core/delegation/reviewer-brief.md", "content/agents/review/hive-review-plan.md",
+		skills + "hive-core/close/close-report.md",
 		skills + "hive-core/git/delivery-ask.md", skills + "flow-plan/references/plan-handoff.md",
 
 		skills + "flow-build/SKILL.md", skills + "hive-core/plan/checkpoint.md",
@@ -102,7 +103,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 
 		skills + "flow-verify/SKILL.md", skills + "hive-core/review/suppression-review.md",
 		"content/agents/review/hive-review-code.md", skills + "hive-core/review/review-findings.md",
-		skills + "hive-core/review/review-evidence.md", skills + "hive-core/close/close-report.md",
+		skills + "hive-core/review/review-evidence.md",
 
 		skills + "flow-close/SKILL.md", skills + "hive-core/close/close-modes.md",
 		skills + "hive-core/tracker/ticket-state.md", skills + "hive-core/business/business-rules.md",
@@ -203,7 +204,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		})
 	}
 	t.Run("plan-build-packets", func(t *testing.T) {
-		t.Logf("predicate: the plan-build-required route, unchanged scope, no earlier ticket or rule decision, reviews at Verify entry, local delivery then requested close")
+		t.Log("predicate: the plan-build-required route, unchanged scope, one plan finding, no earlier ticket or rule decision, code reviews at Verify entry, local delivery then requested close")
 		packetReads := routePacketReads(t, root, cycle, planBuildRouteFlows)
 		publication := routePacketReads(t, root, []string{skills + "git-workflow/SKILL.md"}, []string{"git-workflow"})
 		for _, action := range []string{"git-commit", "foreign-commits", "merge-gate", "pr-reviews"} {
