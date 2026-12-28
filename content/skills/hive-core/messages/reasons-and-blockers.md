@@ -15,6 +15,6 @@ A decision is written as [decision format](questions.md) sets.
 
 ## Questions from the user
 
-Answer each part briefly as soon as you know, then continue authorized work unless the user changes it. Keep unresolved topics and their sources in the conversation. Before loss or handoff, or with an active file, save them as [evidence](../plan/checkpoint/resume.md#saving-evidence) in the current [checkpoint](../plan/checkpoint.md). Omit transcripts and per-turn logs.
+Answer each part briefly as soon as you know, then continue authorized work unless the user changes it. Keep unresolved topics and their sources in the conversation. Before context loss, a change of writer or session, or with an active file, save them as [evidence](../plan/checkpoint/resume.md#saving-evidence) in the current [checkpoint](../plan/checkpoint.md). Omit transcripts and per-turn logs.
 
 Before context loss, on resume and at delivery, match each part to a visible reply. Keep its reference or the emitted answer with its identifiable turn. Check the channel. Research, a private note, a tool notification, a sent card or a summary cannot prove delivery. If uncertain, include the known answer briefly in the next visible message. State what remains unknown and keep it open. Do not repeat a confirmed answer. An explicit withdrawal cancels only that question. Neither an agent answer nor a withdrawal gives consent.

@@ -19,7 +19,7 @@ Continue from the current plan or checkpoint after comparing its next action wit
 Fix the date parsing bug and add a test that would have caught it.
 ```
 
-For an edit you can reconstruct from the request and current files, Build keeps the next step and checks in the conversation. Before a handoff or an action that could be unsafe to repeat, it saves what you need to resume in a short local record or the existing plan. See [how Hive resumes work](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/checkpoint/resume.md) when the last instruction and the receipt disagree.
+For an edit you can reconstruct from the request and current files, Build keeps the next step and checks in the conversation. Before switching sessions or writers, losing context or taking an action that could be unsafe to repeat, it saves what you need to resume in a short local record or the existing plan. See [how Hive resumes work](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/checkpoint/resume.md) when the last instruction and the receipt disagree.
 
 If you ask a question while Build is running, it answers what it knows and keeps working. It checks for the actual reply after an interruption. A note that says it researched your question leaves the answer pending.
 

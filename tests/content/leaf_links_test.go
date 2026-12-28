@@ -37,6 +37,7 @@ var leafLinks = []leafLink{
 	{"hive-core/build/background-wait", "content/skills/flow-deploy/SKILL.md"},
 	{"hive-core/build/background-wait", "content/skills/unattended-delegation/SKILL.md"},
 	{"hive-core/messages/reasons-and-blockers", "content/skills/hive-core/plan/checkpoint/resume.md"},
+	{"git-workflow/references/pr-captures", "content/skills/hive-core/plan/checkpoint/resume.md"},
 	{"hive-core/plan/checkpoint/resume", "content/skills/hive-core/ui/before-captures.md"},
 }
 

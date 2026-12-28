@@ -1,6 +1,6 @@
 # Pull request captures
 
-Read at [git-workflow](../SKILL.md) step 6 when the verification walk produced captures, and again before editing the body of a pull request that holds them. The images go to the pull request, never to a commit, so they neither fill the repository nor stay behind in the work's folder once the merged body holds them.
+Read at [git-workflow](../SKILL.md) step 6 when the verification walk produced captures, on resume and at close for a PR with captures, and before editing its body. The images go to the pull request, never to a commit, so they neither fill the repository nor stay behind in the work's folder once the merged body holds them.
 
 ## Where they may go
 

@@ -4,9 +4,9 @@ Choose one source at Build or Verify entry. Reassess after each task, on a scope
 
 - Use the existing or [required plan file](../../flow-plan/SKILL.md#where-the-plan-lives) first. Otherwise keep any active short record.
 - Without either, use the conversation and live state alone while the request, restrictions, state and next action are verifiable without inferring decisions or replaying effects. Keep the [playbook](proportionality.md#playbook) (even `none`), decisions, pending tasks and criteria, results and reproducible evidence there. Skip the temporary file.
-- If any part is missing, or before losing context, handing off or taking an action unsafe to repeat, keep a [short record](checkpoint/resume.md#one-current-record) unless a plan file applies. Also retain a file for measurement cycles, verification contract paths, business rules, approved examples, original captures, resource ownership, branches to protect or results that cannot be reconstructed.
+- If any part is missing, or before losing context, changing writer or session, or taking an action unsafe to repeat, keep a [short record](checkpoint/resume.md#one-current-record) unless a plan file applies. Also retain a file for measurement cycles, verification contract paths, business rules, approved examples, original captures, resource ownership, branches to protect or results that cannot be reconstructed.
 
-Update the chosen source at entry and after each task. A native task list can mirror it. Never declare tasks in the viewer. Follow [resume](checkpoint/resume.md) on transfer, interruption, compaction, loss of state, resumption or before an action unsafe to repeat. A request with a confirmed visible report gets no second report.
+A flow change alone keeps the same source. Update it at entry and after each task. A native task list can mirror it. Never declare tasks in the viewer. Follow [resume](checkpoint/resume.md) on transfer, interruption, compaction, loss of state, resumption or before an action unsafe to repeat. A request with a confirmed visible report gets no second report.
 
 ## Plan file
 
