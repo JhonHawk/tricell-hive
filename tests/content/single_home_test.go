@@ -50,6 +50,7 @@ var homePhrases = []homePhrase{
 	{"Never run `set viewport` or `set device` in this session", "content/skills/hive-core/ui/browser-open.md"},
 	{"A reviewer's assertion alone does not confirm a finding", "content/skills/hive-core/review/review-evidence.md"},
 	{"Keep data apart from executable syntax", "content/skills/hive-core/build/security-boundaries.md"},
+	{"When silence activates delegation, a shared data write needs authority independent of that silence.", "content/skills/hive-core/delegation/unattended-effects.md"},
 	{"is allowed when it is reversible or made reversible first and disrupts no other component", "content/skills/hive-core/delegation/unattended-effects.md"},
 	{"Draw two or three examples only for a screen the user names", "content/skills/hive-core/ui/design-stage.md"},
 	{"named it with its target, not whether or how to make one, and no [planning condition](../plan/proportionality.md#when-to-plan) applies", "content/skills/hive-core/messages/report-endings.md"},
