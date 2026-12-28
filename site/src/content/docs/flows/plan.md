@@ -13,6 +13,8 @@ If you only need to choose a date for a filter, the agent checks the ticket firs
 
 A specified permission can go straight to Build with security checks and independent verification. Deciding who gets access or how to recover data needs a written plan and its review. If a check will write shared data, expect the request for permission alongside the other decisions for that target, before setup.
 
+If you change a criterion in a saved plan, the agent updates it and reopens the affected work even when the edit itself can go straight to Build. Decisions that still apply stand.
+
 Example requests:
 
 ```text wrap
