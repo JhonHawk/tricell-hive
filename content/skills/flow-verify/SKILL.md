@@ -5,13 +5,13 @@ description: "Verify a built candidate before it is accepted: current evidence f
 
 # Verify a built candidate
 
-At entry, read `stage-entry.md` in this skill's folder whole: it holds the leaves verification-floor, no-comments, suppression-review, checks, checkpoint. For reviews and validation, read `stage-exit.md` there whole: it holds reviewer-brief, questions, review-findings, merge-gate, pr-reviews. After a compaction, read again each packet already read. A missing or cut packet follows the global guidance's «Rule leaves».
+For a repository candidate read `stage-entry.md` here before the acceptance walk and `stage-exit.md` here before launching reviews or asking for validation, including reviews launched at entry.
 
 For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before accepting owner returns. Before the real-path walk of E2E work, or of a change that adds or changes a project verification command, read [project verification](../hive-core/build/project-verification.md). For a UI change, the primary producer publishes the walk's captures as [walkthrough](../hive-core/ui/walkthrough.md) sets, and reads [UI verification](../hive-core/ui/ui-verification.md) for the verification and capture scope.
 
 Enter with a built candidate: commits, or the working tree under `hold`. Without one, say what is missing and return the work to `flow-build`. A walkthrough or demo the user asks for, with or without a candidate, follows only [walkthrough](../hive-core/ui/walkthrough.md), on what is already built, and none of the steps below.
 
-Read the [playbook](../hive-core/plan/proportionality.md#playbook) from the plan header or current checkpoint. If absent, identify it from the candidate and request. Apply its row and file if any.
+At repository entry read the [checkpoint](../hive-core/plan/checkpoint.md). Read the [playbook](../hive-core/plan/proportionality.md#playbook) from the plan header or current checkpoint. If absent, identify it from the candidate and request. Apply its row and file if any.
 
 Before the walk or review, reassess [scope changes](../hive-core/plan/scope-changes.md). Identify [external effects](../hive-core/plan/external-effects.md) before setup and verify [shared resources](../hive-core/build/checks.md#shared-resources) at use. Read [test accounts](../hive-core/local/test-accounts.md) before signing in or using existing records.
 

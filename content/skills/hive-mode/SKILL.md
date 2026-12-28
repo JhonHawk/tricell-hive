@@ -5,7 +5,7 @@ description: Investigate unresolved work, scope expansion, questions beyond a bo
 
 # Settle what the user needs and pick the playbook
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves questions, report-endings, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+For an investigation read `stage.md` here at entry.
 
 For an explicitly delegated E2E objective, read [coordination](../flow-build/references/e2e-coordination.md) before routing covered stages; a request here alone grants no build authority.
 

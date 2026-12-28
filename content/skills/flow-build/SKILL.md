@@ -5,7 +5,7 @@ description: Implement or resume authorized work with or without a plan. Exclude
 
 # Implement authorized work
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves verification-floor, checkpoint, checks, tests, reuse-before-writing, delegation, git-commit, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+Read `stage.md` here at Build entry.
 
 Apply the [verification floor](../hive-core/build/verification-floor.md) in every mode. Write the [checkpoint](../hive-core/plan/checkpoint.md) at entry and after each task. Resume from it after compaction. Use its [playbook](../hive-core/plan/proportionality.md#playbook) or select one if missing.
 
@@ -15,7 +15,7 @@ When the build captures an interface, the primary producer publishes the capture
 
 At [direct entry](../hive-core/plan/proportionality.md#entry), including an explicit Build command, check [when to plan](../hive-core/plan/proportionality.md#when-to-plan) if no [plan](../flow-plan/SKILL.md#where-the-plan-lives) covers the scope. Check the [design offer](../hive-core/ui/design-stage.md) for an unplanned screen. Enter Plan before acting when it applies.
 
-Before editing or operating, check dependencies. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. For a change covered by a spec follow [plan record](../hive-core/plan/plan-record.md). Before using [shared resources](../hive-core/build/checks.md#shared-resources) check the actual assignment. Apply [security boundaries](../hive-core/build/security-boundaries.md) even without a commit. Identify [external effects](../hive-core/plan/external-effects.md) before the first applicable [delivery and review round](../hive-core/git/delivery-ask.md), or before acting if it does not apply.
+Before editing or operating, check dependencies. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. For a change covered by a spec follow [plan record](../hive-core/plan/plan-record.md). Before using [shared resources](../hive-core/build/checks.md#shared-resources) check the actual assignment. For a boundary listed in global «Rule leaves» apply [security boundaries](../hive-core/build/security-boundaries.md) even without a commit. Hold the applicable [delivery and review round](../hive-core/git/delivery-ask.md) before editing. Identify any [external effects](../hive-core/plan/external-effects.md) before that round or, without one, before acting.
 
 ## Start the build
 
@@ -26,7 +26,7 @@ Before editing or operating, check dependencies. Reassess [scope changes](../hiv
 2. For each task:
    1. At the first task that depends on an unconfirmed verification prerequisite, check it before implementation, or as soon as it exists if the task supplies it. Implement the task, or delegate it as [delegation](../hive-core/delegation/delegation.md) sets.
    2. Run the task's [checks](../hive-core/build/checks.md). Before waiting on any, follow [background waits](../hive-core/build/background-wait.md#background-waits).
-   3. Commit a repository change when the delivery makes commits, reading [git commit](../hive-core/git/git-commit.md) before its first `git add`.
+   3. When delivery includes commits, enter [Git workflow](../git-workflow/SKILL.md) for pull requests and apply [git commit](../hive-core/git/git-commit.md) before staging or committing.
    4. Apply [task verification](#task-verification) before marking the task. When the work has a plan file, tick the task's boxes in it and add one line: done, its commit, and anything left unverified, including substitute-only checks and deployment criteria awaiting their walk, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets.
       Use `python3 -I <flow-plan-dir>/scripts/tasks.py <plan-file> done T<n> --commit <sha> --unverified "<what>"` ([tasks](../flow-plan/scripts/tasks.py)), passing `none` as the commit when the delivery makes none and as the text when nothing stayed unverified, or write the line by hand when it cannot run; write one progress line in the message, such as `✓ T3 · 3/5 · export button`, which the script prints.
 

@@ -332,7 +332,9 @@ func TestDirectEntryGuards(t *testing.T) {
 		leaves       []string
 	}{
 		{"flow-build", "Start the build", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries"}},
-		{"flow-verify", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks"}},
+		{"flow-verify", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "plan/checkpoint"}},
+		{"flow-verify", "Reviews and validation", []string{"build/verification-floor", "review/no-comments", "review/suppression-review"}},
+		{"git-workflow", "Publication", []string{"git/foreign-commits", "git/git-commit", "build/prose"}},
 		{"flow-plan", "Approaches", []string{"plan/scope-changes", "plan/external-effects"}},
 	} {
 		for _, problem := range entryProblems("../..", scope.flow, scope.before, scope.leaves...) {

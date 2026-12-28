@@ -8,7 +8,9 @@ Keep a checkpoint in the `## Checkpoint` section of the plan file with `tasks.py
 - each check recorded with its command, result and commit;
 - the work's worktree when it has one (another session finds it with `git worktree list`).
 
-When pausing, record with `--unwritten "<text>"` what no file holds yet, such as a decision or a next step known only to this session, and `--unwritten none` once it is written. Each time the flow reads a stage packet or a conditional leaf, record it with `--rules "<flow>/<packet>.md · extra: <leaf>"`, and each code principle that changed a decision with `--principles "<name>"`, or `--principles none`.
+When pausing, record with `--unwritten "<text>"` what no file holds yet, such as a decision or a next step known only to this session, and `--unwritten none` once it is written. Record each code principle that changed a decision with `--principles "<name>"`, or `--principles none`.
+
+Record complete packet reads with `--rules "<flow>/<packet>.md"`, adding ` · extra: <leaf>` only for applicable extra leaves. Keep file paths read directly in `### Evidence` with `--check`, naming stage, task and revision. Never invent a packet for a partial or files-only read. Omit `--rules` to preserve a valid pointer for the same action. The writer accumulates packets and extras within a flow. To retire a stale pointer preserve its source in evidence, use `--rules none` and record any current complete packets on the next update.
 
 Without a plan file, update the active short record alone until completion or transfer. If there is none, Build (including direct entry), a conversation plan, an [approved example](../../create-design/SKILL.md) or an [objective](../build/background-wait.md) uses a checkpoint named after the work in the host's temporary location. Write at entry and after each task. Include:
 

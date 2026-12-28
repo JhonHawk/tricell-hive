@@ -59,7 +59,9 @@ Start from the requested result, the target, what the user authorized and where 
 
 ## Rule leaves
 
-Read each applicable linked rule whole at its trigger, whether in this guidance, an activity or a role. Files of `hive-core` are read directly. Do not invoke the hidden skill. A complete read counts through the current context. Flow packets group rules. Check a packet's end line and the `## ` heading of each member it names. Read the rest if the end is missing. For a missing or cut packet or section use the original member files, resolving the flow's `assets/stage.json` paths under the skills root.
+Read a linked rule whole when its condition applies, even outside a flow. Read `hive-core` files directly without invoking the hidden skill. Reuse a complete read within this context.
+
+Read a named packet whole in the flow's folder at its trigger. Check the final `<!-- hive packet end:` line for its key and each listed `## ` heading. Finish a partial read. For a missing, stale, incomplete or cut packet, use the flow's `assets/stage.json` entry for that key. Read its members directly from the skills root before acting. If the manifest is unavailable, follow the original links at each applicable step. A missing rule holds its dependent action.
 
 - At Build or Verify entry, after compaction, on pause and in any flow when resuming or before an action unsafe to repeat: [checkpoint](skill:hive-core/plan/checkpoint.md).
 - Before a decision, finding, blocker or list, a round or an unanswered card, use [questions](skill:hive-core/messages/questions.md). For reasons, failures, blockers or action requests, follow [reasons and blockers](skill:hive-core/messages/reasons-and-blockers.md). Before ending a report, handing off, closing or offering a single action use [report endings](skill:hive-core/messages/report-endings.md).

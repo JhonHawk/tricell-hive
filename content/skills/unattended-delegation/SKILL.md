@@ -5,7 +5,7 @@ description: Coordinate delegated unattended work with a bounded objective and e
 
 # Unattended delegation
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves delivery-ask, external-effects, questions, delegation, unattended-effects, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+When delegation activates, read `stage.md` here before acting.
 
 For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md); E2E alone does not activate this skill. This skill grants no broader tools or host permissions, and step 6's irreversible or destructive actions stay forbidden even when authorized.
 

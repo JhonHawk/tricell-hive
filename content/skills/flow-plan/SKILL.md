@@ -5,7 +5,7 @@ description: Compare approaches, settle decisions and define verifiable tasks wh
 
 # Prepare an executable plan
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves verification-floor, tests, questions, delivery-ask, plan-handoff, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+For a plan read `stage.md` here before choosing the approach and checks.
 
 For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before defining units and grants. When planning project checks or affected feature coverage, read [project verification](../hive-core/build/project-verification.md).
 

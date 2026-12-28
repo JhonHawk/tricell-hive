@@ -79,7 +79,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		skills + "hive-core/plan/reuse-before-writing.md", skills + "hive-core/build/tests.md", skills + "hive-core/plan/checkpoint.md",
 		skills + "hive-core/build/checks.md", skills + "hive-core/plan/plan-record.md", skills + "hive-core/review/review-findings.md",
 		skills + "hive-core/review/review-evidence.md",
-		skills + "hive-core/messages/report-endings.md", skills + "hive-core/git/git-commit.md", skills + "hive-core/git/merge-gate.md",
+		skills + "hive-core/messages/report-endings.md",
 		"content/agents/review/hive-review-plan.md", "content/agents/development/hive-build-code.md",
 		"content/agents/quality/hive-verify-task.md", "content/agents/review/hive-review-code.md",
 	}
@@ -149,22 +149,10 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// The baseline reads files that no longer exist; the candidate reads
-				// their rules through leaves, which the new-source line above reports apart.
-				// git-commit and merge-gate select moments the baseline list never read
-				// (it held no git-workflow), so they are reported apart too and the
-				// comparison with the baseline is made without them.
-				extra := 0
-				for _, path := range []string{skills + "hive-core/git/git-commit.md", skills + "hive-core/git/merge-gate.md"} {
-					data, err := os.ReadFile(filepath.Join(root, path))
-					if err != nil {
-						t.Fatal(err)
-					}
-					extra += len(data)
-				}
-				like := comparable + fresh - extra
-				t.Logf("plan/build union at %s (its declared list): %d B; candidate with every selected leaf: %d B (%+d B, %+.2f%%), of which new sources %d B", base, declared.bytes, comparable+fresh, comparable+fresh-declared.bytes, 100*float64(comparable+fresh-declared.bytes)/float64(declared.bytes), fresh)
-				t.Logf("moments the baseline list did not read (git-commit, merge-gate): %d B; candidate without them: %d B (%+d B, %+.2f%%)", extra, like, like-declared.bytes, 100*float64(like-declared.bytes)/float64(declared.bytes))
+				// Local delivery stops before staging. Both lists exclude publication,
+				// so subtracting Git leaves here would credit the saving twice.
+				like := comparable + fresh
+				t.Logf("plan/build union at %s: %d B; hold: %d B (%+d B, %+.2f%%)", base, declared.bytes, like, like-declared.bytes, 100*float64(like-declared.bytes)/float64(declared.bytes))
 				// The ceiling is the union without git-commit and merge-gate on
 				// development at 15ee6597 (199044 B) plus 4000 B of headroom, about 2 %,
 				// so that growth below it needs no question; the user set it on
@@ -178,9 +166,8 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// channel of 2026-12-20 (D6 A) took the union to 192705 B and the
 				// ceiling to 193100 B. The route to the end point of 2026-12-25 (D4 A)
 				// moved the stop list to a leaf this route does not read, and the ceiling
-				// went to 192888 B. The shorter shared guidance and conditional
-				// links lowered the next ceiling from 192630 B to 189900 B.
-				const planBuildReadingCeiling = 189900
+				// went to 192888 B.
+				const planBuildReadingCeiling = 189470
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
 					t.Error(problem)
@@ -189,8 +176,18 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		})
 	}
 	t.Run("plan-build-packets", func(t *testing.T) {
-		t.Logf("predicate: the plan-build-required route when each flow it enters reads its stage packet whole at entry; a source a packet holds is not read again")
+		t.Logf("predicate: the plan-build-required route through local delivery and requested close, counting shared packet members each time they are read")
 		packetReads := routePacketReads(t, root, nil, cycle, planBuildRouteFlows)
+		publication := routePacketReads(t, root, nil, []string{skills + "git-workflow/SKILL.md"}, []string{"git-workflow"})
+		for _, action := range []string{"git-commit", "foreign-commits", "merge-gate", "pr-reviews"} {
+			file := skills + "hive-core/git/" + action + ".md"
+			if packetReads.sources[file] {
+				t.Errorf("hold loads %s before publication", action)
+			}
+			if !publication.sources[file] {
+				t.Errorf("ready misses %s", action)
+			}
+		}
 		if len(packetReads.reads) > planBuildPacketReadLimit {
 			t.Errorf("plan/build with packets declares %d file reads, over %d: %v", len(packetReads.reads), planBuildPacketReadLimit, packetReads.reads)
 		}
@@ -212,6 +209,9 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 			skills + "hive-core/messages/reasons-and-blockers.md", skills + "hive-core/build/background-wait.md",
 		}
 		packets := routePacketReads(t, root, before, entry, []string{"flow-build"})
+		if len(packets.reads) > directBuildPacketReadLimit {
+			t.Errorf("direct Build entry: %d reads, want at most %d", len(packets.reads), directBuildPacketReadLimit)
+		}
 		t.Logf("%d reads, %d unique bytes: %v, extra packet members: %v", len(packets.reads), packets.unique, packets.reads, packets.newLeaves)
 	})
 	t.Log("Explicit source unions, not transitive loading or observed tokens. Excludes native metadata/rendering, repeated reads, project inputs, history and host policies. The one aggregate limit is the plan/build ceiling; each entrypoint keeps its 16000-byte check and each other whole-read file its 24000-byte check.")
@@ -249,13 +249,14 @@ func TestReadingCeilingProblem(t *testing.T) {
 // planBuildPacketReadLimit is the most file reads the plan/build route may
 // declare once its flows read stage packets (D6 A).
 const planBuildPacketReadLimit = 26
+const directBuildPacketReadLimit = 12
 
-// planBuildRouteFlows are the flows the plan/build route enters; each reads its
-// stage packets at entry.
+// The local route reaches review and explicit close. Publication uses Git workflow separately.
 var planBuildRouteFlows = []string{"hive-mode", "flow-plan", "flow-build", "flow-verify", "flow-close"}
 
 type packetRoute struct {
 	reads            []string
+	sources          map[string]bool
 	unique, repeated int
 	newBytes         int
 	newLeaves        []string
@@ -277,8 +278,7 @@ func routePacketReads(t *testing.T, root string, before, route, flows []string) 
 		}
 		return len(data)
 	}
-	held := map[string]bool{}
-	var result packetRoute
+	result := packetRoute{sources: map[string]bool{}}
 	inRoute := map[string]bool{}
 	for _, path := range before {
 		inRoute[path] = true
@@ -296,7 +296,7 @@ func routePacketReads(t *testing.T, root string, before, route, flows []string) 
 			members := manifest[key]
 			packet := len("<!-- hive packet end: " + key + " ·  -->\n")
 			for _, member := range members {
-				held[skills+member] = true
+				result.sources[skills+member] = true
 				packet += size(skills+member) + len("## "+strings.TrimSuffix(member, ".md")+"\n\n") + len(member)
 			}
 			result.reads = append(result.reads, skills+flow+"/"+key+".md")
@@ -304,13 +304,13 @@ func routePacketReads(t *testing.T, root string, before, route, flows []string) 
 		}
 	}
 	for _, path := range route {
-		if !held[path] && !inRoute[path] {
+		if !result.sources[path] && !inRoute[path] {
 			result.reads = append(result.reads, path)
 			result.repeated += size(path)
 		}
 		inRoute[path] = true
 	}
-	for path := range held {
+	for path := range result.sources {
 		result.unique += size(path)
 		if !inRoute[path] {
 			result.newBytes += size(path)
@@ -318,8 +318,9 @@ func routePacketReads(t *testing.T, root string, before, route, flows []string) 
 		}
 	}
 	for path := range inRoute {
-		if !held[path] {
+		if !result.sources[path] {
 			result.unique += size(path)
+			result.sources[path] = true
 		}
 	}
 	sort.Strings(result.newLeaves)

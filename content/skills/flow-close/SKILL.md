@@ -5,7 +5,7 @@ description: Close a work item and its session hygiene. Use when the user explic
 
 # Close a work item and the session
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves close-modes, ticket-state, close-hygiene, close-report, business-rules, support-material. After a compaction, read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+For an explicit close read `stage.md` here at entry.
 
 [Close modes](../hive-core/close/close-modes.md) sets entry and scope. For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md).
 
