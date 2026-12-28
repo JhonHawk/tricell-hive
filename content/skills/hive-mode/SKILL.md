@@ -5,11 +5,11 @@ description: Investigate unresolved work, scope expansion, questions beyond a bo
 
 # Settle what the user needs and pick the playbook
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves questions, report-endings, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+For an investigation read `stage.md` here at entry.
 
 For an explicitly delegated E2E objective, read [coordination](../flow-build/references/e2e-coordination.md) before routing covered stages; a request here alone grants no build authority.
 
-It edits no repository file and changes nothing in the tracker or shared data except through the work it hands to `flow-build`, a single action the user asks for, and [local write](../hive-core/local/local-write.md)'s writes. Follow-up questions keep it open and authorize nothing.
+It edits no repository file and changes nothing in the tracker or shared data except through the work it hands to `flow-build`, a single action the user asks for, and [local write](../hive-core/local/local-write.md)'s writes. Follow-up questions keep it open and authorize nothing. For changed work apply [scope changes](../hive-core/plan/scope-changes.md) before acting. Use [external effects](../hive-core/plan/external-effects.md) for foreseeable writes before the first applicable round.
 
 Before the first lookup, open [ticket status](playbooks/ticket-status.md) when the user asks for the project's status, its backlog, unfinished work or what to work on next, and [dependency security](playbooks/dependency-security.md) when they ask whether a published advisory, CVE or package compromise affects their repositories; each replaces the procedure below, including its ending. A request to audit, triage, group, deduplicate, consolidate or clean up the open tickets or the backlog, rather than report on them, goes to [audit-issues](../audit-issues/SKILL.md) in place of both ticket status and the procedure below. An audit of a codebase for what to improve, with no question to answer, follows [code audit](references/code-audit.md). A walkthrough or demo of a built interface goes to `flow-verify`, which follows its [walkthrough](../hive-core/ui/walkthrough.md) alone.
 
@@ -25,11 +25,11 @@ Before the first lookup, open [ticket status](playbooks/ticket-status.md) when t
 
 ## Read before asking
 
-1. Before the first read, unless the reads fit one bounded lookup, write in the message the aspects the answer needs, the sources each takes and which go to a child during investigation. Then read the code, the ticket with its comments (also when a child reads it for you), and the configuration and verified memory the request touches.
+1. For an investigation beyond a bounded lookup, name the aspects, sources and delegated work before the first read. Check the relevant code, configuration, verified memory and ticket with its comments, even when a child reads it too.
 
 ## Restate the request
 
-2. Say what the user wants, for whom, why and where the result must hold. Report conflicts, false premises, cheaper paths or separate requests. Name the playbook you pick, or that none fits ([Pick the playbook](#pick-the-playbook)).
+2. Identify the requested outcome, audience, reason and target. Name the [playbook](#pick-the-playbook) or say none fits. Surface conflicting requirements, false premises, cheaper paths and separate requests.
    - When the user selects two or more tickets to assess or work on, read [multi-ticket](references/multi-ticket.md).
 
 ## Clarify requirements

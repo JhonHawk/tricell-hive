@@ -4,7 +4,11 @@ Verification depth for the changed surface stays in [flow-verify](../../flow-ver
 
 ## Predeploy
 
-Reconcile the complete promoted candidate, affected destinations, migrations, compatibility, recovery and reusable prior evidence. A promotion label does not prove the candidate was reviewed. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it. Stored-data changes also follow the abort conditions in [stored data](../../hive-core/build/stored-data.md).
+Identify the exact source and destination revisions, target environment and artifact or revision to activate. Compare the complete proposed result with the current destination, including commits delivered outside pull requests. Trace each effective change to its source using the diff, history and integration records. Reconcile squash commits by content. Distinguish reversals and integrations with no remaining change. Say which attribution is uncertain. A list of pull requests alone cannot establish scope.
+
+Before showing the selection, reconcile its migrations, compatibility, recovery, affected targets and prior evidence against that result. Before each effect, refresh the comparison and artifact identity. Proceed only with a confirmed selection within the current grant. For differences, keep the covered scope and return uncovered changes to [authorization](../SKILL.md#procedure). A required approval of exact versions applies only to the selection it names. If the actual change or destination cannot be established, stop that effect.
+
+A promotion label does not establish review. Before a production deployment of code or infrastructure, record its rollback triggers in the plan, or in the conversation when there is none: each signal to watch, such as error rate, latency or failing health checks, with its threshold and observation window, and the recovery action it calls for, such as redeploying the previous revision, with the target the action acts on and how to revert it. Stored-data changes also follow the abort conditions in [stored data](../../hive-core/build/stored-data.md).
 
 ## Postdeploy
 
@@ -29,7 +33,7 @@ The walk runs only when the project declares it, in its `AGENTS.md` or in the pl
 
 Before the walk:
 - read [test accounts](../../hive-core/local/test-accounts.md) before choosing its accounts and records, and drive a browser as [Browser tool](../../hive-core/ui/ui-verification.md#browser-tool) sets;
-- ask for the effects it needs in that environment that no approved scope covers, such as the accounts, records and configuration it creates, as the global guidance's «Scope and authorization» section sets; an answer left open leaves them unauthorized and the walk blocked;
+- check [effect coverage](../../hive-core/plan/external-effects.md) for accounts, records and configuration in that environment. A pending answer blocks only the steps that need it.
 - run it only after the served identity is verified.
 
 Run the walk:

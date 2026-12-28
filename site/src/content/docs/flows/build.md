@@ -23,6 +23,8 @@ See [how Hive resumes work](https://github.com/JhonHawk/tricell-hive/blob/master
 
 ## What it does
 
+Before a check uses a shared resource, Build confirms what the selected machine can see and which work owns it. If another session has taken the port, the agent can reserve a separate one in the same environment. A conflict need not interrupt other checks or move the work to another machine.
+
 Before its first edit of an existing screen, Build captures the regions the plan changes as they are now, at the widths, themes and states Verify will check, so the pull request can show them before and after; those captures stay in the work's folder and do not go to the viewer. See the [UI verification reference](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/ui/before-captures.md). Build publishes only UI captures to the [viewer](/viewer/), with their iteration, and only when the work changes an interface; it declares no stages or tasks there. Task progress lives in the plan file or the message. Tasks that the host's native list already reports (Claude Code, OpenCode) appear in the viewer marked as from the host, without the agent publishing them; with the viewer stopped, a capture is queued and sent later. See the [capture publication](/viewer/#publish-captures) and [host-observed activity](/viewer/#host-observed-activity).
 
 - Checks the plan before the first edit. A plan file with a permission without an answer or with an incomplete route does not start: the agent asks you what is missing. A plan written before this check existed stops here once, to complete its route.
@@ -59,6 +61,8 @@ When you approved a plan with a route, it stops for you only for one of six reas
 Without a route, it stops only to ask the decisions that are yours, such as one that changes scope, is hard to reverse or rests on a fact only you, an access it lacks, production or spending can confirm, and only once no remaining task can go on without them, asking them together; to ask an effect you have not authorized; at a validation stop; or at a blocker.
 
 Before it stops to wait for you, a child, CI or a deploy, it does or starts in the background everything that does not depend on that wait, uses each child's result as it comes back, and says what it waits for and what remains; see [Waits](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/build/background-wait.md). The decisions it takes without asking appear under «What I decided» in the first message where it stops, or in the delivery report, each with the alternative it discarded and how to reverse it.
+
+While your session is active, the agent checks each long-running operation at completion or after 5 to 10 minutes. It investigates the first interval without progress, even when another task is moving or a question is still open. After two stalled intervals it reports the last state, who can act and what to check next. A confirmed blocker gets an earlier report.
 
 ## How it ends
 

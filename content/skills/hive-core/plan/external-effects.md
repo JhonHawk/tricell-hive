@@ -2,7 +2,7 @@
 
 Read before planning or taking an external effect. Reading this leaf authorizes no effect.
 
-1. List the effects on external systems that the tasks and the steps of a [route](../../flow-plan/references/route.md) foresee, leaving out those the delivery answer or a rule already authorizes: commits, the push, the pull request, its merge, the ticket's moves and the write of its business rules. Group the rest into scopes. A scope is one named target, such as a cloud account, a repository's settings or an environment, with every kind of action the tasks take on it.
+1. Before the first applicable round, even on direct entry, inspect each task and [route](../../flow-plan/references/route.md) step by authorized reads. Separate reads from writes, including setup, failure and cleanup. A test login grants no write. Group effects by target with actions, data and reversal. Exclude effects authorized by delivery or a rule. Check each grant against the user's decision for this work, target, action, data, limits and validity. Past sessions alone grant nothing. Honor refusals. Pending permission holds only dependent steps. Apply point 4 to new effects.
 2. Ask one decision per scope with the Scope permission template of [gate questions](../messages/questions/gate.md): in the delivery and review round when that round is asked, and otherwise in a round of its own. Its table lists what the scope includes, its spending ceiling (zero when it spends nothing) and how each change is reverted. It gives one `Warning` row, naming the effect, its exact target and what is lost or who is interrupted, to each of these the tasks foresee:
    - a production deployment;
    - an effect that stops or interrupts a component serving users;

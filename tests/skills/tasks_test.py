@@ -210,6 +210,26 @@ class TasksScriptTest(unittest.TestCase):
             self.assertEqual(fourth.returncode, 0, fourth.stderr)
             self.assertNotIn("- Worktree:", self.text(change))
 
+    def test_direct_reads_survive_retiring_an_inapplicable_packet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.folder(tmp)
+            evidence = "verify T2 abc1234: hive-core/build/checks.md"
+            first = self.checkpoint(plan, "verify", "T2", "walk", "--check", evidence)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertNotIn("- Rules:", self.text(plan))
+            prior = "flow-verify/stage-entry.md"
+            read = self.checkpoint(plan, "verify", "T2", "review", "--rules", prior)
+            self.assertEqual(read.returncode, 0, read.stderr)
+            source = "verify T2 abc1234: retired " + prior
+            retired = self.checkpoint(plan, "verify", "T2", "resume", "--rules", "none", "--check", source)
+            self.assertEqual(retired.returncode, 0, retired.stderr)
+            text = self.text(plan)
+            self.assertNotIn("- Rules:", text)
+            _, marker, kept = text.partition("### Evidence")
+            self.assertTrue(marker)
+            self.assertIn("- " + evidence + "\n", kept)
+            self.assertIn("- " + source + "\n", kept)
+
     def test_checkpoint_keeps_the_rules_line_until_a_new_one_is_given(self):
         with tempfile.TemporaryDirectory() as tmp:
             change = self.folder(tmp)

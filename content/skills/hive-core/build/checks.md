@@ -1,6 +1,14 @@
 # Checks
 
-Read before running or repeating a check, after a build's last task, and before the push.
+Read before using a resource another session could use, before running or repeating a check, after a build's last task, and before the push.
+
+## Shared resources
+
+Inspect only the resource the step needs. Check executor, path visibility, identity, owner, use and authorized scope for the listener, dependency directory or link, database and namespace, browser profile or [container](own-containers.md).
+
+Reserve an isolated target in that environment and verify the binding at use before writing. For a singleton take its lock or confirm release and exclusive use. If ownership is unclear, isolation fails or the binding changes, stop that step. Do not displace another session, relink its dependencies or silently switch hosts.
+
+Run checks together only with stable inputs and isolated effects. Record the observed revision, environment and target. Rerun affected checks when inputs changed during execution.
 
 ## Check reuse
 
@@ -12,7 +20,7 @@ A round of fixes is every fix made for the failures, corrections and findings kn
 
 ## Long checks
 
-A check that spends money or third-party quota, changes shared or remote resources, or runs over 30 minutes needs the user's confirmation first. Estimate a check's duration from evidence, such as a previous run, the same job's time in CI or a timed partial run, never from an unmeasured guess. With no evidence, a check that needs no other confirmation starts in the background, and you ask whether to continue once it has run 30 minutes (a child reports it to its parent instead, and unattended work follows its delegation's ceiling).
+Get confirmation before a check that spends money or third-party quota, changes shared or remote resources or exceeds 30 minutes. Estimate from a prior run, CI or a timed sample, never from an unmeasured guess. Without evidence, start an otherwise authorized check in the background and ask at 30 minutes whether to continue. A child asks its parent. Unattended work keeps its ceiling. Before waiting, follow [background waits](background-wait.md#background-waits).
 
 ## Local CI
 
