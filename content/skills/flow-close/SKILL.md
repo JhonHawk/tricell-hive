@@ -9,7 +9,7 @@ For an explicit close read `stage.md` here at entry.
 
 [Close modes](../hive-core/close/close-modes.md) sets entry and scope. For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md).
 
-1. Identify the work from its delivery receipt or checkpoint, including an older pending-close record. Check recorded effects against current state. When resuming, resolving discrepancies or before an action unsafe to repeat, follow [resume](../hive-core/plan/checkpoint/resume.md). For PR images [read back](../git-workflow/references/pr-captures.md#read-back) the merged body. When it has captures, follow [close the viewer](../hive-core/ui/viewer-close.md) and read it back before cleanup. Do not start or stop the viewer service; if it is unavailable, preserve inputs and report the pending viewer action.
+1. Identify the work from its delivery receipt or checkpoint, including an older pending-close record. Check recorded effects against current state. When resuming, resolving discrepancies or before an action unsafe to repeat, follow [resume](../hive-core/plan/checkpoint/resume.md). For PR images [read back the state and body](../git-workflow/references/pr-captures.md#read-back). When it has captures, follow [close the viewer](../hive-core/ui/viewer-close.md) and read it back before cleanup. Do not start or stop the viewer service; if it is unavailable, preserve inputs and report the pending viewer action.
 2. Apply any ticket, time, business rule or evidence effect still due under [ticket state](../hive-core/tracker/ticket-state.md), [trackers](../hive-core/tracker/trackers.md) and [business rules](../hive-core/business/business-rules.md).
 
 ## Support material
