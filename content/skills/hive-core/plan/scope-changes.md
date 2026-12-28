@@ -1,6 +1,6 @@
 # Scope changes
 
-Read when the user changes open work, before proposing a ticket, or when the reads show that the code the work changes lies in an external project. The change is a request that would change open work, and the ticket is for a separate topic, a finding or a research result.
+Read when the request changes or new evidence changes the work's risk, dependencies, permissions, resources or destination. Also read before proposing a ticket or entering an external project.
 
 When the user asks for something that would change open work, classify it against the work's request and criteria, and state the class and its destination in one line before acting:
 
@@ -9,7 +9,9 @@ When the user asks for something that would change open work, classify it agains
 3. **New change:** it changes the outcome; ask whether the current work finishes or pauses, and plan the new one apart.
 4. **Separate topic:** the current outcome does not need it; give it a destination as the ticket rule below sets, and continue.
 
-Before the affected step, reassess corrections and added tasks under [when to plan](proportionality.md#when-to-plan). Start or revise the plan if required. For a written plan follow [Revise a plan in progress](plan-record.md#revise-a-plan-in-progress).
+Before the affected step compare the intended result, target, dependencies, data, resource ownership, access and recovery against what was agreed. Include newly shared behavior and regressions across consumers. Recheck the affected criteria, [permission scopes](external-effects.md) and checks. Keep unaffected decisions, completed evidence that [still applies](../build/checks.md#check-reuse) and pending obligations.
+
+Apply [when to plan](proportionality.md#when-to-plan) to the revised work. If required, start Plan or [revise the existing plan](plan-record.md#revise-a-plan-in-progress) before proceeding. When the remaining work can proceed directly, keep the existing record and any review still due. A simpler step does not reopen a settled choice.
 
 A ticket records work that must be done but will not be done in this session or with its context: it lies outside the files and modules the current work touches, needs another repository, person, decision or access, or is larger than a small understood change ([proportionality](proportionality.md)). This rule governs every proposal to open one, for a separate topic, a finding or a research result:
 

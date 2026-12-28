@@ -12,6 +12,8 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Choose the starting flow by the requested result. Recheck access, shared
+  resources and the actual release contents before an affected action.
 - Bound each watch independently and investigate a stall at the first deadline.
   The session auditor now detects background CI watches without a visible limit.
 - Link workflow guidance to named responsibilities so renumbering a step keeps

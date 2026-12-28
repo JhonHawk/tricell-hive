@@ -146,26 +146,52 @@ func linkedDestinations(root, from, text string) map[string]bool {
 	return links
 }
 
-// linkedFiles returns the set of files under root/content that another
-// Markdown file links, resolving a relative destination from the linking file
-// and a skill:<skill>/<path> destination under content/skills. A file's link to
-// itself does not count.
+// Start at instructions a session can actually enter. A self-reference,
+// an isolated cycle or an unused example cannot make a rule reachable.
 func linkedFiles(root string) (map[string]bool, error) {
-	linked := map[string]bool{}
-	err := filepath.WalkDir(filepath.Join(root, "content"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(path) != ".md" {
+	dir := filepath.Join(root, "content")
+	edges := map[string]map[string]bool{}
+	var queue []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Type()&os.ModeSymlink != 0 || filepath.Ext(path) != ".md" {
 			return err
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		for target := range linkedDestinations(root, path, string(data)) {
-			linked[target] = true
+		edges[path] = linkedDestinations(root, path, string(data))
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		entry := len(parts) == 3 && parts[0] == "skills" && parts[1] != coreSkillName && parts[2] == "SKILL.md"
+		role := len(parts) == 3 && parts[0] == "agents"
+		if entry || role || filepath.ToSlash(rel) == "guidance/global.md" {
+			queue = append(queue, path)
 		}
 		return nil
 	})
-	return linked, err
+	if err != nil {
+		return nil, err
+	}
+	visited := map[string]bool{}
+	linked := map[string]bool{}
+	for i := 0; i < len(queue); i++ {
+		from := queue[i]
+		if visited[from] {
+			continue
+		}
+		visited[from] = true
+		for to := range edges[from] {
+			linked[to] = true
+			if _, ok := edges[to]; ok && !visited[to] {
+				queue = append(queue, to)
+			}
+		}
+	}
+	return linked, nil
 }
 
 // unlinkedGuides returns the files under root/content/skills/*/references/ and
@@ -221,6 +247,9 @@ func TestInboundLinkCheckCatchesAnOrphan(t *testing.T) {
 	writeFile(t, filepath.Join(skills, "flow", "references", "deep", "orphan2.md"), "Nothing links it.\n")
 	writeFile(t, filepath.Join(skills, "hive-mode", "playbooks", "p.md"), "Linked through skill:.\n")
 	writeFile(t, filepath.Join(skills, "hive-mode", "playbooks", "q.md"), "Nothing links it.\n")
+	writeFile(t, filepath.Join(skills, "flow", "references", "left.md"), "[right](right.md)")
+	writeFile(t, filepath.Join(skills, "flow", "references", "right.md"), "[left](left.md)")
+	writeFile(t, filepath.Join(skills, coreSkillName, "SKILL.md"), "[unreachable](../flow/references/left.md)")
 	writeFile(t, filepath.Join(skills, "flow", "assets", "free.md"), "Not a reference, so not checked.\n")
 	got, err := unlinkedGuides(root)
 	if err != nil {
@@ -228,13 +257,15 @@ func TestInboundLinkCheckCatchesAnOrphan(t *testing.T) {
 	}
 	want := []string{
 		"content/skills/flow/references/deep/orphan2.md",
+		"content/skills/flow/references/left.md",
 		"content/skills/flow/references/orphan.md",
+		"content/skills/flow/references/right.md",
 		"content/skills/hive-mode/playbooks/q.md",
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("orphans = %v, want %v", got, want)
 	}
-	writeFile(t, filepath.Join(skills, "flow", "SKILL.md"), "Read [a](references/a.md), [o](references/orphan.md), [d](references/deep/orphan2.md), [p](skill:hive-mode/playbooks/p.md), [q](skill:hive-mode/playbooks/q.md).\n")
+	writeFile(t, filepath.Join(skills, "flow", "SKILL.md"), "Read [a](references/a.md), [o](references/orphan.md), [enter](references/left.md), [d](references/deep/orphan2.md), [p](skill:hive-mode/playbooks/p.md), [q](skill:hive-mode/playbooks/q.md).\n")
 	if got, err := unlinkedGuides(root); err != nil || len(got) != 0 {
 		t.Errorf("after linking every guide: orphans = %v, err = %v", got, err)
 	}
@@ -267,6 +298,68 @@ func TestLeavesAreLinkedByDestination(t *testing.T) {
 			got := linkProblems(root, []leafLink{{"hive-core/principles/naming-language", from}})
 			if (len(got) == 0) != tc.want {
 				t.Errorf("want linked = %v, problems = %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// Each link must be usable before the named action. A later reference can
+// help recovery but cannot protect an action already taken.
+func entryProblems(root string, flow string, before string, required ...string) []string {
+	from := filepath.Join(root, "content", "skills", flow, "SKILL.md")
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	prefix, _, found := strings.Cut(string(data), "\n## "+before+"\n")
+	if !found {
+		return []string{fmt.Sprintf("%s: missing action %q", flow, before)}
+	}
+	links := linkedDestinations(root, from, prefix)
+	var problems []string
+	for _, leaf := range required {
+		want := filepath.Join(root, "content", "skills", coreSkillName, leaf+".md")
+		if !links[want] {
+			problems = append(problems, fmt.Sprintf("%s: link %s before %s", flow, leaf, before))
+		}
+	}
+	return problems
+}
+
+func TestDirectEntryGuards(t *testing.T) {
+	for _, scope := range []struct {
+		flow, before string
+		leaves       []string
+	}{
+		{"flow-build", "Start the build", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries"}},
+		{"flow-verify", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks"}},
+		{"flow-plan", "Approaches", []string{"plan/scope-changes", "plan/external-effects"}},
+	} {
+		for _, problem := range entryProblems("../..", scope.flow, scope.before, scope.leaves...) {
+			t.Error(problem)
+		}
+	}
+}
+
+func TestEntryChecksThePointOfUse(t *testing.T) {
+	root := t.TempDir()
+	const step = "Use the service"
+	const leaf = "plan/external-effects"
+	const link = "[write scope](../hive-core/plan/external-effects.md)"
+	for _, tc := range []struct {
+		name, before, after string
+		want                bool
+	}{
+		{"before", link, "", true},
+		{"after", "", link, false},
+		{"no trigger", "", "", false},
+		{"example", "`" + link + "`", "", false},
+		{"different wording", "[side effects](skill:hive-core/plan/external-effects.md)", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, filepath.Join(root, "content", "skills", "flow", "SKILL.md"), tc.before+"\n## "+step+"\n"+tc.after)
+			if got := entryProblems(root, "flow", step, leaf); (len(got) == 0) != tc.want {
+				t.Errorf("entry problems: %v, want reachable %v", got, tc.want)
 			}
 		})
 	}

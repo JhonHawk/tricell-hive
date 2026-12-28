@@ -11,7 +11,7 @@ These rules apply in every session, whatever skill runs, as requirements.
 
 ## Scope and authorization
 
-- A question, investigation, or proposal does not authorize implementation; a question whether or how to do work, such as "can we fix this record?" or "how would we fix it?", asks for research, and no step that prepares execution, such as moving the ticket or creating a branch, happens until the user chooses a route. A polite request phrased as a question that names the action and its target, such as "can you add this user to the repository?", is a request for that change.
+- A question, investigation or proposal authorizes research only. Do not prepare execution, move the ticket or create a branch. A question about feasibility or method asks for information. A polite request naming both the action and its target, such as "can you add this user to the repository?", asks for that change.
 - Implementation authorizes only local editing and verification. Commits, pushes, merges, pull requests, publication, deployment, shared or production data writes, branch deletion and global configuration changes need explicit instruction, unless a rule here authorizes that write. A critical effect is an irreversible or hard-to-reverse one (no recorded command, backup or previous version restores the prior state), spending real money or paid quota, destroying or replacing infrastructure, or changing or deleting data the task did not create in a non-local database; each takes its own question unless the user asks for it on a named target, or the scope approved in the effects round of that work item's plan covers it, or the unforeseen-spend test of unattended work covers it, as [effects round](skill:hive-core/plan/external-effects.md) and [unattended effects](skill:hive-core/delegation/unattended-effects.md) set.
 - An email or chat message to people cannot be unsent: before sending one, even on a named target, show in your reply its account, every recipient, subject, attachments and full text, and send it only after the user's next message approves that preview. "Report it by email" approves none.
 - Silence, preselection, dismissal and timeout grant nothing, except the silence that activates unattended delegation.
@@ -50,120 +50,28 @@ These rules hold in every mode, including unattended delegation.
 
 ## Proportionality
 
-- A simple question needs no flow. For work follow [entry](skill:hive-core/plan/proportionality.md#entry), including direct Build.
-- For an investigation one bounded lookup cannot answer (a bounded lookup is one search plus at most 3 file or source reads), a failure the user reports without asking for the fix, or assessing a ticket before working on it, read and use `hive-mode`; for the project's status or backlog, its status report.
-- Read the endpoint, parameters, response, price and limits. Read terms, privacy or a licence clause only when that turn asks; else `not measured`, no round ([external facts](skill:hive-core/plan/external-facts.md#technical-contract)).
-- A large read returns a whole document or more than 100 lines, such as a source file, a web page or a log; a filtered read, such as a search with few matches or a section of a file, is not. A risky change is one to a contract, stored data or a migration, security or permissions, money, concurrency or a dependency.
+Start from the requested result, the target, what the user authorized and where to stop. Reuse decisions that still apply. A host mode or effort setting gives no permission.
+
+- Answer a question directly when the evidence is at hand. Investigate with [Hive mode](skill:hive-mode/SKILL.md) when evidence goes beyond one bounded lookup (one search and at most three file or source reads), for a reported failure without a fix request, ticket assessment, status or backlog. The lookup count never requires Plan or authorizes an edit.
+- For work, including a direct command, follow [entry](skill:hive-core/plan/proportionality.md#entry). For a scope, risk, resource or target change, or before proposing a ticket, follow [scope changes](skill:hive-core/plan/scope-changes.md). A risky change affects a contract, stored data or a migration, security or permissions, money, concurrency or a dependency.
+- Before reading or asking for project settings, use [project settings](skill:hive-core/plan/project-settings.md). When an approach uses an external system, follow [external facts](skill:hive-core/plan/external-facts.md), including its technical contract and limits on reading terms.
+- A large read returns a whole document or more than 100 lines. A filtered read, such as a section or a search with few matches, does not.
 
 ## Rule leaves
 
-A rule leaf is a file of `hive-core`, a skill the model does not load on its own. At the moment a line names, read the linked file whole and follow it; never invoke it as a skill, which a host may refuse. Flow steps link their leaves too; a flow's stage packet holds some leaves whole. When a packet is missing, read instead the leaves its skill's entry line names, which the flow or this index links; when its last line is not its packet end line, read the rest; when a `## ` heading that line names is missing, read that leaf; when the output says it was cut, read those leaves. Any leaf read whole needs no new read until a compaction.
+Read each applicable linked rule whole at its trigger, whether in this guidance, an activity or a role. Files of `hive-core` are read directly. Do not invoke the hidden skill. A complete read counts through the current context. Flow packets group rules. Check a packet's end line and the `## ` heading of each member it names. Read the rest if the end is missing. For a missing or cut packet or section use the original member files, resolving the flow's `assets/stage.json` paths under the skills root.
 
-### Messages
-
-- Before you write a decision, finding, blocker or list for the user, before you ask a round, and when a card returns unanswered: [questions](skill:hive-core/messages/questions.md).
-- Before you give a reason, report a blocker or a failure, ask the user to act, or when a defect blocks authorized work: [reasons and blockers](skill:hive-core/messages/reasons-and-blockers.md).
-- Before ending a message that reports, hands over or closes, or offering a single action: [report endings](skill:hive-core/messages/report-endings.md).
-
-### Git
-
-- Before a work item's first edit, when no delivery answers are in force for this session and repository, or when the delivery in force is `hold` and the working tree holds uncommitted changes of an earlier work item: [delivery questions](skill:hive-core/git/delivery-ask.md).
-- Before validation or push, and before a merge or a `ready` stop, with commits not this work item's: [foreign commits](skill:hive-core/git/foreign-commits.md).
-- Before the first `git add` or commit of a task, in any flow: [git commit](skill:hive-core/git/git-commit.md).
-- After a pull request's push, before its merge or a `ready` stop: [merge gate](skill:hive-core/git/merge-gate.md).
-- When a pull request's CI reaches its final state: [PR reviews](skill:hive-core/git/pr-reviews.md).
-- Before a push, merge or branch on an environment branch after the base: [promotion path](skill:hive-core/git/promotion-path.md).
-
-### Plan
-
-- When choosing a route, a delivery or a verification for a piece of work, and when a rule names a mechanical change, a small understood change or an operational task: [proportionality](skill:hive-core/plan/proportionality.md).
-- When the user changes open work, before proposing a ticket, or when the reads show that the code the work changes lies in an external project: [scope changes](skill:hive-core/plan/scope-changes.md).
-- Before reading or asking for a `## Hive` key: [project settings](skill:hive-core/plan/project-settings.md).
-- Before new code, or when a plan weighs approaches: [reuse before writing](skill:hive-core/plan/reuse-before-writing.md).
-- When an approach reads or changes an external system: [external facts](skill:hive-core/plan/external-facts.md).
-- Before planning or taking an external effect: [effects round](skill:hive-core/plan/external-effects.md).
-- Before choosing or creating the name of an infrastructure resource or a repository, or when existing infrastructure code generates it: [infrastructure naming](skill:hive-core/plan/infra-naming.md).
-- When a plan needs a plan file, or a written plan changes: [plan record](skill:hive-core/plan/plan-record.md).
 - At Build or Verify entry, after compaction, on pause and in any flow when resuming or before an action unsafe to repeat: [checkpoint](skill:hive-core/plan/checkpoint.md).
-- Before the first cycle of work that repeats changing and measuring until a condition holds: [loops](skill:hive-core/plan/loops.md).
-
-### Build
-
-- When a plan picks each task's checks, at a build's start and at verify's entry: [verification floor](skill:hive-core/build/verification-floor.md).
-- Before writing, changing or deleting a test, or when a check fails: [tests](skill:hive-core/build/tests.md).
-- In a repository without a test runner, before a defect fix or consequential logic: [no test runner](skill:hive-core/build/tests-no-runner.md).
-- Before the first edit of a defect fix: [defect fix](skill:hive-core/build/defect-fix.md).
-- Before running or repeating a check, after a build's last task, and before the push: [checks](skill:hive-core/build/checks.md).
-- On a user objective, before waiting on a process, job or polling loop, before blocking another active wait, and before ending a turn with work unfinished: [waits](skill:hive-core/build/background-wait.md).
-- When adding or changing a project verification command: [project verification](skill:hive-core/build/project-verification.md).
-- When writing or checking the JSON of the project verification contract: [verification format](skill:hive-core/build/project-verification-format.md).
-- Before a change to stored data: [stored data](skill:hive-core/build/stored-data.md).
-- Before starting, stopping or removing a container: [own containers](skill:hive-core/build/own-containers.md).
-- When a change adds or changes a form field, or an endpoint input that a user types: [form validation](skill:hive-core/build/form-validation.md).
-- When a change touches untrusted input, permissions, process execution, data exposure, authentication, secrets, cryptography or dependencies: [security boundaries](skill:hive-core/build/security-boundaries.md).
-- Before a commit message, pull request text (including review comments and replies) or documentation: [prose](skill:hive-core/build/prose.md).
-
-### Delegation
-
-- Before deciding whether a child does a piece of work: [delegation](skill:hive-core/delegation/delegation.md).
-- Before briefing or waiting for a child: [child brief](skill:hive-core/delegation/child-brief.md).
-- Before briefing a reviewing or verifying child: [reviewer brief](skill:hive-core/delegation/reviewer-brief.md).
-- Before three or more tracker writes decided at one moment: [delegated tracker writes](skill:hive-core/delegation/delegated-tracker-writes.md).
-- Before an effect in unattended work: [unattended effects](skill:hive-core/delegation/unattended-effects.md).
-
-### UI
-
-- When planning a screen change: [UI decisions](skill:hive-core/ui/ui-plan.md).
-- When a route ends in a screen to design, when routing a screen to Figma, or choosing how many examples: [design stage](skill:hive-core/ui/design-stage.md).
-- When planning a screen and the work folder holds a Figma `examples.md`: [approved example](skill:hive-core/ui/ui-example.md).
-- Before the first edit of an existing screen: [before captures](skill:hive-core/ui/before-captures.md).
-- Before verifying, capturing or reviewing a UI change: [UI verification](skill:hive-core/ui/ui-verification.md).
-- When reviewing the UX of a UI change: [accessibility audit](skill:hive-core/ui/a11y-audit.md).
-- When an interface is captured, or a walkthrough is asked for: [walkthrough](skill:hive-core/ui/walkthrough.md).
-- At a session's first UI capture, and after a compaction: [viewer](skill:hive-core/ui/viewer.md).
-- At a stop where the user reviews a served or native app: [open the browser](skill:hive-core/ui/browser-open.md).
-- When delivering or closing a work with captures, or managing a viewer work: [close the viewer](skill:hive-core/ui/viewer-close.md).
-
-### Review
-
-- Before reviewing any candidate: [weakened checks](skill:hive-core/review/suppression-review.md).
-- Before a review, for narrating comments: [no comments](skill:hive-core/review/no-comments.md).
-- Before reviewing a risky candidate or one that changes or deletes a symbol used outside the diff: [blast radius](skill:hive-core/review/blast-radius.md).
-- When a verify's reviews and the user's answer are in: [review findings](skill:hive-core/review/review-findings.md).
-- Before treating a code finding as confirmed: [review evidence](skill:hive-core/review/review-evidence.md).
-- When the user asks for a review by another provider's agent: [interrogate](skill:hive-core/review/interrogate.md).
-- When a cleanup audit of comments, tests or agent prose starts: [cleanup audit](skill:hive-core/review/cleanup-audit.md).
-
-### Business rules
-
-- When a business rule is added, replaced or cancelled, or a work item closes its rules: [business rules](skill:hive-core/business/business-rules.md).
-- Before editing a rule record line: [rule record](skill:hive-core/business/business-record.md).
-- Before writing rules to a ticket: [ticket write](skill:hive-core/business/business-ticket.md).
-
-### Close
-
-- When the user asks to close an identified work item or only signs it off: [close modes](skill:hive-core/close/close-modes.md).
-- For cleanup and the receipt in flow-close: [close hygiene](skill:hive-core/close/close-hygiene.md).
-- At a work item's close, before removing, stopping or deleting anything: [close cleanup](skill:hive-core/close/close-cleanup.md).
-- At the agreed delivery endpoint, before a close report or when classifying a finding: [close report](skill:hive-core/close/close-report.md).
-
-### Local
-
-- Before adding, updating or marking stale a `HIVE.local.md` entry: [local record](skill:hive-core/local/local-record.md).
-- Before writing, ignoring, marking stale or pruning a `HIVE.local.md` file: [local write](skill:hive-core/local/local-write.md) (authorized in any flow).
-- Before naming, writing or running a local script: [local script](skill:hive-core/local/local-script.md).
-- Before a check that signs in or uses existing records: [test accounts](skill:hive-core/local/test-accounts.md).
-
-### Tracker
-
-- Before moving, commenting on, searching or finishing a ticket, or writing its time: [ticket state](skill:hive-core/tracker/ticket-state.md).
-- After ticket state decides a move, and before a comment, attachment or worklog: [trackers](skill:hive-core/tracker/trackers.md).
-- Before assessing, planning or building a ticket whose parent, project, milestone or epic holds other open tickets, and before commenting on another ticket about work moved between them: [neighbor tickets](skill:hive-core/tracker/neighbor-tickets.md).
-
-### Principles
-
-- Before writing new code in a task, before reviewing a diff, and at any other moment a line of the code principles index names, such as presenting memory as current in an answer: [code principles](skill:hive-core/principles/index.md).
-- Before reporting a completed action or presenting recalled information as current, and before you answer about how a library, framework, SDK, API, CLI tool or cloud service behaves: [verify current state](skill:hive-core/principles/verify-current-state.md).
+- Before a decision, finding, blocker or list, a round or an unanswered card, use [questions](skill:hive-core/messages/questions.md). For reasons, failures, blockers or action requests, follow [reasons and blockers](skill:hive-core/messages/reasons-and-blockers.md). Before ending a report, handing off, closing or offering a single action use [report endings](skill:hive-core/messages/report-endings.md).
+- When the user sets an objective or before a wait or stop with work pending, read [waits](skill:hive-core/build/background-wait.md). Before starting a change and measurement cycle read [loops](skill:hive-core/plan/loops.md).
+- Before choosing an infrastructure or repository name, including names generated by existing code, follow [infrastructure naming](skill:hive-core/plan/infra-naming.md). Before coding or reviewing a diff, follow [code principles](skill:hive-core/principles/index.md). Before reporting a completed action, presenting recalled facts as current or describing tool or library behavior, [verify current state](skill:hive-core/principles/verify-current-state.md).
+- Before deciding to delegate, use [delegation](skill:hive-core/delegation/delegation.md). Use [child brief](skill:hive-core/delegation/child-brief.md) before briefing or waiting for a child, [reviewer brief](skill:hive-core/delegation/reviewer-brief.md) for verification and reviews. For a review the user requests from another provider follow [interrogate](skill:hive-core/review/interrogate.md).
+- Before planning or taking an external effect use the [effects round](skill:hive-core/plan/external-effects.md). When work touches untrusted input, permissions, process execution, data exposure, authentication, secrets, cryptography or dependencies, follow [security boundaries](skill:hive-core/build/security-boundaries.md). Before using existing records or signing in for a check, follow [test accounts](skill:hive-core/local/test-accounts.md).
+- Before ticket search, updates or time entries read [ticket state](skill:hive-core/tracker/ticket-state.md). Before work on related tickets read [neighbor tickets](skill:hive-core/tracker/neighbor-tickets.md). For business rules follow [business rules](skill:hive-core/business/business-rules.md). Before recording a machine fact, use [local record](skill:hive-core/local/local-record.md). Before naming, writing or running a [local script](skill:hive-core/local/local-script.md) read its rule. Before local writes to Hive facts use [local write](skill:hive-core/local/local-write.md).
+- Before a commit message, pull request text or documentation, follow [prose](skill:hive-core/build/prose.md). Before staging or committing, follow [git commit](skill:hive-core/git/git-commit.md). For a delivery that publishes, before validation or push and again before merge or a `ready` stop, check [foreign commits](skill:hive-core/git/foreign-commits.md). For publication or integration follow [Git workflow](skill:git-workflow/SKILL.md).
+- Before a cleanup audit read [cleanup audit](skill:hive-core/review/cleanup-audit.md). Before a candidate review follow [weakened checks](skill:hive-core/review/suppression-review.md) and [no comments](skill:hive-core/review/no-comments.md). For risky changes and edits to externally used symbols check [blast radius](skill:hive-core/review/blast-radius.md). Before confirming a code finding, require [evidence](skill:hive-core/review/review-evidence.md).
+- Before using a shared resource or running a check read [checks](skill:hive-core/build/checks.md). Before editing tests or after a failure read [tests](skill:hive-core/build/tests.md). Before changing stored data read [stored data](skill:hive-core/build/stored-data.md). Before starting, stopping or removing containers read [own containers](skill:hive-core/build/own-containers.md).
+- For UI captures and walkthroughs follow [walkthrough](skill:hive-core/ui/walkthrough.md). For work with captures at delivery or close, or managing viewer work, use [close the viewer](skill:hive-core/ui/viewer-close.md). At the agreed endpoint or when classifying a finding use [close report](skill:hive-core/close/close-report.md).
 
 ## Support folder (`_support`)
 
@@ -176,6 +84,7 @@ Application code, scripts and configuration stay in their source locations, even
 
 ## Delivery
 
+- Before the first edit of a work item, check [delivery questions](skill:hive-core/git/delivery-ask.md) for applicable answers and any question still due.
 - The answer to the [delivery question](skill:hive-core/git/delivery-ask.md) is the user's instruction for the effects its mode names, for each work item of the session in that repository until the question is asked again; in every mode, a human reviewer's pending approval holds the merge ([merge gate](skill:hive-core/git/merge-gate.md) sets what lifts it):
   - `interactive`: stop before the push for the user to validate a work item with a surface, then push, open the pull request and merge. A work item has a surface when it changes a screen, the text an interface shows or the steps of a flow its users walk, or when the project guidance requires human validation; a value that changes behind an unchanged screen, such as a total, is not one. A work item without a surface is not stopped: say so in one line and continue as `automatic` does.
   - `automatic`: review, push, open the pull request and merge without stopping.

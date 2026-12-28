@@ -18,9 +18,8 @@ import (
 // leaf and each playbook stays within wholeReadLimit (skill_size_test.go), with
 // no limit of its own; the language leaf keeps its languageLeafBudget.
 const (
-	ruleLeavesHeading = "## Rule leaves"
-	languageLeafName  = "hive-typescript"
-	coreSkillName     = "hive-core"
+	languageLeafName = "hive-typescript"
+	coreSkillName    = "hive-core"
 	// principlesDomain is the domain of the principle leaves; its index is
 	// principles/index.md and is not a leaf.
 	principlesDomain    = "principles"
@@ -37,19 +36,9 @@ const (
 	legacyReferencesDir = "references"
 )
 
-// ruleLeafLinkPattern matches a link to a file of a hive-core domain folder and
-// captures the domain and the file name without its extension.
-var ruleLeafLinkPattern = regexp.MustCompile(`hive-core/([a-z0-9-]+)/([a-z0-9-]+)\.md`)
-
 // principleIndexLinkPattern matches a link of the principle index to a file of
 // the same folder and captures the file name without its extension.
 var principleIndexLinkPattern = regexp.MustCompile(`\]\(([a-z0-9-]+)\.md(?:#[^)]*)?\)`)
-
-// notRuleDomain reports whether a folder of hive-core cannot hold rule leaves
-// even when a link names a file in it.
-func notRuleDomain(domain string) bool {
-	return domain == principlesDomain || domain == "scripts" || domain == "assets"
-}
 
 // readDomains returns the domain folders hive-core/assets/domains.json lists.
 func readDomains(coreDir string) ([]string, error) {
@@ -80,18 +69,6 @@ func sectionText(text, heading string) (string, bool) {
 	return rest, true
 }
 
-// countRuleLinks counts the links of text to rule leaves, keyed by
-// "<domain>/<name>".
-func countRuleLinks(text string) map[string]int {
-	counts := map[string]int{}
-	for _, match := range ruleLeafLinkPattern.FindAllStringSubmatch(text, -1) {
-		if !notRuleDomain(match[1]) {
-			counts[match[1]+"/"+match[2]]++
-		}
-	}
-	return counts
-}
-
 func countPrincipleLinks(text string) map[string]int {
 	counts := map[string]int{}
 	for _, match := range principleIndexLinkPattern.FindAllStringSubmatch(text, -1) {
@@ -111,8 +88,9 @@ func leafFileProblems(file string, data []byte) []string {
 
 // ruleLeafProblems checks the hive-core skill, its folders (no retired
 // references folder, none unlisted) and each rule leaf of the domains assets/domains.json lists: the size limit,
-// a name unique across domains, and exactly one line of the global index.
-func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []string {
+// a name unique across domains and a path from a real entry point.
+func ruleLeafProblems(root string) []string {
+	skillsDir := filepath.Join(root, "content", "skills")
 	var problems []string
 	coreDir := filepath.Join(skillsDir, coreSkillName)
 	coreData, err := os.ReadFile(filepath.Join(coreDir, "SKILL.md"))
@@ -149,7 +127,10 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 		}
 	}
 
-	ruleCounts := countRuleLinks(ruleIndex)
+	linked, err := linkedFiles(root)
+	if err != nil {
+		problems = append(problems, err.Error())
+	}
 	present := map[string]bool{}
 	owner := map[string]string{}
 	for _, domain := range domains {
@@ -161,7 +142,7 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 		for _, path := range paths {
 			name := strings.TrimSuffix(filepath.Base(path), ".md")
 			key := domain + "/" + name
-			present[key] = true
+			present[path] = true
 			if first, ok := owner[name]; ok {
 				problems = append(problems, fmt.Sprintf("%s: the leaf name is in both %s/%s and %s/%s", name, coreSkillName, first, coreSkillName, domain))
 			} else {
@@ -173,16 +154,19 @@ func ruleLeafProblems(skillsDir string, ruleIndex string, hasRuleIndex bool) []s
 				continue
 			}
 			problems = append(problems, leafFileProblems("content/skills/"+coreSkillName+"/"+key+".md", data)...)
-			if !hasRuleIndex {
-				problems = append(problems, fmt.Sprintf("%s: global.md has no %q section", name, ruleLeavesHeading))
-			} else if n := ruleCounts[key]; n != 1 {
-				problems = append(problems, fmt.Sprintf("%s: listed %d times in %q, want 1", name, n, ruleLeavesHeading))
+			if !linked[path] {
+				problems = append(problems, fmt.Sprintf("%s: no route from global guidance, an activity or a role", key))
 			}
 		}
 	}
-	for key := range ruleCounts {
-		if !present[key] {
-			problems = append(problems, fmt.Sprintf("%q lists %s, which does not exist", ruleLeavesHeading, key))
+	for path := range linked {
+		rel, err := filepath.Rel(coreDir, path)
+		if err != nil || !filepath.IsLocal(rel) || filepath.Ext(rel) != ".md" {
+			continue
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) == 2 && listed[parts[0]] && parts[0] != principlesDomain && !present[path] {
+			problems = append(problems, fmt.Sprintf("%s: linked rule does not exist", filepath.ToSlash(rel)))
 		}
 	}
 	return problems
@@ -259,12 +243,7 @@ func leafProblems(root string) []string {
 		}
 	}
 
-	globalText := ""
-	if data, err := os.ReadFile(filepath.Join(root, "content", "guidance", "global.md")); err == nil {
-		globalText = string(data)
-	}
-	ruleIndex, hasRuleIndex := sectionText(globalText, ruleLeavesHeading)
-	problems = append(problems, ruleLeafProblems(skillsDir, ruleIndex, hasRuleIndex)...)
+	problems = append(problems, ruleLeafProblems(root)...)
 	problems = append(problems, principleProblems(skillsDir)...)
 
 	names := make([]string, 0, len(leaves))
@@ -347,14 +326,14 @@ func TestLeafSkillInvariantsCatchViolations(t *testing.T) {
 	core := filepath.Join(skills, coreSkillName)
 	link := func(domain, name string) string { return "[x](skill:hive-core/" + domain + "/" + name + ".md)" }
 	writeFile(t, filepath.Join(root, "content", "guidance", "global.md"),
-		"# Guide\n\n"+ruleLeavesHeading+"\n\n- Before a commit: "+link("build", "a")+".\n- Again: "+link("build", "a")+".\n- Plain: "+link("build", "c")+".\n- Big: "+link("build", "big")+".\n- Gone: "+link("build", "gone")+".\n\n## Next\n")
+		"# Guide\n\n- Before a commit: "+link("build", "a")+".\n- Again: "+link("build", "a")+".\n- Plain: "+link("build", "c")+".\n- Big: "+link("build", "big")+".\n- Gone: "+link("build", "gone")+".\n\n## Next\n")
 	writeFile(t, filepath.Join(core, "SKILL.md"), leafDoc(coreSkillName, ""))
 	writeFile(t, filepath.Join(core, "assets", "domains.json"), `{"domains": ["build", "plan", "principles"]}`)
 	writeFile(t, filepath.Join(core, "build", "a.md"), "# A\n\nRead before a commit.\n")
-	writeFile(t, filepath.Join(core, "build", "b.md"), "---\nname: b\n---\n\n# B\n\nRead never.\n")
+	writeFile(t, filepath.Join(core, "build", "b.md"), "---\nname: b\n---\n\n# B\n\nRead never. [a](../plan/a.md)\n")
 	writeFile(t, filepath.Join(core, "build", "c.md"), "# C\n\nWhen a commit is made.\n")
 	writeFile(t, filepath.Join(core, "build", "big.md"), "# Big\n\nRead always.\n"+strings.Repeat("x", wholeReadLimit))
-	writeFile(t, filepath.Join(core, "plan", "a.md"), "# A again\n\nRead before a plan.\n")
+	writeFile(t, filepath.Join(core, "plan", "a.md"), "# A again\n\nRead before a plan. [b](../build/b.md)\n")
 	writeFile(t, filepath.Join(core, legacyReferencesDir, "old.md"), "# Old\n\nRead never.\n")
 	writeFile(t, filepath.Join(core, "stray", "s.md"), "# S\n\nRead never.\n")
 	writeFile(t, filepath.Join(core, principlesDomain, principleIndexFile), "# Principles\n\nRead first.\n\n- [one](p1.md)\n- [again](p1.md)\n- [two](p2.md)\n- [three](p3.md)\n- [gone](p5.md)\n- [go]("+goLeafName+".md)\n")
@@ -376,10 +355,10 @@ func TestLeafSkillInvariantsCatchViolations(t *testing.T) {
 		"hive-core/references: the folder remains",
 		"hive-core/stray: folder is not listed in assets/domains.json",
 		"a: the leaf name is in both hive-core/build and hive-core/plan",
-		"a: listed 2 times",
-		"b: listed 0 times",
+		"build/b: no route",
+		"plan/a: no route",
 		"content/skills/hive-core/build/big.md: whole-read file is",
-		"lists build/gone, which does not exist",
+		"build/gone.md: linked rule does not exist",
 		"p1: listed 2 times in principles/index.md",
 		"content/skills/hive-core/principles/p2.md: whole-read file is",
 		"content/skills/hive-core/principles/go.md: ",

@@ -16,7 +16,7 @@ Which of Hive's rules a mechanism enforces, and which still rest on prose. A rul
 | The writing-target rows of the floor table match «Two sets» | `_support/docs/harness-engineering/model-floor.md` | none | — | judgment |
 | The plan/build reading union stays under the ceiling the user set, and its packet route under 26 file reads | `_support/docs/architecture/instruction-resources.md` «Declared reading footprint» | `tests/content/reading_footprint_test.go` | prevents | enforced |
 | Section and step citations resolve. Migrated workflows use named sections across files | root `AGENTS.md` «Guidance structure» | `tests/content/cited_targets_test.go` | prevents | enforced |
-| Readers of naming, form validation and first view link to their required files | root `AGENTS.md` «Guidance structure» | `tests/content/leaf_links_test.go` | prevents | enforced |
+| Rules, references and playbooks are reachable from live entries. Direct flows link their safeguards before the relevant action. Naming, form validation and first view keep their required links | root `AGENTS.md` «Guidance structure» | `tests/content/leaf_links_test.go` and `tests/content/leaf_skill_test.go` | prevents | enforced |
 | The saved-plan review instruction has one home | `content/skills/flow-plan/SKILL.md` | `tests/content/single_home_test.go` | prevents | enforced |
 | The direct operation route leads to the security question before acting and independent verification of risky work before reporting | `content/skills/hive-mode/SKILL.md` «Complete requests» | `tests/content/agent_boundary_test.go` | prevents | enforced |
 | The linked procedure still fulfills the reader's intent | root `AGENTS.md` «Guidance structure» | none | — | judgment |

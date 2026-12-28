@@ -23,7 +23,8 @@ One authorization question per environment the run reaches, with production kept
 ## What it produces
 
 - A statement of the candidate, the environments in order and the tickets the run carries.
-- A check of what the promotion carries (migrations, compatibility, recovery) and the rollback triggers decided before any production deployment.
+- A comparison of the candidate with its destination before you see the selection and again before activation. It includes changes delivered outside pull requests and accounts for squash commits and reversals. If the candidate changes, the agent checks what your approval still covers.
+- A check of migrations, compatibility, recovery and the rollback triggers decided before any production deployment.
 - The promotion itself, through a pull request between environment branches or through the mechanism your project documents. The [promotion path rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/git/promotion-path.md) says that changes reach an environment after the base only through the declared promotion path, and the [merge gate rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/git/merge-gate.md) sets the CI wait, the current-base check and the reviewer hold before a pull request merges.
 - After each deployment, a check that the served version is the one you promoted and that the targets are healthy. A mismatch, an unfinished rollout or an error is reported as not verified, never as healthy.
 

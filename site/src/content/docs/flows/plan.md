@@ -11,6 +11,8 @@ Ask for a plan directly or let the agent check [when to plan](https://github.com
 
 If you only need to choose a date for a filter, the agent checks the ticket first and asks you once if needed. With no other reason to plan, it can then continue your requested change in [Build](/flows/build/).
 
+A specified permission can go straight to Build with security checks and independent verification. Deciding who gets access or how to recover data needs a written plan and its review. If a check will write shared data, expect the request for permission alongside the other decisions for that target, before setup.
+
 Example requests:
 
 ```text wrap

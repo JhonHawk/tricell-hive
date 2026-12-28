@@ -6,7 +6,7 @@ A mechanical change is a rename, a move, configuration that changes no permissio
 
 A small understood change is one whose how leaves no decision for the user and that someone could finish from the request and `git diff` alone.
 
-An operational task is work that leaves no repository change to deliver, such as a database dump, a data export or an environment operation. A local plan or checkpoint does not change that classification. Skip branches, Git delivery, code review, repository CI and Verify. Apply the operational row of the [verification floor](../build/verification-floor.md). Ask scope permission for effects. Adding repository files for the task, such as a versioned script or image definition, needs separate authorization and the global «Delivery» questions before the first edit; a [local script](../local/local-script.md) is not such a file.
+An operational task is work that leaves no repository change to deliver, such as a database dump, a data export or an environment operation. A local plan or checkpoint does not change that classification. Skip branches, Git delivery, code review, repository CI and Verify. Apply the operational row of the [verification floor](../build/verification-floor.md). Use the [effects round](external-effects.md) before effects. For a reversible operation report the checked target, any unaffected control, how to undo it and what remains. Adding repository files for the task, such as a versioned script or image definition, needs separate authorization and the global «Delivery» questions before the first edit; a [local script](../local/local-script.md) is not such a file.
 
 ## When to plan
 
@@ -19,16 +19,16 @@ Answer inquiries without acting. Use `flow-plan` on request and respect its stop
 - the work changes stored data, including direct corrections;
 - the work needs a [route](../../flow-plan/references/route.md). For an [urgent fix](../../flow-deploy/references/urgent-fixes.md) with a known cause, promotion alone does not require Plan.
 
-Check before resolving the design. Keep Plan if it applied before research settled the choice. Reassess a scope change before acting.
+Check before resolving the design. If research settles a choice that required Plan, keep its review. Reassess [scope changes](scope-changes.md) before the affected step.
 
-A single clarification does not require a plan. Check the ticket, code and decisions first. Ask once if a missing answer changes the result. With no condition, continue without Plan, keeping effect permissions, business rules, verification and delivery. Risk alone requires independent verification, even for a permission already specified.
+Resolve missing facts from the request, code, ticket and decisions. Ask once when the remaining choice changes the outcome. A single clarification does not require a plan. Neither does a rename or a file count on its own. Risk still requires independent verification. A permission already specified also needs [security checks](../build/security-boundaries.md). Designing who gets access or how to recover data needs a [retained plan](../../flow-plan/SKILL.md#where-the-plan-lives).
 
 ## Entry
 
-Honor the user's command or ready plan within its authority. For work without either, choose the entry as follows.
+Respect the requested command, approved scope and stopping point. With no command or approved plan, identify the result, target and evidence needed. Route [specialized work](#playbook) first. A question authorizes only reads. For an authorized action check [when to plan](#when-to-plan) before selecting a direct path.
 
-- For an authorized local repository edit with a specified target and result, research callers, code, configuration, ticket comments and decisions. Only when scope is settled and you can exclude [specialized entries](#playbook), [Plan](#when-to-plan) and a screen's [design offer](../ui/design-stage.md), read [Build](../../flow-build/SKILL.md) whole and start directly. For [walkthrough](../ui/walkthrough.md), this is a continuation from local research at the user's request. Leave delivery and review questions to Build.
-- In every other case, including uncertainty, use [hive-mode](../../hive-mode/SKILL.md) once per investigation. If direct work uncovers another area, unresolved decision or effect, investigate and give the [estimate and route](../../hive-mode/SKILL.md#scope-and-route) before expanding beyond the request.
+- For a specified local edit inspect callers, code, configuration, ticket comments and relevant decisions. With settled scope and no [design offer](../ui/design-stage.md) or Plan due, read [Build](../../flow-build/SKILL.md) whole and proceed directly. For [walkthrough](../ui/walkthrough.md), continue from local research when the user requests it. Build handles delivery and review questions.
+- For other requests or uncertainty use [hive-mode](../../hive-mode/SKILL.md) once per investigation. If direct work reveals another area, decision or effect, investigate and give the [estimate and route](../../hive-mode/SKILL.md#scope-and-route) before expanding beyond the request.
 
 ## Playbook
 

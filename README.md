@@ -34,9 +34,9 @@ or followed. This organization does not establish reliability for any model fami
 Both use the applicable [playbook](content/skills/hive-mode/playbooks/). The
 rules that apply at one moment, such as staging a commit, moving a ticket or asking a
 round of questions, live in small files called rule leaves, stored as `content/skills/hive-core/<domain>/<name>.md`, one folder per domain. The
-[«Rule leaves» index](content/guidance/global.md) of the global guidance names the
-moment that requires each one, and the flow steps link them where they apply. A leaf
-is read as a file at that moment; it is not invoked as a skill. The leaves belong to
+[shared guidance](content/guidance/global.md) links rules that apply across activities.
+Each flow and role links the other rules at the action that needs them. Read a leaf
+as a file at that point. The leaves belong to
 one hidden skill, `hive-core`, marked `disable-model-invocation: true`, which Claude
 Code reads; for Codex the manager generates a hidden-skill policy file,
 `agents/openai.yaml`, beside that skill; Antigravity lists the skill in its catalog

@@ -13,7 +13,9 @@ For explicit E2E work, read [coordination](references/e2e-coordination.md) befor
 
 When the build captures an interface, the primary producer publishes the captures as [walkthrough](../hive-core/ui/walkthrough.md) sets, except the before captures; for a changed interface read [UI verification](../hive-core/ui/ui-verification.md) for capture scope, and [before captures](../hive-core/ui/before-captures.md) before the first edit.
 
-For [direct entry](../hive-core/plan/proportionality.md#entry) or any other start without a [plan](../flow-plan/SKILL.md#where-the-plan-lives) covering the scope, apply [when to plan](../hive-core/plan/proportionality.md#when-to-plan), even for a direct command. For an unplanned screen, check the [design offer](../hive-core/ui/design-stage.md) first. If planning applies, enter `flow-plan` before acting. Before editing, check dependencies that could invalidate the work. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. When the change touches what a spec under `<Specs>/specs/` describes, read [plan record](../hive-core/plan/plan-record.md). Without a plan, ask the delivery and review questions as [delivery questions](../hive-core/git/delivery-ask.md) sets before the first edit.
+At [direct entry](../hive-core/plan/proportionality.md#entry), including an explicit Build command, check [when to plan](../hive-core/plan/proportionality.md#when-to-plan) if no [plan](../flow-plan/SKILL.md#where-the-plan-lives) covers the scope. Check the [design offer](../hive-core/ui/design-stage.md) for an unplanned screen. Enter Plan before acting when it applies.
+
+Before editing or operating, check dependencies. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. For a change covered by a spec follow [plan record](../hive-core/plan/plan-record.md). Before using [shared resources](../hive-core/build/checks.md#shared-resources) check the actual assignment. Apply [security boundaries](../hive-core/build/security-boundaries.md) even without a commit. Identify [external effects](../hive-core/plan/external-effects.md) before the first applicable [delivery and review round](../hive-core/git/delivery-ask.md), or before acting if it does not apply.
 
 ## Start the build
 
@@ -32,7 +34,7 @@ For [direct entry](../hive-core/plan/proportionality.md#entry) or any other star
    - before writing new code, apply [Reuse before writing](../hive-core/plan/reuse-before-writing.md) and [code principles](../hive-core/principles/index.md);
    - before the first edit of a defect fix, apply [defect fix](../hive-core/build/defect-fix.md);
    - before writing, changing or deleting a test and when a check fails, apply [Tests](../hive-core/build/tests.md);
-   - before a task takes an effect on an external system, read the [effects round](../hive-core/plan/external-effects.md);
+   - before changing stored data, read [stored data](../hive-core/build/stored-data.md), and for a form or typed endpoint input apply [form validation](../hive-core/build/form-validation.md);
    - when a decision or an assumed rule changes a business rule, read [business rules](../hive-core/business/business-rules.md).
 
 ## Task verification
@@ -52,8 +54,6 @@ For [direct entry](../hive-core/plan/proportionality.md#entry) or any other star
    - when a principle read from the code principles changes a decision, record it in the checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, and at this step record `none` when no line holds one, so the line survives a compaction;
    - carry that line into the [delivery report](../hive-core/close/close-report.md#delivery) when this flow owns delivery, or hand it to `flow-verify` otherwise.
 
-Repairing the local environment the work needs, such as reinstalling or relinking dependencies, regenerating a client or seeding local data (read [test accounts](../hive-core/local/test-accounts.md) first when the data includes accounts), is part of the authorized work and needs no question: do it, name it in the final report, and record what it showed about this machine in `HIVE.local.md` as [local record](../hive-core/local/local-record.md) sets. Before naming, writing or running a local script for this machine, read [local script](../hive-core/local/local-script.md).
+Repair the local environment the work needs within its assigned resources, such as regenerating a client or relinking isolated dependencies. For seeding read [test accounts](../hive-core/local/test-accounts.md) first. Report the repair and record verified machine facts as [local record](../hive-core/local/local-record.md) sets. Before naming, writing or running a local script, read [local script](../hive-core/local/local-script.md).
 
 Between tasks, continue with the next tool call instead of ending the turn with a progress report; [when to stop](../hive-core/build/background-wait.md#when-to-stop) lists the only reasons to stop for the user. Record in the checkpoint each decision you take without asking, when you take it, and add no approval step of your own to the work.
-
-Before a change to stored data, read [stored data](../hive-core/build/stored-data.md); when the change touches a boundary that [security boundaries](../hive-core/build/security-boundaries.md) lists, read that.

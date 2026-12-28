@@ -1,6 +1,14 @@
 # Checks
 
-Read before running or repeating a check, after a build's last task, and before the push.
+Read before using a resource another session could use, before running or repeating a check, after a build's last task, and before the push.
+
+## Shared resources
+
+Inspect only the resource the step needs. Check executor, path visibility, identity, owner, use and authorized scope for the listener, dependency directory or link, database and namespace, browser profile or [container](own-containers.md).
+
+Reserve an isolated target in that environment and verify the binding at use before writing. For a singleton take its lock or confirm release and exclusive use. If ownership is unclear, isolation fails or the binding changes, stop that step. Do not displace another session, relink its dependencies or silently switch hosts.
+
+Run checks together only with stable inputs and isolated effects. Record the observed revision, environment and target. Rerun affected checks when inputs changed during execution.
 
 ## Check reuse
 

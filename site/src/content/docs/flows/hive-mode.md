@@ -19,6 +19,8 @@ Use Hive mode when the scope is unclear or the next step depends on missing fact
 
 A single lookup that answers the question needs no investigation: the agent reports the answer with its source and any doubt. The project's status or backlog runs as Hive mode's [Status](/flows/status/) playbook, a request to audit, group or deduplicate the open tickets goes to the [audit-issues](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-issues/SKILL.md) skill, and whether a published security advisory affects your repositories as its advisory sweep ([Security review](/flows/security/) describes it).
 
+A question about your machine stays read-only. If you then choose a reversible local operation, the agent checks the result and reports how to undo it. With no repository change, there is no branch or pull request.
+
 Example requests:
 
 ```text wrap

@@ -178,8 +178,9 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// channel of 2026-12-20 (D6 A) took the union to 192705 B and the
 				// ceiling to 193100 B. The route to the end point of 2026-12-25 (D4 A)
 				// moved the stop list to a leaf this route does not read, and the ceiling
-				// went to 192888 B.
-				const planBuildReadingCeiling = 192630
+				// went to 192888 B. The shorter shared guidance and conditional
+				// links lowered the next ceiling from 192630 B to 189900 B.
+				const planBuildReadingCeiling = 189900
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
 					t.Error(problem)
