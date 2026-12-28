@@ -207,10 +207,12 @@ block each other; creation and journal migration keep the global lock. Nothing
 watches files, and no dependency or storage migration was added. Downgrading the client preserves this journal but cannot resume its
 pending requests; restore a compatible client to recover them.
 
-`work capture` publishes a batch of captures of one screen: it opens the work and
-the stage when needed, links the current commit, and numbers the iteration as
-`SCREEN · #N` in the view title, superseding the previous view of that title,
-resolving all of it when it is sent. The advanced commands
+`work capture` publishes a batch of captures of one screen. The command resolves
+`--candidate` (default `HEAD`) when invoked, so a queued batch keeps that commit.
+For an earlier capture, pass its original commit, branch and base explicitly.
+At send time the client opens the work and stage when needed and numbers the
+iteration as `SCREEN · #N`, superseding the previous view of that title.
+The advanced commands
 `work open|sync|evidence|close` apply one declaration per stage change (stage
 state with reason, missing tasks bound to that stage, task states, optional
 close with readback); all need no plan file. They resolve

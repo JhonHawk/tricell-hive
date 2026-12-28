@@ -537,10 +537,12 @@ hive view stop
 ```
 
 For selected publications, Build and Verify send each batch with
-`hive view work capture --stage build|verify --view-title SCREEN --image FILE[:caption]`.
-Use `--key KEY --summary TEXT` to open a new work or `--work-id ID` to
+`hive view work capture --candidate COMMIT --branch BRANCH --base BASE --stage build|verify --view-title SCREEN --image FILE[:caption]`.
+Use a fresh `--key KEY --summary TEXT` to open a new work or `--work-id ID` to
 continue one. A matching key in another session does not select that work.
-The command links the current commit. A correction supersedes the earlier
+Use the commit, branch and base of the captured build. Without `--candidate`,
+the CLI uses `HEAD` when you run the command. Keep captures without a matching
+commit local. A correction supersedes the earlier
 view as `SCREEN · #N` and keeps its history. Before images stay out of the
 viewer. Plan and Hive mode do not publish. `work list` lists works with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
 evidence and Markdown publication (`work open|sync|evidence|tasks|publish`) as
