@@ -35,8 +35,6 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// A packet name selects one key in the local manifest. Its members must
-// remain reachable by the flow's own links if the packet is unavailable.
 var packetMention = regexp.MustCompile("^`(stage(?:-[a-z]+)?)\\.md`$")
 
 func packetPrefixes(text string) map[string]string {

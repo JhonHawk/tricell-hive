@@ -86,9 +86,6 @@ func leafFileProblems(file string, data []byte) []string {
 	return nil
 }
 
-// ruleLeafProblems checks the hive-core skill, its folders (no retired
-// references folder, none unlisted) and each rule leaf of the domains assets/domains.json lists: the size limit,
-// a name unique across domains and a path from a real entry point.
 func ruleLeafProblems(root string) []string {
 	skillsDir := filepath.Join(root, "content", "skills")
 	var problems []string

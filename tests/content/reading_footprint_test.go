@@ -251,7 +251,6 @@ func TestReadingCeilingProblem(t *testing.T) {
 const planBuildPacketReadLimit = 26
 const directBuildPacketReadLimit = 12
 
-// The local route reaches review and explicit close. Publication uses Git workflow separately.
 var planBuildRouteFlows = []string{"hive-mode", "flow-plan", "flow-build", "flow-verify", "flow-close"}
 
 type packetRoute struct {

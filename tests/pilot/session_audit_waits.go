@@ -41,7 +41,6 @@ func runsInBackground(host string, e traceEvent) bool {
 	return false
 }
 
-// A sleep loop or a confirmed CI watch without a deadline fails the call.
 // This cannot establish progress or how the agent reacted to a timeout.
 // Codex's unified exec does not mark which command runs in the background, so
 // it reports not_observed.
@@ -112,8 +111,7 @@ func (w *watchEvidence) scan(script string, outer waitTimer, depth int) {
 	}
 	script = strings.TrimRight(stripWatchComments(inlineShellHeredocs(script)), " \t\n;")
 	pipelines := pipelineStages(script)
-	// A timer around a shell covers its background group only when that
-	// shell waits for the group. Leave other job-control forms for review.
+	// The shell can exit before its background jobs, taking its timer with it.
 	if outer == activeTimer && hasBackground(script) {
 		last := pipelines[len(pipelines)-1]
 		if len(last) != 1 || strings.TrimSpace(last[0]) != "wait" {
@@ -155,8 +153,7 @@ func (w *watchEvidence) scan(script string, outer waitTimer, depth int) {
 	}
 }
 
-// Only executable operands count. A shell file owns the arguments after
-// its name, even if one of them looks like a command flag.
+// A shell script can take a literal -c argument without executing the next word.
 func watchCommand(stage string) ([]string, waitTimer) {
 	args := commandOf(watchWords(stage))
 	cmd, timer := unwrapLauncher(args)

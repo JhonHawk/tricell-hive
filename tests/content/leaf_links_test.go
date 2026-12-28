@@ -20,8 +20,6 @@ type leafLink struct {
 	from string
 }
 
-// Destinations are relative to content/skills. They cover the naming-language
-// (0af323ce), form-validation (7a6a7289), first-view (84ea0449) and CI waits.
 var leafLinks = []leafLink{
 	{"hive-core/principles/naming-language", "content/skills/flow-verify/SKILL.md"},
 	{"hive-core/principles/naming-language", "content/skills/flow-plan/SKILL.md"},
@@ -146,8 +144,7 @@ func linkedDestinations(root, from, text string) map[string]bool {
 	return links
 }
 
-// Start at instructions a session can actually enter. A self-reference,
-// an isolated cycle or an unused example cannot make a rule reachable.
+// Counting inbound links alone would let two unreachable files validate each other.
 func linkedFiles(root string) (map[string]bool, error) {
 	dir := filepath.Join(root, "content")
 	edges := map[string]map[string]bool{}
@@ -303,8 +300,6 @@ func TestLeavesAreLinkedByDestination(t *testing.T) {
 	}
 }
 
-// Each link must be usable before the named action. A later reference can
-// help recovery but cannot protect an action already taken.
 func entryProblems(root string, flow string, before string, required ...string) []string {
 	from := filepath.Join(root, "content", "skills", flow, "SKILL.md")
 	data, err := os.ReadFile(from)
