@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"tricell-hive/integrations/mdlinks"
 )
 
 // leafLink names a file that must link a leaf at the step where the leaf's
@@ -18,49 +20,31 @@ type leafLink struct {
 	from string
 }
 
-// leafLinks lists the leaf links a rule's incident justifies (naming-language,
-// 0af323ce; form-validation, 7a6a7289; first-view, 84ea0449): the files that
-// link the leaf at the step where its rule applies. A rule leaf is named by its
-// file name without its domain folder; the principle index by its path under
-// hive-core; a skill's reference by its path under that skill; the language
-// leaf and a flow skill by their skill name. A reference or playbook that no
-// file links at all is TestReferencesAndPlaybooksHaveAnInboundLink's.
+// Destinations are relative to content/skills. They cover the naming-language
+// (0af323ce), form-validation (7a6a7289) and first-view (84ea0449) incidents.
 var leafLinks = []leafLink{
-	{"principles/naming-language", "content/skills/flow-verify/SKILL.md"},
-	{"principles/naming-language", "content/skills/flow-plan/SKILL.md"},
-	{"principles/naming-language", "content/agents/review/hive-review-plan.md"},
-	{"principles/naming-language", "content/agents/review/hive-review-code.md"},
-	{"principles/naming-language", "content/agents/quality/hive-verify-task.md"},
-	{"form-validation", "content/skills/flow-plan/SKILL.md"},
-	{"form-validation", "content/skills/hive-core/ui/ui-plan.md"},
-	{"form-validation", "content/agents/development/hive-build-code.md"},
-	{"references/first-view", "content/skills/flow-build/SKILL.md"},
-}
-
-// leafLinkPatternFor returns the pattern a file must match to link the leaf: a
-// rule leaf is a file of a hive-core domain folder, linked by its path or, from
-// a sibling leaf, by its file name; a name with a folder, such as the principle
-// index, is linked by that path; any other leaf is a skill, linked by its
-// entrypoint.
-func leafLinkPatternFor(leaf string) *regexp.Regexp {
-	if leaf == languageLeafName || leaf == "unattended-delegation" {
-		return regexp.MustCompile(regexp.QuoteMeta(leaf + "/SKILL.md"))
-	}
-	if strings.Contains(leaf, "/") {
-		return regexp.MustCompile(`(^|[/(])` + regexp.QuoteMeta(leaf+".md"))
-	}
-	return regexp.MustCompile(`(^|[/(])` + regexp.QuoteMeta(leaf+".md"))
+	{"hive-core/principles/naming-language", "content/skills/flow-verify/SKILL.md"},
+	{"hive-core/principles/naming-language", "content/skills/flow-plan/SKILL.md"},
+	{"hive-core/principles/naming-language", "content/agents/review/hive-review-plan.md"},
+	{"hive-core/principles/naming-language", "content/agents/review/hive-review-code.md"},
+	{"hive-core/principles/naming-language", "content/agents/quality/hive-verify-task.md"},
+	{"hive-core/build/form-validation", "content/skills/flow-plan/SKILL.md"},
+	{"hive-core/build/form-validation", "content/skills/hive-core/ui/ui-plan.md"},
+	{"hive-core/build/form-validation", "content/agents/development/hive-build-code.md"},
+	{"flow-build/references/first-view", "content/skills/flow-build/SKILL.md"},
 }
 
 func linkProblems(root string, links []leafLink) []string {
 	var problems []string
 	for _, link := range links {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(link.from)))
+		from := filepath.Join(root, filepath.FromSlash(link.from))
+		data, err := os.ReadFile(from)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", link.from, err))
 			continue
 		}
-		if !leafLinkPatternFor(link.leaf).MatchString(string(data)) {
+		want := filepath.Join(root, "content", "skills", filepath.FromSlash(link.leaf)+".md")
+		if !linkedDestinations(root, from, string(data))[want] {
 			problems = append(problems, fmt.Sprintf("%s does not link %s", link.from, link.leaf))
 		}
 	}
@@ -77,7 +61,7 @@ func TestLeavesAreLinkedCatchesMissingLink(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "content", "skills", "flow-build", "SKILL.md"), "Commit, reading [c](../hive-core/build/c.md).\n")
 	got := linkProblems(root, []leafLink{
-		{"c", "content/skills/flow-build/SKILL.md"},
+		{"hive-core/build/c", "content/skills/flow-build/SKILL.md"},
 		{"principles/index", "content/skills/flow-build/SKILL.md"},
 		{"d", "content/skills/flow-build/SKILL.md"},
 	})
@@ -86,8 +70,75 @@ func TestLeavesAreLinkedCatchesMissingLink(t *testing.T) {
 	}
 }
 
-// markdownLinkDestination matches the destination of an inline Markdown link.
-var markdownLinkDestination = regexp.MustCompile(`\]\(([^)\s]+)[^)]*\)`)
+const inlineLink = `\[([^\[\]]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(?:\s+"[^"\n]*")?\s*\)`
+
+var (
+	markdownLinkDestination = regexp.MustCompile(inlineLink)
+	literalMarkup           = regexp.MustCompile("\\\\[\\\\\\[\\]]|``[^\\n]*?``|`[^`\\n]*`")
+	maskBrackets            = strings.NewReplacer("[", " ", "]", " ")
+	referenceDefinition     = regexp.MustCompile(`^ {0,3}\[([^\]\n]+)\]:\s*(<[^>\n]+>|[^\s]+)`)
+	referenceUse            = regexp.MustCompile(`\[([^\]\n]*)\](?:\[([^\]\n]*)\]|\([^\n)]*\))?`)
+)
+
+// Keep source line numbers for diagnostics. A definition alone does not send
+// a reader to the resource, so resolve only references the prose uses.
+func instructionLinks(text string) string {
+	fenced := mdlinks.MapOutsideFences(text, func(string) string { return "" })
+	lines := strings.Split(text, "\n")
+	definitions := map[string]string{}
+	label := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+	for i, code := range strings.Split(fenced, "\n") {
+		if code != "" {
+			lines[i] = ""
+			continue
+		}
+		lines[i] = literalMarkup.ReplaceAllStringFunc(lines[i], maskBrackets.Replace)
+		if d := referenceDefinition.FindStringSubmatch(lines[i]); d != nil {
+			if key := label(d[1]); definitions[key] == "" {
+				definitions[key] = d[2]
+			}
+			lines[i] = ""
+		}
+	}
+	text = strings.Join(lines, "\n")
+	if len(definitions) == 0 {
+		return text
+	}
+	return referenceUse.ReplaceAllStringFunc(text, func(ref string) string {
+		if strings.HasSuffix(ref, ")") {
+			return ref
+		}
+		m := referenceUse.FindStringSubmatch(ref)
+		key := m[2]
+		if key == "" {
+			key = m[1]
+		}
+		if dst, ok := definitions[label(key)]; ok {
+			return "[" + m[1] + "](" + dst + ")"
+		}
+		return ref
+	})
+}
+
+func resourcePath(link string) string {
+	target, _, _ := strings.Cut(strings.Trim(link, "<>"), "#")
+	return target
+}
+
+func linkedDestinations(root, from, text string) map[string]bool {
+	links := map[string]bool{}
+	for _, m := range markdownLinkDestination.FindAllStringSubmatch(instructionLinks(text), -1) {
+		target := resourcePath(m[2])
+		if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:") {
+			continue
+		}
+		resolved := resolveCitedTarget(filepath.Join(root, "content"), from, target)
+		if resolved != from {
+			links[resolved] = true
+		}
+	}
+	return links
+}
 
 // linkedFiles returns the set of files under root/content that another
 // Markdown file links, resolving a relative destination from the linking file
@@ -95,7 +146,6 @@ var markdownLinkDestination = regexp.MustCompile(`\]\(([^)\s]+)[^)]*\)`)
 // itself does not count.
 func linkedFiles(root string) (map[string]bool, error) {
 	linked := map[string]bool{}
-	skills := filepath.Join(root, "content", "skills")
 	err := filepath.WalkDir(filepath.Join(root, "content"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(path) != ".md" {
 			return err
@@ -104,20 +154,8 @@ func linkedFiles(root string) (map[string]bool, error) {
 		if err != nil {
 			return err
 		}
-		for _, m := range markdownLinkDestination.FindAllStringSubmatch(string(data), -1) {
-			target, _, _ := strings.Cut(m[1], "#")
-			var resolved string
-			switch {
-			case target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:"):
-				continue
-			case strings.HasPrefix(target, "skill:"):
-				resolved = filepath.Join(skills, filepath.FromSlash(strings.TrimPrefix(target, "skill:")))
-			default:
-				resolved = filepath.Join(filepath.Dir(path), filepath.FromSlash(target))
-			}
-			if resolved != path {
-				linked[resolved] = true
-			}
+		for target := range linkedDestinations(root, path, string(data)) {
+			linked[target] = true
 		}
 		return nil
 	})
@@ -193,5 +231,37 @@ func TestInboundLinkCheckCatchesAnOrphan(t *testing.T) {
 	writeFile(t, filepath.Join(skills, "flow", "SKILL.md"), "Read [a](references/a.md), [o](references/orphan.md), [d](references/deep/orphan2.md), [p](skill:hive-mode/playbooks/p.md), [q](skill:hive-mode/playbooks/q.md).\n")
 	if got, err := unlinkedGuides(root); err != nil || len(got) != 0 {
 		t.Errorf("after linking every guide: orphans = %v, err = %v", got, err)
+	}
+}
+
+func TestLeavesAreLinkedByDestination(t *testing.T) {
+	root := t.TempDir()
+	const from = "content/skills/flow-plan/SKILL.md"
+	for _, tc := range []struct {
+		name, text string
+		want       bool
+	}{
+		{"renamed", "[terminology](../hive-core/principles/naming-language.md#how-to-name)", true},
+		{"locator", "[terms](skill:hive-core/principles/naming-language.md)", true},
+		{"definition", "[naming][Terms]\n\n[terms]: ../hive-core/principles/naming-language.md", true},
+		{"collapsed", "[terms][]\n\n[terms]: <../hive-core/principles/naming-language.md>", true},
+		{"shortcut", "[terms]\n\n[terms]: ../hive-core/principles/naming-language.md", true},
+		{"inline has priority", "[terms](other.md)\n\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"code label", "Example: `[terms]`.\n\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"escaped label", "\\[terms]\n\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"code in link text", "Read [`terms`][terms].\n\n[terms]: ../hive-core/principles/naming-language.md", true},
+		{"unused", "[terms]: ../hive-core/principles/naming-language.md", false},
+		{"example reference", "~~~\n[naming][terms]\n~~~\n[terms]: ../hive-core/principles/naming-language.md", false},
+		{"same suffix", "[terms](../other/principles/naming-language.md)", false},
+		{"not a link", "See ../hive-core/principles/naming-language.md", false},
+		{"example", "~~~\n[terms](../hive-core/principles/naming-language.md)\n~~~", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, filepath.Join(root, from), tc.text+"\n")
+			got := linkProblems(root, []leafLink{{"hive-core/principles/naming-language", from}})
+			if (len(got) == 0) != tc.want {
+				t.Errorf("want linked = %v, problems = %v", tc.want, got)
+			}
+		})
 	}
 }

@@ -28,7 +28,7 @@ A single clarification does not require a plan. Check the ticket, code and decis
 Honor the user's command or ready plan within its authority. For work without either, choose the entry as follows.
 
 - For an authorized local repository edit with a specified target and result, research callers, code, configuration, ticket comments and decisions. Only when scope is settled and you can exclude [specialized entries](#playbook), [Plan](#when-to-plan) and a screen's [design offer](../ui/design-stage.md), read [Build](../../flow-build/SKILL.md) whole and start directly. For [walkthrough](../ui/walkthrough.md), this is a continuation from local research at the user's request. Leave delivery and review questions to Build.
-- In every other case, including uncertainty, use [hive-mode](../../hive-mode/SKILL.md) once per investigation. If direct work uncovers another area, unresolved decision or effect, investigate in `hive-mode` and give step 5's estimate and route before expanding beyond the request.
+- In every other case, including uncertainty, use [hive-mode](../../hive-mode/SKILL.md) once per investigation. If direct work uncovers another area, unresolved decision or effect, investigate and give the [estimate and route](../../hive-mode/SKILL.md#scope-and-route) before expanding beyond the request.
 
 ## Playbook
 

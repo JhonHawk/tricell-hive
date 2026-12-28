@@ -11,8 +11,17 @@ At entry, read `stage.md` in this skill's folder whole: it holds the leaves clos
 
 1. Identify the work from its delivery receipt or checkpoint, including an older pending-close record. Check recorded effects against current state. When resuming, resolving discrepancies or before an action unsafe to repeat, follow [resume](../hive-core/plan/checkpoint/resume.md). When it has captures, follow [close the viewer](../hive-core/ui/viewer-close.md) and read it back before cleanup. Do not start or stop the viewer service; if it is unavailable, preserve inputs and report the pending viewer action.
 2. Apply any ticket, time, business rule or evidence effect still due under [ticket state](../hive-core/tracker/ticket-state.md), [trackers](../hive-core/tracker/trackers.md) and [business rules](../hive-core/business/business-rules.md).
-3. Inventory this work's support material as [support material](references/support-material.md) sets. Take the checkpoint's `Principles:` line before removing anything.
+
+## Support material
+
+3. Take the [inventory](references/support-material.md) for this work. Take the checkpoint's `Principles:` line before removing anything.
+
+## Cleanup
+
 4. Clean this work's eligible resources and sweep earlier eligible merged branches in its repositories as [close hygiene](../hive-core/close/close-hygiene.md) and [close cleanup](../hive-core/close/close-cleanup.md) set. Keep items requiring the user with their questions.
+
+## Receipt
+
 5. Update the receipt with what ran and remains, and write the close record to persistent memory, including [test account index rows](../hive-core/local/test-accounts.md), pending-work and repetition records as [close hygiene](../hive-core/close/close-hygiene.md#pending-work) and [repetitions](../hive-core/close/close-report.md#repetitions) set.
 
 Reply: report as [close report](../hive-core/close/close-report.md#close-report) and [report endings](../hive-core/messages/report-endings.md) set.

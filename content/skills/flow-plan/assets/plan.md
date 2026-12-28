@@ -62,7 +62,7 @@ None: the build needs nothing from outside the repository.
 
 <What was read and observed before planning, with paths, commits and dates.>
 
-<!-- One line per consumer of a contract, stored field, symbol or rule text the change alters that was read and is unaffected, as flow-plan step 1 sets; an affected consumer goes in a task's `Locations:` instead. -->
+<!-- One line per consumer of a contract, stored field, symbol or rule text the change alters that was read and is unaffected, as the Sources section of flow-plan sets; an affected consumer goes in a task's `Locations:` instead. -->
 
 - <consumer, as path:line> · <the search command that found it> · read, unaffected · <date>
 

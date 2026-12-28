@@ -1,10 +1,10 @@
 # Plan review
 
-Read from [flow-plan](../SKILL.md) step 5 when the plan's tasks change files in two or more repositories. The `hive-review-plan` role reads «Domains» itself.
+Read from [plan review](../SKILL.md#plan-review) when the plan's tasks change files in two or more repositories. The `hive-review-plan` role reads «Domains» itself.
 
 ## How many reviewers
 
-One `hive-review-plan` child reviews the plan, whatever the number of domains it touches. When the tasks' `Locations:` change files in two or more repositories, launch one child per repository instead, together, before step 4's question, at most three. A task that changes files of two repositories counts in both. With four or more repositories, merge the one with the fewest tasks into the one with the next fewest, a merged assignment counting the sum of its tasks, and repeat until at most three remain; on a tie, merge the one the plan names later.
+One `hive-review-plan` child reviews the plan, whatever the number of domains it touches. When the tasks' `Locations:` change files in two or more repositories, launch one child per repository instead, together, before the [delivery questions](../SKILL.md#delivery-questions), at most three. A task that changes files of two repositories counts in both. With four or more repositories, merge the one with the fewest tasks into the one with the next fewest, a merged assignment counting the sum of its tasks, and repeat until at most three remain; on a tie, merge the one the plan names later.
 
 Several reviewers of one repository read the same files: a plan reviewed by two or three domain reviewers in one repository costs more than twice a plan with one reviewer, with fewer findings per reviewer.
 
@@ -26,7 +26,7 @@ Brief each child as [reviewer brief](../../hive-core/delegation/reviewer-brief.m
 
 ## Reconcile
 
-Merge a finding that several reviewers report into one, naming each reviewer, then apply what holds as flow-plan step 5 sets. Record each reviewer's duration and tokens in the progress section when the host reports them.
+Merge a finding that several reviewers report into one, naming each reviewer, then apply what holds as [plan review](../SKILL.md#plan-review) sets. Record each reviewer's duration and tokens in the progress section when the host reports them.
 
 ## Reread a revision
 

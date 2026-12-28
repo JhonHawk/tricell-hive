@@ -1,6 +1,6 @@
 # Clean up and record pending work
 
-Read at steps 4 and 5 of [flow-close](../../flow-close/SKILL.md).
+Read for [cleanup](../../flow-close/SKILL.md#cleanup) and the [receipt](../../flow-close/SKILL.md#receipt).
 
 ## Clean up
 

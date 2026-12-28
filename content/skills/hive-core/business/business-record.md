@@ -10,7 +10,7 @@ Write the rule in plain words a reader outside the conversation understands. The
 
 - `proposed`: the user has not decided it yet.
 - `assumption`: adopted without asking, as [questions](../messages/questions.md) «Decide and list» sets.
-- `scope`: it changes the scope, as step 5 of [create-design](../../create-design/SKILL.md) sets.
+- `scope`: it changes the scope, as [draw and record](../../create-design/SKILL.md#draw-and-record) sets.
 - `approved <date>: <answer>`: the user decided it.
 - `stated: <source>`: a source already says it. Only an example's record holds this status, for the canvas, as [rule cards](../../create-design/references/rule-cards.md) sets; the plan does not copy these lines.
 - `cancelled <date>: <reason> · replaced by <the rule that replaces it>`: a later decision replaced it.

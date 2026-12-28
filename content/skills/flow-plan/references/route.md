@@ -1,6 +1,6 @@
 # Route to the end point
 
-Read when selecting [Plan](../../hive-core/plan/proportionality.md#when-to-plan) and before the approaches in [flow-plan](../SKILL.md) step 2, when the user asks to deploy or names a place after the merge to the base branch, such as QA or production, when a criterion's `Observed in:` is reached only after that merge, such as the first run of a changed pipeline, or when a task reads or changes an external system, as [external facts](../../hive-core/plan/external-facts.md) defines one.
+Read when selecting [Plan](../../hive-core/plan/proportionality.md#when-to-plan) and before [comparing approaches](../SKILL.md#approaches), when the user asks to deploy or names a place after the merge to the base branch, such as QA or production, when a criterion's `Observed in:` is reached only after that merge, such as the first run of a changed pipeline, or when a task reads or changes an external system, as [external facts](../../hive-core/plan/external-facts.md) defines one.
 
 A route is the list of steps from today's state to the end point. A work item has one plan and one route: its later steps are detailed in that plan as revisions, not in a new plan.
 

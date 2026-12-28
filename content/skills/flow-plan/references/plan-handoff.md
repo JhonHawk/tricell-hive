@@ -1,12 +1,12 @@
 # Plan handoff
 
-Read right before returning a ready plan, at `flow-plan` step 6.
+Read before the [plan handoff](../SKILL.md#handoff).
 
 ## Write the summary first
 
 Ask outstanding decisions with just the facts needed to choose. Then give the full summary once. Summarize even a saved plan in the message, in the session language: the reader may skip the file. A link, a question card or the entire plan pasted here does not serve as its summary. For a [conversation plan](../SKILL.md#where-the-plan-lives), include each task's `Closes:` and verification, each [external measurement](../../hive-core/plan/external-facts.md), and each verification command, result and date. Use this order:
 
-1. The objective in one or two sentences, and the files and areas of the scope line [hive-mode](../../hive-mode/SKILL.md) step 5 sets, recounted from the plan; its stages and checks go in items 8 and 9. When research gave that line in this conversation and the file count differs by more than a quarter, or an area was added or removed, say what changed and why, such as "~42 files, not ~30: the retired contract's tests are removed"; without that line, give the count alone.
+1. The objective in one or two sentences, and the files and areas in the [scope estimate](../../hive-mode/SKILL.md#scope-and-route), recounted from the plan. Give stages and checks in items 8 and 9. When research gave that line in this conversation and the file count differs by more than a quarter, or an area was added or removed, say what changed and why, such as "~42 files, not ~30: the retired contract's tests are removed"; without that line, give the count alone.
 2. The text of each acceptance criterion `AC<n>`: they are the contract the user approves.
 3. The decisions in force and those taken without asking, as [questions](../../hive-core/messages/questions.md) «Decide and list» sets.
 4. Each external service the delivered code starts calling, by product name, with its price or `not measured` and any [local stand-in](../../hive-core/plan/external-facts.md#local-stand-in).

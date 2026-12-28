@@ -16,7 +16,7 @@ Read before you write a decision, finding, blocker or list for the user, before 
 - On an approved route, [when to stop](../build/background-wait.md#when-to-stop) decides instead of a–f.
 - Rounds other rules set stay asked: effects, the [gate questions](questions/gate.md) (a review mechanism the project names is stated instead, as [delivery questions](../git/delivery-ask.md) sets), validation, findings, Figma approval and `proposed` rules, a plan's approach, create-issue and create-prd, an unanswered card, an external project, test infrastructure.
 - Ask in one round every decision whose prerequisites are settled. A decision is a prerequisite when one of its answers would change or void another's question or options; the dependent one waits for a later round unless its options hold under every answer. A one-decision round that follows another of the same stage names in `Situation:` the answer it waited on.
-- An open question about what the user wants, as [hive-mode](../../hive-mode/SKILL.md) step 3 asks it, goes in the text, one per message, with why you ask and an offer to start without the answer, and no IDs, options or "ok" line.
+- Ask [open questions](../../hive-mode/SKILL.md#clarify-requirements) about what the user wants in text, one per message. Say why and offer to start without the answer. Omit IDs, options and the "ok" line.
 
 ## Format
 

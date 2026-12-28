@@ -1,6 +1,6 @@
 # Support material
 
-Read at [flow-close](../SKILL.md) step 3, and before the final report lists support material.
+Read for the [support inventory](../SKILL.md#support-material) at close and before listing that material in the final report.
 
 List what this work created or changed under the project's support home, in its checkout or worktree: its work folder under `workspace/`, plan file included, and any item of a legacy top-level `evidence/`, found by the work's identifier as [layout](../../project-layout/references/layout.md) names it, and any other support path its checkpoint or its commits name. Name material of other work or uncertain ownership, such as an untracked folder no record ties to this work, as kept, without an action. Assign one action to each item, with its reason:
 

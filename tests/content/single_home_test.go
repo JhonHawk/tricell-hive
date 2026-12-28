@@ -5,9 +5,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"tricell-hive/integrations/mdlinks"
 )
 
 // homePhrase is a literal phrase of one rule and the one file that may state
@@ -57,7 +60,6 @@ var homePhrases = []homePhrase{
 	{"with a known cause, promotion alone does not require Plan", "content/skills/hive-core/plan/proportionality.md"},
 	{"the work must decide how to control access or recover data", "content/skills/hive-core/plan/proportionality.md"},
 	{"a risky design needs review even for one person in one session", "content/skills/flow-plan/SKILL.md"},
-	{"When the plan has a plan file, have one `hive-review-plan` child review it", "content/skills/flow-plan/SKILL.md"},
 	{"A `timeout` on one command inside the loop bounds one iteration, not the wait", "content/skills/hive-core/build/background-wait.md"},
 	{"never from an unmeasured guess", "content/skills/hive-core/build/checks.md"},
 	{"belongs to that work: fix it without asking or opening a ticket", "content/skills/hive-core/messages/reasons-and-blockers.md"},
@@ -76,40 +78,83 @@ var homePhrases = []homePhrase{
 	{"It does not restate what the compiler, `go vet`, `gofmt` or staticcheck report", "content/skills/hive-core/principles/go.md"},
 }
 
-// homeProblems returns one line per phrase whose files under
-// root/content are not exactly its home.
-func homeProblems(root string, phrases []homePhrase) []string {
+func readHomeFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
 	files := map[string]string{}
 	contentDir := filepath.Join(root, "content")
-	_ = filepath.WalkDir(contentDir, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(contentDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
+			return err
 		}
 		data, readErr := os.ReadFile(path)
 		if readErr == nil {
 			rel, _ := filepath.Rel(root, path)
-			files[filepath.ToSlash(rel)] = strings.Join(strings.Fields(string(data)), " ")
+			files[filepath.ToSlash(rel)] = mdlinks.OutsideFences(string(data))
 		}
-		return nil
+		return readErr
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func homeProblem(files map[string]string, rule, home string, matches func(string) bool) string {
+	var found []string
+	for rel, text := range files {
+		if matches(text) {
+			found = append(found, rel)
+		}
+	}
+	sort.Strings(found)
+	if len(found) != 1 || found[0] != home {
+		return fmt.Sprintf("%q must appear only in %s; found in %v", rule, home, found)
+	}
+	return ""
+}
+
+func homeProblems(files map[string]string, phrases []homePhrase) []string {
+	flat := make(map[string]string, len(files))
+	for name, text := range files {
+		flat[name] = strings.Join(strings.Fields(text), " ")
+	}
 	var problems []string
 	for _, p := range phrases {
-		var found []string
-		for rel, text := range files {
-			if strings.Contains(text, p.phrase) {
-				found = append(found, rel)
-			}
-		}
-		sort.Strings(found)
-		if len(found) != 1 || found[0] != p.home {
-			problems = append(problems, fmt.Sprintf("%q must appear only in %s; found in %v", p.phrase, p.home, found))
+		if problem := homeProblem(flat, p.phrase, p.home, func(text string) bool {
+			return strings.Contains(text, p.phrase)
+		}); problem != "" {
+			problems = append(problems, problem)
 		}
 	}
 	return problems
 }
 
+// Count the assignment for saved plans, excluding role descriptions and
+// the separate review of a risky group in swarm mode.
+var (
+	planParagraph       = regexp.MustCompile(`(?m)^ {0,3}#{1,6}[ \t].*$|\n[ \t]*\n`)
+	savedPlanAssignment = regexp.MustCompile(`(?i)(?:^|[.] |(?:^| )- )(?:for (?:a|every|each) (?:saved|written) plan|when the plan has a plan file|with a plan file), ` +
+		"(?:assign|have|brief|launch) one (?:independent )?`hive-review-plan` child(?: review (?:it|the plan))?" +
+		`(?:, or, when [^,.]* (?:two or more|multiple) repositories, one per repository(?: as \[[^]]+\]\(references/plan-review\.md\) sets)?)?(?:[.]|$)`)
+)
+
+func savedPlanReviewProblem(files map[string]string) string {
+	return homeProblem(files, "assign one reviewer to a saved plan", "content/skills/flow-plan/SKILL.md", func(text string) bool {
+		for _, paragraph := range planParagraph.Split(text, -1) {
+			if savedPlanAssignment.MatchString(strings.Join(strings.Fields(paragraph), " ")) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestRulesHaveOneHome(t *testing.T) {
-	for _, problem := range homeProblems("../..", homePhrases) {
+	files := readHomeFiles(t, "../..")
+	if problem := savedPlanReviewProblem(files); problem != "" {
+		t.Error(problem)
+	}
+	for _, problem := range homeProblems(files, homePhrases) {
 		t.Error(problem)
 	}
 }
@@ -118,11 +163,38 @@ func TestRulesHaveOneHomeCatchesCopies(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "content", "skills", "hive-core", "references", "x.md"), "Keep one\nhome for a rule.\n")
 	writeFile(t, filepath.Join(root, "content", "skills", "flow-build", "SKILL.md"), "Also: keep one home for a rule.\n")
-	got := homeProblems(root, []homePhrase{
+	got := homeProblems(readHomeFiles(t, root), []homePhrase{
 		{"keep one home for a rule", "content/skills/hive-core/references/x.md"},
 		{"a rule nobody wrote", "content/skills/hive-core/references/x.md"},
 	})
 	if len(got) != 2 || !strings.Contains(got[0], "found in [content/skills/flow-build/SKILL.md]") || !strings.Contains(got[1], "found in []") {
 		t.Errorf("unexpected problems: %v", got)
+	}
+}
+
+func TestRulesHaveOneHomeForSavedPlanReview(t *testing.T) {
+	for _, tc := range []struct {
+		name, instruction, other string
+		want                     bool
+	}{
+		{"rephrased", "For a saved plan, assign one independent `hive-review-plan` child.", "", true},
+		{"reflowed", "When the plan has a plan file, have one\n`hive-review-plan` child review it.", "", true},
+		{"several repositories", "When the plan has a plan file, have one `hive-review-plan` child review it, or, when its tasks change files in two or more repositories, one per repository as [plan review](references/plan-review.md) sets.", "", true},
+		{"below heading", "## Review\nFor a saved plan, assign one `hive-review-plan` child.", "", true},
+		{"copy after heading", "For a saved plan, assign one `hive-review-plan` child.", "## Review\nFor a saved plan, assign one `hive-review-plan` child.", false},
+		{"optional", "For a saved plan, optionally assign one `hive-review-plan` child.", "", false},
+		{"conditional", "For a saved plan, assign one independent `hive-review-plan` child only if requested.", "", false},
+		{"example", "~~~\nFor a saved plan, assign one independent `hive-review-plan` child.\n~~~", "", false},
+		{"missing", "Read about `hive-review-plan`.", "", false},
+		{"copied", "For a saved plan, assign one `hive-review-plan` child.", "When the plan has a plan file, have one `hive-review-plan` child review it.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "content/skills/flow-plan/SKILL.md"), tc.instruction)
+			writeFile(t, filepath.Join(root, "content/other.md"), tc.other)
+			if got := savedPlanReviewProblem(readHomeFiles(t, root)); (got == "") != tc.want {
+				t.Errorf("want single instruction = %v, got %v", tc.want, got)
+			}
+		})
 	}
 }
