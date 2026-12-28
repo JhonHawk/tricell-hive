@@ -125,8 +125,7 @@ func (w *watchEvidence) scan(script string, outer waitTimer, depth int) {
 			if !strings.Contains(stage, "watch") {
 				continue
 			}
-			words, _ := stageWords(watchWords(stage))
-			cmd, timer := unwrapLauncher(commandOf(words))
+			cmd, timer := watchCommand(stage)
 			if len(cmd) == 0 {
 				continue
 			}
@@ -156,24 +155,61 @@ func (w *watchEvidence) scan(script string, outer waitTimer, depth int) {
 	}
 }
 
-// Decode one word at a time. Applying shellSegments to a whole sh -c would
-// unwrap its script before the nested operators and deadlines are inspected.
+// Only executable operands count. A shell file owns the arguments after
+// its name, even if one of them looks like a command flag.
+func watchCommand(stage string) ([]string, waitTimer) {
+	args := commandOf(watchWords(stage))
+	cmd, timer := unwrapLauncher(args)
+	if len(cmd) == 0 {
+		return nil, noTimer
+	}
+	for i, word := range args[:len(args)-len(cmd)] {
+		if word == "command" && strings.HasPrefix(args[i+1], "-") && strings.ContainsAny(args[i+1], "vV") {
+			return nil, noTimer
+		}
+	}
+	switch filepath.Base(cmd[0]) {
+	case "sh", "bash", "zsh", "dash":
+		for _, arg := range cmd[1:] {
+			if shellCommandFlag.MatchString(arg) {
+				break
+			}
+			if !strings.HasPrefix(arg, "-") || arg == "--" || arg == "-" {
+				return nil, noTimer
+			}
+		}
+	}
+	return cmd, timer
+}
+
+// Separate redirections before unquoting. Parsing a whole sh -c at once
+// would also unwrap its script before inspecting its nested operators.
 func watchWords(stage string) []string {
 	mask := shellMask(stage)
 	var words []string
 	for i := 0; i < len(stage); {
+		if stage[i] == ' ' || stage[i] == '\t' {
+			i++
+			continue
+		}
+		if !mask[i] {
+			if _, _, end := stdoutRedirects(stage, i); end > i {
+				i = end
+				continue
+			}
+		}
 		start := i
-		for i < len(stage) && (mask[i] || stage[i] != ' ' && stage[i] != '\t') {
+		for i < len(stage) && (mask[i] || !strings.ContainsRune(" \t>&", rune(stage[i]))) {
 			i++
 		}
-		if i > start {
-			parts := shellSegments(stage[start:i], 0)
-			if len(parts) != 1 || len(parts[0]) != 1 {
-				return nil
-			}
-			words = append(words, parts[0][0])
+		if i == start {
+			return nil
 		}
-		i++
+		parts := shellSegments(stage[start:i], 0)
+		if len(parts) != 1 || len(parts[0]) != 1 {
+			return nil
+		}
+		words = append(words, strings.TrimRight(strings.TrimLeft(parts[0][0], "({"), ")}"))
 	}
 	return words
 }
