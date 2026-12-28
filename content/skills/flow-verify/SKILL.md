@@ -13,7 +13,7 @@ Enter with a built candidate: commits, or the working tree under `hold`. Without
 
 At repository entry read the [checkpoint](../hive-core/plan/checkpoint.md). Read the [playbook](../hive-core/plan/proportionality.md#playbook) from the plan header or current checkpoint. If absent, identify it from the candidate and request. Apply its row and file if any.
 
-Before the walk or review, reassess [scope changes](../hive-core/plan/scope-changes.md). Identify [external effects](../hive-core/plan/external-effects.md) before setup and verify [shared resources](../hive-core/build/checks.md#shared-resources) at use. Read [test accounts](../hive-core/local/test-accounts.md) before signing in or using existing records.
+Compare the candidate and prerequisites with the agreed work before the walk or review. For any change follow [scope changes](../hive-core/plan/scope-changes.md). Identify [external effects](../hive-core/plan/external-effects.md) before setup and verify [shared resources](../hive-core/build/checks.md#shared-resources) at use. Read [test accounts](../hive-core/local/test-accounts.md) before signing in or using existing records.
 
 ## Acceptance walk
 

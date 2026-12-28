@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -48,6 +49,26 @@ func TestGuidanceReadingFootprintUnion(t *testing.T) {
 	}
 }
 
+func TestPacketReadsRespectFirstUse(t *testing.T) {
+	const build = "content/skills/flow-build/SKILL.md"
+	member := "content/skills/" + readStageManifest(t, "flow-build")["stage"][0]
+	for _, tc := range []struct {
+		name    string
+		route   []string
+		ordered []string
+	}{
+		{"needed before Build", []string{member, build}, []string{member, build, "content/skills/flow-build/stage.md"}},
+		{"available at Build", []string{build, member}, []string{build, "content/skills/flow-build/stage.md"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := routePacketReads(t, repoRoot(t), tc.route, []string{"flow-build"})
+			if !slices.Equal(got.reads, tc.ordered) {
+				t.Errorf("reads %v, want %v", got.reads, tc.ordered)
+			}
+		})
+	}
+}
+
 // baselinePath maps a current path to the path it had at a baseline commit:
 // hive-mode was flow-research there, so its entry compares with the old one.
 func baselinePath(path string) string {
@@ -64,24 +85,30 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 	skills := "content/skills/"
 	cycle := []string{
 		"content/guidance/global.md", skills + "unslop/SKILL.md",
-		skills + "hive-core/messages/questions.md",
-		skills + "hive-core/git/delivery-ask.md", skills + "hive-core/plan/project-settings.md",
-		skills + "hive-core/tracker/ticket-state.md",
-		skills + "hive-core/plan/proportionality.md", skills + "hive-core/close/close-cleanup.md",
-		skills + "hive-core/close/close-modes.md", skills + "hive-core/close/close-hygiene.md", skills + "hive-core/close/close-report.md",
-		skills + "hive-mode/SKILL.md", skills + "flow-plan/SKILL.md",
-		skills + "flow-build/SKILL.md", skills + "flow-verify/SKILL.md", skills + "flow-close/SKILL.md",
-		skills + "hive-core/delegation/delegation.md", skills + "hive-core/delegation/child-brief.md", skills + "hive-core/delegation/reviewer-brief.md",
-		skills + "flow-plan/references/plan-handoff.md",
-		skills + "hive-core/business/business-rules.md", skills + "hive-core/business/business-record.md", skills + "hive-core/business/business-ticket.md",
-		skills + "project-layout/references/layout.md", skills + "flow-close/references/support-material.md",
-		skills + "hive-core/review/suppression-review.md",
-		skills + "hive-core/plan/reuse-before-writing.md", skills + "hive-core/build/tests.md", skills + "hive-core/plan/checkpoint.md",
-		skills + "hive-core/build/checks.md", skills + "hive-core/plan/plan-record.md", skills + "hive-core/review/review-findings.md",
-		skills + "hive-core/review/review-evidence.md",
-		skills + "hive-core/messages/report-endings.md",
-		"content/agents/review/hive-review-plan.md", "content/agents/development/hive-build-code.md",
-		"content/agents/quality/hive-verify-task.md", "content/agents/review/hive-review-code.md",
+		skills + "hive-core/plan/proportionality.md",
+
+		skills + "hive-mode/SKILL.md", skills + "hive-core/messages/questions.md",
+		skills + "hive-core/messages/report-endings.md", skills + "hive-core/delegation/delegation.md",
+
+		skills + "flow-plan/SKILL.md", skills + "hive-core/plan/project-settings.md",
+		skills + "hive-core/plan/reuse-before-writing.md", skills + "hive-core/build/tests.md",
+		skills + "hive-core/build/checks.md", skills + "hive-core/plan/plan-record.md",
+		skills + "project-layout/references/layout.md", skills + "hive-core/delegation/child-brief.md",
+		skills + "hive-core/delegation/reviewer-brief.md", "content/agents/review/hive-review-plan.md",
+		skills + "hive-core/git/delivery-ask.md", skills + "flow-plan/references/plan-handoff.md",
+
+		skills + "flow-build/SKILL.md", skills + "hive-core/plan/checkpoint.md",
+		"content/agents/development/hive-build-code.md", "content/agents/quality/hive-verify-task.md",
+
+		skills + "flow-verify/SKILL.md", skills + "hive-core/review/suppression-review.md",
+		"content/agents/review/hive-review-code.md", skills + "hive-core/review/review-findings.md",
+		skills + "hive-core/review/review-evidence.md", skills + "hive-core/close/close-report.md",
+
+		skills + "flow-close/SKILL.md", skills + "hive-core/close/close-modes.md",
+		skills + "hive-core/tracker/ticket-state.md", skills + "hive-core/business/business-rules.md",
+		skills + "hive-core/business/business-record.md", skills + "hive-core/business/business-ticket.md",
+		skills + "flow-close/references/support-material.md", skills + "hive-core/close/close-hygiene.md",
+		skills + "hive-core/close/close-cleanup.md",
 	}
 	// baselineCycle is the plan-build-required list as 2bb96478 declared it: the
 	// sources the same scenario read before the rules moved into leaves.
@@ -176,9 +203,9 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		})
 	}
 	t.Run("plan-build-packets", func(t *testing.T) {
-		t.Logf("predicate: the plan-build-required route through local delivery and requested close, counting shared packet members each time they are read")
-		packetReads := routePacketReads(t, root, nil, cycle, planBuildRouteFlows)
-		publication := routePacketReads(t, root, nil, []string{skills + "git-workflow/SKILL.md"}, []string{"git-workflow"})
+		t.Logf("predicate: the plan-build-required route, unchanged scope, no earlier ticket or rule decision, reviews at Verify entry, local delivery then requested close")
+		packetReads := routePacketReads(t, root, cycle, planBuildRouteFlows)
+		publication := routePacketReads(t, root, []string{skills + "git-workflow/SKILL.md"}, []string{"git-workflow"})
 		for _, action := range []string{"git-commit", "foreign-commits", "merge-gate", "pr-reviews"} {
 			file := skills + "hive-core/git/" + action + ".md"
 			if packetReads.sources[file] {
@@ -208,7 +235,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 			skills + "hive-core/messages/questions.md", skills + "hive-core/messages/questions/gate.md",
 			skills + "hive-core/messages/reasons-and-blockers.md", skills + "hive-core/build/background-wait.md",
 		}
-		packets := routePacketReads(t, root, before, entry, []string{"flow-build"})
+		packets := routePacketReads(t, root, append(before, entry...), []string{"flow-build"})
 		if len(packets.reads) > directBuildPacketReadLimit {
 			t.Errorf("direct Build entry: %d reads, want at most %d", len(packets.reads), directBuildPacketReadLimit)
 		}
@@ -261,15 +288,12 @@ type packetRoute struct {
 	newLeaves        []string
 }
 
-// A packet cannot replace a read needed to decide whether to enter its flow.
-// The packet's size is the sum
-// of its members plus one heading per member and its end line, before the
-// manager rewrites links. The comparison with the baseline stays on the route's
-// own sources: the leaves a packet adds and the repeated members are reported
-// apart and do not count against it.
-func routePacketReads(t *testing.T, root string, before, route, flows []string) packetRoute {
+// Count each source when first needed and each packet in full at its trigger.
+// Both Verify packets apply at entry in this scenario. Sizes here exclude
+// link rewriting. Only the route's declared sources enter the historical union.
+func routePacketReads(t *testing.T, root string, route, flows []string) packetRoute {
 	t.Helper()
-	skills := "content/skills/"
+	const skills = "content/skills/"
 	size := func(path string) int {
 		data, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
@@ -277,14 +301,23 @@ func routePacketReads(t *testing.T, root string, before, route, flows []string) 
 		}
 		return len(data)
 	}
+	atEntry := make(map[string]string, len(flows))
+	for _, flow := range flows {
+		atEntry[skills+flow+"/SKILL.md"] = flow
+	}
 	result := packetRoute{sources: map[string]bool{}}
 	inRoute := map[string]bool{}
-	for _, path := range before {
+	for _, path := range route {
+		if !result.sources[path] && !inRoute[path] {
+			result.reads = append(result.reads, path)
+			result.repeated += size(path)
+		}
 		inRoute[path] = true
-		result.reads = append(result.reads, path)
-		result.repeated += size(path)
-	}
-	for _, flow := range flows {
+		flow, ok := atEntry[path]
+		if !ok {
+			continue
+		}
+		delete(atEntry, path)
 		manifest := readStageManifest(t, flow)
 		keys := make([]string, 0, len(manifest))
 		for key := range manifest {
@@ -302,12 +335,8 @@ func routePacketReads(t *testing.T, root string, before, route, flows []string) 
 			result.repeated += packet
 		}
 	}
-	for _, path := range route {
-		if !result.sources[path] && !inRoute[path] {
-			result.reads = append(result.reads, path)
-			result.repeated += size(path)
-		}
-		inRoute[path] = true
+	if len(atEntry) != 0 {
+		t.Fatalf("route misses packet triggers: %v", atEntry)
 	}
 	for path := range result.sources {
 		result.unique += size(path)
