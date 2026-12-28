@@ -9,7 +9,7 @@ For a plan read `stage.md` here before choosing the approach and checks.
 
 For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md) before defining units and grants. When planning project checks or affected feature coverage, read [project verification](../hive-core/build/project-verification.md).
 
-For changed work, reassess [scope](../hive-core/plan/scope-changes.md). Preserve a requested planning stop. Before choosing an approach identify [external effects](../hive-core/plan/external-effects.md) and [shared resources](../hive-core/build/checks.md#shared-resources) the proposed checks require.
+For screens check the [design offer](../hive-core/ui/design-stage.md) before planning. For changed work, reassess [scope](../hive-core/plan/scope-changes.md). Preserve a requested planning stop. Before choosing an approach identify [external effects](../hive-core/plan/external-effects.md) and [shared resources](../hive-core/build/checks.md#shared-resources) the proposed checks require.
 
 ## Sources
 

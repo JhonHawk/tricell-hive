@@ -11,7 +11,7 @@ When the user asks for something that would change open work, classify it agains
 
 Before the affected step compare the intended result, target, dependencies, data, resource ownership, access and recovery against what was agreed. Include newly shared behavior and regressions across consumers. Recheck the affected criteria, [permission scopes](external-effects.md) and checks. Keep unaffected decisions, completed evidence that [still applies](../build/checks.md#check-reuse) and pending obligations.
 
-When a decision, criterion or task changes, [revise the existing plan](plan-record.md#revise-a-plan-in-progress) before proceeding, even for a direct edit. Apply [when to plan](proportionality.md#when-to-plan) to the revised work to decide whether to enter Plan. Retain the record and any review still due. A simpler step does not reopen a settled choice.
+When a decision, criterion or task changes, [revise any existing plan](plan-record.md#revise-a-plan-in-progress) before proceeding. Reapply [when to plan](proportionality.md#when-to-plan), including on direct edits. Keep the record, outstanding review and unaffected decisions.
 
 A ticket records work that must be done but will not be done in this session or with its context: it lies outside the files and modules the current work touches, needs another repository, person, decision or access, or is larger than a small understood change ([proportionality](proportionality.md)). This rule governs every proposal to open one, for a separate topic, a finding or a research result:
 

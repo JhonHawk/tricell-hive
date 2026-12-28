@@ -31,7 +31,7 @@ or followed. This organization does not establish reliability for any model fami
 **Entry, playbooks and rule leaves.** A fully specified local change can start in
 [Build](content/skills/flow-build/SKILL.md) under the [entry criteria](content/skills/hive-core/plan/proportionality.md#entry).
 [Hive mode](content/skills/hive-mode/SKILL.md) investigates unresolved requests.
-Both use the applicable [playbook](content/skills/hive-mode/playbooks/). The
+Both use the [same selection criteria](content/skills/hive-core/plan/proportionality.md#playbook). The
 rules that apply at one moment, such as staging a commit, moving a ticket or asking a
 round of questions, live in small files called rule leaves, stored as `content/skills/hive-core/<domain>/<name>.md`, one folder per domain. The
 [shared guidance](content/guidance/global.md) links rules that apply across activities.
@@ -438,9 +438,10 @@ lists where each flow loops.
   which date to use. Designing access controls requires a reviewed plan. See
   [when to plan](content/skills/hive-core/plan/proportionality.md#when-to-plan). Hive mode also turns uncertainty into
   a supported answer, assesses a ticket you pick, and audits the codebase for what to
-  improve when you ask. It also classifies the work by kind: the kinds with steps of their own have a playbook
-  (`content/skills/hive-mode/playbooks/`), the rest use the [shared criteria](content/skills/hive-core/plan/proportionality.md#playbook)
-  or Hive mode’s specialized entries, and work that fits no kind follows the general route. An analysis ends at its findings
+  improve when you ask. It classifies work by kind. Follow the shared criteria or the specialized
+  entry and open a [playbook](content/skills/hive-mode/playbooks/) only when linked.
+  Earlier plans keep their `ui-change` kind. Screen decisions, captures and review
+  now live in the stages that use them. Work that fits no kind follows the general route. An analysis ends at its findings
   with no flow recommended. It does not publish to the viewer.
 - [Create design](https://hive.tricell.tech/flows/create-design/) ([skill](content/skills/create-design/SKILL.md)) is an optional
   stage between Hive mode and Plan for a new or recomposed screen: it draws one example

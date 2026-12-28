@@ -15,6 +15,7 @@ Answer inquiries without acting. Use `flow-plan` on request and respect its stop
 - the choice of approach changes what the user gets or pays, who has access or what can be reversed, or the work must decide how to control access or recover data;
 - the order of steps can cause data loss or break compatibility;
 - implementation involves another writer (check [delegation](../delegation/delegation.md)), multiple repositories or multiple deliveries;
+- screen composition is unresolved or design records are pending;
 - an operational task spans sessions;
 - the work changes stored data, including direct corrections;
 - the work needs a [route](../../flow-plan/references/route.md). For an [urgent fix](../../flow-deploy/references/urgent-fixes.md) with a known cause, promotion alone does not require Plan.
@@ -32,12 +33,12 @@ Respect the requested command, approved scope and stopping point. With no comman
 
 ## Playbook
 
-Apply the matching row and linked playbook before choosing a route. For stored data, urgent production fixes, exposure to an advisory, CVE or package compromise, inquiries, status, ticket assessments, multiple tickets, deliverables, PR reviews and promotions use [specialized entries](../../hive-mode/SKILL.md#pick-the-playbook). Pick one kind covering most changes or `none` if none does. State a switch as a [scope change](scope-changes.md) and update the record.
+Before routing, apply the matching row and any file it links. Use [specialized entries](../../hive-mode/SKILL.md#pick-the-playbook) for stored data, urgent production fixes, advisories, CVEs, package compromise, inquiries, status, ticket assessments, multiple tickets, deliverables, PR reviews and promotions. Choose the kind covering most changes, otherwise `none`. Report a switch as a [scope change](scope-changes.md) and update the record.
 
 | Kind | Local work |
 | --- | --- |
-| `feature` | new behavior, no screen (a screen is `ui-change`). Use `flow-deploy` when the user asks to promote or the plan's route reaches an environment |
-| `ui-change` | a screen added or changed: [playbook](../../hive-mode/playbooks/ui-change.md) |
+| `feature` | new behavior without a screen change, or a copy or field edit that leaves layout and interactions intact. Use `flow-deploy` for a requested promotion or when the route reaches an environment |
+| `ui-change` | a new screen or a change to its layout, presentation or interaction beyond the `feature` case. Check the [design offer](../ui/design-stage.md) before Plan or Build. Apply the screen checks to older plans too. Classify defects under `bugfix` |
 | `bugfix` | a defect to fix. If stored data changes or caused it, use `data-change`. A required restructuring is a separate `refactor` |
 | `infra-ci` | infrastructure, CI or tooling: use `flow-deploy` for deployment. Name the run of the changed pipeline as the place a criterion is observed, and read [infrastructure naming](infra-naming.md) before choosing or creating a resource or repository name, or when infrastructure code generates it |
 | `refactor` | restructuring that keeps behavior: [playbook](../../hive-mode/playbooks/refactor.md) |
