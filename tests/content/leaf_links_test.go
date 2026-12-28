@@ -382,20 +382,29 @@ func TestDirectEntryGuards(t *testing.T) {
 
 func publicationProblem(body string) string {
 	text := strings.ToLower(strings.Join(strings.Fields(literalMarkup.ReplaceAllString(body, "")), " "))
-	const start = `(?:^|[.!?] | - )(?:- )?`
-	const claim = `(?:each|every|all) (?:counts? (?:or|and) trees?|trees? (?:or|and) counts?) claims?`
-	const check = `(?:check|verify|confirm|validate) `
-	const verify = `(?:(?:` + check + claim + `|make ` + claim + ` true) (?:at|against|on) |for ` + claim + `, ` + check + `)`
-	if !regexp.MustCompile(start + verify + `(?:the |its )?(?:revision|commit)\b`).MatchString(text) {
+	claim := regexp.MustCompile(`\b(?:check|verify|confirm|validate|make|substantiate|reproduce)\b`)
+	counts := regexp.MustCompile(`\bcounts?\b`)
+	trees := regexp.MustCompile(`\btrees?\b`)
+	revision := regexp.MustCompile(`\b(?:commit|revision|sha)\b`)
+	directive := regexp.MustCompile(`(?:^|[-,] | and )(?:include|provide|give|show|supply|cite|publish|record|state|share|with)\b`)
+	reproduce := regexp.MustCompile(`\b(?:reproduc|regenerat|recreat|(?:rerun|repeat) (?:it|them|the (?:check|count|measurement|calculation)))`)
+	conflict := regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|not|without|may|can wait|after publication)\b`)
+	var checked, reproducible bool
+	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(".!?;", r) }) {
+		sentence = strings.TrimSpace(sentence)
+		hasCommand := strings.Contains(sentence, "command")
+		hasClaim := counts.MatchString(sentence) && trees.MatchString(sentence)
+		if (hasCommand || hasClaim) && conflict.MatchString(sentence) {
+			return "remove the conflicting publication instruction"
+		}
+		checked = checked || hasClaim && claim.MatchString(sentence) && revision.MatchString(sentence)
+		reproducible = reproducible || hasCommand && directive.MatchString(sentence) && reproduce.MatchString(sentence)
+	}
+	if !checked {
 		return "verify each count or tree claim at the revision that carries it"
 	}
-	const directive = `(?:(?:` + start + `| and )(?:include|provide|give|show|supply|cite) |, with )`
-	const command = `(?:the |a )?(?:reproduction command|command (?:to |that |which )(?:reproduce|regenerate|verify|recreate)s?)\b`
-	if !regexp.MustCompile(directive + command).MatchString(text) {
+	if !reproducible {
 		return "require the command that reproduces the claim"
-	}
-	if regexp.MustCompile(`\b(?:omit|skip|optional(?:ly)?|never|do not|without|may)\b[^.]*\b(?:command|claim|verify|check)\b|\bcommand (?:is optional|can wait)\b`).MatchString(text) {
-		return "remove the conflicting publication instruction"
 	}
 	return ""
 }
@@ -408,8 +417,13 @@ func TestPublicationRequiresReproducibleClaims(t *testing.T) {
 		want       bool
 	}{
 		{"equivalent", check + reproduce, true},
+		{"separated terms", check + "Include the command needed to reproduce it.", true},
+		{"reordered claims", "Confirm the tree and file count claims against the exact commit and provide an executable command readers can use to reproduce the figures.", true},
+		{"negated result", check + "Include a command that does not reproduce it.", false},
 		{"same clause", "Make each count or tree claim true at the commit that lands it, with the command that regenerates it.", true},
 		{"one missing subject", "Verify each tree or tree claim at the commit. " + reproduce, false},
+		{"unrelated subject", "Verify each account or tree claim at the commit. " + reproduce, false},
+		{"unrelated repeat", check + "Include a command to repeat the login.", false},
 		{"only a link", "[Publication](../../git-workflow/SKILL.md#publication)", false},
 		{"omit", check + "Omit the command that reproduces it.", false},
 		{"different command", check + "Include the command to start the app.", false},
