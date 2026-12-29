@@ -51,7 +51,7 @@ The plan file is one local Markdown file, never committed, in the work's own fol
 
 - The header, your request quoted, your decisions in plain words, the business rules, the scope with numbered acceptance criteria, and what the build needs from outside the repository, including the measured external facts and one line per scope of effects with your answer, under `## Effects`.
 - `## Route`, when the result is real only after the merge or the work touches an outside system: the end point, and one line per step with where it happens, the permission it uses, what is still unknown and the check that closes it.
-- `## Tasks`: small tasks, each saying which criteria it closes, what it depends on, how to check it and which risky-change categories it touches, or none, which decides whether the build has a separate helper check it, with a `## Checkpoint` and a progress section the build keeps up.
+- `## Tasks`: small tasks, each saying which criteria it closes, what it depends on (`**Depends on:**` with task IDs or `none`), how to check it and which risky-change categories it touches, or none, which decides whether the build has a separate helper check it, with a `## Checkpoint` and a progress section the build keeps up.
 - `## Design`, only when the change has design decisions.
 
 A name the plan fixes, such as a route, a translation key, a table or a field, is written in English even when the plan's prose is in your language, since the build implements it as written; the plan's reviewer reports one that is not. The [naming language rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/principles/naming-language.md) sets which names stay as written.

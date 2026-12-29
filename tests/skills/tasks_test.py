@@ -411,6 +411,81 @@ class TasksScriptTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(self.checkpoint(change, "build", "T4", "next").returncode, 0)
 
+    def running_plan(self):
+        draft = self.plan(self.SCOPE.replace("approved (G3 A)", "unanswered"), self.STEP)
+        plan = draft.replace("| Status | Draft |", "| Status | In build |").replace("[x]", "[ ]")
+        for title, parents in (("First", "none"), ("Second thing", "none"), ("Third", "T1, T2"), ("Fourth", "T3")):
+            plan = plan.replace(f"— {title}\n", f"— {title}\n\n**Depends on:** {parents}\n")
+        return plan
+
+    def test_blocked_by_traces_only_holds_and_never_opens_the_start_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.folder(tmp, self.running_plan().replace("unanswered", "approved (G3 A)").replace("In build", "Draft"))
+            started = self.run_tasks(plan, "status-set", "In build")
+            self.assertEqual(started.returncode, 0, started.stderr)
+            plan.write_text(self.running_plan(), encoding="utf-8")
+            before = plan.read_bytes()
+            for blockers, expected in ((["T2"], ["T2", "T3", "T4"]), (["T1", "T2"], ["T1", "T2", "T3", "T4"])):
+                result = self.run_tasks(plan, "blocked-by", *blockers)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {"blocked": expected, "authorization": "not_evaluated"})
+            for status in self.STARTS:
+                result = self.run_tasks(plan, "status-set", status)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("answer: approved", result.stderr)
+            self.assertEqual(plan.read_bytes(), before)
+
+    def test_blocked_by_rejects_uncertain_graphs_without_a_partial_answer(self):
+        label = "**Depends on:**"
+        for old, new, blocker in (
+            ("In build", "Draft", "T2"),
+            ("In build", "In build |\n| Status | Draft", "T2"),
+            ("In build", "Completed", "T2"),
+            ("In build", "In build", "T99"),
+            ("### T3", "### T2", "T2"),
+            ("### T3", "### Missing", "T2"),
+            ("### T4", "### Missing", "T2"),
+            ("### T4", "### T4other", "T2"),
+            (label + " T3", label + " T3,\nT2", "T2"),
+            (label + " T3", label + " T99", "T2"),
+            (label + " T3", label + " T3, T3", "T2"),
+            (label + " T3", label + " T3\n**Depends on**: T1", "T2"),
+            (label + " T3", label + " T3 with notes", "T2"),
+            (label + " T3", "**Depende de:** T3", "T2"),
+            (label + " T3", label + " none\n**Depende de:** T3", "T2"),
+            (label + " T3", label + " none\n\n**Depende de:** T3", "T2"),
+            (label + " T3", "**Depende de:** T3\n" + label + " none", "T2"),
+            (label + " T3", "", "T2"),
+            (label + " T3", label + " T3\n" + label + " none", "T2"),
+            ("T1, T2", "T4", "T2"),
+        ):
+            with self.subTest(old=old, new=new, blocker=blocker), tempfile.TemporaryDirectory() as tmp:
+                plan = self.folder(tmp, self.running_plan().replace(old, new))
+                before = plan.read_bytes()
+                result = self.run_tasks(plan, "blocked-by", blocker)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(plan.read_bytes(), before)
+
+    def test_blocked_by_keeps_a_large_plan_under_8_kb(self):
+        tasks = ["| Status | In build |", "## Tasks"]
+        for n in range(1, 601):
+            parent = "none" if n == 1 else f"T{n - 1}"
+            tasks += [f"### T{n} — Task", f"**Depends on:** {parent}"]
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_tasks(self.folder(tmp, "\n".join(tasks)), "blocked-by", "T1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(json.loads(result.stdout)["blocked"]), 600)
+            self.assertLessEqual(len(result.stdout.encode()), 8000)
+            for n in range(601, 1101):
+                tasks += [f"### T{n} — Task", f"**Depends on:** T{n - 1}"]
+            large = self.folder(Path(tmp) / "large", "\n".join(tasks))
+            short = self.run_tasks(large, "blocked-by", "T1")
+            self.assertEqual((short.returncode, short.stdout), (2, ""))
+            self.assertIn("--full", short.stderr)
+            full = self.run_tasks(large, "blocked-by", "T1", "--full")
+            self.assertEqual(full.returncode, 0, full.stderr)
+            self.assertEqual(len(json.loads(full.stdout)["blocked"]), 1100)
 
     def test_status_set_writes_the_header_status_value(self):
         plan_text = "| Field | Value |\n| --- | --- |\n| Status | In build |\n| Tracker | none |\n\n" + PLAN_MD

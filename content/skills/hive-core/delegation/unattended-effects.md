@@ -2,7 +2,7 @@
 
 Read before each [unattended](../../unattended-delegation/SKILL.md) effect. These limits also govern steps 4 and 5.
 
-- When silence activates delegation, a shared data write needs authority independent of that silence. An agent decision or log is not a grant. Skip refused or held effects.
+- Confirm the delegation still covers this target and action. An agent decision or log is not a grant. Skip refused, held or expired effects and any awaiting required approval.
 - Subject to that limit, any effect the objective needs, deployments and writes to shared or production systems included, is allowed when it is reversible or made reversible first and disrupts no other component beyond an interruption within the window the user stated at activation; with no window stated, no interruption. Before each, add a row to the [decision log](../../unattended-delegation/SKILL.md#decision-log) whose evidence names the exact target and the change and whose result says how to revert it; this replaces asking for confirmation. Examples: a cloud resource only this work uses that spends no money or paid quota; editing a pull request's title or body, or replying on its threads, with the previous text saved; the force-push [git commit](../git/git-commit.md) allows for this mode.
 - A critical effect (as «Scope and authorization» defines it) that spends within a stated ceiling, or that is reversible or made reversible first, such as a migration after a verified backup with the service suspended only while it runs, is taken only when authorized in advance for that exact target and ceiling. The one exception is unforeseen spend, spend that no answer covers: take it only when all of these hold:
   - an unforeseen-spend amount is in force (step 2);
