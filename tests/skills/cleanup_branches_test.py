@@ -70,9 +70,10 @@ class CleanupBranchesTests(unittest.TestCase):
             [GIT, *args], cwd=cwd, env=self.env, check=True, capture_output=True, text=True
         ).stdout.strip()
 
-    def cleanup(self, *args, selection=None):
+    def cleanup(self, *args, selection=None, repo=None):
         result = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), "--repo", str(self.main_repo), "--base", "development", "--json", *args],
+            [sys.executable, "-I", str(SCRIPT), "--repo", str(repo or self.main_repo), "--base", "development", "--json",
+             *args],
             input=json.dumps(selection) if selection is not None else "",
             env=self.env, capture_output=True, text=True,
         )
@@ -1157,6 +1158,123 @@ Path(".DS_Store").write_text("generated")
         self.assertEqual(again["worktrees"][0]["reason"], "worktree_recovery_required")
         self.assertEqual(self.git(parked, "rev-parse", "HEAD"), head)
         self.assertEqual((wt / "other.txt").read_text(), "new\n")
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_apply_from_the_linked_tree_removes_it_and_reads_back_from_main(self):
+        branch = "feat/link-target"
+        wt, head = self.merged_worktree(branch, "wt-link-target")
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(),
+                                    "--apply", repo=wt)
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists())
+        self.assertFalse(list(self.tmp.glob(".hive-retire-*")))
+        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"absent"})
+
+    def test_restore_cannot_enter_a_directory_or_link_recreated_by_another_writer(self):
+        for kind in ("link", "directory", "empty"):
+            with self.subTest(kind=kind):
+                branch = f"feat/recovery-{kind}"
+                wt, head = self.merged_worktree(branch, f"wt-recovery-{kind}")
+                (wt / ".env").write_text("fixture")
+                other = self.tmp / f"other-{kind}"
+                other.mkdir()
+                self.env.update(FIXTURE_GIT=GIT, FIXTURE_TREE=str(wt.resolve()), FIXTURE_OTHER=str(other),
+                                FIXTURE_KIND=kind)
+                wrapper = self.fixture_bin / "git"
+                wrapper.write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$3" = worktree ] && [ "$4" = move ]; then\n'
+                    '  if [ "$6" = "$FIXTURE_TREE" ]; then echo note > "$FIXTURE_TREE/late.pyc";\n'
+                    '  elif [ "$FIXTURE_KIND" = link ]; then ln -s "$FIXTURE_OTHER" "$FIXTURE_TREE" || exit 1;\n'
+                    '  elif [ "$FIXTURE_KIND" = directory ]; then mkdir -p "$FIXTURE_TREE" && touch "$FIXTURE_TREE/other";\n'
+                    '  else mkdir "$FIXTURE_TREE" && touch "$FIXTURE_OTHER/created"; fi\n'
+                    'fi\n'
+                    'exec "$FIXTURE_GIT" "$@"\n'
+                )
+                wrapper.chmod(0o755)
+                scope = ("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+                code, result = self.cleanup(*scope)
+                wrapper.unlink()
+                self.assertEqual(code, 1, result)
+                retained = next(item for item in result["worktrees"] if item["branch"] == branch)
+                if kind == "empty":
+                    if (other / "created").exists():
+                        self.assertEqual(list(wt.iterdir()), [])
+                elif kind == "directory":
+                    self.assertEqual(list(wt.iterdir()), [wt / "other"])
+                else:
+                    self.assertEqual(list(other.iterdir()), [])
+                    self.assertTrue(wt.is_symlink() or (wt / other.name).is_symlink())
+                if kind == "empty" and not (other / "created").exists():
+                    self.assertNotIn("recovery_path", retained)
+                    parked = wt
+                else:
+                    parked = pathlib.Path(retained["recovery_path"])
+                self.assertEqual((parked / "late.pyc").read_text(), "note\n")
+                self.assertEqual((parked / ".env").read_text(), "fixture")
+                self.assertEqual(self.git(parked, "rev-parse", "HEAD"), head)
+                self.cleanup(*scope)
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_private_copy_changed_during_the_last_process_check_blocks_removal_and_retry(self):
+        branch = "feat/rescue"
+        wt, head = self.merged_worktree(branch, "wt-rescue")
+        (wt / "node_modules").mkdir()
+        source = wt / "node_modules" / ".env"
+        source.write_text("fixture")
+        backup = self.main_repo / "_support" / "secrets" / "feat-rescue-node_modules-.env"
+        self.env.update(FIXTURE_PARENT=str(self.tmp), FIXTURE_COPY=str(backup))
+        lsof = self.fixture_bin / "lsof"
+        lsof.write_text(
+            '#!/bin/sh\n'
+            'for dir in "$FIXTURE_PARENT"/.hive-retire-*; do\n'
+            '  if [ -d "$dir" ]; then echo changed > "$FIXTURE_COPY"; fi\n'
+            'done\n'
+            'exit 0\n'
+        )
+        scope = ("--merged-pr", f"{branch}={head}")
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(backup.read_text(), "changed\n")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(source.read_text(), "fixture")
+        remote = self.resources(output)["remote_branch"]
+        self.assertEqual(remote["reason"], "rescue_target_exists")
+        backup.write_text("fixture")
+        lsof.write_text(
+            '#!/bin/sh\n'
+            'if [ -e "$FIXTURE_PARENT/checked" ]; then echo changed > "$FIXTURE_COPY";\n'
+            'else touch "$FIXTURE_PARENT/checked"; fi\n'
+            'exit 0\n'
+        )
+        code, retry = self.resume(scope, remote)
+        self.assertEqual(backup.read_text(), "changed\n")
+        self.assertEqual(code, 1, retry)
+        self.assertEqual(self.resources(retry)["remote_branch"]["reason"], "rescue_target_exists")
+        self.assertEqual(source.read_text(), "fixture")
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_identical_main_copy_changed_after_isolation_keeps_the_original(self):
+        branch = "feat/main-copy"
+        wt, head = self.merged_worktree(branch, "wt-main-copy")
+        original, backup = wt / ".env", self.main_repo / ".env"
+        original.write_text(backup.read_text())
+        before = original.read_bytes()
+        self.env.update(FIXTURE_COPY=str(backup), FIXTURE_PARENT=str(self.tmp))
+        (self.fixture_bin / "lsof").write_text(
+            '#!/bin/sh\n'
+            'for dir in "$FIXTURE_PARENT"/.hive-retire-*; do\n'
+            '  if [ -d "$dir" ]; then echo changed > "$FIXTURE_COPY"; fi\n'
+            'done\n'
+            'exit 0\n'
+        )
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        self.assertEqual(backup.read_text(), "changed\n")
+        self.assertEqual(code, 1, result)
+        self.assertEqual(original.read_bytes(), before)
+        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"present"})
         for repo in (self.main_repo, self.origin):
             self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
 
