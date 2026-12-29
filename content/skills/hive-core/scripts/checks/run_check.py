@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Callable, Sequence, Tuple
 
 DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 SHOWN_BYTES = 16 * 1024
@@ -463,6 +464,27 @@ def execute(args, command, store):
 def run_logged(args, command, log_fd, log_path):
     print(f"log: {log_path}", flush=True)
 
+    def write(data: bytes) -> None:
+        os.write(log_fd, data)
+
+    try:
+        code, capped = run_process(command, write, args.max_bytes)
+    except subprocess.SubprocessError as err:
+        print(f"run_check: cannot run {command[0]}: {err}", file=sys.stderr)
+        return 127
+    finally:
+        try:
+            os.close(log_fd)
+        except OSError:
+            pass
+    show_result(args, log_path)
+    if capped:
+        print(f"run_check: stopped at {args.max_bytes} bytes; log: {log_path}", file=sys.stderr)
+    return code
+
+
+def run_process(command: Sequence[str], write: Callable[[bytes], None], max_bytes: int) -> Tuple[int, bool]:
+    """Stream bounded, combined output on the main thread and return (exit code, capped)."""
     received = []
 
     def forward(signum, _frame):
@@ -471,12 +493,12 @@ def run_logged(args, command, log_fd, log_path):
             kill_group(proc.pid, signum)
 
     proc = None
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, forward)
-
     alive_read, alive_write = os.pipe()
+    handlers = {}
     try:
         try:
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                handlers[sig] = signal.signal(sig, forward)
             proc = subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
@@ -485,11 +507,8 @@ def run_logged(args, command, log_fd, log_path):
                 start_new_session=True,
                 preexec_fn=guard_launcher(alive_read),
             )
-        except (OSError, subprocess.SubprocessError) as err:
-            os.close(log_fd)
-            reason = getattr(err, "strerror", None) or str(err)
-            print(f"run_check: cannot run {command[0]}: {reason}", file=sys.stderr)
-            return 127
+        except OSError as err:
+            raise subprocess.SubprocessError(err.strerror or str(err)) from err
         finally:
             os.close(alive_read)
         if received:
@@ -504,12 +523,12 @@ def run_logged(args, command, log_fd, log_path):
                 if not data:
                     break
                 if not capped:
-                    room = args.max_bytes - written
+                    room = max_bytes - written
                     if len(data) > room:
                         data = data[:room]
                         capped, term_at = True, time.monotonic()
                         kill_group(proc.pid, signal.SIGTERM)
-                    os.write(log_fd, data)
+                    write(data)
                     written += len(data)
             now = time.monotonic()
             if capped and now - term_at > GRACE_SECONDS:
@@ -524,22 +543,20 @@ def run_logged(args, command, log_fd, log_path):
         if proc is not None:
             kill_group(proc.pid, signal.SIGKILL)
             proc.stdout.close()
-        for fd in (log_fd, alive_write):
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-
-    show_result(args, log_path)
+        try:
+            os.close(alive_write)
+        except OSError:
+            pass
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
 
     if capped:
-        print(f"run_check: stopped at {args.max_bytes} bytes; log: {log_path}", file=sys.stderr)
-        return 125
+        return 125, True
     if received:
-        return 128 + received[0]
+        return 128 + received[0], False
     if proc.returncode < 0:
-        return 128 - proc.returncode
-    return proc.returncode
+        return 128 - proc.returncode, False
+    return proc.returncode, False
 
 
 def main(argv=None):
