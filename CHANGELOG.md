@@ -12,6 +12,10 @@ raise the minor or the patch version.
 
 ### Changed
 
+- The session audit flags Codex child results that arrived after the parent
+  ended its turn. It shows where to check the launch, result and next turn
+  without assuming the user had to restart the work.
+
 - Say when a rule costs the work more than it protects, with its cost and a
   proposed change, and keep following it until the user decides. Skip a check
   over ten minutes that could not find a failure of the change, unless a rule

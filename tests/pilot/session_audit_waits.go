@@ -623,17 +623,120 @@ func backgroundChild(events []traceEvent, i int) bool {
 	return false
 }
 
+// Codex uses a new activity ID for the result. The thread survives a
+// follow-up, so each run keeps the turn that launched that particular job.
+type codexChildRun struct {
+	turn        *codexWorkTurn
+	start, done int
+}
+
+type codexWorkTurn struct {
+	id        string
+	final     bool
+	end, next int
+	trigger   string
+}
+
+type codexChildKey struct {
+	turn, thread string
+}
+
+type codexChildTracker struct {
+	turn   *codexWorkTurn
+	calls  map[string]string
+	active map[codexChildKey]int
+}
+
+func (b *codexBuilder) childEvent(line int, p map[string]any) {
+	w := &b.children
+	id := str(p["turn_id"])
+	switch str(p["type"]) {
+	case "task_started":
+		if prev := w.turn; prev != nil && prev.end != 0 {
+			prev.next = line
+			prev.trigger = "unattributed"
+			if str(object(p["turn_attribution"])["turn_trigger"]) == "user" {
+				prev.trigger = "user"
+			}
+		}
+		w.turn = &codexWorkTurn{id: id}
+		w.calls = make(map[string]string)
+	case "turn_aborted":
+		if w.turn != nil && (id == "" || id == w.turn.id) {
+			w.turn = nil
+		}
+	case "task_complete":
+		if t := w.turn; t != nil && id != "" && id == t.id && t.end == 0 && t.final {
+			t.end = line
+		}
+	case "item_completed":
+		item := object(p["item"])
+		thread := str(item["agent_thread_id"])
+		if str(item["type"]) != "SubAgentActivity" || thread == "" {
+			return
+		}
+		kind := str(item["kind"])
+		key := codexChildKey{turn: id, thread: thread}
+		index, running := w.active[key]
+		if kind == "completed" {
+			if running {
+				b.s.codexChildren[index].done = line
+				delete(w.active, key)
+			}
+			return
+		}
+		call := str(item["id"])
+		expected, matched := w.calls[call]
+		delete(w.calls, call)
+		if !matched || expected != kind || running || w.turn == nil || id == "" || w.turn.id != id || w.turn.end != 0 {
+			return
+		}
+		if w.active == nil {
+			w.active = make(map[codexChildKey]int)
+		}
+		w.active[key] = len(b.s.codexChildren)
+		b.s.codexChildren = append(b.s.codexChildren, codexChildRun{turn: w.turn, start: line})
+	}
+}
+
+func codexIdleTurns(c criterionAssessment, runs []codexChildRun) criterionAssessment {
+	for _, r := range runs {
+		t := r.turn
+		if t.end == 0 || r.done == 0 {
+			continue
+		}
+		if r.done < t.end {
+			if c.Status == "not_observed" {
+				c.Status = "pass"
+			}
+			continue
+		}
+		note := fmt.Sprintf("stdout.jsonl:%d turn ended, child launched at line %d completed at line %d", t.end, r.start, r.done)
+		if t.next != 0 {
+			note += fmt.Sprintf(", next turn: %s at line %d", t.trigger, t.next)
+		}
+		c.Status = "review"
+		c.Evidence = append(c.Evidence, note)
+	}
+	return c
+}
+
 // idleTurnWithChildRunning reviews each main-thread turn that ends in
 // assistant text while a background child launched earlier has not sent its
 // notification. A notification counts from its own line, so one that arrives
 // mid-turn as a queued_command attachment ends the child before a later text.
 // A round written as text counts, since it ends the turn like any text; a
 // question card does not end in text. The reviewer judges whether
-// independent work remained. Only Claude Code marks background children; a
-// child transcript is not judged.
+// independent work remained. Codex records explicit turn and job boundaries.
 func idleTurnWithChildRunning(s auditSession) criterionAssessment {
 	c := criterionAssessment{Criterion: "idle_turn_with_child_running", Status: "not_observed", Evidence: []string{}}
-	if s.Host != "claude" || child(s) {
+	if child(s) {
+		return c
+	}
+	if s.Host == "codex" {
+		return codexIdleTurns(c, s.codexChildren)
+	}
+	if s.Host != "claude" {
 		return c
 	}
 	events := s.Trace.Events

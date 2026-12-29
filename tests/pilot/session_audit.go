@@ -63,10 +63,11 @@ type auditSession struct {
 	// ChildDone maps the tool-use ID of a Claude Code background child to the
 	// line of the task notification that reported it back, whether the host
 	// wrote it as a prompt or as a queued_command attachment mid-turn.
-	ChildDone   map[string]int
-	First, Last string
-	Trace       traceReport
-	Turn        []int
+	ChildDone     map[string]int
+	codexChildren []codexChildRun
+	First, Last   string
+	Trace         traceReport
+	Turn          []int
 	// ResultsUnavailable says why the tool results of a Grok 2.x session could
 	// not be read; every criterion then reports not_observed.
 	ResultsUnavailable string
@@ -382,9 +383,10 @@ func claudePromptText(raw json.RawMessage) string {
 // --- Codex rollout ---
 
 type codexBuilder struct {
-	s      auditSession
-	turn   int
-	msgSeq int
+	children codexChildTracker
+	s        auditSession
+	turn     int
+	msgSeq   int
 	// ts is the normalized time of the line being read.
 	ts string
 }
@@ -433,6 +435,7 @@ func loadCodexSession(data []byte) (auditSession, error) {
 				b.s.ModelConfigured = b.s.Model != ""
 			}
 		case "event_msg":
+			b.childEvent(line, p)
 			switch str(p["type"]) {
 			case "task_started":
 				b.turn++
@@ -479,6 +482,9 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 		if str(p["role"]) != "assistant" {
 			return
 		}
+		if t := b.children.turn; t != nil && str(p["phase"]) == "final_answer" && strings.TrimSpace(strings.Join(parts, "")) != "" {
+			t.final = true
+		}
 		b.msgSeq++
 		key := str(p["id"])
 		if key == "" {
@@ -487,6 +493,14 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 		b.add(traceEvent{Line: line, Kind: "text", Role: "assistant", Text: strings.Join(parts, "\n"), Message: key})
 	case "function_call":
 		name, id := str(p["name"]), str(p["call_id"])
+		if calls := b.children.calls; calls != nil && id != "" {
+			switch name {
+			case "spawn_agent":
+				calls[id] = "started"
+			case "followup_task":
+				calls[id] = "interacted"
+			}
+		}
 		kind := toolKind(name)
 		if name == "request_user_input" || name == "request_user_input_async" {
 			kind = "question"
