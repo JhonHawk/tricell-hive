@@ -33,8 +33,10 @@ func TestInstallStopsWhenTheDiskChangesUnderIt(t *testing.T) {
 		meddle func(t *testing.T, o Options)
 		undo   func(t *testing.T, o Options)
 		want   string
-		// blocks is true when recover refuses until the conflict is gone.
+		// blocks is true when recover refuses until the conflict is gone;
+		// otherwise it goes ahead and keeps the text of the kept file.
 		blocks bool
+		kept   string
 	}{
 		"an override appears": {
 			meddle: func(t *testing.T, o Options) {
@@ -46,6 +48,7 @@ func TestInstallStopsWhenTheDiskChangesUnderIt(t *testing.T) {
 				}
 			},
 			want: "changed target resolution",
+			kept: "AGENTS.override.md",
 		},
 		"a pending file is edited": {
 			meddle: func(t *testing.T, o Options) {
@@ -55,6 +58,7 @@ func TestInstallStopsWhenTheDiskChangesUnderIt(t *testing.T) {
 				put(t, filepath.Join(o.Home, ".codex", "AGENTS.md"), "mine\n")
 			},
 			want: "concurrent change",
+			kept: "AGENTS.md",
 		},
 		"a pending folder becomes a link": {
 			meddle: func(t *testing.T, o Options) {
@@ -99,6 +103,14 @@ func TestInstallStopsWhenTheDiskChangesUnderIt(t *testing.T) {
 				}
 				if !strings.Contains(get(t, claude), Begin) {
 					t.Fatal("a refused recover changed a file")
+				}
+			} else {
+				if _, err := (Engine{}).Recover(o.StateDir); err != nil {
+					t.Fatal(err)
+				}
+				absent(t, claude)
+				if get(t, filepath.Join(o.Home, ".codex", c.kept)) != stranger {
+					t.Fatal("recover changed what somebody else wrote")
 				}
 			}
 			c.undo(t, o)
