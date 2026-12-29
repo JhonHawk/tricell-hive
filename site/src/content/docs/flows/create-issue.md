@@ -7,7 +7,7 @@ Create issue writes the ticket for work that will be done later, by someone else
 
 ## When to use
 
-Ask for a ticket, an issue, an epic, or a breakdown of work into tickets. Ask whether a ticket is ready, or to review or complete one. The skill also starts when you answer that a finding or a separate topic becomes a ticket, in [Hive mode](/flows/hive-mode/) or at the [close](/flows/close/). The agent proposes a ticket only for work that will not be done in the current session or with its context; work it can finish now is fixed instead.
+Ask for a ticket, an issue, an epic, or a breakdown of work into tickets. Ask whether a ticket is ready, or to review or complete one. The skill also starts when you answer that a finding or a separate topic becomes a ticket, in [Hive mode](/flows/hive-mode/) or at the [close](/flows/close/). A finding alone does not start a ticket or authorize a fix.
 
 It is not the way a ticket changes state, receives the work's pending-work comment, or receives its business rules. Those writes belong to the flow that causes them, and they are unchanged; so is the comment on a neighbor ticket whose work a decision moved, which [Build](/flows/build/) and [Close](/flows/close/) write.
 
@@ -43,7 +43,7 @@ Used on its own, it reports each ticket with its link, whether it is ready or bl
 
 ## What it does not do
 
-- It does not write a ticket without your answer, except one ticket for a finding while work runs unattended.
+- Unattended work alone cannot authorize a ticket.
 - It does not move a ticket's state, comment the work's pending items or write its business rules.
 - It does not start Plan or Build for the ticket it creates.
 - It does not edit your repository, and it creates no project, initiative, team or state: only the milestones and labels of an approved set.
@@ -52,7 +52,7 @@ Used on its own, it reports each ticket with its link, whether it is ready or bl
 ## Related flows
 
 - [Hive mode](/flows/hive-mode/) checks for an existing ticket before it proposes one, and follows the skill once you answer that a finding becomes a ticket.
-- [Close](/flows/close/) asks, for each defect the work found but did not fix, whether to open a ticket, and follows the skill when you answer yes.
+- [Close](/flows/close/) preserves findings and previous answers. It follows this skill when you explicitly choose to track an item.
 - The [audit-issues](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-issues/SKILL.md) skill audits the open tickets and uses this skill's parent tickets and their approval for the groups it forms.
 - [Changes and loops](/flows/overview/) maps where each flow returns the work.
 

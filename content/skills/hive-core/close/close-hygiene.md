@@ -12,7 +12,8 @@ A work item leaves something open on purpose when a task of its plan runs after 
 
 - a promotion along the declared environments (the ticket's state records it), unless a plan task promotes the change;
 - this close's own deferred steps, which [flow-close](../../flow-close/SKILL.md) records in the receipt;
-- anything of an operational task.
+- anything of an operational task;
+- [independent follow-ups](../review/review-findings.md#independent-follow-ups), which stay in the receipt.
 
 A promotion not yet made keeps no branch, worktree, process or support item.
 
