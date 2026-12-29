@@ -34,7 +34,7 @@ Before the first lookup, open [ticket status](playbooks/ticket-status.md) when t
 
 ## Clarify requirements
 
-3. Apply [when to plan](../hive-core/plan/proportionality.md#when-to-plan) before asking. For an open question about what to build follow [questions](../hive-core/messages/questions.md). Leave design choices requiring Plan to that stage.
+3. Apply [when to plan](../hive-core/plan/proportionality.md#when-to-plan) before asking. Resolve what authorized reads can settle. For remaining choices follow [what to ask](../hive-core/messages/questions.md#what-to-ask). Leave design choices requiring Plan to that stage.
 
 ## Investigation
 
@@ -64,7 +64,7 @@ For a chosen ticket, read and follow [neighbor tickets](../hive-core/tracker/nei
 1. **Summary:** **impact** (what uses what it changes, found by searching its literal values and direct callers, and whether it touches production), **complexity** (the files, modules and contracts it changes), **dependencies** (the tickets it waits on or blocks, and each match that leaf classifies).
 2. **Verdict:** ready or not, naming by number each check of the ready list of [ticket types](../create-issue/references/ticket-types.md) it fails with what is missing, each contradicting spec, and missing access or answers. A failed check or a contradicting spec means not ready.
 3. **Proposed criteria**, when it has none.
-4. **Decided**, as [questions](../hive-core/messages/questions.md) «Decide and list» sets; then the round with what a–f send.
+4. **Decided**, only for the assumptions [questions](../hive-core/messages/questions.md#what-to-ask) lists. Then ask the outstanding round, if any.
 
 Settle a not-ready ticket's scope here: the plan settles how, never what enters. Use [scope and route](#scope-and-route) here or, if asking, after the answers.
 

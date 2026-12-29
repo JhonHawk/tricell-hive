@@ -458,9 +458,9 @@ lists where each flow loops.
   also corrects frames you name, reviews a design someone else drew (a Figma link or an
   image; a reviewer agent returns findings and a verdict, and nothing is drawn), and creates
   or refreshes `DESIGN.md`. It does not publish to the viewer.
-- [Plan](https://hive.tricell.tech/flows/plan/) ([skill](content/skills/flow-plan/SKILL.md)) settles the how: it presents two or
-  three approaches before the tasks, resolves the decisions that are yours, and
-  defines contracts, verifiable tasks, and acceptance criteria. It plans as far as the
+- [Plan](https://hive.tricell.tech/flows/plan/) ([skill](content/skills/flow-plan/SKILL.md)) compares approaches, chooses
+  equivalent methods within scope and asks you about tradeoffs that affect the result,
+  compatibility, cost or risk. It defines contracts, verifiable tasks and acceptance criteria. It plans as far as the
   place where the result is real, such as QA, and asks in one round for what it needs
   from you to get there.
 - [Build](https://hive.tricell.tech/flows/build/) ([skill](content/skills/flow-build/SKILL.md)) reconciles current state and

@@ -24,7 +24,7 @@ type homePhrase struct {
 // homePhrases lists one literal phrase per rule and the file that must be
 // its only home under content/.
 var homePhrases = []homePhrase{
-	{"five at most, the rest approved in one question", "content/skills/hive-core/messages/questions.md"},
+	{"**Equivalent methods.**", "content/skills/hive-core/messages/questions.md"},
 	{"Before the validation, or before the push when the mode", "content/skills/hive-core/git/foreign-commits.md"},
 	{"Never bypass branch protection, required reviews or required checks", "content/skills/hive-core/git/merge-gate.md"},
 	{"A human reviewer holds the merge in every delivery mode", "content/skills/hive-core/git/merge-gate.md"},
