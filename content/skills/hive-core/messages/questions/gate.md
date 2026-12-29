@@ -2,7 +2,7 @@
 
 Read before asking the delivery mode, the code review, the security review, the validation stop or a scope permission.
 
-Use these templates for delivery, code review, security review and validation, with a `G<n>` ID as [questions](../questions.md#format) sets and a header in the session language. The recommended option goes first, as `A` with the `(★)`, and the others follow in the order shown here, since the user reads the first option as the recommendation; each template shows one possible recommendation. [Delivery questions](../../git/delivery-ask.md) sets when the first three are asked, which options appear and which one is recommended. `direct-base` is not offered, since a repository's `## Hive` key sets it, so the Delivery mode card stays within four options. Ask for validation as [reviews and validation](../../../flow-verify/SKILL.md#reviews-and-validation) sets. In a card each becomes one question as [questions](../questions.md#channel) sets, such as `question: <Stage> · <ticket> · ❓ G1 · Delivery mode - How is this change delivered? Situation: <…>`.
+Use these templates for delivery, code review, security review and validation, with a `G<n>` ID as [questions](../questions.md#format) sets and a header in the session language. The recommended option goes first, as `A` with the `(★)`, and the others follow in the order shown here, since the user reads the first option as the recommendation; each template shows one possible recommendation. [Delivery questions](../../git/delivery-ask.md) sets when the first three are asked, which options appear and which one is recommended. `direct-base` is not offered, since a repository's `## Hive` key sets it, so the Delivery mode card stays within four options. Ask for validation as [final validation](../../../flow-verify/SKILL.md#final-validation) sets. In a card each becomes one question as [questions](../questions.md#channel) sets, such as `question: <Stage> · <ticket> · ❓ G1 · Delivery mode - How is this change delivered? Situation: <…>`.
 
 ```
 ❓ **G<n> · Delivery mode** - **How is this change delivered?**
@@ -61,11 +61,11 @@ B - **No**: skip this review. Independent verification of risky tasks still runs
 ```
 ❓ **G<n> · Validation** - **Do you approve the result?**
 
-Situation: <what to try, the reviews still running, and that approval is subject to their findings>
+Situation: <reviewed version, what to try, what was corrected and verified, and any coverage limits>
 
 A - (★) **Approve**: <what the delivery does next>.
 
-B - **Request corrections**: tell me what to change; I fix it and ask again.
+B - **Request corrections**: tell me what to change. I check the correction and show you what changed for approval.
 
 ➡️ A: <what the walk and the checks showed>
 ```

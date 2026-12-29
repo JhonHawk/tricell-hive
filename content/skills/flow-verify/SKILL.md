@@ -1,6 +1,6 @@
 ---
 name: flow-verify
-description: "Verify a built candidate before it is accepted: current evidence for the full suite, the in-vivo walk of each acceptance criterion with its captures, the user's validation alongside the UX, code and requested security reviews, one round of fixes, and the integration. Use when a candidate exists and needs evidence, and when the user asks for a walkthrough or demo of a built interface; not for writing code, deploying, or checking a deployed environment."
+description: Verify a built candidate with a functional walk, applicable reviews and checked corrections before human validation and integration. Also use for walkthroughs or demos of a built interface. Excludes implementation, deployment and checks of a deployed environment.
 ---
 
 # Verify a built candidate
@@ -31,19 +31,21 @@ Compare the candidate and prerequisites with the agreed work before the walk or 
 
 ## Reviews and validation
 
-2. Run reviews and show the result:
-   - launch the reviews, the first two at Verify entry alongside the acceptance walk, since they need only the candidate:
-     - the code review at the depth the floor sets or, for a fix of findings an earlier round left, only the review «Fixing findings after the round» of [review findings](../hive-core/review/review-findings.md) sets;
-     - `hive-review-security`, when the user asked for it or accepted it as [security boundaries](../hive-core/build/security-boundaries.md) recommends;
-     - only for a UI change, one `hive-review-ux` child, which waits for the walk's captures and is briefed with them so it measures and interacts instead of capturing again;
-     - brief each review child as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, which also sets the UX reviewer's scope;
-     - `hive-verify-change` runs only when the user asks for it;
-   - under `interactive`, when the work item has no surface, as the global guidance's «Delivery» defines it, say in one line that it has nothing for the user to validate and continue without asking;
-   - when the delivery stops for validation, which is `interactive` with a work item that has a surface:
-     - show the result while the reviews run, with the walkthrough and the coverage block for a UI change, naming each difference from the approved example found during the walk;
-     - ask the user to approve or request corrections with the Validation template of [gate questions](../hive-core/messages/questions/gate.md), with the option that [open the browser](../hive-core/ui/browser-open.md) sets;
-     - ask this and any other question of verify, such as an authorization the walk needs, as [asking a round](../hive-core/messages/questions.md) sets.
-3. When the user's answer and the reviews are in, apply the naming rule to each reported name. Follow [review findings](../hive-core/review/review-findings.md). For code findings use [review evidence](../hive-core/review/review-evidence.md).
-4. When that round changed something visible, show only those screens with the walkthrough and ask again; otherwise continue. In a plan with a `## Delivery units` section, tick and record its boxes as [plan record](../hive-core/plan/plan-record.md#plan-file) sets.
-5. Run [local CI](../hive-core/build/checks.md#local-ci). Before waiting on a check follow [background waits](../hive-core/build/background-wait.md#background-waits). When a fix changes what the user validated, ask again as step 4 sets.
+2. Review the same candidate. Brief children per [reviewer brief](../hive-core/delegation/reviewer-brief.md).
+   - At Verify entry alongside the walk, start any requested or accepted [security review](../hive-core/build/security-boundaries.md). Launch the floor's code review, limited for earlier findings by [Fixing findings after the round](../hive-core/review/review-findings.md).
+   - For UI, launch one `hive-review-ux` child once the walk's captures are ready. Supply them for measurement and interaction.
+   - Run `hive-verify-change` only on request.
+   - Follow [waits](../hive-core/build/background-wait.md#before-you-wait) as results arrive. You may show a preview for early feedback. It grants no validation.
+3. Resolve required reviews and verify corrections before asking for final approval. Match the walk and verdicts to the candidate. Apply the naming rule to reported names and [review evidence](../hive-core/review/review-evidence.md) to code findings. Follow [review findings](../hive-core/review/review-findings.md), including the review of fixes. Refresh missing or stale evidence for affected work per [check reuse](../hive-core/build/checks.md#check-reuse) and the reviewer brief. A missing required verdict or unresolved blocker holds approval.
+
+## Final validation
+
+4. Follow [questions](../hive-core/messages/questions.md) for every round. Only `interactive` asks for validation:
+   - Without a surface per global «Delivery», say so in one line and continue without asking.
+   - With a surface show the reviewed result. For UI include the walkthrough, coverage block and remaining differences from the approved example. Ask with the Validation template of [gate questions](../hive-core/messages/questions/gate.md) and the [open browser option](../hive-core/ui/browser-open.md).
+   - Check requested corrections under step 3, then obtain approval. After approval ask again only for changes to what the user sees or does. Show only those changes.
+
+   In all modes tick and record `## Delivery units` as [plan record](../hive-core/plan/plan-record.md#plan-file) sets.
+
+5. Run [local CI](../hive-core/build/checks.md#local-ci). Follow [background waits](../hive-core/build/background-wait.md#background-waits). For later corrections follow steps 3 and 4 on the affected work only.
 6. For repeated measurements run the [final check](../hive-core/build/checks/measurements.md#final-check) before delivery. Follow the delivery answer. For a push, follow [Git workflow](../git-workflow/SKILL.md) step 6 and the applicable [merge gate](../hive-core/git/merge-gate.md). At the agreed endpoint, including the verified tree in `hold`, write the [delivery report](../hive-core/close/close-report.md#delivery), including the UI block when applicable.
