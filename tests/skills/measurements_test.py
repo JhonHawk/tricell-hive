@@ -380,3 +380,28 @@ sys.exit(9 if action == "fail" else 0)
         self.sample("first", 1e308, required=2)
         self.sample("second", 1e308, required=2)
         self.assertEqual(self.call(required=2)["median"], 1e308)
+
+    def test_unusable_producer_id_does_not_hide_failure(self):
+        self.command = [sys.executable, "-I", "-c", """
+import json
+print(json.dumps({"run": chr(0xd800), "fresh": True, "value": 1}))
+raise SystemExit(9)
+"""]
+        self.assertEqual(self.call("failed", code=9)["result"], "failed")
+        self.pending(0)
+
+    def test_tracked_descendants_of_a_directory_link_cannot_read_outside_inputs(self):
+        folder = self.repo / "dataset"
+        folder.mkdir()
+        (folder / "payload").write_text("first")
+        self.git("add", "dataset")
+        external = self.home / "other"
+        folder.rename(external)
+        folder.symlink_to(external, target_is_directory=True)
+        for assumed in (False, True):
+            with self.subTest(assumed=assumed):
+                if assumed:
+                    self.git("update-index", "--assume-unchanged", "dataset/payload")
+                self.sample("link-" + str(assumed), required=1)
+                (external / "payload").write_text("second" + str(assumed))
+                self.assertEqual(self.call(required=1)["count"], 1)

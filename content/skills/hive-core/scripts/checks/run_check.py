@@ -21,7 +21,9 @@ running; 2 for a usage error.
 """
 
 import argparse
+from contextlib import contextmanager
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -174,26 +176,40 @@ def sha(*parts):
     return digest.hexdigest()
 
 
-def file_digest(path):
-    """A digest of what git would see at path: a link's target text, a file's bytes; None for a directory."""
+@contextmanager
+def file_parent(root, name):
+    parts = name.split(b"/")
+    if any(p in (b"", b".", b"..") for p in parts):
+        raise ValueError("Expected a relative file path")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    folder = os.open(root, flags)
     try:
-        info = os.lstat(path)
-    except OSError:
-        return b"missing"
+        for part in parts[:-1]:
+            try:
+                child = os.open(part, flags, dir_fd=folder)
+            except OSError as error:
+                if error.errno == errno.ELOOP:
+                    raise NotADirectoryError from error
+                raise
+            os.close(folder)
+            folder = child
+        yield folder, parts[-1]
+    finally:
+        os.close(folder)
+
+
+def file_digest(folder, name, info):
     if stat.S_ISLNK(info.st_mode):
-        return b"link\0" + os.readlink(path)
-    if stat.S_ISDIR(info.st_mode):
-        return None
+        return b"link\0" + os.readlink(name, dir_fd=folder)
     if not stat.S_ISREG(info.st_mode):
-        return b"special"
+        return None
     digest = hashlib.sha256()
-    try:
-        fd = os.open(path, os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
-        with os.fdopen(fd, "rb") as f:
-            for chunk in iter(lambda: f.read(CHUNK), b""):
-                digest.update(chunk)
-    except OSError:
-        return b"unreadable"
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    with os.fdopen(fd, "rb") as f:
+        if not os.path.samestat(info, os.fstat(fd)):
+            return None
+        for chunk in iter(lambda: f.read(CHUNK), b""):
+            digest.update(chunk)
     return digest.digest()
 
 
@@ -263,7 +279,13 @@ class Store:
         for name in sorted(set(hidden) | {n for n in others.split(b"\0") if n}):
             if name in skip:
                 continue
-            digest = file_digest(os.path.join(root, name))
+            try:
+                with file_parent(root, name) as (folder, leaf):
+                    digest = file_digest(folder, leaf, os.lstat(leaf, dir_fd=folder))
+            except (FileNotFoundError, NotADirectoryError):
+                digest = b"missing"
+            except (OSError, ValueError):
+                return None
             if digest is None:
                 return None
             files.append(name + b"\0" + digest)

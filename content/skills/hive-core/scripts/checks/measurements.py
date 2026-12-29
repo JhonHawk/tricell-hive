@@ -96,7 +96,10 @@ class Series:
         run = item.get("run") if isinstance(item, dict) else None
         if not isinstance(run, str) or not run.strip():
             return None, False
-        source = checks.sha(run)
+        try:
+            source = checks.sha(run.encode("utf-8"))
+        except UnicodeError:
+            return None, False
         if source in self.sources:
             return item, True
         self.sources.append(source)
@@ -174,22 +177,20 @@ def save(path, series):
         Path(tmp).unlink(missing_ok=True)
 
 
-def file_state(path, info):
-    link = stat.S_ISLNK(info.st_mode)
-    require(link or stat.S_ISREG(info.st_mode))
-    digest = checks.file_digest(os.fsencode(path))
-    end = os.lstat(path)
-    require(digest and (digest.startswith(b"link\0") if link else len(digest) == 32))
-    require(os.path.samestat(info, end) and info.st_ctime_ns == end.st_ctime_ns
+def file_state(root, name):
+    with checks.file_parent(root, name) as (folder, leaf):
+        info = os.lstat(leaf, dir_fd=folder)
+        digest = checks.file_digest(folder, leaf, info)
+        end = os.lstat(leaf, dir_fd=folder)
+    require(digest and os.path.samestat(info, end) and info.st_ctime_ns == end.st_ctime_ns
             and info.st_mtime_ns == end.st_mtime_ns and info.st_size == end.st_size and info.st_mode == end.st_mode)
-    return checks.sha(path, info.st_dev, info.st_ino, info.st_mode, info.st_ctime_ns, info.st_mtime_ns, digest)
+    return checks.sha(name, info.st_dev, info.st_ino, info.st_mode, info.st_ctime_ns, info.st_mtime_ns, digest)
 
 
 def artifact(path):
     path = path.absolute()
-    info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and path.resolve(strict=True) == path)
-    return file_state(path, info)
+    require(path.resolve(strict=True) == path and stat.S_ISREG(path.lstat().st_mode))
+    return file_state(b"/", os.fsencode(path).lstrip(b"/"))
 
 
 def working_files(store):
@@ -200,13 +201,10 @@ def working_files(store):
     for name in names.split(b"\0"):
         if not name:
             continue
-        path = os.path.join(root, name)
         try:
-            info = os.lstat(path)
-        except FileNotFoundError:
+            files.append(file_state(root, name))
+        except (FileNotFoundError, NotADirectoryError):
             files.append(checks.sha(name, "absent"))
-        else:
-            files.append(file_state(path, info))
     return checks.sha(*files)
 
 
