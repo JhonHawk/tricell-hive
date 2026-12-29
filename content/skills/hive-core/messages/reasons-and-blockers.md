@@ -17,7 +17,7 @@ A decision is written as [decision format](questions.md) sets.
 
 A rule written for an earlier situation can cost today's work more than it protects. That holds for a rule of Hive or of the project, and for a preference the user gave earlier. Say so when you see it, instead of only obeying it or presenting it as a fixed limit:
 
-1. Name the rule by its file and section, or the preference by when it was given. Say what it cost here, measured when you can, such as "three runs of 47 minutes"; what it protects, and whether it could protect anything in this change; and the wording or the removal you propose.
+1. When you notice it, save it in the [checkpoint](../plan/checkpoint.md) so it reaches the report. Name the rule by its file and section, or the preference by when it was given. Say what it cost here, measured when you can, such as "three runs of 47 minutes"; what it protects, and whether it could protect anything in this change; and the wording or the removal you propose.
 2. Keep following it until the user decides. While planning, ask before including a costly step it requires. From Build on, take the step without asking about its length and put the proposal in the report that ends the work: the user may be away, and a question would hold the work. Effects that need the user's authorization still do. An answer about this step does not change the rule for later work unless the user says so.
 3. A rule on permissions, secrets, preservation or irreversible effects can be questioned the same way, and is never skipped or relaxed meanwhile.
 4. Propose only from a cost this work paid or was about to pay, one entry per rule. A rule you would merely word differently is not one.

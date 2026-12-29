@@ -12,19 +12,19 @@ Run checks together only with stable inputs and isolated effects. Record the obs
 
 ## Check reuse
 
-Reuse a passing check only with this work's command, output and unchanged inputs. Compare the full candidate, including uncommitted changes, with the checked code, tests, dependencies, configuration, environment variables, services, tool versions and data. A stage change alone preserves the result. For changed, missing or uncertain evidence, rerun affected checks when the project maps checks to paths, otherwise the full check. Record both in the checkpoint. Still walk the real path and rerun independent checks as required.
+Reuse a passing check only with this work's command, output and unchanged inputs. Compare the full candidate, including uncommitted changes, with the checked code, tests, dependencies, configuration, environment variables, services, tool versions and data. A stage change alone preserves the result. For changed, missing or uncertain evidence, rerun affected checks when the project maps checks to paths, otherwise the full check. Reuse replaces no required walk or independent check.
 
 For repeated measurements follow [measurement series](checks/measurements.md).
 
-Read each result from the check command's own exit status. When you filter its output, keep its own status: bash's `${PIPESTATUS[0]}` for a pipe, or [run_check](checks/run-check.md), which saves the whole output; never read a file in the command that writes it. Read an unclear result from the saved log; rerun only when neither status nor output was kept.
+Read each result from the check command's own exit status. When you filter output, keep that status: bash's `${PIPESTATUS[0]}` for a pipe, or [run_check](checks/run-check.md), which saves it whole; never read a file in the command that writes it. Read an unclear result from the saved log; rerun only when neither status nor output was kept.
 
-A round of fixes covers the failures, corrections and findings known when it starts, as in [review findings](../review/review-findings.md). After each fix, in any flow, run the tests of the edited files' packages or folders and each failing test or check they do not include, such as a lint or a build. After the last, run the checks the project guidance assigns to its changed paths, else their packages' tests; the full suite waits for [the push](#local-ci) unless that guidance requires it for the change.
+A round of fixes covers the failures, corrections and findings known when it starts. After each fix run the tests of the edited files' packages or folders and each failing test or check they do not include, such as a lint or a build. After the last, run the checks the project guidance assigns to its changed paths, else their packages' tests; the full suite waits for [the push](#local-ci) unless that guidance requires it for the change.
 
 ## Long checks
 
-Before a check over 10 minutes, name the failure of this change it could detect. With none, skip it, unless a rule requires it: from Build on run it without asking and propose its change as [rules that get in the way](../messages/reasons-and-blockers.md#rules-that-get-in-the-way) sets.
+Before a check over 10 minutes, name the failure of this change it could detect. With none, skip it if optional; if a rule requires it, [propose changing the rule](../messages/reasons-and-blockers.md#rules-that-get-in-the-way) and, in Plan, ask whether to include it.
 
-Get confirmation before any other check over 30 minutes and before one that spends money or third-party quota or changes shared or remote resources. Estimate from a prior run, CI or a timed sample, never from an unmeasured guess. Without evidence, start an otherwise authorized check in the background and ask at 30 minutes whether to continue. A child asks its parent. Unattended work keeps its ceiling. Before waiting, follow [background waits](background-wait.md#background-waits).
+From Build on, run a required check without asking about its length. Get confirmation before an optional one over 30 minutes and before any that spends money or third-party quota or changes shared or remote resources. Estimate from a prior run, CI or a timed sample, never from an unmeasured guess. Without evidence, start an authorized optional check in the background and ask at 30 minutes whether to continue. A child asks its parent. Unattended work keeps its ceiling. Before waiting, follow [background waits](background-wait.md#background-waits).
 
 ## Local CI
 

@@ -54,7 +54,7 @@ End each criterion with `Observed in: <place>` where its effect shows. For a pro
 
 ## Verification lines
 
-Give each task's path-specific check as a command and expected result. Reserve the full suite for the candidate. A walk needs no command.
+Give each task's path-specific check as a command and expected result. Reserve the full suite for the candidate. For one over 10 minutes read [long checks](../hive-core/build/checks.md#long-checks). A walk needs no command.
 
 Inspect scripts, runner configuration and relevant tests or imports. Correct a command with a missing prerequisite unless a task supplies it. Record the source and date of an observed failure or a pass valid under [Check reuse](../hive-core/build/checks.md#check-reuse). With no applicable observation, write `not measured`. Name the first task that runs the check and any uncertain prerequisite.
 

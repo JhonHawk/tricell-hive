@@ -15,7 +15,7 @@ An objective is an end point the user states with leave to reach it without aski
 
 On an approved [route](../../flow-plan/references/route.md), stop for the user only for one of these reasons, and open the question's `Situation:`, or a finding's title line, with it, such as "Reason 4: only you can sign in there". Except for the last, first take every step that does not depend on the answer, then ask them together:
 
-1. an effect no approved scope, delivery answer or rule covers, or a choice whose own rule always asks the user, such as changing another project, adding a test runner, running a [long check](checks.md#long-checks) no step or task names, publishing another person's work or, at the moment it sets, a finding [review findings](../review/review-findings.md) asks about;
+1. an effect no approved scope, delivery answer or rule covers, or a choice whose own rule always asks the user, such as changing another project, adding a test runner, running an optional [long check](checks.md#long-checks) no step or task names, publishing another person's work or, at the moment it sets, a finding [review findings](../review/review-findings.md) asks about;
 2. a choice criterion d of [questions](../messages/questions.md#what-to-ask) sends (a public contract, stored data, permissions, security, money or production) that no scope or decision of the plan and no later words of the user name, or a warned effect the user held;
 3. a fact that contradicts a criterion, a decision or the user's words, so that the approved plan would not reach its end point;
 4. a blocker that stops all remaining work, such as something only the user or another person gives, or an outage;
