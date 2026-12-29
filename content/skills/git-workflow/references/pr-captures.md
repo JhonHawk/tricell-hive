@@ -6,30 +6,29 @@ Read at [git-workflow](../SKILL.md) step 6 when the verification walk produced c
 
 Check before writing the body: `gh pr create --help` lists `--attach`; the remote's host (`gh repo view --json url`) is github.com, or another host `gh` is signed in to (`gh auth status`), which is a GitHub Enterprise Server; and the repository's visibility (`gh repo view --json visibility`).
 
-- **A private or internal repository on github.com:** attach the captures. Only people with access to the repository can view an uploaded image, so the delivery answer that opens the pull request covers it.
+- **A private or internal repository on github.com:** attach the selected comparison. Only people with access to the repository can view an uploaded image, so the delivery answer that opens the pull request covers it.
 - **A public repository, or any repository on GitHub Enterprise Server:** an uploaded image is visible to anyone with its URL, and removing the reference does not delete it; only GitHub Support can. Attach only captures that show seeded data and test accounts, with no internal URL and no real email address, and only after the user authorized the public upload for this work. Ask that once per work, as a decision of the delivery round or of the plan's effects round, naming the repository, how many images and what they show; when no answer covers this work by the time the body is written, ask it then, before the push.
 - **Otherwise,** when `--attach` is missing, the host is another forge, the authorization is missing, or you cannot tell that a capture shows only test data: keep the body in its text form, add one line that names the captures as kept locally, and upload nothing.
 
 ## The table
 
-Put one table per changed screen in the body, after the acceptance criteria. Each row is one region at one width, theme and state, as the before and after captures pair them in [before captures](../../hive-core/ui/before-captures.md):
+For a visual PR with authorized attachments show one comparison after the acceptance criteria. Take the primary key of [this unit](../../hive-core/ui/walkthrough.md#record-a-revision), its [before capture](../../hive-core/ui/before-captures.md) and the final verified render of the same variant. With the register's prefix run `pair --key KEY --revision BUILD` against the exact reviewed build. Use the returned work-relative `before` and `after` paths for the cells and `before_id` and `after_id` for protection. Attach only those files when permitted. Keep the other variants local. Do not compare pictures to pick a row.
 
 ```markdown
-| Region · width · theme · state | Before | After |
+| View · state · platform · width · theme | Before | After |
 | --- | --- | --- |
-| Filters · 1280 · light · empty | ![Filters before](images/before/filters-1280-light-empty.png) | ![Filters after](images/filters-1280-light-empty.png) |
-| Export dialog · 440 · light · open | New screen | ![Export dialog after](images/export-440-light-open.png) |
+| <primary variant> | ![Before](<before-path>) | ![After](<after-path>) |
 ```
 
-When a side is missing, its cell says why: `New screen`, or `No before capture` with the reason. When the before capture used other data than the verification, say so under the table.
+For a new screen with a missing original, write `New screen` in the first cell. For a removed view use only its verified base receipt and write `Removed view` in the second cell. Explain any other missing side. Note different test data under the row. If the base, variant or final revision cannot be confirmed, use text and report the gap. Do not substitute a prior iteration or another PR's image. On correction update the same row, keeping a confirmed URL for an unchanged side. Preserve published history outside this PR.
 
-Before each authorized creation or edit, record the [attempt](../../hive-core/plan/checkpoint/resume.md#attempts-and-resumption) with the repository, branch pair or PR number and each capture's file and table position. Keep the originals.
+Before each authorized creation or edit, [protect the inputs](../../hive-core/ui/walkthrough.md#record-a-revision) and record the [attempt](../../hive-core/plan/checkpoint/resume.md#attempts-and-resumption) with the repository, branch pair or PR number and each capture's ID, file and position.
 
 ## Upload and edit
 
-- Write the body file in the work's `workspace/YYYY-MM-DD-<work>/` folder and reference each image by its path relative to that folder, since `gh` resolves a body file's paths from its own directory. Pass each image to `--attach` by its absolute path, since `--attach` resolves from the working directory, up to 50 per command: `gh pr create --body-file <file> --attach <absolute path> …`. `gh` uploads each one and rewrites its reference to the uploaded URL. Never stage an image.
+- Write the body file in the work's `workspace/YYYY-MM-DD-<work>/` folder and reference each image by its path relative to that folder, since `gh` resolves a body file's paths from its own directory. Pass each image to `--attach` by its absolute path, since `--attach` resolves from the working directory, using only the selected row: `gh pr create --body-file <file> --attach <absolute path> …`. `gh` uploads each one and rewrites its reference to the uploaded URL. Never stage an image.
 - When some uploads fail, `gh` still creates the pull request, prints its URL and exits non-zero: take the number from that URL and never run `gh pr create` again. Save the published body with `gh pr view <n> --json body --jq .body` into a file in the same folder, keep the local references of the failed images in it, and run `gh pr edit <n> --body-file <file> --attach <absolute path> …` with only those images.
-- Every later edit of the body, such as the review result step 6 adds or a corrected capture, starts from the published body saved the same way, never from the first body file, whose local references would replace the uploaded URLs. To replace a row after a correction, put the new capture's local path in that row and pass it with `--attach`.
+- Every later edit of the body, such as the review result step 6 adds or a corrected capture, starts from the published body saved the same way, never from the first body file, whose local references would replace the uploaded URLs. For a corrected cell use its new local path and pass it with `--attach`.
 
 ## Read back
 

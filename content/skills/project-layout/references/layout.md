@@ -35,11 +35,11 @@ Create only the folders and records the work needs. `<work>` is a short English 
 - Anything else is scratch.
 
 Code never depends on the work material under `_support/` (`workspace/`, `data/`, `scripts/`, `secrets/`, and any legacy `sessions/`, `evidence/` or `reports/` folder), which a fresh clone does not have, and the running application never reads `_support/` at all: a path it needs, such as a log or a report folder, is its own configuration. Tooling may read the versioned knowledge in `_support/docs` and `_support/openspec`.
-- A work's verification material, such as walk outputs, captures and raw CI, cloud or tool output, goes in its `workspace/YYYY-MM-DD-<work>/evidence/` folder and is retained as [Retain evidence](#retain-evidence) sets. Do not create a top-level `evidence/` folder; an existing one is legacy material, cleaned up on request with [project-layout](../SKILL.md), whose planner moves each subfolder, tracked or not, and each loose file to `workspace/<date>-<work>/evidence/` (a tracked item also leaves Git, as [migrate](migrate.md#old-change-register-and-records) sets) and curates it there.
+- Keep [verification evidence](#retain-evidence) such as walk results and raw CI, cloud or tool output in `workspace/YYYY-MM-DD-<work>/evidence/`, except for the images and recordings below. Do not create top-level `evidence/`. On request, [project-layout](../SKILL.md) moves each legacy subfolder and loose file there to the work's evidence folder for curation, removing tracked items from Git as [migrate](migrate.md#old-change-register-and-records) sets.
 
 **Condition:** producing UI review images or recordings.
 
-**Actions:** put images and recordings in `workspace/YYYY-MM-DD-<work>/images/`, and a build's before captures in its `images/before/`. Show captures as [walkthrough](../../hive-core/ui/walkthrough.md#where-captures-go) sets. For viewer inputs also apply [viewer retention](../../hive-core/ui/viewer-close.md) before removal. Link current output from the handoff.
+**Actions:** keep images and recordings in `workspace/YYYY-MM-DD-<work>/images/`. For a running interface use [the capture register](../../hive-core/ui/walkthrough.md#record-a-revision) and [show current captures](../../hive-core/ui/walkthrough.md#where-captures-go). For viewer inputs also apply [viewer retention](../../hive-core/ui/viewer-close.md) before removal. Link current output from the handoff.
 
 Keep source plans, user-selected output, unique evidence of work not yet integrated, uncommitted work and anything with uncertain ownership. Keep failed or unconfirmed upload inputs, and all inputs for paused work. Walkthrough pages generated before the standalone fallback was removed are kept as they are, never deleted or rewritten by that removal. Retention does not authorize publication, and nothing expires by age.
 
@@ -52,7 +52,7 @@ Keep source plans, user-selected output, unique evidence of work not yet integra
 
 ## Retain evidence
 
-Verification material serves the review of its work. Keep it unversioned in the work's `workspace/` folder while the work is open; once the work is integrated, its pull request body (each acceptance criterion with its evidence) or its ticket's attachment list is the record that replaces it, or the final report when it has neither. A capture is replaced when its uploaded URL is in the merged body, verified against the PR state and references on resume and at close, as [pull request captures](../../git-workflow/references/pr-captures.md#read-back) sets, or in the attachment list; keep every other capture.
+Keep verification material unversioned in the work folder until integration. Its record then becomes the PR body with evidence for each criterion, the ticket attachments or, with neither, the final report. Preserve design revisions. Keep registered units intact except for [unused drafts](../../hive-core/ui/viewer-close.md#unused-drafts). Keep other captures unless replaced by a verified ticket attachment or an [upload confirmed in the merged body](../../git-workflow/references/pr-captures.md#read-back) on resume and at close.
 
 Promote a conclusion from that material, as project-layout's [inventory](inventory.md#promote-a-conclusion) sets, only when it is one of these, since later work reuses only these:
 

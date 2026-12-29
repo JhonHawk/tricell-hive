@@ -4,7 +4,7 @@ Read before relying on a design in selection, planning, implementation or review
 
 ## Coverage
 
-Match the user's decision to the exact file, screen, region, state, platform and revision shown. Check the approved image or immutable version against the revision being used. A live node ID, a screen-level status or an earlier review alone cannot establish that match. For an older record recover only what its original decision and image or version prove. Preserve the rest as history. A pending, stale, conflicting, changed or unverified part has no reusable approval. Unaffected parts keep theirs when the same evidence still proves the match. A mobile copy, new composition or unseen state needs its own coverage. No visual answer decides a business rule or verifies the running product.
+Match the user's decision to the exact file, screen, region, state, platform and revision shown. Check the approved image or immutable version against the revision being used. A link to a changing current view cannot identify an approval. A live node ID, a screen-level status or an earlier review alone cannot establish that match. For an older record recover only what its original decision and image or version prove. Preserve the rest as history. A pending, stale, conflicting, changed or unverified part has no reusable approval. Unaffected parts keep theirs when the same evidence still proves the match. A mobile copy, new composition or unseen state needs its own coverage. No visual answer decides a business rule or verifies the running product.
 
 ## Planning
 

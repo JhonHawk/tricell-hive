@@ -4,13 +4,26 @@ Read before taking or showing UI captures, including a first render, and for a w
 
 ## Where captures go
 
-Keep captures in the [work folder](../../project-layout/references/layout.md). Show the current images inline when the host supports it, otherwise link the local files. Name the view, state and revision. Retain the build identity, commit if applicable, branch and base with the captures. Keep the originals and any earlier iterations. A child returns paths and observations to the coordinator and never publishes. Keep [before captures](before-captures.md) out of the viewer.
+For new captures of a running interface, the coordinator uses [the local register](#record-a-revision) in the [work folder](../../project-layout/references/layout.md). Show current images inline when the host supports it, otherwise link local files. Name the view, state and revision. A child returns paths and observations to the coordinator and never publishes. Keep [before captures](before-captures.md) out of the viewer.
 
 For Build, Verify or a requested walkthrough, the primary producer selects viewer publication only when the user asks for that destination, the project requires it, or the record identifies an existing viewer work to continue for this same scope. Confirm that continuation under [viewer authority](viewer.md#authority) before writing. A demo, a matching key, an old history or an available viewer alone selects nothing. Research and Plan do not publish.
 
 With no such reason, stay local through delivery and close. Run no viewer command and create no viewer work, queue, sync, cleanup or pending item. Keep native host hooks independent. If the user declines a destination, stop new submissions and retries there. This does not cancel a queued batch. Identify any pending captures that the originating session's hook or next applicable command may still send. Preserve earlier publications and pending inputs. Report a conflicting obligation or unresolved prior operation separately.
 
 For a selected destination follow [viewer publication](viewer.md) before the first send, on resumption and after compaction. Keep the viewer closed unless the user asks to open it. A viewer choice grants no other publication. Apply [PR captures](../../git-workflow/references/pr-captures.md) and [ticket evidence](../tracker/trackers.md) separately when those actions are due.
+
+## Record a revision
+
+Use [captures.py](../scripts/walkthrough/captures.py) for new work. Keep existing folders and design exports untouched. The command prefix is:
+
+```sh
+python3 -I <hive-core-dir>/scripts/walkthrough/captures.py --work WORK --unit UNIT --base BASE
+```
+
+- `WORK` is the real absolute path of the work folder. Give each PR or local delivery a distinct lowercase slug `UNIT`. Bind it to the full original base commit `BASE` and record the repository, branch pair, unit and build identity in the [checkpoint](../plan/checkpoint.md). Start a new unit if the comparison base changes. Within it, use one stable key per screen, region, state, platform, width and theme, such as `orders-filters-empty-web-1440-light`. Set the primary key from the requested change and its usual presentation before capturing.
+- Before dispatch, get that key's predecessor from the last receipt or `status --key KEY` (`none` for its first capture). A worker inherits that predecessor. Capture to a fresh private PNG (at most 128 MiB) in scratch. Pass its real absolute path without links. Keep the source until its original is verified. If the source has another format or there is no base commit, use the separate-originals fallback below. Append `record --key KEY --revision BUILD --source FILE --role current --previous ID` to the prefix for a verified render. Use the actual immutable build identity. For an original use `--role before`, the base commit as revision and `--previous none`. For a failed render use `--role failure`, omitting `--source` when there is no picture. This leaves the key pending until recaptured. Keep unaffected keys.
+- Give the user `images/UNIT/current/` for the latest variants, with `before/` beside it. Use the returned immutable path and ID for a particular revision. For an approval, external reference, retained result or planned upload add `--reason approved|reference|retained|pending` at registration. For a later use run `protect --id ID --reason REASON` first. The register's own history is not an external reference. Use protected paths for viewer batches and ticket attachments too. Store the receipt with the reference.
+- On interruption or conflict, check `status --key KEY` and the receipt before retrying. Do not relabel an older capture or replay a late result with a new predecessor. If identity, storage or the tool is unavailable, keep separate originals, mark coverage pending and skip removal. Organize, select and retire by metadata and file integrity alone. Send no images to a model for those operations. [Visual verification](ui-verification.md) still checks the rendered changes.
 
 ## Walk the interface
 
