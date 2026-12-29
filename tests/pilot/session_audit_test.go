@@ -1545,6 +1545,14 @@ wait`)},
 		{name: "idle turn codex same thread receives new work", host: "codex", criterion: idle, want: "review", evidence: []string{":9 ", "line 7", "line 11", "user at line 10"}, transcript: idleLines(
 			cxMeta, cxStart, cxSpawn, cxLaunched, cxDone, cxFollow, cxResumed, cxFinal, cxEnd, cxNext, cxDone,
 		)},
+		{name: "idle turn codex missing result before a new job on the same thread", host: "codex", criterion: idle, want: "pass", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd,
+			cxNext, cxFollow, strings.Replace(cxResumed, "t1", "t2", 1), strings.Replace(cxDone, "t1", "t2", 1), cxFinal, strings.Replace(cxEnd, "t1", "t2", 1),
+		)},
+		{name: "idle turn codex delayed result belongs to the previous turn", host: "codex", criterion: idle, want: "review", evidence: []string{":6 ", "line 4", "line 10"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd,
+			cxNext, cxFollow, strings.Replace(cxResumed, "t1", "t2", 1), cxDone, strings.Replace(cxDone, "t1", "t2", 1), cxFinal, strings.Replace(cxEnd, "t1", "t2", 1),
+		)},
 		{name: "idle turn codex notification between answer and end", host: "codex", criterion: idle, want: "pass", transcript: idleLines(
 			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxDone, cxEnd,
 		)},

@@ -637,10 +637,14 @@ type codexWorkTurn struct {
 	trigger   string
 }
 
+type codexChildKey struct {
+	turn, thread string
+}
+
 type codexChildTracker struct {
 	turn   *codexWorkTurn
 	calls  map[string]string
-	active map[string]int
+	active map[codexChildKey]int
 }
 
 func (b *codexBuilder) childEvent(line int, p map[string]any) {
@@ -672,11 +676,12 @@ func (b *codexBuilder) childEvent(line int, p map[string]any) {
 			return
 		}
 		kind := str(item["kind"])
-		index, running := w.active[thread]
+		key := codexChildKey{turn: id, thread: thread}
+		index, running := w.active[key]
 		if kind == "completed" {
 			if running {
 				b.s.codexChildren[index].done = line
-				delete(w.active, thread)
+				delete(w.active, key)
 			}
 			return
 		}
@@ -687,9 +692,9 @@ func (b *codexBuilder) childEvent(line int, p map[string]any) {
 			return
 		}
 		if w.active == nil {
-			w.active = make(map[string]int)
+			w.active = make(map[codexChildKey]int)
 		}
-		w.active[thread] = len(b.s.codexChildren)
+		w.active[key] = len(b.s.codexChildren)
 		b.s.codexChildren = append(b.s.codexChildren, codexChildRun{turn: w.turn, start: line})
 	}
 }
