@@ -23,7 +23,7 @@ A work on hold or paused retains the material needed to resume it. If the viewer
 
 Research can leave a useful note without a new report. When a record is already needed, Hive can keep the reason for a decision, the source and date, and what to check before relying on it again. Closing work preserves unique notes. It does not discard a document because it is old.
 
-In a linked worktree, Hive can remove unchanged build output [recorded during the work](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-close/references/branch-cleanup.md#generated-output). A familiar cache name alone proves nothing. If the check finds a link, an unexpected file or another process using the tree, it keeps the tree and its branches. The report gives a count and a private inventory, so you can inspect exceptions without paging through thousands of paths in chat.
+In a linked worktree, Hive can remove unchanged build output [recorded during the work](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-close/references/branch-cleanup.md#generated-output). A familiar cache name alone proves nothing. If the check finds a link, an unexpected file or another process using the tree, it keeps the tree and its branches. For removal, Hive isolates the eligible tree in a private folder beside its original location and checks it again. If another writer takes the original path, Hive preserves both locations and reports where to recover the tree. The report gives a count and a private inventory of exceptions.
 
 ## How it ends
 
