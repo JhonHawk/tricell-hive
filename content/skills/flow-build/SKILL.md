@@ -21,7 +21,7 @@ Before editing or operating, check dependencies. Reassess [scope changes](../hiv
 
 ## Start the build
 
-1. With a plan file, run `tasks.py <plan-file> status-set "In build"`; a refusal names what to ask first. With a route, read [route](../flow-plan/references/route.md) and [waits](../hive-core/build/background-wait.md). Ask for each unmet prerequisite the user did not accept starting without, and start the tasks that do not need it; mark it done once confirmed, without writing a secret's value. Move the tracked ticket and write its business rules as [ticket state](../hive-core/tracker/ticket-state.md) and [business rules ticket](../hive-core/business/business-ticket.md) set. For a repository change, when delivery makes commits, work on a branch named by the repository's convention.
+1. Start a plan file with `tasks.py <plan-file> status-set "In build"`. Resolve refusals first. Record entry and its authority in the checkpoint. On reentry or a new blocker follow [active Build](../hive-core/plan/checkpoint/resume.md#active-build). With a route, read [route](../flow-plan/references/route.md) and [waits](../hive-core/build/background-wait.md). Ask for each unmet prerequisite the user did not accept starting without, and start the tasks that do not need it; mark it done once confirmed, without writing a secret's value. Move the tracked ticket and write its business rules as [ticket state](../hive-core/tracker/ticket-state.md) and [business rules ticket](../hive-core/business/business-ticket.md) set. For a repository change, when delivery makes commits, work on a branch named by the repository's convention.
 
 ## Implementation
 
