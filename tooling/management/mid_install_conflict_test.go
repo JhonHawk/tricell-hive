@@ -1,6 +1,8 @@
 package management
 
 import (
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,6 +128,34 @@ func TestInstallStopsWhenTheDiskChangesUnderIt(t *testing.T) {
 	}
 }
 
+func TestInstallAndRecoverKeepAWholeFileSomebodyElseWrote(t *testing.T) {
+	const stranger = "somebody else wrote this\n"
+	o := setup(t)
+	err := applyWith(t, plan(t, "install", o), func() { put(t, sharedPath(o), stranger) })
+	if err == nil || !strings.Contains(err.Error(), "concurrent change") {
+		t.Fatalf("want a concurrent change, got %v", err)
+	}
+	if get(t, sharedPath(o)) != stranger {
+		t.Fatal("the install wrote over the file")
+	}
+	before := homeFiles(t, o.Home)
+	if _, err := (Engine{}).Recover(o.StateDir); err == nil {
+		t.Fatal("recover went through the conflict")
+	}
+	if !maps.Equal(homeFiles(t, o.Home), before) {
+		t.Fatal("a refused recover changed a file")
+	}
+	if err := os.Remove(sharedPath(o)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Engine{}).Recover(o.StateDir); err != nil {
+		t.Fatal(err)
+	}
+	if left := homeFiles(t, o.Home); len(left) != 0 {
+		t.Fatalf("recover left %v", left)
+	}
+}
+
 func TestInstallStopsWhenTheHookExecutableChanges(t *testing.T) {
 	o := setup(t)
 	exe := copyExecutable(t, "hive-test-executable-replaced")
@@ -146,13 +176,14 @@ func TestReleaseUpdateStopsWhenItsPackageOrPiChanges(t *testing.T) {
 	cases := map[string]struct {
 		hosts  []string
 		meddle func(t *testing.T, o Options, b distribution.UpdatePackageBinding)
+		blocks bool
 	}{
 		"a file of the retained package": {[]string{"codex", "claude"}, func(t *testing.T, o Options, b distribution.UpdatePackageBinding) {
 			put(t, filepath.Join(b.PackageDirectory, GlobalSource), "tampered\n")
-		}},
+		}, true},
 		"the Pi declaration": {[]string{"codex", "claude", "pi"}, func(t *testing.T, o Options, b distribution.UpdatePackageBinding) {
 			put(t, filepath.Join(o.Home, ".pi", "agent", "settings.json"), "{}\n")
-		}},
+		}, false},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -169,6 +200,31 @@ func TestReleaseUpdateStopsWhenItsPackageOrPiChanges(t *testing.T) {
 			if err == nil || writes != 1 {
 				t.Fatalf("want a stop before the second write, got %d writes and %v", writes, err)
 			}
+			if !c.blocks {
+				return
+			}
+			before := homeFiles(t, o.Home)
+			if _, err := (Engine{}).Recover(o.StateDir); err == nil {
+				t.Fatal("recover used a damaged package")
+			}
+			if !maps.Equal(homeFiles(t, o.Home), before) {
+				t.Fatal("a refused recover changed a file")
+			}
 		})
 	}
+}
+
+func homeFiles(t *testing.T, home string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			files[path] = get(t, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
