@@ -14,7 +14,7 @@ For an explicit close read `stage.md` here at entry.
 
 ## Support material
 
-3. Take the [inventory](references/support-material.md) for this work. Take the checkpoint's `Principles:` line before removing anything.
+3. Before removal, take the [inventory](references/support-material.md), the checkpoint’s `Principles:` line and any linked worktree’s [output receipt](references/branch-cleanup.md#generated-output).
 
 ## Cleanup
 
