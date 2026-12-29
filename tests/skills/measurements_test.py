@@ -322,3 +322,61 @@ print(json.dumps({"run": uuid.uuid4().hex, "fresh": True, "value": 1 if os.acces
                 self.git("diff", "--exit-code")
                 self.pending(0, required=1)
                 self.assertEqual(self.call(kind + "-after", required=1)["median"], 40)
+
+    def test_git_normalization_cannot_mask_the_working_bytes(self):
+        payload = self.repo / "payload.txt"
+        (self.repo / ".gitattributes").write_text("payload.txt text eol=lf\n")
+        payload.write_bytes(b"a\nb\n")
+        self.git("add", ".gitattributes", "payload.txt")
+        self.command = [sys.executable, "-I", "-c", """
+import json, pathlib, uuid
+print(json.dumps({"run": uuid.uuid4().hex, "fresh": True, "value": len(pathlib.Path("payload.txt").read_bytes())}))
+"""]
+        for attempt in ("one", "two", "three"):
+            self.call(attempt)
+        self.assertEqual(self.call()["median"], 4)
+        payload.write_bytes(b"a\r\nb\r\n")
+        self.git("diff", "--exit-code")
+        self.pending(0)
+        self.assertEqual(self.call("new", required=1)["median"], 6)
+
+    def test_restored_workload_still_invalidates_a_sample(self):
+        payload = self.repo / "payload"
+        payload.write_bytes(b"a")
+        self.command = [sys.executable, "-I", "-c", """
+import pathlib, json, uuid
+p = pathlib.Path("payload")
+p.write_bytes(b"abcd")
+value = len(p.read_bytes())
+p.write_bytes(b"a")
+print(json.dumps({"value": value, "run": uuid.uuid4().hex, "fresh": True}))
+"""]
+        for name in ("untracked", "tracked"):
+            with self.subTest(name=name):
+                if name == "tracked":
+                    self.git("add", "payload")
+                self.assertEqual(self.call(name, required=1, code=1)["result"], "changed")
+                self.pending(0, required=1)
+
+    def test_receipts_from_discarded_attempts_cannot_be_replayed(self):
+        self.command = [sys.executable, "-I", "-c", """
+import json, pathlib, sys
+run, action = json.loads((pathlib.Path(sys.argv[1]) / "next").read_text())
+print(json.dumps({"value": 1, "fresh": True, "run": run}))
+if action == "mutate":
+    pathlib.Path("load").write_text("changed")
+sys.exit(9 if action == "fail" else 0)
+""", str(self.home)]
+        for action, code in (("fail", 9), ("mutate", 1)):
+            with self.subTest(action=action):
+                self.feed([action, action])
+                self.call("first-" + action, code=code)
+                for index, run in enumerate((action, action + "-2", action + "-3")):
+                    self.feed([run, "success"])
+                    self.call(action + str(index))
+                self.pending(2)
+
+    def test_the_midpoint_of_large_finite_measurements_remains_finite(self):
+        self.sample("first", 1e308, required=2)
+        self.sample("second", 1e308, required=2)
+        self.assertEqual(self.call(required=2)["median"], 1e308)

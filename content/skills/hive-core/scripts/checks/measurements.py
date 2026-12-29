@@ -88,18 +88,28 @@ class Series:
         require(isinstance(self.samples, list) and len(self.samples) <= len(self.sources) <= len(self.attempts))
         require(all(number(value) for value in self.samples))
 
-    def record(self, raw, revisions):
-        item = json.loads(raw, object_pairs_hook=unique)
-        require(isinstance(item, dict))
+    def observe(self, raw):
+        try:
+            item = json.loads(raw, object_pairs_hook=unique)
+        except (ValueError, RecursionError):
+            return None, False
+        run = item.get("run") if isinstance(item, dict) else None
+        if not isinstance(run, str) or not run.strip():
+            return None, False
+        source = checks.sha(run)
+        if source in self.sources:
+            return item, True
+        self.sources.append(source)
+        return item, False
+
+    def record(self, item, revisions, duplicate):
+        require(item is not None)
         if revisions:
             require(item.pop("revisions", None) == revisions)
         require(set(item) == {"run", "fresh", "value"})
-        require(isinstance(item["run"], str) and item["run"].strip() and type(item["fresh"]) is bool)
-        require(number(item["value"]))
-        source = checks.sha(item["run"])
-        if source in self.sources:
+        require(type(item["fresh"]) is bool and number(item["value"]))
+        if duplicate:
             return "duplicate"
-        self.sources.append(source)
         if not item["fresh"]:
             return "cached"
         self.samples.append(item["value"])
@@ -111,7 +121,9 @@ class Series:
         data = {"result": result, "status": "complete" if complete else "pending", "count": len(values),
                 "required": required, "record": self.key, "state": self.state}
         if complete:
-            data.update(median=statistics.median(values), min=min(values), max=max(values))
+            ordered = sorted(values)
+            middle = ordered[(required - 1) // 2:required // 2 + 1]
+            data.update(median=statistics.mean(middle), min=ordered[0], max=ordered[-1])
         print(json.dumps(data, allow_nan=False))
         return 0 if complete else 1
 
@@ -162,32 +174,40 @@ def save(path, series):
         Path(tmp).unlink(missing_ok=True)
 
 
+def file_state(path, info):
+    link = stat.S_ISLNK(info.st_mode)
+    require(link or stat.S_ISREG(info.st_mode))
+    digest = checks.file_digest(os.fsencode(path))
+    end = os.lstat(path)
+    require(digest and (digest.startswith(b"link\0") if link else len(digest) == 32))
+    require(os.path.samestat(info, end) and info.st_ctime_ns == end.st_ctime_ns
+            and info.st_mtime_ns == end.st_mtime_ns and info.st_size == end.st_size and info.st_mode == end.st_mode)
+    return checks.sha(path, info.st_dev, info.st_ino, info.st_mode, info.st_ctime_ns, info.st_mtime_ns, digest)
+
+
 def artifact(path):
     path = path.absolute()
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and path.resolve(strict=True) == path)
-    digest = checks.file_digest(os.fsencode(path))
-    end = path.lstat()
-    require(digest and len(digest) == 32 and os.path.samestat(info, end) and info.st_ctime_ns == end.st_ctime_ns)
-    return checks.sha(path, info.st_mode, info.st_ctime_ns, digest)
+    return file_state(path, info)
 
 
-def tree_modes(store):
+def working_files(store):
     names = checks.git_output(["ls-files", "--cached", "--others", "--exclude-standard", "-z"], store.top)
     require(names is not None)
     root = os.fsencode(store.top)
-    modes = []
+    files = []
     for name in names.split(b"\0"):
         if not name:
             continue
         path = os.path.join(root, name)
         try:
-            mode = os.lstat(path).st_mode
+            info = os.lstat(path)
         except FileNotFoundError:
-            mode = 0
-        require(not mode or stat.S_ISLNK(mode) or (stat.S_ISREG(mode) and os.access(path, os.R_OK)))
-        modes.append(checks.sha(name, mode))
-    return checks.sha(*modes)
+            files.append(checks.sha(name, "absent"))
+        else:
+            files.append(file_state(path, info))
+    return checks.sha(*files)
 
 
 def fingerprint(store, args, command):
@@ -197,7 +217,7 @@ def fingerprint(store, args, command):
     files.extend(artifact(p) for p in args.input or [])
     tree = store.fingerprint(set())
     require(tree is not None)
-    return checks.sha(store.key, tree, tree_modes(store), args.unit, args.required, *files, "", *(args.revision or []))
+    return checks.sha(store.key, tree, working_files(store), args.unit, args.required, *files, "", *(args.revision or []))
 
 
 def measure(path, series, store, args, command):
@@ -210,6 +230,9 @@ def measure(path, series, store, args, command):
     save(path, series)
     output = bytearray()
     code, _ = checks.run_process(command, output.extend, 4096)
+    item, duplicate = series.observe(output)
+    if item is not None and not duplicate:
+        save(path, series)
     if code:
         series.report(args.required, "failed")
         return code
@@ -217,7 +240,7 @@ def measure(path, series, store, args, command):
         series.report(args.required, "changed")
         return 1
     series.samples = streak
-    result = series.record(output, args.revision)
+    result = series.record(item, args.revision, duplicate)
     save(path, series)
     series.report(args.required, result)
     return 0
