@@ -453,7 +453,7 @@ def run(args, command):
     if holder:
         print(f"run_check: already running as pid {holder.get('pid')}; log: {holder.get('log') or '?'}; "
               "wait for it and read that log", file=sys.stderr)
-        return RUNNING
+        return None
     try:
         earlier = store.earlier()
         skip = {p for p in (store.inside(args.log), store.inside((earlier or {}).get("log"))) if p}
@@ -589,7 +589,13 @@ def run_process(command: Sequence[str], write: Callable[[bytes], None], max_byte
 def main(argv=None):
     args, command = parse(sys.argv[1:] if argv is None else argv)
     if args.observe is None:
-        return run(args, command)
+        code = run(args, command)
+    else:
+        code = observed_check(args, command)
+    return RUNNING if code is None else code
+
+
+def observed_check(args, command):
     spec = importlib.util.spec_from_file_location("observe", Path(__file__).resolve().with_name("observe.py"))
     observer = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True

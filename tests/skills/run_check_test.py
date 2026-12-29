@@ -392,12 +392,23 @@ class RunCheckReuseTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "first check never started")
             time.sleep(0.05)
         second = self.call(command=slow)
+        observer = [sys.executable, "-I", SCRIPT.with_name("observe.py")]
+        opts = dict(cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=6)
+        group = subprocess.run([*observer, "init", "team"], check=True, **opts).stdout.strip()
+        binding = ["--observe", group, "team", "suite", "local"]
+        busy = self.call(*binding, "reserved", command=slow)
         out, _ = first.communicate(timeout=30)
         first_log = out.decode().splitlines()[0].removeprefix("log: ")
         self.assertEqual(second.returncode, 75)
         self.assertIn(f"pid {first.pid}".encode(), second.stderr)
         self.assertIn(first_log.encode(), second.stderr)
         self.assertEqual(self.runs(), 1)
+        self.assertEqual(busy.returncode, 75)
+        failed = self.call(*binding, "ran", command=["sh", "-c", "exit 75"])
+        self.assertEqual(failed.returncode, 75)
+        status = subprocess.run([*observer, "status", group, "team"], check=True, **opts)
+        rows = json.loads(status.stdout)["attempts"]
+        self.assertEqual([a["state"] for a in rows], ["busy", "failure"])
         third = self.call(command=slow)
         self.assertEqual(third.returncode, 0)
         self.assertIn(b"reused:", third.stdout)

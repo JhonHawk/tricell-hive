@@ -57,7 +57,7 @@ class ObservationTest(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.elapsed = 0
-        self.wall = time.time_ns()
+        self.wall = time.time_ns() // 10**9 * 10**9
         self.steady = time.monotonic_ns()
 
         def advance(delay):
@@ -191,7 +191,7 @@ sys.exit(11)
     def test_an_earlier_limit_interrupts_only_the_watch(self):
         call = self.clock()
         call("add", *self.job)
-        self.assertEqual(call("wait", "--within", "7", code=2)["event"], "limit")
+        self.assertEqual(call("wait", "--until", str(self.wall // 10**9 + 7), code=2)["event"], "limit")
         self.assertEqual(self.elapsed, 7)
         self.assertEqual(call("wait", code=4)["event"], "diagnose")
         self.assertEqual(self.elapsed, 300)
@@ -220,7 +220,7 @@ sys.exit(11)
             call("finish", *self.job, "success")
 
         with patch("time.sleep", complete):
-            self.assertEqual(call("wait", "--within", "1")["event"], "success")
+            self.assertEqual(call("wait", "--until", str(self.wall // 10**9 + 300))["event"], "success")
         self.assertAlmostEqual(self.elapsed, 300)
 
     def test_time_change_cannot_postpone_a_check(self):
@@ -243,14 +243,21 @@ module["produce"](*sys.argv[2:], lambda: os._exit(12))
         self.assertEqual(json.loads(lost.stdout)["attempts"][0]["state"], "unknown")
         self.assertEqual(self.call("add", *self.owner, *self.job).returncode, 2)
         self.assertEqual(self.call("renew", *self.owner, *self.job, "1").returncode, 2)
+        other = ["suite", "candidate", "other"]
+        self.assertEqual(self.call("add", *self.owner, *other).returncode, 0)
+        self.assertEqual(self.call("finish", *self.owner, *other, "success").returncode, 0)
+        self.assertEqual(self.call("wait", *self.owner, "--defer", "try1").returncode, 0)
+        for lease in self.group.glob("*.producer"):
+            lease.unlink()
+        result = self.call("wait", *self.owner, "--defer", "try1")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["attempts"][0]["attempt"], "other")
 
     def test_corrupt_or_replaced_state_cannot_supply_another_groups_result(self):
         self.assertEqual(self.call("add", *self.owner, *self.job).returncode, 0)
         self.assertEqual(self.call("finish", *self.owner, *self.job, "success").returncode, 0)
         other = Path(self.call("init", "review").stdout.strip())
-        files = [p for p in self.group.iterdir() if p.is_file()]
-        self.assertEqual(len(files), 1)
-        state, = files
+        state = self.group / "attempts"
         backup = state.read_bytes()
         (other / state.name).write_bytes(backup)
         self.assertEqual(self.call("wait", other, "review").returncode, 2)
@@ -260,3 +267,85 @@ module["produce"](*sys.argv[2:], lambda: os._exit(12))
         state.symlink_to(other / state.name)
         self.assertEqual(self.call("wait", *self.owner).returncode, 2)
         self.assertEqual((other / state.name).read_bytes(), backup)
+
+    def test_exchanging_whole_directories_cannot_change_the_answer(self):
+        other = Path(self.call("init", "review").stdout.strip())
+        for group, outcome in ((self.group, "failure"), (other, "success")):
+            self.assertEqual(self.call("add", group, "review", *self.job).returncode, 0)
+            self.assertEqual(self.call("finish", group, "review", *self.job, outcome).returncode, 0)
+        self.assertEqual(self.call("wait", *self.owner).returncode, 1)
+        self.group.rename(self.root / "original")
+        other.rename(self.group)
+        self.assertEqual(self.call("wait", *self.owner).returncode, 2)
+
+    def test_a_handled_stall_allows_its_sibling_to_keep_its_deadline(self):
+        call = self.clock()
+        call("add", *self.job)
+        self.elapsed = 300
+        call("renew", *self.job, "1")
+        self.elapsed = 500
+        call("add", "tests", "candidate", "next")
+        self.assertEqual(call("wait", code=5)["event"], "report")
+        self.assertEqual(self.elapsed, 600)
+        self.assertEqual(call("wait", "--defer", "try1", code=4)["event"], "diagnose")
+        self.assertEqual(self.elapsed, 800)
+        call("finish", *self.job, "success")
+        self.assertEqual(call("wait", "--defer", "try1")["event"], "success")
+
+    def test_clock_correction_across_interruption_preserves_the_shortest_observed_wait(self):
+        call = self.clock()
+        call("add", *self.job)
+        self.elapsed = 100
+        self.wall += 190 * 10**9
+        self.assertEqual(call("status")["attempts"][0]["remaining_ms"], 10000)
+        with patch("time.sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                call("wait")
+        self.elapsed = 105
+        self.wall -= 190 * 10**9
+        self.assertEqual(call("status")["attempts"][0]["remaining_ms"], 5000)
+        self.assertEqual(call("wait", code=4)["event"], "diagnose")
+        self.assertEqual(self.elapsed, 110)
+
+    def test_earlier_limit_survives_a_sibling_waking_the_observer(self):
+        call = self.clock()
+        call("add", *self.job)
+        other = ["unit", "candidate", "other"]
+        call("add", *other)
+
+        def advance(delay):
+            self.elapsed += delay
+            if self.elapsed == 20:
+                call("finish", *other, "success")
+
+        with patch("time.sleep", advance):
+            until = str(self.wall // 10**9 + 30)
+            self.assertEqual(call("wait", "--until", until)["event"], "success")
+        self.assertEqual(self.elapsed, 20)
+        self.assertEqual(call("wait", "--until", until, "--seen", "other", code=2)["event"], "limit")
+        self.assertEqual(self.elapsed, 30)
+
+    def test_case_distinguishes_attempts_even_on_a_case_insensitive_volume(self):
+        for name in ("Build", "build"):
+            result = subprocess.run([sys.executable, "-I", RUNNER, "--observe", *self.owner,
+                                     "build", "candidate", name, "--", "true"], cwd=self.root,
+                                    env=self.env, capture_output=True, timeout=4)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        status = self.call("status", *self.owner)
+        self.assertEqual([a["attempt"] for a in json.loads(status.stdout)["attempts"]], ["Build", "build"])
+
+    def test_an_absolute_limit_also_honors_a_wall_clock_jump(self):
+        call = self.clock()
+        call("add", *self.job)
+        until = str(self.wall // 10**9 + 30)
+
+        def jump(delay):
+            self.elapsed += delay
+            self.wall += 100 * 10**9
+
+        with patch("time.sleep", jump):
+            self.assertEqual(call("wait", "--until", until, code=2)["event"], "limit")
+        self.assertEqual(self.elapsed, 1)
+        self.wall -= 100 * 10**9
+        self.assertEqual(call("wait", "--until", until, code=2)["event"], "limit")
+        self.assertEqual(self.elapsed, 1)
