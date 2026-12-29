@@ -746,10 +746,10 @@ The repository runs no tests in CI: verification runs locally, once on the final
 ```sh
 go vet ./...
 go test ./...
-python3 -m unittest discover -s tests/skills -p '*_test.py'
+python3 tests/skills/run_parallel.py
 ```
 
-Run `go test -race ./...` as well when a change touches concurrency: goroutines, locks, state shared across goroutines, or the manager's concurrent-write tests.
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#run-the-full-local-test-suite) sets when a change also needs the race detector and on which packages.
 
 Every writer under `tooling/` flushes through `durable.Sync`. Test binaries of `tooling/management`, `tooling/cli`, `tooling/viewer` and `tooling/distribution` call `durable.DisableForTests` from `TestMain`, because fsync dominates their run time on macOS; the `hive` binary always syncs, since `DisableForTests` panics outside a test binary. The `tooling/cli` test binary also calls it when it serves the viewer as a subprocess. The `TestMain` functions of `tooling/management` and `tooling/cli` also clear `test.testlogfile`, which disables Go's test-result cache for these packages on purpose: their tests Lstat path ancestors some 700k times, and the go command re-verifies that log line by line on every cached run (112–300 s and several GB without it, about 20 s with it), so running them each time is cheaper than the cache.
 

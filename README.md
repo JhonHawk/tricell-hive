@@ -670,8 +670,9 @@ native locations. The files an agent should read first are in
 - [tooling/](tooling/) — Go manager, distribution logic, and package builder.
 - [tests/](tests/) — content checks, fixtures, and evaluation tooling.
 
-For manager development, run `go vet ./...` and `go test ./...`; concurrency
-changes also require `go test -race ./...`. The
+For manager development, run `go vet ./...` and `go test ./...`. A change to Go
+code in which goroutines share memory also needs the race detector, as
+[CONTRIBUTING.md](CONTRIBUTING.md#run-the-full-local-test-suite) sets. The
 [verification contract](_support/docs/architecture/deployment-manager.md#verification)
 explains additional checks and their limits. Model behavior pilots remain paused.
 Ordinary source and installation tests do not establish model compliance or a
