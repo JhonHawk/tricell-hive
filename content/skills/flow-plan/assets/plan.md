@@ -11,7 +11,7 @@
 
 ## Decisions
 
-<!-- One line per decision the user took, under its date: the decision ID and letter in bold, a dash, the question in plain words, and the answer and what it changes, such as "- **D62 B** — Who links each event to its stage? The server; the agent no longer declares it.". No line here or in any other section relies on an ID alone. A decision taken without asking, as «Decide and list» of the `questions` leaf sets, goes here too, marked with the session language's word for "assumption" in place of the ID, with the alternative discarded; a business rule taken that way also gets its `assumption` line under `## Business rules`. -->
+<!-- One line per decision the user took, under its date: the decision ID and letter in bold, a dash, the question in plain words, and the answer and what it changes, such as "- **D62 B** — Who links each event to its stage? The server; the agent no longer declares it.". No line here or in any other section relies on an ID alone. An assumption reportable under «Decide and list» of the `questions` leaf goes here too, marked with the session language's word for "assumption" in place of the ID, with the alternative discarded; a business rule taken that way also gets its `assumption` line under `## Business rules`. -->
 
 <date>
 - **<D<n> letter>** — <question?> <answer and what it changes>.
@@ -90,9 +90,9 @@ None: the tasks take no effect on an external system.
 
 <!-- Only when there are design decisions to record; delete the section otherwise. -->
 
-**Approaches.** <The two or three ways of building it that were presented, each with its tradeoff, the one chosen and why; or why only one way was sensible. For an approach whose code calls a service the external-facts leaf's «Local stand-in» covers: the service, its price or not measured, the stand-in with its rung and price, and what it leaves unproven.>
+**Approaches.** <The approaches considered, their tradeoffs and the reason for the choice, including why only one fit when applicable. For an approach whose code calls a service the external-facts leaf's «Local stand-in» covers: the service, its price or not measured, the stand-in with its rung and price, and what it leaves unproven.>
 
-**Decisions.** <Each design decision with its options, the one chosen and why. Contracts, data shapes, components and how they connect.>
+**Decisions.** <Design choices affecting the result, their options and rationale. Contracts, data shapes, components and how they connect.>
 
 **UI.** <Only for a change to a screen: the pattern, where each action goes and its weight, the states (loading, empty, error, permissions, invalid input), each field's limits and an ASCII sketch of the region, or the record of its approved example.>
 

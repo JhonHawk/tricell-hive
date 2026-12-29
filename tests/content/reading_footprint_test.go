@@ -195,7 +195,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 				// ceiling to 193100 B. The route to the end point of 2026-12-25 (D4 A)
 				// moved the stop list to a leaf this route does not read, and the ceiling
 				// went to 192888 B.
-				const planBuildReadingCeiling = 187600
+				const planBuildReadingCeiling = 187400
 				t.Logf("plan/build reading ceiling %d B: %d B of headroom left", planBuildReadingCeiling, planBuildReadingCeiling-like)
 				if problem := readingCeilingProblem(like, planBuildReadingCeiling); problem != "" {
 					t.Error(problem)

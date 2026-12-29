@@ -22,7 +22,7 @@ Answer inquiries without acting. Use `flow-plan` on request and respect its stop
 
 Check before resolving the design. If research settles a choice that required Plan, keep its review. Reassess [scope changes](scope-changes.md) before the affected step.
 
-Resolve missing facts from the request, code, ticket and decisions. Ask once when the remaining choice changes the outcome. A single clarification does not require a plan. Neither does a rename or a file count on its own. Risk still requires independent verification. A permission already specified also needs [security checks](../build/security-boundaries.md). Designing who gets access or how to recover data needs a [retained plan](../../flow-plan/SKILL.md#where-the-plan-lives).
+Apply [what to ask](../messages/questions.md#what-to-ask) to unresolved choices. A single clarification does not require a plan. Neither does a rename or a file count on its own. Risk still requires independent verification. A permission already specified also needs [security checks](../build/security-boundaries.md). Designing who gets access or how to recover data needs a [retained plan](../../flow-plan/SKILL.md#where-the-plan-lives).
 
 ## Entry
 

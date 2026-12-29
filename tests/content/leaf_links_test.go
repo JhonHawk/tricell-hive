@@ -359,7 +359,9 @@ func TestDirectEntryGuards(t *testing.T) {
 		guide, before string
 		leaves        []string
 	}{
-		{"flow-build/SKILL.md", "Start the build", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries", "plan/checkpoint"}},
+		{"hive-mode/SKILL.md", "Investigation", []string{"messages/questions#what-to-ask"}},
+		{"hive-core/messages/questions.md", "Format", []string{"plan/scope-changes"}},
+		{"flow-build/SKILL.md", "Start the build", []string{"messages/questions#what-to-ask", "plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries", "plan/checkpoint"}},
 		{"flow-verify/SKILL.md", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "plan/checkpoint"}},
 		{"flow-verify/SKILL.md", "Reviews and validation", []string{"build/verification-floor", "review/no-comments", "review/suppression-review"}},
 		{"flow-verify/SKILL.md", "Final validation", []string{"review/review-evidence", "review/review-findings", "build/background-wait#before-you-wait", "delegation/reviewer-brief"}},
@@ -367,7 +369,7 @@ func TestDirectEntryGuards(t *testing.T) {
 		{"hive-core/git/git-commit.md", "Stage and commit", []string{"../git-workflow/SKILL#publication"}},
 		{"git-workflow/references/pr-captures.md", "Upload and edit", []string{"plan/checkpoint/resume"}},
 		{"flow-plan/SKILL.md", "Approaches", []string{"plan/scope-changes", "plan/external-effects", "ui/design-stage"}},
-		{"flow-plan/SKILL.md", "Draft", []string{"ui/ui-plan"}},
+		{"flow-plan/SKILL.md", "Draft", []string{"messages/questions#what-to-ask", "ui/ui-plan"}},
 		{"create-design/SKILL.md", "Repeat a pattern", []string{"../create-design/references/example-record", "../create-design/references/approval#choose", "../create-design/references/approval#record-the-approval"}},
 		{"create-design/references/approval.md", "Record the approval", []string{"ui/ui-example#coverage", "messages/questions#format"}},
 		{"flow-build/SKILL.md", "Start the build", []string{"ui/design-stage", "ui/ui-plan", "ui/ui-example#coverage", "ui/before-captures", "ui/ui-verification", "ui/walkthrough#where-captures-go"}},

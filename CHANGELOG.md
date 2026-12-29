@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Use project conventions for equivalent methods. Ask together about open
+  tradeoffs and permissions. A partial answer leaves other choices open.
+
 - Keep previews available during review. Ask for final approval after the
   required reviews and fixes, and show only affected changes again.
 

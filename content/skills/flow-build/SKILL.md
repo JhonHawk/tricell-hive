@@ -17,7 +17,7 @@ For every screen edit check [example coverage](../hive-core/ui/ui-example.md#cov
 
 At [direct entry](../hive-core/plan/proportionality.md#entry), even by command, check [when to plan](../hive-core/plan/proportionality.md#when-to-plan) unless a [plan](../flow-plan/SKILL.md#where-the-plan-lives) covers the scope. Check the [design offer](../hive-core/ui/design-stage.md) for an unplanned screen. Enter Plan when due before acting.
 
-Before editing or operating, check dependencies. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. For a change covered by a spec follow [plan record](../hive-core/plan/plan-record.md). Before using [shared resources](../hive-core/build/checks.md#shared-resources) check the actual assignment. For a boundary listed in global «Rule leaves» apply [security boundaries](../hive-core/build/security-boundaries.md) even without a commit. Hold the applicable [delivery and review round](../hive-core/git/delivery-ask.md) before editing. Identify any [external effects](../hive-core/plan/external-effects.md) before that round or, without one, before acting.
+Before editing or operating, check dependencies and apply [what to ask](../hive-core/messages/questions.md#what-to-ask) to open choices. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. For a change covered by a spec follow [plan record](../hive-core/plan/plan-record.md). Before using [shared resources](../hive-core/build/checks.md#shared-resources) check the actual assignment. For a boundary listed in global «Rule leaves» apply [security boundaries](../hive-core/build/security-boundaries.md) even without a commit. Hold the applicable [delivery and review round](../hive-core/git/delivery-ask.md) before editing. Identify any [external effects](../hive-core/plan/external-effects.md) before that round or, without one, before acting.
 
 ## Start the build
 
@@ -57,4 +57,4 @@ Before editing or operating, check dependencies. Reassess [scope changes](../hiv
 
 Repair the local environment the work needs within its assigned resources, such as regenerating a client or relinking isolated dependencies. For seeding read [test accounts](../hive-core/local/test-accounts.md) first. Report the repair and record verified machine facts as [local record](../hive-core/local/local-record.md) sets. Before naming, writing or running a local script, read [local script](../hive-core/local/local-script.md).
 
-Between tasks continue with the next tool call. Record decisions taken without asking as they happen. Follow [when to stop](../hive-core/build/background-wait.md#when-to-stop) without adding approvals.
+Between tasks continue with the next tool call. Follow [when to stop](../hive-core/build/background-wait.md#when-to-stop) without adding approvals.
