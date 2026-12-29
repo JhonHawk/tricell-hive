@@ -187,6 +187,10 @@ sys.exit(11)
             call("add", "a" * 48, "b" * 48, f"{i:048d}")
         self.assertLessEqual(len(json.dumps(call("status")).encode()), 8192)
         call("add", *self.job, code=2)
+        for i in range(64):
+            self.assertEqual(call("wait", "--until", str(i), code=2)["event"], "limit")
+        self.assertEqual(call("wait", "--until", "64", code=2)["event"], "unknown")
+        self.assertEqual(len(call("status")["attempts"]), 16)
 
     def test_an_earlier_limit_interrupts_only_the_watch(self):
         call = self.clock()
@@ -349,3 +353,33 @@ module["produce"](*sys.argv[2:], lambda: os._exit(12))
         self.wall -= 100 * 10**9
         self.assertEqual(call("wait", "--until", until, code=2)["event"], "limit")
         self.assertEqual(self.elapsed, 1)
+
+    def test_first_cutoff_uses_the_clock_at_receipt(self):
+        call = self.clock()
+        self.wall = 1000 * 10**9
+        self.steady = 0
+        call("add", *self.job)
+        self.wall = 900 * 10**9
+        self.assertEqual(call("wait", "--until", "930", code=2)["event"], "limit")
+        self.assertEqual(self.elapsed, 30)
+
+    def test_group_limit_outlives_the_early_attempt_after_clock_correction(self):
+        call = self.clock()
+        self.wall = 1000 * 10**9
+        self.steady = 0
+        call("add", *self.job)
+
+        def tick(delay):
+            self.elapsed += delay
+            if self.elapsed == 10:
+                self.wall -= 100 * 10**9
+            elif self.elapsed == 15:
+                call("add", "tests", "candidate", "other")
+            elif self.elapsed == 20:
+                call("finish", *self.job, "success")
+
+        with patch("time.sleep", tick):
+            self.assertEqual(call("wait", "--until", "1030")["event"], "success")
+        self.assertEqual(self.elapsed, 20)
+        self.assertEqual(call("wait", "--seen", "try1", "--until", "1030", code=2)["event"], "limit")
+        self.assertEqual(self.elapsed, 30)

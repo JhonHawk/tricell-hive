@@ -166,12 +166,30 @@ def create(folder, name):
     return os.fdopen(os.open(name, flags, 0o600, dir_fd=folder), "w+b")
 
 
-def record(folder, binding, attempts):
-    require(len(attempts) <= LIMIT)
-    for entry in attempts.values():
+@dataclass
+class Group:
+    attempts: dict
+    cutoffs: dict
+
+    def constrain(self, until, wall, steady):
+        if until is None:
+            return INTERVAL, False
+        require(0 <= until < 2**34)
+        key = str(until)
+        observed = steady + max(0, until * 10**9 - wall)
+        previous = self.cutoffs.get(key)
+        self.cutoffs[key] = observed if previous is None else min(observed, previous)
+        return self.cutoffs[key] - steady, previous != self.cutoffs[key]
+
+
+def record(folder, binding, group):
+    require(len(group.attempts) <= LIMIT and isinstance(group.cutoffs, dict) and len(group.cutoffs) <= 64)
+    for key, expiry in group.cutoffs.items():
+        require(re.fullmatch("[0-9]{1,11}", key) and type(expiry) is int and 0 <= expiry < 2**65)
+    for entry in group.attempts.values():
         entry.validate()
     info = os.fstat(folder)
-    data = [1, binding, info.st_dev, info.st_ino, [asdict(entry) for entry in attempts.values()]]
+    data = [1, binding, info.st_dev, info.st_ino, [asdict(entry) for entry in group.attempts.values()], group.cutoffs]
     raw = json.dumps(data, separators=(",", ":")).encode()
     return hashlib.sha256(raw).hexdigest().encode() + b"\n" + raw
 
@@ -180,14 +198,14 @@ def load(folder, binding):
     with reader(folder, "attempts") as f:
         raw = f.read(16385)
     require(len(raw) <= 16384)
-    _, _, _, _, items = json.loads(raw.split(b"\n", 1)[-1])
-    attempts = {item["attempt"]: Attempt(**item) for item in items}
-    require(record(folder, binding, attempts) == raw)
-    return attempts
+    _, _, _, _, items, cutoffs = json.loads(raw.split(b"\n", 1)[-1])
+    group = Group({item["attempt"]: Attempt(**item) for item in items}, cutoffs)
+    require(record(folder, binding, group) == raw)
+    return group
 
 
-def save(folder, binding, attempts):
-    raw = record(folder, binding, attempts)
+def save(folder, binding, state):
+    raw = record(folder, binding, state)
     name = secrets.token_hex(12) + ".tmp"
     with create(folder, name) as f:
         f.write(raw)
@@ -209,27 +227,27 @@ def produce(group: str, owner: str, job: str, target: str, attempt: str, operati
     try:
         with directory(group, owner) as (folder, binding):
             with locked(folder):
-                attempts = load(folder, binding)
-                add(attempts, job, target, attempt, "local")
+                state = load(folder, binding)
+                add(state.attempts, job, target, attempt, "local")
                 lease = create(folder, producer_name(attempt))
                 try:
                     claim(lease)
-                    save(folder, binding, attempts)
+                    save(folder, binding, state)
                 except BaseException:
                     lease.close()
                     raise
             with lease:
                 code = operation()
                 with locked(folder):
-                    attempts = load(folder, binding)
-                    entry = attempts[attempt]
+                    state = load(folder, binding)
+                    entry = state.attempts[attempt]
                     require((entry.job, entry.target, entry.source, entry.outcome) == (job, target, "local", "running"))
                     entry.code = code
                     if code is None:
                         entry.outcome = "busy"
                     else:
                         entry.outcome = "success" if code == 0 else "failure"
-                    save(folder, binding, attempts)
+                    save(folder, binding, state)
                 return code
     except UNAVAILABLE:
         print("Observation unavailable. Check the original attempt before retrying.", file=sys.stderr)
@@ -238,11 +256,11 @@ def produce(group: str, owner: str, job: str, target: str, attempt: str, operati
 
 def update(folder, binding, args):
     with locked(folder):
-        attempts = load(folder, binding)
+        state = load(folder, binding)
         if args.action == "add":
-            add(attempts, args.job, args.target, args.attempt, "external")
+            add(state.attempts, args.job, args.target, args.attempt, "external")
         else:
-            entry = attempts[args.attempt]
+            entry = state.attempts[args.attempt]
             require((entry.job, entry.target, entry.outcome) == (args.job, args.target, "running"))
             if args.action == "finish":
                 require(entry.source == "external")
@@ -252,16 +270,18 @@ def update(folder, binding, args):
                 entry.progress = args.count
             else:
                 entry.renew(folder, args.window)
-        save(folder, binding, attempts)
+        save(folder, binding, state)
 
 
 def snapshot(folder, binding, args):
     with locked(folder):
-        attempts = load(folder, binding)
+        group = load(folder, binding)
+        attempts = group.attempts
         require(all(attempts[key].outcome != "running" for key in args.seen))
         require(all(key in attempts for key in args.defer))
         wall, steady = time.time_ns(), time.monotonic_ns()
-        rows, delay, changed = [], INTERVAL, False
+        rows = []
+        delay, changed = group.constrain(args.until, wall, steady)
         for key, entry in attempts.items():
             if key in args.seen:
                 continue
@@ -272,13 +292,11 @@ def snapshot(folder, binding, args):
                 continue
             remaining = entry.remaining(wall, steady)
             delay = min(delay, remaining)
-            if args.until is not None:
-                delay = min(delay, remaining + args.until * 10**9 - (entry.wall + INTERVAL))
             rows.append({"job": entry.job, "target": entry.target, "attempt": key, "source": entry.source,
                          "state": state, "code": entry.code, "window": entry.window, "progress": entry.progress,
                          "deadline": entry.wall + INTERVAL, "remaining_ms": remaining // 10**6})
         if changed:
-            save(folder, binding, attempts)
+            save(folder, binding, group)
     states = {r["state"] for r in rows}
     event = next((s for s in EXIT if s in states), "running" if rows else "pending")
     return {"event": event, "attempts": rows}, steady + delay
@@ -334,7 +352,7 @@ def main(argv=None):
             require(identifier(args.owner))
             path = tempfile.mkdtemp(prefix="hive-observe-", dir=os.path.realpath(tempfile.gettempdir()))
             with directory(path, args.owner) as (folder, binding), create(folder, "attempts") as output:
-                output.write(record(folder, binding, {}))
+                output.write(record(folder, binding, Group({}, {})))
             print(path)
         else:
             with directory(args.group, args.owner) as (folder, binding):
