@@ -21,7 +21,9 @@ running; 2 for a usage error.
 """
 
 import argparse
+from contextlib import contextmanager
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -33,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Callable, Sequence, Tuple
 
 DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 SHOWN_BYTES = 16 * 1024
@@ -173,26 +176,40 @@ def sha(*parts):
     return digest.hexdigest()
 
 
-def file_digest(path):
-    """A digest of what git would see at path: a link's target text, a file's bytes; None for a directory."""
+@contextmanager
+def file_parent(root, name):
+    parts = name.split(b"/")
+    if any(p in (b"", b".", b"..") for p in parts):
+        raise ValueError("Expected a relative file path")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    folder = os.open(root, flags)
     try:
-        info = os.lstat(path)
-    except OSError:
-        return b"missing"
+        for part in parts[:-1]:
+            try:
+                child = os.open(part, flags, dir_fd=folder)
+            except OSError as error:
+                if error.errno == errno.ELOOP:
+                    raise NotADirectoryError from error
+                raise
+            os.close(folder)
+            folder = child
+        yield folder, parts[-1]
+    finally:
+        os.close(folder)
+
+
+def file_digest(folder, name, info):
     if stat.S_ISLNK(info.st_mode):
-        return b"link\0" + os.readlink(path)
-    if stat.S_ISDIR(info.st_mode):
-        return None
+        return b"link\0" + os.readlink(name, dir_fd=folder)
     if not stat.S_ISREG(info.st_mode):
-        return b"special"
+        return None
     digest = hashlib.sha256()
-    try:
-        fd = os.open(path, os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
-        with os.fdopen(fd, "rb") as f:
-            for chunk in iter(lambda: f.read(CHUNK), b""):
-                digest.update(chunk)
-    except OSError:
-        return b"unreadable"
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    with os.fdopen(fd, "rb") as f:
+        if not os.path.samestat(info, os.fstat(fd)):
+            return None
+        for chunk in iter(lambda: f.read(CHUNK), b""):
+            digest.update(chunk)
     return digest.digest()
 
 
@@ -262,7 +279,13 @@ class Store:
         for name in sorted(set(hidden) | {n for n in others.split(b"\0") if n}):
             if name in skip:
                 continue
-            digest = file_digest(os.path.join(root, name))
+            try:
+                with file_parent(root, name) as (folder, leaf):
+                    digest = file_digest(folder, leaf, os.lstat(leaf, dir_fd=folder))
+            except (FileNotFoundError, NotADirectoryError):
+                digest = b"missing"
+            except (OSError, ValueError):
+                return None
             if digest is None:
                 return None
             files.append(name + b"\0" + digest)
@@ -463,6 +486,27 @@ def execute(args, command, store):
 def run_logged(args, command, log_fd, log_path):
     print(f"log: {log_path}", flush=True)
 
+    def write(data: bytes) -> None:
+        os.write(log_fd, data)
+
+    try:
+        code, capped = run_process(command, write, args.max_bytes)
+    except subprocess.SubprocessError as err:
+        print(f"run_check: cannot run {command[0]}: {err}", file=sys.stderr)
+        return 127
+    finally:
+        try:
+            os.close(log_fd)
+        except OSError:
+            pass
+    show_result(args, log_path)
+    if capped:
+        print(f"run_check: stopped at {args.max_bytes} bytes; log: {log_path}", file=sys.stderr)
+    return code
+
+
+def run_process(command: Sequence[str], write: Callable[[bytes], None], max_bytes: int) -> Tuple[int, bool]:
+    """Stream bounded, combined output on the main thread and return (exit code, capped)."""
     received = []
 
     def forward(signum, _frame):
@@ -471,12 +515,12 @@ def run_logged(args, command, log_fd, log_path):
             kill_group(proc.pid, signum)
 
     proc = None
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, forward)
-
     alive_read, alive_write = os.pipe()
+    handlers = {}
     try:
         try:
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                handlers[sig] = signal.signal(sig, forward)
             proc = subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
@@ -485,11 +529,8 @@ def run_logged(args, command, log_fd, log_path):
                 start_new_session=True,
                 preexec_fn=guard_launcher(alive_read),
             )
-        except (OSError, subprocess.SubprocessError) as err:
-            os.close(log_fd)
-            reason = getattr(err, "strerror", None) or str(err)
-            print(f"run_check: cannot run {command[0]}: {reason}", file=sys.stderr)
-            return 127
+        except OSError as err:
+            raise subprocess.SubprocessError(err.strerror or str(err)) from err
         finally:
             os.close(alive_read)
         if received:
@@ -504,12 +545,12 @@ def run_logged(args, command, log_fd, log_path):
                 if not data:
                     break
                 if not capped:
-                    room = args.max_bytes - written
+                    room = max_bytes - written
                     if len(data) > room:
                         data = data[:room]
                         capped, term_at = True, time.monotonic()
                         kill_group(proc.pid, signal.SIGTERM)
-                    os.write(log_fd, data)
+                    write(data)
                     written += len(data)
             now = time.monotonic()
             if capped and now - term_at > GRACE_SECONDS:
@@ -524,22 +565,20 @@ def run_logged(args, command, log_fd, log_path):
         if proc is not None:
             kill_group(proc.pid, signal.SIGKILL)
             proc.stdout.close()
-        for fd in (log_fd, alive_write):
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-
-    show_result(args, log_path)
+        try:
+            os.close(alive_write)
+        except OSError:
+            pass
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
 
     if capped:
-        print(f"run_check: stopped at {args.max_bytes} bytes; log: {log_path}", file=sys.stderr)
-        return 125
+        return 125, True
     if received:
-        return 128 + received[0]
+        return 128 + received[0], False
     if proc.returncode < 0:
-        return 128 - proc.returncode
-    return proc.returncode
+        return 128 - proc.returncode, False
+    return proc.returncode, False
 
 
 def main(argv=None):

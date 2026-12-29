@@ -14,7 +14,7 @@ This floor applies even under `hold`. Delivery decides only whether code review 
 | Restructuring that keeps behavior | The existing tests, or a characterization test first, as [tests](tests.md) sets |
 | A screen added or changed | [Before captures](../ui/before-captures.md), the captures [UI verification](../ui/ui-verification.md) sets, the `hive-review-ux` child with its [accessibility audit](../ui/a11y-audit.md) and the [walkthrough](../ui/walkthrough.md) |
 | Risky under global «Proportionality» | [Independent task verification](../../flow-build/SKILL.md#task-verification) plus any accepted review of a [security boundary](security-boundaries.md) |
-| A measured speed or size goal | Before and after measurements read as [explain the number](../principles/explain-the-number.md) sets, against the threshold of the [perf playbook](../../hive-mode/playbooks/perf.md) |
+| A measured speed or size goal | Before and after measurements read as [explain the number](../principles/explain-the-number.md) sets, against the threshold of the [perf playbook](../../hive-mode/playbooks/perf.md). For repeated runs apply [measurement series](checks/measurements.md) |
 
 ## Code review depth
 

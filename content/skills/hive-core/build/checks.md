@@ -12,7 +12,9 @@ Run checks together only with stable inputs and isolated effects. Record the obs
 
 ## Check reuse
 
-Reuse a passing check from this work only with its command and output and unchanged inputs. Compare the entire candidate including uncommitted edits against the checked state for covered code, tests, dependencies, configuration, environment variables, services, tool versions and data. A stage change alone does not invalidate a result. When inputs change, evidence is missing or equivalence uncertain, rerun affected checks if project guidance maps checks to each changed path, otherwise the full check. Record reuse and reruns in the current checkpoint. Reuse never replaces the real-path acceptance walk or an independent verifier's required reruns.
+Reuse a passing check only with this work's command, output and unchanged inputs. Compare the full candidate, including uncommitted changes, with the checked code, tests, dependencies, configuration, environment variables, services, tool versions and data. A stage change alone preserves the result. For changed, missing or uncertain evidence, rerun affected checks when the project maps checks to paths, otherwise the full check. Record reuse and reruns in the checkpoint. Still walk the real path and rerun independent checks as required.
+
+For repeated measurements follow [measurement series](checks/measurements.md).
 
 Read each check's result from the exit status of the check command itself. When you filter its output, keep its own status: bash's `${PIPESTATUS[0]}` for a pipe, or [run_check](checks/run-check.md), which saves the whole output; never read a file in the command that writes it. Read an unclear result from the saved log, and run the check again only when neither the status nor the output was kept.
 
