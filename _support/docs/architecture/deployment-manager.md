@@ -558,6 +558,8 @@ Antigravity is the `agy` CLI (1.5.2 observed) and the Antigravity App (2.29 obse
 
 Each user-scoped Claude skill has one managed directory alias, shared by its entrypoint and references. Only these managed Claude skill-directory aliases are supported. Each alias's exact relative link text is journaled and checked; unknown links, retargeted links, unsafe ancestors, changed override resolution, unowned skill directories, or malformed/unknown Hive blocks conflict. Payload creation precedes alias creation; alias removal precedes final payload removal. Whole skills roots and instruction files are never linked. The installed payload is a versioned copy, not a link to this checkout.
 
+Apply validates the whole plan before and after taking the lock. Before writing each destination it checks again only what another process can change on disk: the configured roots, the hook executable or the retained package, the Pi declaration a release update needs, the overrides, imports and links that decide every destination, and the content of the one it is about to write. A link or an edit in a later destination is therefore found when its turn comes, before it is written. `recover` then restores the files already written; while one of its paths is a link, or a file Hive writes whole was edited, it stops and changes nothing.
+
 The manager does not follow arbitrary import graphs, adopt unrelated deployments, or detect every unregistered CLI consuming a conventional shared path. A successful `status` reports filesystem state, not runtime discovery or loading.
 
 ### Grok read-whole hook

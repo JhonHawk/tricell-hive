@@ -1,0 +1,162 @@
+package management
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tricell-hive/tooling/distribution"
+)
+
+// applyWith runs p and calls meddle once, right after the first resource is
+// written, as another process would.
+func applyWith(t *testing.T, p Plan, meddle func()) error {
+	t.Helper()
+	met := false
+	_, err := (Engine{failpoint: func(s string) error {
+		if s == "write:0" {
+			met = true
+			meddle()
+		}
+		return nil
+	}}).Apply(p)
+	if !met {
+		t.Fatalf("the install stopped before its first write: %v", err)
+	}
+	return err
+}
+
+func TestInstallStopsWhenTheDiskChangesUnderIt(t *testing.T) {
+	const stranger = "somebody else wrote this\n"
+	cases := map[string]struct {
+		meddle func(t *testing.T, o Options)
+		undo   func(t *testing.T, o Options)
+		want   string
+		// blocks is true when recover refuses until the conflict is gone.
+		blocks bool
+	}{
+		"an override appears": {
+			meddle: func(t *testing.T, o Options) {
+				put(t, filepath.Join(o.Home, ".codex", "AGENTS.override.md"), stranger)
+			},
+			undo: func(t *testing.T, o Options) {
+				if err := os.Remove(filepath.Join(o.Home, ".codex", "AGENTS.override.md")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "changed target resolution",
+		},
+		"a pending file is edited": {
+			meddle: func(t *testing.T, o Options) {
+				put(t, filepath.Join(o.Home, ".codex", "AGENTS.md"), stranger)
+			},
+			undo: func(t *testing.T, o Options) {
+				put(t, filepath.Join(o.Home, ".codex", "AGENTS.md"), "mine\n")
+			},
+			want: "concurrent change",
+		},
+		"a pending folder becomes a link": {
+			meddle: func(t *testing.T, o Options) {
+				moved := filepath.Join(o.Home, "moved")
+				if err := os.Rename(filepath.Join(o.Home, ".codex"), moved); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(moved, filepath.Join(o.Home, ".codex")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			undo: func(t *testing.T, o Options) {
+				if err := os.Remove(filepath.Join(o.Home, ".codex")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(o.Home, "moved"), filepath.Join(o.Home, ".codex")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want:   "symlink",
+			blocks: true,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			o := setup(t)
+			claude, codex := filepath.Join(o.Home, ".claude", "CLAUDE.md"), filepath.Join(o.Home, ".codex", "AGENTS.md")
+			put(t, codex, "mine\n")
+			p := plan(t, "install", o)
+			if err := applyWith(t, p, func() { c.meddle(t, o) }); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want %q, got %v", c.want, err)
+			}
+			if !strings.Contains(get(t, claude), Begin) {
+				t.Fatal("the first write is missing: the conflict was not found mid-install")
+			}
+			if strings.Contains(get(t, codex), Begin) {
+				t.Fatal("the file with the conflict was written")
+			}
+			if c.blocks {
+				if _, err := (Engine{}).Recover(o.StateDir); err == nil {
+					t.Fatal("recover went through the conflict")
+				}
+				if !strings.Contains(get(t, claude), Begin) {
+					t.Fatal("a refused recover changed a file")
+				}
+			}
+			c.undo(t, o)
+			if _, err := (Engine{}).Recover(o.StateDir); err != nil {
+				t.Fatal(err)
+			}
+			absent(t, claude)
+			if get(t, codex) != "mine\n" {
+				t.Fatal("the user's file was not kept")
+			}
+			apply(t, plan(t, "install", o))
+		})
+	}
+}
+
+func TestInstallStopsWhenTheHookExecutableChanges(t *testing.T) {
+	o := setup(t)
+	exe := copyExecutable(t, "hive-test-executable-replaced")
+	withHiveExecutable(t, exe)
+	p := plan(t, "install", o)
+	err := applyWith(t, p, func() {
+		if err := os.Chmod(exe, 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "no execute permission") {
+		t.Fatalf("want a refused executable, got %v", err)
+	}
+	absent(t, filepath.Join(o.Home, ".codex", "AGENTS.md"))
+}
+
+func TestReleaseUpdateStopsWhenItsPackageOrPiChanges(t *testing.T) {
+	cases := map[string]struct {
+		hosts  []string
+		meddle func(t *testing.T, o Options, b distribution.UpdatePackageBinding)
+	}{
+		"a file of the retained package": {[]string{"codex", "claude"}, func(t *testing.T, o Options, b distribution.UpdatePackageBinding) {
+			put(t, filepath.Join(b.PackageDirectory, GlobalSource), "tampered\n")
+		}},
+		"the Pi declaration": {[]string{"codex", "claude", "pi"}, func(t *testing.T, o Options, b distribution.UpdatePackageBinding) {
+			put(t, filepath.Join(o.Home, ".pi", "agent", "settings.json"), "{}\n")
+		}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			o, p := releaseUpdateFixture(t, c.hosts)
+			writes := 0
+			_, err := (Engine{failpoint: func(s string) error {
+				if strings.HasPrefix(s, "write:") {
+					if writes++; writes == 1 {
+						c.meddle(t, o, p.Package)
+					}
+				}
+				return nil
+			}}).ApplyReleaseUpdate(p)
+			if err == nil || writes != 1 {
+				t.Fatalf("want a stop before the second write, got %d writes and %v", writes, err)
+			}
+		})
+	}
+}
