@@ -395,10 +395,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertEqual(self.original(first).read_bytes(), png(1))
         self.assertEqual(self.prune()["removed"], 1)
 
-    def test_interruption_after_linking_a_new_view_can_resume(self):
+    def test_interruption_after_exchanging_a_view_can_resume(self):
+        first = self.record(1, "v1")
         self.source.write_bytes(png(2))
         command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
-                               "--previous", "none", "--source", self.source)
+                               "--previous", first["id"], "--source", self.source)
         interrupt = """
 import os, runpy, sys
 def stop(event, args):
@@ -427,6 +428,82 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         receipt = self.invoke("record", "--role", "current", "--key", KEY, "--revision", "v1",
                               "--previous", "none", "--source", self.source)
         self.assertEqual(self.original(receipt).read_bytes(), encoded)
+
+    def test_late_arrivals_in_retirement_storage_are_not_overwritten_or_deleted(self):
+        inject = """
+import os, runpy, sys
+phase, incoming, original = sys.argv[1:4]
+armed = True
+def change(event, args):
+    global armed
+    if not armed:
+        return
+    if phase == "move" and event == "os.rename" and str(args[0]) == original:
+        target = args[1]
+    elif phase == "remove" and event == "os.remove":
+        target = args[0]
+    else:
+        return
+    armed = False
+    os.replace(incoming, target)
+sys.addaudithook(change)
+sys.argv = sys.argv[4:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        for phase in ("move", "remove"):
+            with self.subTest(phase=phase):
+                first = self.record(1, "v1", unit=phase)
+                self.record(2, "v2", first["id"], unit=phase)
+                preview = self.invoke("prune", unit=phase)
+                command = self.command("prune", "--apply", "--requested-close", "--integrated",
+                                       "--references-checked", "--snapshot", preview["snapshot"], unit=phase)
+                foreign = self.root / "incoming"
+                foreign.write_bytes(png(44))
+                foreign.chmod(0o600)
+                result = subprocess.run([*command[:2], "-c", inject, phase, str(foreign),
+                                         str(self.original(first)), *command[2:]], cwd=self.root,
+                                        capture_output=True, timeout=10)
+                self.assertFalse(foreign.exists())
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertTrue(any(p.read_bytes() == png(44) for p in (self.album.parent / phase).rglob("*")
+                                    if p.is_file()))
+                if phase == "move":
+                    self.assertEqual(self.original(first).read_bytes(), png(1))
+
+    def test_switch_has_no_missing_view_and_never_follows_replaced_storage(self):
+        first = self.record(1, "v1")
+        self.source.write_bytes(png(2))
+        command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
+                               "--previous", first["id"], "--source", self.source)
+        interrupt = """
+import os, runpy, sys
+def stop(event, args):
+    if event == 'os.remove':
+        os._exit(96)
+sys.addaudithook(stop)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        stopped = subprocess.run([*command[:2], "-c", interrupt, *command[2:]], cwd=self.root,
+                                 capture_output=True, timeout=10)
+        self.assertEqual(stopped.returncode, 96, stopped.stderr)
+        current = self.album / "current" / (KEY + ".png")
+        pending = [p for p in self.album.iterdir() if p.name.startswith((".hold-", ".view-"))]
+        external = self.root / "other"
+        external.mkdir()
+        incoming = external / "display"
+        incoming.write_bytes(png(99))
+        incoming.chmod(0o600)
+        visible = current.exists()
+        path = sorted(pending)[0]
+        is_dir = path.is_dir()
+        path.rename(self.root / "parked")
+        path.symlink_to(external if is_dir else incoming, target_is_directory=is_dir)
+        self.invoke("status", "--key", KEY, error=True)
+        self.assertTrue(incoming.exists(), "outside capture was moved")
+        self.assertEqual(incoming.read_bytes(), png(99))
+        self.assertTrue(visible)
+        self.assertEqual(current.read_bytes(), png(2))
 
     def test_invalid_source_cannot_be_promoted(self):
         self.source.write_bytes(png(1)[:16] + png(1)[-12:])

@@ -1,5 +1,7 @@
 """Keep local PNG originals and recoverable current/before views for one delivery."""
 import argparse
+from contextlib import contextmanager
+import ctypes
 from dataclasses import asdict, dataclass
 import fcntl
 from hashlib import sha256
@@ -103,30 +105,56 @@ def check_png(data):
     raise Conflict(message)
 
 
-def place(source, target):
-    if not os.path.lexists(target):
-        os.link(source, target, follow_symlinks=False)
-    info = source.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and os.path.samestat(info, target.lstat()),
-            "A file appeared at the destination. Preserve both files and reconcile the receipt.")
-    source.unlink()
+@contextmanager
+def parent_fd(path):
+    identity = directory(path.parent)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        require([info.st_dev, info.st_ino] == identity)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def move(source, target, *, exchange=False):
+    libc = ctypes.CDLL(None)
+    if sys.platform == "darwin":
+        rename = libc.renameatx_np
+        exclusive = 4  # RENAME_EXCL in sys/stdio.h.
+    elif sys.platform.startswith("linux"):
+        rename = libc.renameat2
+        exclusive = 1  # RENAME_NOREPLACE in linux/fs.h.
+    else:
+        raise Conflict("Missing exclusive rename or exchange. Keep the captures separately.")
+    flags = 2 if exchange else exclusive  # RENAME_SWAP and RENAME_EXCHANGE share the same value.
+    with parent_fd(source) as src, parent_fd(target) as dst:
+        sys.audit("os.rename", str(source), str(target), -1, -1)
+        if rename(src, os.fsencode(source.name), dst, os.fsencode(target.name), flags):
+            raise Conflict("Atomic move failed. Preserve both files and check storage and ownership.")
+
+
+def discard(slot, inode, digest):
+    libc = ctypes.CDLL(None)
+    with parent_fd(slot) as fd:
+        sys.audit("os.remove", str(slot), -1)
+        data, actual = read(slot)
+        require(actual == inode and sha256(data).hexdigest() == digest
+                and os.stat(slot.name, dir_fd=fd, follow_symlinks=False).st_ino == inode,
+                "A file changed during retirement. Preserve the unit and inspect the receipt.")
+        require(libc.unlinkat(fd, os.fsencode(slot.name), 0) == 0, "Could not retire the isolated file.")
 
 
 def withdraw(path, slot, inode, digest):
     if not os.path.lexists(slot):
-        slot.parent.mkdir(mode=0o700, exist_ok=True)
-        directory(slot.parent)
-        path.rename(slot)
+        move(path, slot)
+    require(not os.path.lexists(path), "Another file appeared. Preserve both and reconcile the receipt.")
     try:
-        data, actual = read(slot)
-        require(actual == inode and sha256(data).hexdigest() == digest)
+        discard(slot, inode, digest)
     except (Conflict, OSError):
-        if not os.path.lexists(path) and stat.S_ISREG(slot.lstat().st_mode):
-            place(slot, path)
-        raise Conflict("A file changed during removal. Preserve the unit and inspect any .hold folder.")
-    require(not os.path.lexists(path), "Another file was written. Keep it and inspect the .hold folder.")
-    slot.unlink()
-    slot.parent.rmdir()
+        if stat.S_ISREG(slot.lstat().st_mode):
+            move(slot, path)
+        raise
 
 
 def create(path, data):
@@ -207,14 +235,15 @@ class Album:
         for path in (self.originals, root / "before", root / "current"):
             directory(path)
         if self.retiring is not None:
-            item = self.entries[self.retiring]
+            identifier, nonce = self.retiring
+            require(matches(IDENTIFIER, nonce))
+            item = self.entries[identifier]
             require(self.publishing is None and self.eligible(item) and not item.removed)
-            parked = self.parked(item)
+            parked = self.root / (".retire-" + nonce)
             if os.path.lexists(parked):
-                directory(parked.parent)
-                require(parked.lstat().st_ino == item.inode)
-                place(parked, self.original(item))
-                parked.parent.rmdir()
+                data, inode = read(parked)
+                require(inode == item.inode and sha256(data).hexdigest() == item.digest)
+                move(parked, self.original(item))
                 self.verified(item)
             item.removed = not os.path.lexists(self.original(item))
             self.retiring = None
@@ -285,24 +314,28 @@ class Album:
     def publish(self, item):
         path = self.view(item)
         pending = self.root / (".view-" + item.id)
-        parked = self.root / (".hold-" + item.id) / "display"
+        previous = self.entries.get(item.previous)
         if item.digest:
             self.verified(item)
-        staged = os.path.lexists(pending)
-        if staged and os.path.lexists(path) and os.path.samestat(pending.lstat(), path.lstat()):
-            require(pending.lstat().st_ino == item.view_inode)
-            place(pending, path)
-            staged = False
-        if item.role == "failure" or staged:
-            if staged:
-                data, inode = read(pending)
-                require(inode == item.view_inode and sha256(data).hexdigest() == item.digest)
-            if os.path.lexists(parked) or self.check_view(item):
-                previous = self.entries[item.previous]
+        if item.role == "failure":
+            if os.path.lexists(pending) or self.check_view(item):
                 self.verified(previous)
-                withdraw(path, parked, previous.view_inode, previous.digest)
-            if staged:
-                place(pending, path)
+                withdraw(path, pending, previous.view_inode, previous.digest)
+        elif os.path.lexists(pending):
+            data, inode = read(pending)
+            if inode == item.view_inode:
+                require(sha256(data).hexdigest() == item.digest)
+                move(pending, path, exchange=bool(self.check_view(item)))
+            self.verify_view(item)
+            if os.path.lexists(pending):
+                self.verified(previous)
+                try:
+                    discard(pending, previous.view_inode, previous.digest)
+                except (Conflict, OSError):
+                    self.verify_view(item)
+                    if stat.S_ISREG(pending.lstat().st_mode):
+                        move(pending, path, exchange=True)
+                    raise
         self.verify_receipt(item)
         self.publishing = None
         self.save()
@@ -388,9 +421,10 @@ class Album:
         if apply:
             require(snapshot == fingerprint, "The reviewed inventory changed. Check references and preview again.")
             for item in drafts:
-                self.retiring = item.id
+                nonce = uuid.uuid4().hex
+                self.retiring = [item.id, nonce]
                 self.save()
-                withdraw(self.original(item), self.parked(item), item.inode, item.digest)
+                withdraw(self.original(item), self.root / (".retire-" + nonce), item.inode, item.digest)
                 self.retiring = None
                 item.removed = True
                 self.save()
@@ -399,9 +433,6 @@ class Album:
         if full:
             result["ids"] = ids
         return result
-
-    def parked(self, item):
-        return self.root / (".hold-" + item.id) / "original"
 
 
 class Parser(argparse.ArgumentParser):
