@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run a check with its whole output in a capped log, then show the log's end.
 
-Usage: run_check.py [--log PATH] [--max-bytes N] [--tail N | --grep REGEX] [--fresh] -- COMMAND [ARGS...]
+Usage: run_check.py [--observe GROUP OWNER JOB TARGET ATTEMPT] [--log PATH]
+                    [--max-bytes N] [--tail N | --grep REGEX] [--fresh] -- COMMAND [ARGS...]
 
 The command runs without a shell, in its own process group, with stdin from
 /dev/null and stdout and stderr in the log. The log is closed before its end
@@ -25,8 +26,10 @@ from contextlib import contextmanager
 import datetime
 import errno
 import hashlib
+import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import select
 import signal
@@ -51,6 +54,8 @@ def parse(argv):
     split = argv.index("--")
     command = argv[split + 1:]
     parser = argparse.ArgumentParser(prog="run_check.py", description=__doc__.splitlines()[0])
+    parser.add_argument("--observe", nargs=5, metavar=("GROUP", "OWNER", "JOB", "TARGET", "ATTEMPT"),
+                        help="reserve a local attempt and record this check's exit status")
     parser.add_argument("--log", help="log path to create; refuses an existing file or link")
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES, help="stop the command past this many bytes of output")
     shown = parser.add_mutually_exclusive_group()
@@ -448,7 +453,7 @@ def run(args, command):
     if holder:
         print(f"run_check: already running as pid {holder.get('pid')}; log: {holder.get('log') or '?'}; "
               "wait for it and read that log", file=sys.stderr)
-        return RUNNING
+        return None
     try:
         earlier = store.earlier()
         skip = {p for p in (store.inside(args.log), store.inside((earlier or {}).get("log"))) if p}
@@ -583,7 +588,23 @@ def run_process(command: Sequence[str], write: Callable[[bytes], None], max_byte
 
 def main(argv=None):
     args, command = parse(sys.argv[1:] if argv is None else argv)
-    return run(args, command)
+    if args.observe is None:
+        code = run(args, command)
+    else:
+        code = observed_check(args, command)
+    return RUNNING if code is None else code
+
+
+def observed_check(args, command):
+    spec = importlib.util.spec_from_file_location("observe", Path(__file__).resolve().with_name("observe.py"))
+    observer = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(observer)
+    except (OSError, ImportError):
+        print("run_check: cannot load observe.py", file=sys.stderr)
+        return 2
+    return observer.produce(*args.observe, lambda: run(args, command))
 
 
 if __name__ == "__main__":

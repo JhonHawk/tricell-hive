@@ -2,7 +2,7 @@
 
 Read after a pull request's push, before its merge or a `ready` stop.
 
-Before watching CI, apply [background waits](../build/background-wait.md#background-waits) to each run. Use the provider's blocking completion command with exit status, such as `gh run watch --exit-status` or `gh pr checks --watch`. Do not poll logs or alternate sleeps with status queries. An interrupted watch is not a CI result. Proceed only once CI ends or you confirm no checks apply. Give one completion update.
+Before watching CI, apply [background waits](../build/background-wait.md#background-waits) to each run. Watch the same attempt through the provider's blocking command with exit status, such as `gh run watch --exit-status` or `gh pr checks --watch`. Do not poll logs or alternate sleeps with status queries. If the watch expires or fails, check the original run at the provider. Proceed only once CI ends or you confirm no checks apply. Give one completion update.
 
 After CI, answer [PR reviews](pr-reviews.md) and merge or stop as the bullets below set.
 

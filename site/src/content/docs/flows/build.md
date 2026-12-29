@@ -64,7 +64,7 @@ Without a route, it stops only to ask the decisions that are yours, such as one 
 
 Before it stops to wait for you, a child, CI or a deploy, it does or starts in the background everything that does not depend on that wait, uses each child's result as it comes back, and says what it waits for and what remains; see [Waits](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/build/background-wait.md). The decisions it takes without asking appear under «What I decided» in the first message where it stops, or in the delivery report, each with the alternative it discarded and how to reverse it.
 
-While your session is active, the agent checks each long-running operation at completion or after 5 to 10 minutes. It investigates the first interval without progress, even when another task is moving or a question is still open. After two stalled intervals it reports the last state, who can act and what to check next. A confirmed blocker gets an earlier report.
+While your session is active, the agent checks each long-running operation at completion or after 5 to 10 minutes. It investigates the first interval without progress, even when another task is moving or a question is still open. After two stalled intervals it reports the last state, who can act and what to check next. A confirmed blocker gets an earlier report. When the host can return on command exit but lacks a reliable deadline, a [separate observer](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/build/checks/observe.md) returns after five minutes at most. An interrupted observation leaves the check running and keeps its original deadline.
 
 ## How it ends
 

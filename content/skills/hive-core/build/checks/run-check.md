@@ -12,6 +12,8 @@ python3 -I <hive-core-dir>/scripts/checks/run_check.py [--tail N | --grep REGEX]
 - In a git repository it remembers each passing run by a hash of the command, the folder, the commit, the index, the work tree (unstaged and untracked files that are not ignored, and files marked assume-unchanged or skip-worktree) and the environment apart from `OLDPWD`, `PWD`, `SHLVL` and `_`, in `<git common dir>/hive/checks/`; a repository with submodules or a nested repository is never reused. The same command on an unchanged fingerprint is not run again: the script prints `log: <the earlier log>`, a `reused:` line, and this call's `--tail` or `--grep` of that log, and exits 0. Ask for another filter of the same output this way, rather than running the check again. A failed run is never reused.
 - The fingerprint does not see ignored files (such as `.env`, `node_modules` or build caches), databases, services or tool versions: after changing one of them, pass `--fresh`, which runs the check whatever the records hold. When its state cannot be written, such as in a sandbox with `.git` mounted read-only, it runs the check without reuse or lock and says so once on stderr.
 
+For a long check without a reliable native return deadline, use [bounded observation](observe.md) before launch. It supplies the optional `--observe` arguments.
+
 For repeated measurements use [measurement series](measurements.md).
 
 ## Never write your own wrapper
