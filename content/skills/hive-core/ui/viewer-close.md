@@ -1,6 +1,12 @@
-# Close and manage a viewer work
+# Close local captures and manage a viewer work
 
-Read at delivery or explicit close with captures, or to manage a named viewer work. Check [where captures go](walkthrough.md#where-captures-go) first. Local evidence follows [retention](../../project-layout/references/layout.md#retain-evidence). The operations below apply only to a recorded viewer work or an explicit management request.
+Read at delivery or explicit close with captures, or to manage a named viewer work. Check [where captures go](walkthrough.md#where-captures-go) first. Local evidence follows [retention](../../project-layout/references/layout.md#retain-evidence), including the separate rule for registered units. The viewer operations apply only to a recorded viewer work or an explicit management request.
+
+## Unused drafts
+
+Only at the requested close of a confirmed integrated work, reconcile the exact [unit and originals](walkthrough.md#record-a-revision) with the checkpoint, approvals, user selections, failures, pending operations and references in reports, [merged PR](../../git-workflow/references/pr-captures.md#read-back), ticket and [viewer](#close-and-input-hygiene) if used. Protect referenced IDs before cleanup. Uncertain ownership, missing evidence, pending work or an incomplete reference check means keep the unit.
+
+Use the register prefix with `prune` for a count and snapshot (`--full` lists eligible IDs). A failed head keeps the whole unit. Match the IDs and exclusions to the checked references. Apply only that preview with `prune --snapshot SNAPSHOT --requested-close --integrated --references-checked --apply`. If the inventory changes, recheck references and preview again. The flags record checks and grant no permission. Record the result. Preserve the rest of the unit, including current and before files. Do not use this path for older material or delete unrecognized files by hand.
 
 ## Close and input hygiene
 
