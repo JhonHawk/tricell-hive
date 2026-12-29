@@ -250,7 +250,8 @@ never rebuilt with different content; build all platforms of a version in one ru
 release uploads only the `.tar.gz` archives and their `.sha256` files.
 macOS Intel is unsupported and is rejected even when requested explicitly.
 
-Run `go vet ./...` and `go test ./...` locally (and `go test -race ./...` for concurrency changes), followed by the actual
+Run `go vet ./...` and `go test ./...` locally, with the race detector as
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#run-the-full-local-test-suite) sets, followed by the actual
 packaged installer in synthetic homes. Native execution coverage must be reported
 separately from cross-compilation. Do not distribute an architecture merely because
 its cross-build passed; validate installation and recovery in a compatible runtime.

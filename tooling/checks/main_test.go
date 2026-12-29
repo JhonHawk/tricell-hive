@@ -38,7 +38,7 @@ func TestTheChecksByPathTableAndTheGroupsAgree(t *testing.T) {
 	named := map[string]bool{}
 	for _, m := range regexp.MustCompile("`go run ./tooling/checks ([^`]+)`").FindAllStringSubmatch(section, -1) {
 		for _, word := range strings.Fields(m[1]) {
-			if !strings.HasPrefix(word, "-") {
+			if !strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "<") {
 				named[word] = true
 			}
 		}
@@ -211,13 +211,30 @@ func TestAStepsEnvironmentReachesItsCommand(t *testing.T) {
 
 func TestDryRunQuotesArgumentsSoTheyCanBePasted(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := run([]string{"--dry-run", "skills", "text"}, repoRoot(t), &out, &errOut); code != 0 {
+	if code := run([]string{"--dry-run", "pdf", "text"}, repoRoot(t), &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	for _, want := range []string{"-p '*_test.py'", "-run 'TestRealStagePacketsKeepAMarginUnderTheCap|"} {
+	for _, want := range []string{"-p 'print_*_test.py'", "-run 'TestRealStagePacketsKeepAMarginUnderTheCap|"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestPathsNarrowOnlyTheSkillsGroup(t *testing.T) {
+	const script = "content/skills/a/scripts/b.py"
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--dry-run", "skills", script, "full"}, repoRoot(t), &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if got, want := strings.HasSuffix(line, " "+script), strings.HasPrefix(line, "skills: "); got != want {
+			t.Errorf("path in the command: %t, want %t: %s", got, want, line)
+		}
+	}
+	out.Reset()
+	if code := run([]string{"text", script}, repoRoot(t), &out, &errOut); code != 2 || out.Len() != 0 {
+		t.Fatalf("paths without skills: exit %d, want 2; stdout %q", code, out.String())
 	}
 }
 

@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -44,9 +45,11 @@ class CleanupBranchesTests(unittest.TestCase):
         )
         self.fixture_bin = self.tmp / "fixture-bin"
         self.fixture_bin.mkdir()
-        lsof = self.fixture_bin / "lsof"
-        lsof.write_text("#!/bin/sh\nexit 0\n")
-        lsof.chmod(0o755)
+        for tool in ("lsof", "docker"):
+            executable = self.fixture_bin / tool
+            executable.write_text("#!/bin/sh\nexit 0\n")
+            executable.chmod(0o755)
+        self.env["TMPDIR"] = str(self.tmp)
         self.env["PATH"] = f"{self.fixture_bin}{os.pathsep}{self.env['PATH']}"
         self.origin = self.tmp / "origin.git"
         self.main_repo = self.tmp / "main"
@@ -67,13 +70,34 @@ class CleanupBranchesTests(unittest.TestCase):
             [GIT, *args], cwd=cwd, env=self.env, check=True, capture_output=True, text=True
         ).stdout.strip()
 
-    def cleanup(self, *args, selection=None):
+    def cleanup(self, *args, selection=None, repo=None):
         result = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), "--repo", str(self.main_repo), "--base", "development", "--json", *args],
+            [sys.executable, "-I", str(SCRIPT), "--repo", str(repo or self.main_repo), "--base", "development", "--json",
+             *args],
             input=json.dumps(selection) if selection is not None else "",
             env=self.env, capture_output=True, text=True,
         )
         return result.returncode, json.loads(result.stdout or result.stderr)
+
+    def run_producer(self, wt, producer, *options):
+        return subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "record-output", "--repo", str(wt), *options,
+             "--", sys.executable, "-I", "-c", "from pathlib import Path\n" + producer],
+            cwd=self.tmp, env=self.env, capture_output=True, text=True,
+        )
+
+    def record_output(self, wt, producer, *options, expected_exit=0):
+        result = self.run_producer(wt, producer, *options)
+        self.assertEqual(result.returncode, expected_exit, result.stderr)
+        self.assertNotIn("private producer output", result.stdout + result.stderr)
+        response = json.loads(result.stdout)
+        self.assertEqual(response["exit"], expected_exit)
+        self.assertIs(response["started"], True)
+        if expected_exit:
+            self.assertIsNone(response["proof"])
+        else:
+            self.assertRegex(response["proof"], r"^[0-9a-f]{64}$")
+        return response
 
     def resume(self, scope, selection, kind=None, branch=None, path=None, authorized_oid=None):
         kind = kind or selection["kind"]
@@ -147,8 +171,9 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
         self.git(self.main_repo, "fetch", "-q", "origin")
         ignored = wt / ".DS_Store"
-        ignored.write_text("generated\n")
-        plan = mod.plan_cleanup(str(self.main_repo), merged_prs={branch: oid}, lsof_runner=lambda: (0, ""))
+        proof = self.record_output(wt, 'Path(".DS_Store").write_text("generated\\n")', "--root", ignored.name)
+        plan = mod.plan_cleanup(str(self.main_repo), merged_prs={branch: oid}, lsof_runner=lambda: (0, ""),
+                                output_proofs={branch: proof["proof"]})
         self.assertEqual(plan["worktrees"][0]["action"], "remove_worktree")
         with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], cwd=wt,
                               stdin=subprocess.PIPE) as process:
@@ -304,6 +329,150 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(((wt / ".env").read_text(), (secrets / "feat-merged-.env").read_text()),
                          ("MINE=1\n", "OTHER=1\n"))
 
+        remote = self.resources(output)["remote_branch"]
+        dest = secrets / "feat-merged-.env"
+        for condition in ("conflict", "absent", "restored"):
+            with self.subTest(condition=condition):
+                if condition == "absent":
+                    dest.unlink()
+                elif condition == "restored":
+                    dest.write_text("MINE=1\n")
+                    dest.chmod(0o600)
+                code, retry = self.resume(scope, remote)
+                row = self.resources(retry)["remote_branch"]
+                self.assertEqual((wt / ".env").read_text(), "MINE=1\n")
+                self.assertEqual(self.git(wt, "rev-parse", "HEAD"), oid)
+                if condition == "restored":
+                    self.assertEqual((code, row["status"]), (0, "absent"), retry)
+                    self.assertEqual(self.git(self.origin, "ls-remote", str(self.origin), f"refs/heads/{branch}"), "")
+                else:
+                    self.assertEqual((code, row["status"]), (1, "present"), retry)
+                    self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), oid)
+                    if condition == "absent":
+                        self.assertFalse(dest.exists(), "a remote retry cannot create a rescue")
+                    else:
+                        self.assertEqual(dest.read_text(), "OTHER=1\n")
+
+    @contextlib.contextmanager
+    def running_producer(self, wt):
+        ready, release = self.tmp / "ready", self.tmp / "release"
+        job = (
+            "import os,sys,time,pathlib\n"
+            "ready,release = map(pathlib.Path, sys.argv[1:])\n"
+            "ready.write_text(str(os.getppid()))\n"
+            "for i in range(300):\n"
+            "    if release.exists(): break\n"
+            "    time.sleep(0.05)\n"
+            "else: raise SystemExit(9)\n"
+        )
+        with subprocess.Popen([sys.executable, "-I", str(SCRIPT), "record-output", "--repo", str(wt),
+                               "--root", "result.pyc", "--", sys.executable, "-I", "-c", job, str(ready), str(release)],
+                              cwd=self.tmp, env=self.env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as producer:
+            try:
+                for _ in range(150):
+                    if ready.exists() or producer.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists())
+                yield producer
+            finally:
+                release.touch()
+                producer.communicate(timeout=20)
+                runner = int(ready.read_text())
+                for _ in range(150):
+                    try:
+                        os.kill(runner, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("check runner did not exit")
+
+    def test_an_active_producer_protects_the_remote_during_a_retry(self):
+        branch = "feat/running"
+        wt, head = self.merged_worktree(branch, "wt-running")
+        scope = ("--merged-pr", f"{branch}={head}")
+        code, result = self.cleanup(*scope, "--verify")
+        self.assertEqual(code, 0, result)
+        remote = self.resources(result)["remote_branch"]
+        with self.running_producer(wt) as producer:
+            refused = self.run_producer(wt, 'Path("unexpected.pyc").touch()', "--root", "unexpected.pyc")
+            response = json.loads(refused.stdout)
+            self.assertEqual((refused.returncode, response["reason"], response["started"]), (2, "worktree_in_use", False))
+            self.assertFalse((wt / "unexpected.pyc").exists())
+            code, retry = self.resume(scope, remote)
+            self.assertEqual(code, 1, retry)
+            self.assertEqual(self.resources(retry)["remote_branch"]["reason"], "worktree_in_use")
+            self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
+        self.assertEqual(producer.returncode, 0)
+
+    def test_interrupted_recorder_keeps_the_tree_until_its_check_exits(self):
+        branch = "feat/interrupted"
+        wt, head = self.merged_worktree(branch, "wt-interrupted")
+        scope = ("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        with self.running_producer(wt) as producer:
+            producer.terminate()
+            self.assertNotEqual(producer.wait(timeout=5), 0)
+            code, result = self.cleanup(*scope)
+            self.assertEqual(code, 1, result)
+            self.assertEqual({row["reason"] for row in self.resources(result).values()}, {"worktree_in_use"})
+            self.assertTrue(wt.exists())
+            for repo in (self.main_repo, self.origin):
+                self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+        code, result = self.cleanup(*scope)
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists())
+
+    def test_apply_keeps_original_when_only_the_final_rescue_is_ignored(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "private-copy"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        (wt / ".env").write_text("private fixture")
+        with (self.main_repo / ".gitignore").open("a") as rules:
+            rules.write("!/_support/secrets/\n!/_support/secrets/*\n/_support/secrets/*.env\n")
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.resources(output)["worktree"]["reason"], "rescue_failed")
+        self.assertEqual((wt / ".env").read_text(), "private fixture")
+        self.assertEqual(list((self.main_repo / "_support" / "secrets").glob("*")), [])
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+
+    def test_apply_requires_a_private_independent_rescue_copy(self):
+        branch, ref, oid, scope = self.remote_only_topic()
+        wt = self.tmp / "shared rescue"
+        self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
+        source = wt / ".env"
+        source.write_text("fixture")
+        folder = self.main_repo / "_support" / "secrets"
+        folder.mkdir(mode=0o700, parents=True)
+        (self.main_repo / ".git" / "info" / "exclude").write_text("/_support/\n")
+        destination = folder / "feat-merged-.env"
+        external = self.tmp / "other"
+        external.write_text("fixture")
+        external.chmod(0o600)
+        os.link(external, destination)
+        for case in ("shared", "public", "private"):
+            with self.subTest(case):
+                if case == "public":
+                    destination.unlink()
+                    destination.write_text("fixture")
+                    destination.chmod(0o644)
+                elif case == "private":
+                    destination.chmod(0o600)
+                code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+                self.assertEqual(destination.read_text(), "fixture")
+                if case == "private":
+                    self.assertEqual(code, 0, output)
+                    self.assertFalse(wt.exists())
+                    continue
+                self.assertEqual(code, 1, output)
+                self.assertEqual(self.resources(output)["worktree"]["reason"], "rescue_target_exists")
+                self.assertEqual(source.read_text(), "fixture")
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", ref), oid)
+
     def test_apply_records_acknowledged_worktree_removal_even_when_recreated(self):
         branch, ref, oid, scope = self.remote_only_topic()
         wt = self.tmp / "recreated tree"
@@ -365,7 +534,8 @@ class CleanupBranchesTests(unittest.TestCase):
         self.git(self.main_repo, "worktree", "add", "-qb", branch, str(wt), oid)
         self.git(self.origin, "update-ref", "refs/heads/another-merged", oid)
         self.git(self.origin, "update-ref", "refs/heads/protected-branch", oid)
-        (wt / ".DS_Store").write_text("generated")
+        proof = self.record_output(wt, 'Path(".DS_Store").write_text("generated")', "--root", ".DS_Store")
+        scope += ("--output-proof", f"{branch}={proof['proof']}")
         lsof = self.fixture_bin / "lsof"
         self.env["FIXTURE_CWD"] = str(wt.resolve())
         lsof.write_text('#!/bin/sh\nprintf "n%s\\000" "$FIXTURE_CWD"\n')
@@ -391,7 +561,7 @@ class CleanupBranchesTests(unittest.TestCase):
         code, result = self.cleanup(
             "--merged-pr", f"another-merged={oid}", "--active-branch", "protected-branch",
             "--merged-pr", f"protected-branch={oid}", "--merged-pr", f"{remote['branch']}={remote['authorized_oid']}",
-            "--destination", remote["destination"], "--apply",
+            "--output-proof", f"{branch}={proof['proof']}", "--destination", remote["destination"], "--apply",
         )
         self.assertEqual(code, 0, result)
         old_rows = [row for row in result["hygiene"]["resources"] if row["branch"] == branch]
@@ -869,38 +1039,441 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertNotIn(protected_file.name, json.dumps(output))
         self.assertTrue(protected_file.exists())
 
-    def test_merged_worktree_with_disposable_and_identical_ignored_files_is_removed_on_apply(self):
-        mod = load_module()
-        wt = self.tmp / "wt-merged"
-        self.git(self.main_repo, "worktree", "add", "-q", "-b", "feat/merged", str(wt), "development")
-        (wt / "feat.txt").write_text("done\n")
-        self.git(wt, "add", "feat.txt")
-        self.git(wt, "commit", "-q", "-m", "feat")
-        head_sha = self.git(wt, "rev-parse", "HEAD")
-        self.git(wt, "push", "-q", "origin", "feat/merged")
-        self.git(self.main_repo, "merge", "-q", "--no-edit", "feat/merged")
-        self.git(self.main_repo, "push", "-q", "origin", "development")
-
-        # Add disposable ignored files and an identical .env
-        (wt / ".DS_Store").write_text("junk")
-        (wt / "__pycache__").mkdir()
-        (wt / "__pycache__" / "mod.cpython-312.pyc").write_bytes(b"123")
+    def test_apply_removes_only_proven_outputs_and_identical_ignored_files(self):
+        branch = "feat/merged"
+        wt, head = self.merged_worktree(branch, "wt-merged")
         (wt / ".env").write_text("PORT=3000\n")
-
-        plan = mod.plan_cleanup(
-            str(self.main_repo),
-            base="development",
-            merged_prs={"feat/merged": head_sha},
-            lsof_runner=lambda: (0, ""),
-        )
-        wt_item = next(item for item in plan["worktrees"] if item["branch"] == "feat/merged")
-        self.assertEqual(wt_item["action"], "remove_worktree")
-        br_item = next(item for item in plan["branches"] if item["branch"] == "feat/merged")
-        self.assertEqual(br_item["action"], "delete_branch")
-
-        applied = mod.apply_cleanup(str(self.main_repo), plan)
-        self.assertTrue(applied["ok"])
+        first = self.record_output(wt, """
+print("private producer output")
+Path("__pycache__").mkdir()
+Path("__pycache__/mod.pyc").write_bytes(b"123")
+""", "--root", "__pycache__")
+        second = self.record_output(wt, """
+Path("__pycache__/mod.pyc").write_bytes(b"456")
+Path(".DS_Store").write_text("generated")
+""", "--root", "__pycache__", "--root", ".DS_Store", "--previous", first["proof"])
+        self.assertEqual(second["files"], 2)
+        scope = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={second['proof']}")
+        code, plan = self.cleanup(*scope)
+        self.assertEqual(code, 0, plan)
+        self.assertEqual(plan["worktrees"][0]["action"], "remove_worktree")
+        self.assertEqual(plan["branches"][0]["action"], "delete_branch")
+        self.assertEqual((wt / "__pycache__/mod.pyc").read_bytes(), b"456")
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(result["applied"]["ok"], result)
         self.assertFalse(wt.exists())
+        self.assertEqual((self.main_repo / ".env").read_text(), "PORT=3000\n")
+        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"absent"})
+
+    def test_apply_keeps_material_and_active_users_found_during_final_checks(self):
+        for active in (False, True):
+            with self.subTest(active=active):
+                branch = f"feat/final-{int(active)}"
+                wt, head = self.merged_worktree(branch, f"wt-final-{int(active)}")
+                proof = self.record_output(wt, 'Path("out.pyc").touch()', "--root", "out.pyc")
+                late = wt / "late.pyc"
+                self.env.update(FIXTURE_GIT=GIT, FIXTURE_MAIN=str(self.main_repo.resolve()),
+                                FIXTURE_MARKER=str(self.tmp / f"scanned-{int(active)}"),
+                                FIXTURE_FILE=str(wt / "app.txt" if active else late))
+                wrapper = self.fixture_bin / "git"
+                wrapper.write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$2" = "$FIXTURE_MAIN" ] && [ "$4" = ls-files ] && [ "$6" = --others ]; then\n'
+                    '  if [ -e "$FIXTURE_MARKER" ]; then\n'
+                    '    test -f "$FIXTURE_FILE" || echo keep > "$FIXTURE_FILE"\n'
+                    '    touch "$FIXTURE_MARKER.open"\n'
+                    '  else touch "$FIXTURE_MARKER"; fi\n'
+                    'fi\n'
+                    'exec "$FIXTURE_GIT" "$@"\n'
+                )
+                wrapper.chmod(0o755)
+                if active:
+                    (self.fixture_bin / "lsof").write_text(
+                        '#!/bin/sh\n'
+                        'if [ -e "$FIXTURE_MARKER.open" ]; then printf "p98\\0ceditor\\0n%s\\0" "$FIXTURE_FILE"; fi\n'
+                        'exit 0\n'
+                    )
+                code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(),
+                                            "--output-proof", f"{branch}={proof['proof']}", "--apply")
+                self.assertTrue(pathlib.Path(self.env["FIXTURE_MARKER"] + ".open").exists())
+                self.assertEqual(code, 1, result)
+                if not active:
+                    self.assertEqual(late.read_text(), "keep\n")
+                    self.assertEqual(result["worktrees"][0]["exceptions"], ["late.pyc"])
+                rows = self.resources(result).values()
+                self.assertEqual({row["status"] for row in rows}, {"present"})
+                self.assertEqual({row["reason"] for row in rows},
+                                 {"worktree_in_use" if active else "protected_ignored_material"})
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_apply_never_deletes_a_note_written_by_the_last_git_operation(self):
+        branch = "feat/final-write"
+        wt, head = self.merged_worktree(branch, "wt-final-write")
+        marker = self.tmp / "wrote"
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_TREE=str(wt), FIXTURE_MARKER=str(marker))
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = worktree ] && { [ "$4" = move ] || [ "$4" = remove ]; } &&\n'
+            '   [ -d "$FIXTURE_TREE" ] && [ ! -e "$FIXTURE_MARKER" ]; then\n'
+            '  echo note > "$FIXTURE_TREE/late.pyc" && touch "$FIXTURE_MARKER"\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        self.assertTrue(marker.exists())
+        self.assertEqual(code, 1, result)
+        self.assertEqual((wt / "late.pyc").read_text(), "note\n")
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD"), head)
+        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"present"})
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_interrupted_removal_never_overwrites_a_recreated_path_or_sweeps_the_parked_tree(self):
+        branch = "feat/recovery"
+        wt, head = self.merged_worktree(branch, "wt-recovery")
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_TREE=str(wt))
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = worktree ] && [ "$4" = move ]; then\n'
+            '  "$FIXTURE_GIT" "$@" || exit 1\n'
+            '  mkdir "$FIXTURE_TREE" && echo new > "$FIXTURE_TREE/other.txt"\n'
+            '  exit 0\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        scope = ("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        code, result = self.cleanup(*scope)
+        wrapper.unlink()
+        self.assertEqual(code, 1, result)
+        parked = pathlib.Path(result["worktrees"][0]["recovery_path"])
+        self.assertEqual(self.git(parked, "rev-parse", "HEAD"), head)
+        self.assertEqual((wt / "other.txt").read_text(), "new\n")
+        _, again = self.cleanup(*scope)
+        self.assertEqual(again["worktrees"][0]["reason"], "worktree_recovery_required")
+        self.assertEqual(self.git(parked, "rev-parse", "HEAD"), head)
+        self.assertEqual((wt / "other.txt").read_text(), "new\n")
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_apply_from_the_linked_tree_removes_it_and_reads_back_from_main(self):
+        branch = "feat/link-target"
+        wt, head = self.merged_worktree(branch, "wt-link-target")
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(),
+                                    "--apply", repo=wt)
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists())
+        self.assertFalse(list(self.tmp.glob(".hive-retire-*")))
+        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"absent"})
+
+    def test_restore_cannot_enter_a_directory_or_link_recreated_by_another_writer(self):
+        for kind in ("link", "directory", "empty"):
+            with self.subTest(kind=kind):
+                branch = f"feat/recovery-{kind}"
+                wt, head = self.merged_worktree(branch, f"wt-recovery-{kind}")
+                (wt / ".env").write_text("fixture")
+                other = self.tmp / f"other-{kind}"
+                other.mkdir()
+                self.env.update(FIXTURE_GIT=GIT, FIXTURE_TREE=str(wt.resolve()), FIXTURE_OTHER=str(other),
+                                FIXTURE_KIND=kind)
+                wrapper = self.fixture_bin / "git"
+                wrapper.write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$3" = worktree ] && [ "$4" = move ]; then\n'
+                    '  if [ "$6" = "$FIXTURE_TREE" ]; then echo note > "$FIXTURE_TREE/late.pyc";\n'
+                    '  elif [ "$FIXTURE_KIND" = link ]; then ln -s "$FIXTURE_OTHER" "$FIXTURE_TREE" || exit 1;\n'
+                    '  elif [ "$FIXTURE_KIND" = directory ]; then mkdir -p "$FIXTURE_TREE" && touch "$FIXTURE_TREE/other";\n'
+                    '  else mkdir "$FIXTURE_TREE" && touch "$FIXTURE_OTHER/created"; fi\n'
+                    'fi\n'
+                    'exec "$FIXTURE_GIT" "$@"\n'
+                )
+                wrapper.chmod(0o755)
+                scope = ("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+                code, result = self.cleanup(*scope)
+                wrapper.unlink()
+                self.assertEqual(code, 1, result)
+                retained = next(item for item in result["worktrees"] if item["branch"] == branch)
+                if kind == "empty":
+                    if (other / "created").exists():
+                        self.assertEqual(list(wt.iterdir()), [])
+                elif kind == "directory":
+                    self.assertEqual(list(wt.iterdir()), [wt / "other"])
+                else:
+                    self.assertEqual(list(other.iterdir()), [])
+                    self.assertTrue(wt.is_symlink() or (wt / other.name).is_symlink())
+                if kind == "empty" and not (other / "created").exists():
+                    self.assertNotIn("recovery_path", retained)
+                    parked = wt
+                else:
+                    parked = pathlib.Path(retained["recovery_path"])
+                self.assertEqual((parked / "late.pyc").read_text(), "note\n")
+                self.assertEqual((parked / ".env").read_text(), "fixture")
+                self.assertEqual(self.git(parked, "rev-parse", "HEAD"), head)
+                self.cleanup(*scope)
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_private_copy_changed_during_the_last_process_check_blocks_removal_and_retry(self):
+        branch = "feat/rescue"
+        wt, head = self.merged_worktree(branch, "wt-rescue")
+        (wt / "node_modules").mkdir()
+        source = wt / "node_modules" / ".env"
+        source.write_text("fixture")
+        backup = self.main_repo / "_support" / "secrets" / "feat-rescue-node_modules-.env"
+        self.env.update(FIXTURE_PARENT=str(self.tmp), FIXTURE_COPY=str(backup))
+        lsof = self.fixture_bin / "lsof"
+        lsof.write_text(
+            '#!/bin/sh\n'
+            'for dir in "$FIXTURE_PARENT"/.hive-retire-*; do\n'
+            '  if [ -d "$dir" ]; then echo changed > "$FIXTURE_COPY"; fi\n'
+            'done\n'
+            'exit 0\n'
+        )
+        scope = ("--merged-pr", f"{branch}={head}")
+        code, output = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(backup.read_text(), "changed\n")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(source.read_text(), "fixture")
+        remote = self.resources(output)["remote_branch"]
+        self.assertEqual(remote["reason"], "rescue_target_exists")
+        backup.write_text("fixture")
+        lsof.write_text(
+            '#!/bin/sh\n'
+            'if [ -e "$FIXTURE_PARENT/checked" ]; then echo changed > "$FIXTURE_COPY";\n'
+            'else touch "$FIXTURE_PARENT/checked"; fi\n'
+            'exit 0\n'
+        )
+        code, retry = self.resume(scope, remote)
+        self.assertEqual(backup.read_text(), "changed\n")
+        self.assertEqual(code, 1, retry)
+        self.assertEqual(self.resources(retry)["remote_branch"]["reason"], "rescue_target_exists")
+        self.assertEqual(source.read_text(), "fixture")
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_identical_main_copy_changed_after_isolation_keeps_the_original(self):
+        branch = "feat/main-copy"
+        wt, head = self.merged_worktree(branch, "wt-main-copy")
+        original, backup = wt / ".env", self.main_repo / ".env"
+        original.write_text(backup.read_text())
+        before = original.read_bytes()
+        self.env.update(FIXTURE_COPY=str(backup), FIXTURE_PARENT=str(self.tmp))
+        (self.fixture_bin / "lsof").write_text(
+            '#!/bin/sh\n'
+            'for dir in "$FIXTURE_PARENT"/.hive-retire-*; do\n'
+            '  if [ -d "$dir" ]; then echo changed > "$FIXTURE_COPY"; fi\n'
+            'done\n'
+            'exit 0\n'
+        )
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        self.assertEqual(backup.read_text(), "changed\n")
+        self.assertEqual(code, 1, result)
+        self.assertEqual(original.read_bytes(), before)
+        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"present"})
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_apply_preserves_a_file_created_during_the_process_recheck(self):
+        branch = "feat/late"
+        wt, head = self.merged_worktree(branch, "wt-late")
+        marker = self.tmp / "checked"
+        self.env.update(FIXTURE_MARKER=str(marker), FIXTURE_LATE=str(wt / "late.pyc"))
+        (self.fixture_bin / "lsof").write_text(
+            '#!/bin/sh\n'
+            'if [ -f "$FIXTURE_MARKER" ]; then echo late > "$FIXTURE_LATE"; else touch "$FIXTURE_MARKER"; fi\n'
+            'exit 0\n'
+        )
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 1, result)
+        self.assertEqual((wt / "late.pyc").read_text(), "late\n")
+        self.assertEqual(result["worktrees"][0]["exceptions"], ["late.pyc"])
+        self.assertEqual({row["reason"] for row in self.resources(result).values()}, {"protected_ignored_material"})
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_apply_keeps_tracked_edits_git_status_does_not_show(self):
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                branch = f"feat/{flag}"
+                wt, head = self.merged_worktree(branch, f"wt-{flag}")
+                self.git(wt, "update-index", "--" + flag, "app.txt")
+                (wt / "app.txt").write_text("local\n")
+                self.assertEqual(self.git(wt, "status", "--porcelain"), "")
+                code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(),
+                                            "--apply")
+                self.assertEqual(code, 0, result)
+                self.assertEqual((wt / "app.txt").read_text(), "local\n")
+                self.assertEqual(self.resources(result)["worktree"]["reason"], "worktree_unverified")
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_apply_rechecks_proven_bytes_after_planning(self):
+        mod = load_module()
+        branch = "feat/edited"
+        wt, head = self.merged_worktree(branch, "wt-edited")
+        output = wt / "result.pyc"
+        proof = self.record_output(wt, 'Path("result.pyc").write_bytes(b"123")', "--root", output.name)
+        plan = mod.plan_cleanup(str(self.main_repo), base="development", merged_prs={branch: head},
+                                output_proofs={branch: proof["proof"]}, lsof_runner=lambda: (0, ""))
+        self.assertEqual(plan["worktrees"][0]["action"], "remove_worktree")
+        output.write_bytes(b"456")
+        result = mod.apply_cleanup(str(self.main_repo), plan)
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(output.read_bytes(), b"456")
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_previous_proof_cannot_adopt_a_note_moved_over_an_output(self):
+        branch = "feat/note"
+        wt, head = self.merged_worktree(branch, "wt-note")
+        folder = wt / "__pycache__"
+        folder.mkdir()
+        (folder / "note").write_text("keep")
+        first = self.record_output(wt, 'Path("__pycache__/build").touch()', "--root", "__pycache__")
+        second = self.record_output(wt, 'Path("__pycache__/note").replace("__pycache__/build")',
+                                    "--root", "__pycache__", "--previous", first["proof"])
+        self.assertEqual(second["files"], 0)
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={second['proof']}",
+                                    "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["worktrees"][0]["exceptions"], ["__pycache__/build"])
+        self.assertEqual((folder / "build").read_text(), "keep")
+
+    def test_corrupt_or_unbound_proof_gives_no_ownership_or_retry(self):
+        branch = "feat/receipt"
+        wt, head = self.merged_worktree(branch, "wt-receipt")
+        proof = self.record_output(wt, 'Path("made.pyc").touch()', "--root", "made.pyc")["proof"]
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+        manifest = admin / f"hive-outputs-{proof}.json"
+        self.assertEqual(stat.S_IMODE(manifest.stat().st_mode), 0o600)
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        scope = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof}")
+        code, result = self.cleanup(*scope, "--verify")
+        self.assertEqual(code, 0, result)
+        resources = self.resources(result)
+        self.assertEqual(resources["worktree"]["reason"], "worktree_unverified")
+        code, result = self.resume(scope, resources["remote_branch"])
+        self.assertEqual(code, 1, result)
+        self.assertEqual(self.resources(result)["remote_branch"]["reason"], "worktree_unverified")
+        self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
+        bad = self.run_producer(wt, 'Path("unexpected").touch()', "--root", "made.pyc", "--previous", proof)
+        self.assertNotEqual(bad.returncode, 0, bad.stdout)
+        self.assertFalse((wt / "unexpected").exists())
+        refusal = json.loads(bad.stdout)
+        self.assertEqual((refusal["reason"], refusal["started"]), ("proof_unverified", False))
+        code, _ = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"other={proof}")
+        self.assertEqual(code, 2)
+        self.assertTrue((wt / "made.pyc").exists())
+
+    def test_proof_excludes_prior_and_unexpected_files_and_secrets(self):
+        branch = "feat/mixed"
+        wt, head = self.merged_worktree(branch, "wt-mixed")
+        cache = wt / "node_modules"
+        cache.mkdir()
+        (cache / "prior").write_text("old")
+        proof = self.record_output(wt, """
+Path("node_modules/prior").write_text("new")
+Path("node_modules/owned").write_text("ok")
+Path("node_modules/.env").write_text("PORT=2")
+Path("outside.pyc").write_text("outside")
+""", "--root", "node_modules")
+        self.assertEqual(proof["files"], 1)
+        (cache / "late").write_text("after")
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof['proof']}",
+                                    "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        item = result["worktrees"][0]
+        self.assertEqual(item["action"], "keep")
+        self.assertCountEqual(item["exceptions"], ["node_modules/prior", "node_modules/late", "outside.pyc"])
+        self.assertEqual(item["rescue"], ["node_modules/.env"])
+        self.assertEqual((cache / ".env").read_text(), "PORT=2")
+        self.assertEqual((cache / "owned").read_text(), "ok")
+
+    def test_failed_producer_leaves_its_partial_output_protected(self):
+        branch = "feat/failed"
+        wt, head = self.merged_worktree(branch, "wt-failed")
+        self.record_output(wt, """
+Path("partial.pyc").write_bytes(b"partial")
+print("private producer output")
+raise SystemExit(7)
+""", "--root", "partial.pyc", expected_exit=7)
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual((wt / "partial.pyc").read_bytes(), b"partial")
+
+    def test_producer_never_starts_without_a_verified_idle_tree_and_scoped_output(self):
+        wt, _ = self.merged_worktree("feat/blocked", "wt-blocked")
+        marker = wt / "started.pyc"
+        for root, lsof_exit in ((".", 0), ("../outside", 0), (".git", 0), ("_support", 0), (marker.name, 1)):
+            with self.subTest(root=root, lsof_exit=lsof_exit):
+                (self.fixture_bin / "lsof").write_text(f"#!/bin/sh\nexit {lsof_exit}\n")
+                result = self.run_producer(wt, 'Path("started.pyc").touch()', "--root", root)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(marker.exists())
+                refusal = json.loads(result.stdout)
+                self.assertEqual(refusal["reason"], "worktree_unverified" if lsof_exit else "invalid_output_root")
+                self.assertIs(refusal["started"], False)
+
+    def test_unicode_paths_follow_the_filesystem_without_adopting_a_distinct_note(self):
+        branch = "feat/unicode"
+        wt, _ = self.merged_worktree(branch, "wt-unicode")
+        self.git(wt, "config", "core.precomposeunicode", "true")
+        raw, composed = "cafe\u0301.txt", "caf\u00e9.txt"
+        (wt / raw).write_text("tracked")
+        self.git(wt, "add", "--", raw)
+        self.git(wt, "commit", "-q", "-m", "unicode")
+        head = self.git(wt, "rev-parse", "HEAD")
+        self.git(wt, "push", "-q", "origin", branch)
+        self.git(self.main_repo, "merge", "-q", "--no-edit", branch)
+        self.git(self.main_repo, "push", "-q", "origin", "development")
+        self.assertEqual(self.git(wt, "status", "--porcelain"), "")
+        proof = self.record_output(wt, 'Path("cafe\\u0301").mkdir();Path("cafe\\u0301/item.pyc").touch()',
+                                   "--root", "cafe\u0301")
+        self.assertEqual(proof["files"], 1)
+        scope = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof['proof']}")
+        code, result = self.cleanup(*scope)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["worktrees"][0]["action"], "remove_worktree", result)
+        if not (wt / composed).exists():
+            (self.main_repo / ".git" / "info" / "exclude").write_text("caf*.txt\n")
+            (wt / composed).write_text("private note")
+            code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(result["worktrees"][0]["exceptions"], [composed])
+            self.assertEqual((wt / composed).read_text(), "private note")
+
+    def test_proof_does_not_cover_a_replaced_file_with_identical_bytes(self):
+        branch = "feat/replaced"
+        wt, head = self.merged_worktree(branch, "wt-replaced")
+        first = self.record_output(wt, 'Path("old.pyc").write_text("same")', "--root", "old.pyc")
+        replacement = self.tmp / "replacement"
+        replacement.write_text("same")
+        replacement.replace(wt / "old.pyc")
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={first['proof']}")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["worktrees"][0]["exceptions"], ["old.pyc"])
+
+    def test_private_inventory_lists_every_exception_under_a_cache(self):
+        branch = "feat/inventory"
+        wt, head = self.merged_worktree(branch, "wt-inventory")
+        (wt / "__pycache__").mkdir()
+        paths = [f"__pycache__/private-entry-{i}" for i in range(2010)]
+        for path in paths:
+            (wt / path).touch()
+        report = self.tmp / "inventory.json"
+        result = self.run_summary("--merged-pr", f"{branch}={head}", "--out", str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLessEqual(len((result.stdout + result.stderr).encode()), 8000)
+        self.assertNotIn("private-entry-", result.stdout + result.stderr)
+        self.assertEqual(stat.S_IMODE(report.stat().st_mode), 0o600)
+        item = json.loads(report.read_text())["worktrees"][0]
+        self.assertEqual(item["action"], "keep")
+        self.assertCountEqual(item["exceptions"], paths)
 
     def merged_worktree(self, branch, name):
         wt = self.tmp / name
@@ -934,6 +1507,19 @@ class CleanupBranchesTests(unittest.TestCase):
                                 lsof_runner=lambda: (0, ""))
         return plan, next(item for item in plan["worktrees"] if item["branch"] == branch)
 
+    def test_apply_keeps_a_plugin_link_under_an_ignored_cache(self):
+        branch = "feat/plugin"
+        wt, head = self.merged_worktree(branch, "wt-plugin")
+        (self.main_repo / ".git" / "info" / "exclude").write_text(".symlinks/\n")
+        link = wt / "ios" / ".symlinks" / "plugins" / "camera"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.tmp)
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(link.is_symlink(), result)
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
     def test_ignored_material_is_deleted_rescued_or_listed_by_category(self):
         mod = load_module()
         (self.main_repo / ".git" / "info" / "exclude").write_text(
@@ -943,24 +1529,23 @@ class CleanupBranchesTests(unittest.TestCase):
             "build/\nfifo/\n")
         secrets = self.main_repo / "_support" / "secrets"
 
-        with self.subTest("regenerable outputs are removed with the worktree"):
+        with self.subTest("familiar output names alone do not prove ownership"):
             wt, head = self.merged_worktree("feat/flutter", "wt-flutter")
-            for rel in (".dart_tool/pkg", ".gradle/cache", "storybook-static/index.html",
-                        ".flutter-plugins-dependencies", "android/app/src/main/java/io/GeneratedPluginRegistrant.java",
-                        "android/gradlew", "ios/Pods/Manifest.lock", "ios/Flutter/ephemeral/x",
-                        "ios/Flutter/Generated.xcconfig", "ios/Flutter/flutter_export_environment.sh"):
+            outputs = (".dart_tool/pkg", ".gradle/cache", "storybook-static/index.html",
+                       ".flutter-plugins-dependencies", "android/app/src/main/java/io/GeneratedPluginRegistrant.java",
+                       "android/gradlew", "ios/Pods/Manifest.lock", "ios/Flutter/ephemeral/x",
+                       "ios/Flutter/Generated.xcconfig", "ios/Flutter/flutter_export_environment.sh")
+            for rel in outputs:
                 (wt / rel).parent.mkdir(parents=True, exist_ok=True)
                 (wt / rel).write_text("generated\n")
-            (wt / "ios" / ".symlinks" / "plugins").mkdir(parents=True)
-            (wt / "ios" / ".symlinks" / "plugins" / "camera").symlink_to(self.tmp)
-            plan, item = self.plan_for(mod, "feat/flutter", head)
-            self.assertEqual((item["action"], item.get("rescue", [])), ("remove_worktree", []))
-            self.assertTrue(mod.apply_cleanup(str(self.main_repo), plan)["ok"])
-            self.assertFalse(wt.exists())
+            _, item = self.plan_for(mod, "feat/flutter", head)
+            self.assertEqual(item["action"], "keep")
+            self.assertCountEqual(item["exceptions"], outputs)
 
         with self.subTest("secrets and config are moved to the main checkout's secret folder"):
             wt, head = self.merged_worktree("feat/secrets", "wt-secrets")
             files = {".env": "PORT=9999\n", "apps/api/.env.local": "KEY=a\n", "deploy/build/.env": "B=1\n",
+                     "node_modules/pkg/.env": "PORT=1\n",
                      "_support/secrets/build/token.env": "T=1\n",
                      "_support/secrets/browser-state-ana-local.json": "{}\n", "android/local.properties": "sdk=x\n"}
             for rel, text in files.items():
@@ -973,6 +1558,7 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertTrue(applied["ok"], applied)
             self.assertFalse(wt.exists())
             expected = {"feat-secrets-.env": "PORT=9999\n", "feat-secrets-apps-api-.env.local": "KEY=a\n",
+                        "feat-secrets-node_modules-pkg-.env": "PORT=1\n",
                         "feat-secrets-deploy-build-.env": "B=1\n", "feat-secrets-build-token.env": "T=1\n",
                         "feat-secrets-browser-state-ana-local.json": "{}\n",
                         "feat-secrets-android-local.properties": "sdk=x\n"}
@@ -1001,8 +1587,7 @@ class CleanupBranchesTests(unittest.TestCase):
             (wt / ".env").write_text("SECRET=1\n")
             _, item = self.plan_for(mod, "feat/notes", head)
             self.assertEqual(item["action"], "keep")
-            self.assertIn("a.local", item["reason"])
-            self.assertIn("db/dump.sql", item["reason"])
+            self.assertCountEqual(item["exceptions"], ["a.local", "db/dump.sql"])
             self.assertTrue((wt / ".env").exists())
 
         with self.subTest("a secret name that is not a regular file keeps the worktree"):
@@ -1011,7 +1596,7 @@ class CleanupBranchesTests(unittest.TestCase):
             os.mkfifo(wt / "fifo" / ".env")
             _, item = self.plan_for(mod, "feat/fifo", head)
             self.assertEqual(item["action"], "keep")
-            self.assertIn("fifo/.env", item["reason"])
+            self.assertIn("fifo/.env", item["exceptions"])
 
         with self.subTest("a destination a negated pattern unignores is ignored before the copy"):
             (self.main_repo / ".git" / "info" / "exclude").write_text(
@@ -1023,7 +1608,7 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertEqual((secrets / "feat-negated-.env").read_text(), "NEG=1\n")
             self.assertNotIn("_support", self.git(self.main_repo, "status", "--porcelain", "--untracked-files=all"))
 
-        with self.subTest("linked dependencies go, package samples stay, main links keep the worktree"):
+        with self.subTest("links keep the worktree and package samples need rescue"):
             (self.main_repo / ".git" / "info" / "exclude").write_text("node_modules\nbuild/\napi/\n")
             wt, head = self.merged_worktree("feat/links", "wt-links")
             (wt / "node_modules").symlink_to(self.tmp)
@@ -1034,7 +1619,7 @@ class CleanupBranchesTests(unittest.TestCase):
             _, item = self.plan_for(mod, "feat/links", head)
             self.assertEqual(item["action"], "keep")
             self.assertIn(".env (main checkout link into the worktree)", item["reason"])
-            self.assertNotIn("node_modules", item["reason"])
+            self.assertIn("node_modules", item["exceptions"])
             (self.main_repo / "api").mkdir()
             (self.main_repo / "api" / ".env").write_text("API=1\n")
             _, item = self.plan_for(mod, "feat/links", head)
@@ -1051,12 +1636,14 @@ class CleanupBranchesTests(unittest.TestCase):
             (self.main_repo / "build").symlink_to(self.tmp)
             _, item = self.plan_for(mod, "feat/links", head)
             self.assertEqual(item["action"], "keep")
-            self.assertIn("build/.env", item["reason"])
+            self.assertIn("build/.env", item["exceptions"])
             (self.main_repo / "build").unlink()
             _, item = self.plan_for(mod, "feat/links", head)
-            self.assertEqual((item["action"], item["rescue"]), ("remove_worktree", ["build/.env"]))
+            self.assertEqual(item["action"], "remove_worktree")
+            expected_rescue = ["build/.env", "node_modules/pkg/.env.example"]
+            self.assertCountEqual(item["rescue"], expected_rescue)
             self.assertIsNone(mod.main_secret_link_into(None, str(wt)))
-            self.assertEqual(mod.inspect_worktree_cleanliness(None, str(wt))[2], ["build/.env"])
+            self.assertCountEqual(mod.inspect_worktree_cleanliness(None, str(wt))[2], expected_rescue)
 
         with self.subTest("the secret folder is ignored before the first rescue"):
             (self.main_repo / ".git" / "info" / "exclude").write_text("")
@@ -1083,7 +1670,7 @@ class CleanupBranchesTests(unittest.TestCase):
         )
         wt_item = next(item for item in plan_diff["worktrees"] if item["branch"] == "feat/diff-env")
         self.assertEqual(wt_item["action"], "keep")
-        self.assertIn("notes.local", wt_item["reason"])
+        self.assertIn("notes.local", wt_item["exceptions"])
 
         # No unique ignored material, but lsof fails (cannot be checked) -> must keep
         (wt / "notes.local").unlink()
