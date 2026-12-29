@@ -451,6 +451,19 @@ func TestAuditCriteria(t *testing.T) {
 	const reply = "analysis_reply_block"
 	const wait = "unbounded_background_wait"
 	const idle = "idle_turn_with_child_running"
+	const cxMeta = `{"type":"session_meta","payload":{"id":"parent","cwd":"project","source":"cli"}}`
+	const cxStart = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`
+	const cxSpawn = `{"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","call_id":"c"}}`
+	const cxLaunched = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"c","kind":"started","agent_thread_id":"agent1"}}}`
+	const cxFollow = `{"type":"response_item","payload":{"type":"function_call","name":"followup_task","call_id":"f"}}`
+	const cxResumed = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"f","kind":"interacted","agent_thread_id":"agent1"}}}`
+	const cxNote = `{"type":"response_item","payload":{"type":"function_call","name":"send_message","call_id":"n"}}`
+	const cxNotified = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"n","kind":"interacted","agent_thread_id":"agent1"}}}`
+	const cxDone = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"result","kind":"completed","agent_thread_id":"agent1"}}}`
+	const cxFinal = `{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Close ·"}]}}`
+	const cxEnd = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}`
+	const cxNext = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"t2","turn_attribution":{"turn_trigger":"user"}}}`
+	const cxAbort = `{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}`
 	const cards = "card_option_format"
 	const planRoute = "plan_without_build_route"
 	const scopeRoute = "route_scope_line"
@@ -1526,6 +1539,42 @@ wait`)},
 			idleResult("g1", "Async agent launched successfully."),
 			idleText("m3", "The review is running."),
 		), `"isSidechain": false`, `"isSidechain": true`)},
+		{name: "idle turn codex late result before user return", host: "codex", criterion: idle, want: "review", evidence: []string{":6 ", "line 4", "line 7", "user at line 8"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxDone, cxNext,
+		)},
+		{name: "idle turn codex same thread receives new work", host: "codex", criterion: idle, want: "review", evidence: []string{":9 ", "line 7", "line 11", "user at line 10"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxDone, cxFollow, cxResumed, cxFinal, cxEnd, cxNext, cxDone,
+		)},
+		{name: "idle turn codex notification between answer and end", host: "codex", criterion: idle, want: "pass", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxDone, cxEnd,
+		)},
+		{name: "idle turn codex send message to idle agent", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxNote, cxNotified, cxFinal, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex incomplete turn", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxDone,
+		)},
+		{name: "idle turn codex cancelled parent", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxAbort, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex missing result", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxNext,
+		)},
+		{name: "idle turn codex another child completed", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, strings.Replace(cxDone, "agent1", "agent2", 1),
+		)},
+		{name: "idle turn codex activity without matching call", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxFollow, cxLaunched, cxFinal, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex only commentary", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, strings.Replace(cxFinal, "final_answer", "commentary", 1), cxEnd, cxDone,
+		)},
+		{name: "idle turn codex child transcript", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			strings.Replace(cxMeta, `"cli"`, `{"subagent":"review"}`, 1), cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex untrusted trigger", host: "codex", criterion: idle, want: "review", evidence: []string{":6 ", "line 7", "line 8"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxDone, strings.Replace(cxNext, "user", "Which delivery", 1),
+		)},
 		{name: "idle turn codex is not observed", host: "codex", criterion: idle, want: "not_observed", transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000e2", "cwd": "project", "source": "cli"}}
 {"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
