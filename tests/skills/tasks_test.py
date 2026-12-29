@@ -420,10 +420,12 @@ class TasksScriptTest(unittest.TestCase):
 
     def test_blocked_by_traces_only_holds_and_never_opens_the_start_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
-            plan = self.folder(tmp, self.running_plan().replace("unanswered", "approved (G3 A)").replace("In build", "Draft"))
+            draft = self.running_plan().replace("unanswered", "approved (G3 A)").replace("In build", "Draft (phase 1)")
+            plan = self.folder(tmp, draft)
             started = self.run_tasks(plan, "status-set", "In build")
             self.assertEqual(started.returncode, 0, started.stderr)
-            plan.write_text(self.running_plan(), encoding="utf-8")
+            self.assertIn("| Status | In build (phase 1) |", self.text(plan))
+            plan.write_text(self.text(plan).replace("approved (G3 A)", "unanswered"), encoding="utf-8")
             before = plan.read_bytes()
             for blockers, expected in ((["T2"], ["T2", "T3", "T4"]), (["T1", "T2"], ["T1", "T2", "T3", "T4"])):
                 result = self.run_tasks(plan, "blocked-by", *blockers)
@@ -441,6 +443,7 @@ class TasksScriptTest(unittest.TestCase):
             ("In build", "Draft", "T2"),
             ("In build", "In build |\n| Status | Draft", "T2"),
             ("In build", "Completed", "T2"),
+            ("In build", "In building", "T2"),
             ("In build", "In build", "T99"),
             ("### T3", "### T2", "T2"),
             ("### T3", "### Missing", "T2"),

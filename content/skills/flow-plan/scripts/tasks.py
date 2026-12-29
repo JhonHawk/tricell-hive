@@ -176,7 +176,7 @@ def dependency_order(dependencies, kind):
 def blocked_tasks(lines, blockers):
     header = lines[:next((i for i, s in enumerate(lines) if LEVEL2.match(s)), len(lines))]
     statuses = [match[2] for line in header if (match := STATUS_ROW.match(line))]
-    require(len(statuses) == 1 and re.match(r"^In build(?:$|\s+·\s+)", statuses[0]),
+    require(len(statuses) == 1 and re.match(r"^In build\b", statuses[0]),
             "blocked-by needs one In build status; it cannot start a build")
     dependencies = {}
     tasks = parse_tasks(lines)

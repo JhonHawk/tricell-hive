@@ -54,6 +54,7 @@ var homePhrases = []homePhrase{
 	{"An agent decision or log is not a grant", "content/skills/hive-core/delegation/unattended-effects.md"},
 	{"A new decision holds only the work it affects and its dependents", "content/skills/hive-core/build/background-wait.md"},
 	{"A recorded status alone proves neither entry nor authority", "content/skills/hive-core/plan/checkpoint/resume.md"},
+	{"Keep a pending decision in plan progress while an E2E execution record is open", "content/skills/hive-core/plan/checkpoint/resume.md"},
 	{"Keep control until you process the result or verify a return path", "content/skills/hive-core/build/background-wait.md"},
 	{"is allowed when it is reversible or made reversible first and disrupts no other component", "content/skills/hive-core/delegation/unattended-effects.md"},
 	{"Draw two or three examples only for a screen the user names", "content/skills/hive-core/ui/design-stage.md"},
