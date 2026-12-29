@@ -55,7 +55,7 @@ Start from the requested result, the target, what the user authorized and where 
 - Answer a question directly when the evidence is at hand. Investigate with [Hive mode](skill:hive-mode/SKILL.md) when evidence goes beyond one bounded lookup (one search and at most three file or source reads), for a reported failure without a fix request, ticket assessment, status or backlog. The lookup count never requires Plan or authorizes an edit.
 - For work, including a direct command, follow [entry](skill:hive-core/plan/proportionality.md#entry). For a scope, risk, resource or target change, or before proposing a ticket, follow [scope changes](skill:hive-core/plan/scope-changes.md). A risky change affects a contract, stored data or a migration, security or permissions, money, concurrency or a dependency.
 - Before reading or asking for project settings, use [project settings](skill:hive-core/plan/project-settings.md). When an approach uses an external system, follow [external facts](skill:hive-core/plan/external-facts.md), including its technical contract and limits on reading terms.
-- A large read returns a whole document or more than 100 lines. A filtered read, such as a section or a search with few matches, does not.
+- When a rule costs this work more than it protects, a Hive rule in any project included, keep following it and propose its change as [rules that get in the way](skill:hive-core/messages/reasons-and-blockers.md#rules-that-get-in-the-way) sets.
 
 ## Rule leaves
 

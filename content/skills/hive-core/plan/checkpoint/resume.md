@@ -39,6 +39,6 @@ After a compaction during work, before you reply or end the turn, read in this o
 3. the [current instructions](#current-instructions);
 4. persistent memory, through the memory's read tools, such as `mem_context`.
 
-For a relevant repository run `git status` once. Reread code only before editing it. Reconcile the checkpoint as above before its next step.
+For a relevant repository run `git status` once. Reread code only before editing it. Reconcile the checkpoint as above before its next step. Record the compaction as an evidence line, `compaction <n>`, so a delivery can count them.
 
 A restriction in a compaction summary that names no source may be your own earlier inference: keep obeying it, but before it is the only reason to stop work or ask a question, look for its source in the checkpoint, the history and the rule it seems to apply, and follow that rule's own terms.
