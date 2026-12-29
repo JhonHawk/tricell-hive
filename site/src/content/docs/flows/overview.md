@@ -40,7 +40,7 @@ When you ask for something that would change work already open, the agent first 
 | Create design | A reviewed example before the agent repeats a new layout | Approve or correct it, then decide only what remains open. The approved parts guide Plan or Build. |
 | Plan | Decision rounds and plan revisions | The plan is revised; a change of intent becomes a new change |
 | Build | Task by task toward a built candidate, with first-render questions for uncovered design choices or conflicting behavior; with an approved route, step by step until its end point | Returns to Plan if the changed scope requires it |
-| Verify | One round of fixes after your validation and the reviews | A correction can stay in Verify. Added work returns to Build or Plan according to the revised scope |
+| Verify | Reviews and one round of checked fixes before any final approval | A correction can stay in Verify. Added work returns to Build or Plan according to the revised scope |
 | Close | None | A footer reply can send findings to Build. Added tasks follow the same planning conditions. A new outcome gets separate work |
 | Deploy | Environment by environment | A defect goes back to Build, then the run starts again with the fix; a ticket integrated later waits for the next run |
 
