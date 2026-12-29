@@ -37,7 +37,17 @@ class RunCheckTest(unittest.TestCase):
             capture_output=True,
             timeout=timeout,
             cwd=self.dir,
+            env={**os.environ, "TMPDIR": str(self.dir)},
         )
+
+    def observe(self, *args):
+        result = subprocess.run(
+            [sys.executable, "-B", "-I", SCRIPT.with_name("observe.py"), *args],
+            capture_output=True, text=True, timeout=10, cwd=self.dir,
+            env={**os.environ, "TMPDIR": str(self.dir)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
 
     def test_success_prints_the_log_path_first_and_keeps_the_output(self):
         result = self.run_check("--", "sh", "-c", "echo one; echo two")
@@ -50,6 +60,33 @@ class RunCheckTest(unittest.TestCase):
     def test_failure_returns_the_command_status(self):
         result = self.run_check("--", "sh", "-c", "echo broken; exit 3")
         self.assertEqual(result.returncode, 3)
+
+    def test_missing_observation_group_refuses_the_check_without_echoing_arguments(self):
+        marker = self.dir / "ran"
+        result = self.run_check("--observe", str(self.dir / "missing"), "private-owner", "build", "local", "first",
+                                "--", "touch", str(marker))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertTrue(result.stderr)
+        self.assertNotIn(b"private-owner", result.stderr)
+        self.assertNotIn(b"cannot load observe.py", result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_observation_records_the_exit_and_rejects_a_repeated_attempt_before_launch(self):
+        group = self.observe("init", "owner")
+        options = ("--observe", group, "owner", "build", "local", "first")
+        result = self.run_check(*options, "--", "sh", "-c", "echo broken; exit 7")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(result.stdout.decode().splitlines(), [f"log: {self.log}", "broken"])
+        self.log = self.dir / "repeat.log"
+        marker = self.dir / "ran"
+        repeat = self.run_check(*options, "--fresh", "--", "touch", str(marker))
+        self.assertEqual(repeat.returncode, 2, repeat.stderr)
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.log.exists())
+        attempt, = json.loads(self.observe("status", group, "owner"))["attempts"]
+        self.assertEqual((attempt["job"], attempt["target"], attempt["attempt"]), ("build", "local", "first"))
+        self.assertEqual((attempt["source"], attempt["state"], attempt["code"]), ("local", "failure", 7))
 
     def test_log_holds_only_the_command_output(self):
         script = "i=1; while [ $i -le 1000 ]; do echo line$i; i=$((i+1)); done; exit 1"
@@ -126,21 +163,38 @@ class RunCheckTest(unittest.TestCase):
         self.assertEqual(target.read_text(), "keep\n")
 
     def test_term_to_the_helper_stops_the_command_group(self):
+        self.terminate_running_check()
+
+    def test_term_to_the_observed_producer_still_stops_the_command_group(self):
+        group = self.observe("init", "owner")
+        self.terminate_running_check("--observe", group, "owner", "build", "local", "first")
+        attempt, = json.loads(self.observe("status", group, "owner"))["attempts"]
+        self.assertEqual(attempt["code"], 128 + signal.SIGTERM)
+
+    def terminate_running_check(self, *options):
         pidfile = self.dir / "pid"
         proc = subprocess.Popen(
-            [sys.executable, "-I", str(SCRIPT), "--log", str(self.log), "--", "sh", "-c", f"echo $$ > {pidfile}; sleep 60"],
+            [sys.executable, "-I", str(SCRIPT), *options, "--log", str(self.log), "--", "sh", "-c",
+             'echo $$ > "$1"; sleep 60', "sh", str(pidfile)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             cwd=self.dir,
+            env={**os.environ, "TMPDIR": str(self.dir)},
         )
-        deadline = time.monotonic() + 10
-        while not (pidfile.exists() and pidfile.read_text().strip()):
-            self.assertLess(time.monotonic(), deadline, "command never started")
-            time.sleep(0.05)
-        pid = int(pidfile.read_text())
-        proc.send_signal(signal.SIGTERM)
-        proc.communicate(timeout=30)
-        self.assertNotEqual(proc.returncode, 0)
+        try:
+            deadline = time.monotonic() + 10
+            while not (pidfile.exists() and pidfile.read_text().strip()):
+                self.assertIsNone(proc.poll(), "helper exited before the command started")
+                self.assertLess(time.monotonic(), deadline, "command never started")
+                time.sleep(0.05)
+            pid = int(pidfile.read_text())
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 128 + signal.SIGTERM)
         deadline = time.monotonic() + 5
         while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
