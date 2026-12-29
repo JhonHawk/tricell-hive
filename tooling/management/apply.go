@@ -510,7 +510,7 @@ func (e Engine) commitTransaction(p Plan, j *journal, state State, next *State, 
 			return fmt.Errorf("concurrent change: %s", en.Change.Target.Path)
 		}
 		// Resolve again to catch newly introduced overrides/imports before each write.
-		if err = validatePlan(p, state); err != nil {
+		if _, err = validateResolution(p, state); err != nil {
 			return err
 		}
 		if err = writeEntry(en, cur, en.After, e.fail); err != nil {
