@@ -12,6 +12,12 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Say when a rule costs the work more than it protects, with its cost and a
+  proposed change, and keep following it until the user decides. Skip a check
+  over ten minutes that could not find a failure of the change, unless a rule
+  requires it: that one runs without a question from Build on. After three or
+  more compactions, a delivery offers a new session for the next work.
+
 - Review one representative design before repeating a new layout in Figma.
   Wait for approval and reuse it only for the parts and revision shown.
 - Show captures inline or as local files. Use the viewer on request, when

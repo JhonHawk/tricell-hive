@@ -79,6 +79,7 @@ Which of Hive's rules a mechanism enforces, and which still rest on prose. A rul
 | A reason states its effect, not the instruction that requires it | `content/skills/hive-core/messages/reasons-and-blockers.md` | `tests/pilot/session_audit.go` (`skill_named_as_reason`, flags for review only) | detects | judgment |
 | Ask only for a choice that is the user's: take and list the rest, ask only what criteria a–f send | `content/skills/hive-core/messages/questions.md` «What to ask» | none | — | judgment |
 | On an approved route, stop for the user only for a reason of «When to stop», name it in the question, and add no approval of the work's own | `content/skills/hive-core/build/background-wait.md` | `tests/pilot/session_audit_assessment.go` (`after_build_start`, a count of the gate answers that fails no session) | detects | judgment |
+| A rule that costs the work more than it protects is followed and named in the report with its cost and a proposed change | `content/skills/hive-core/messages/reasons-and-blockers.md` «Rules that get in the way» | none | — | judgment |
 
 ## Session-end phrases of the session audit
 
