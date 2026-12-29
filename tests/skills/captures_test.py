@@ -127,23 +127,26 @@ class CapturesTest(unittest.TestCase):
         protected += [failed, current]
         unknown = self.album / "unmanaged.png"
         unknown.write_bytes(png(11))
-        self.invoke("prune", "--apply", error=True)
-        self.invoke("prune", "--integrated", "--apply", error=True)
-        self.invoke("prune", "--requested-close", "--apply", error=True)
-        self.invoke("prune")
+        preview = self.invoke("prune", "--full")
+        self.assertEqual(preview["ids"], [draft["id"]])
+        flags = ("--apply", "--requested-close", "--integrated", "--references-checked")
+        for missing in flags[1:]:
+            self.invoke("prune", "--snapshot", preview["snapshot"],
+                        *(flag for flag in flags if flag != missing), error=True)
         self.assertTrue(self.original(draft).exists())
         for expected in (1, 0):
-            result = self.invoke("prune", "--requested-close", "--integrated",
-                                 "--references-checked", "--apply")
+            result = self.prune()
             self.assertEqual(result["removed"], expected)
         self.assertFalse(self.original(draft).exists())
         self.assertEqual(unknown.read_bytes(), png(11))
         for receipt in protected:
             self.assertTrue(self.original(receipt).exists())
 
-    def prune(self, **options):
-        return self.invoke("prune", "--requested-close", "--integrated",
-                           "--references-checked", "--apply", **options)
+    def prune(self, snapshot=None, **options):
+        if not snapshot:
+            snapshot = self.invoke("prune", **options)["snapshot"]
+        return self.invoke("prune", "--requested-close", "--integrated", "--references-checked",
+                           "--apply", "--snapshot", snapshot, **options)
 
     def test_failure_without_an_image_and_replay_preserve_pending_references(self):
         self.assertEqual(self.invoke("status", "--key", KEY)["id"], "none")
@@ -183,15 +186,16 @@ class CapturesTest(unittest.TestCase):
     def test_prune_rejects_changed_equal_length_and_linked_originals(self):
         draft = self.original(self.record(1, "v1"))
         self.record(2, "v2", self.invoke("status", "--key", KEY)["id"])
+        snapshot = self.invoke("prune")["snapshot"]
         self.assertEqual(len(png(1)), len(png(3)))
         draft.chmod(0o600)
         draft.write_bytes(png(3))
-        self.prune(error=True)
+        self.prune(snapshot, error=True)
         self.assertEqual(draft.read_bytes(), png(3))
         draft.unlink()
         self.source.write_bytes(png(1))
         draft.symlink_to(self.source)
-        self.prune(error=True)
+        self.prune(snapshot, error=True)
         self.assertTrue(draft.is_symlink())
         self.assertEqual(self.source.read_bytes(), png(1))
 
@@ -223,7 +227,7 @@ class CapturesTest(unittest.TestCase):
         interrupt = """
 import os, runpy, sys
 def stop(event, args):
-    if event == 'os.rename' and str(args[1]).endswith('filters-empty-web-1440-light.png'):
+    if event in ('os.rename', 'os.link') and str(args[1]).endswith('filters-empty-web-1440-light.png'):
         os._exit(97)
 sys.addaudithook(stop)
 sys.argv = sys.argv[1:]
@@ -242,10 +246,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         first = self.record(1, "v1")
         self.record(2, "v2", first["id"])
         index = self.album / ".index.json"
+        snapshot = self.invoke("prune")["snapshot"]
         data = index.read_text()
         for invalid in (data[:20], '{"base": "wrong",' + data[1:], data.replace('"v1"', '"v9"')):
             index.write_text(invalid)
-            self.prune(error=True)
+            self.prune(snapshot, error=True)
             self.assertEqual(self.original(first).read_bytes(), png(1))
 
     def test_status_remains_bounded_for_many_variants(self):
@@ -270,7 +275,8 @@ sys.addaudithook(stop)
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 """
-        command = self.command("prune", "--apply", "--requested-close", "--integrated", "--references-checked")
+        command = self.command("prune", "--apply", "--requested-close", "--integrated", "--references-checked",
+                               "--snapshot", self.invoke("prune")["snapshot"])
         stopped = subprocess.run([*command[:2], "-c", interrupt, *command[2:]], cwd=self.root,
                                  capture_output=True, timeout=10)
         self.assertEqual(stopped.returncode, 98, stopped.stderr)
@@ -289,6 +295,139 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.record(2, "v2", first["id"], error=True)
         self.assertEqual(path.read_bytes(), png(1))
 
+    def test_prune_needs_the_same_reviewed_inventory_even_for_the_same_count(self):
+        a = self.record(1, "v1")
+        b = self.record(2, "v2", a["id"])
+        preview = self.invoke("prune")
+        self.assertEqual(preview["eligible"], 1)
+        self.invoke("protect", "--id", a["id"], "--reason", "pending")
+        self.record(3, "v3", b["id"])
+        self.assertEqual(self.invoke("prune")["eligible"], 1)
+        flags = ("--apply", "--requested-close", "--integrated", "--references-checked")
+        self.invoke("prune", *flags, "--snapshot", preview["snapshot"], error=True)
+        self.invoke("prune", *flags, error=True)
+        self.assertTrue(self.original(a).exists() and self.original(b).exists())
+        self.assertEqual(self.prune()["removed"], 1)
+        self.assertTrue(self.original(a).exists())
+        self.assertFalse(self.original(b).exists())
+
+    def test_pending_variant_defers_removal_for_the_whole_unit(self):
+        a = self.record(1, "v1")
+        self.record(2, "v2", a["id"])
+        failed = self.record(3, "v2", role="failure", key="mobile")
+        self.assertEqual(self.prune()["removed"], 0)
+        self.assertEqual(self.original(a).read_bytes(), png(1))
+        self.record(4, "v3", failed["id"], key="mobile")
+        self.assertEqual(self.prune()["removed"], 1)
+
+    def test_changed_during_removal_is_preserved(self):
+        inject = """
+import os, runpy, sys
+victim, swap = sys.argv[1:3]
+def change(event, args):
+    if event in ("os.remove", "os.rename", "os.link") and os.path.exists(swap):
+        paths = args[:1] if event == "os.remove" else args[:2]
+        if victim in map(str, paths) and str(args[0]) != swap:
+            os.replace(swap, victim)
+sys.addaudithook(change)
+sys.argv = sys.argv[3:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        for action in ("current", "failure", "prune"):
+            with self.subTest(action=action):
+                item = self.record(1, "v1", unit=action)
+                root = self.album.parent / action
+                if action == "prune":
+                    self.record(2, "v2", item["id"], unit=action)
+                    target = self.original(item)
+                    preview = self.invoke("prune", unit=action)
+                    command = self.command("prune", "--apply", "--requested-close", "--integrated",
+                                           "--references-checked", "--snapshot", preview["snapshot"], unit=action)
+                else:
+                    target = root / "current" / (KEY + ".png")
+                    self.source.write_bytes(png(2))
+                    command = self.command("record", "--role", action, "--revision", "v2", "--key", KEY,
+                                           "--previous", item["id"], "--source", self.source, unit=action)
+                replacement = self.root / "foreign"
+                replacement.write_bytes(png(33))
+                replacement.chmod(0o600)
+                result = subprocess.run([*command[:2], "-c", inject, str(target), str(replacement),
+                                         *command[2:]], cwd=self.root, capture_output=True, timeout=10)
+                self.assertFalse(replacement.exists())
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(target.read_bytes(), png(33))
+                if action == "prune":
+                    self.invoke("prune", unit=action, error=True)
+                else:
+                    self.invoke("status", "--key", KEY, unit=action, error=True)
+                self.assertEqual(target.read_bytes(), png(33))
+
+    def test_incomplete_image_data_cannot_supersede_valid_evidence(self):
+        first = self.record(1, "v1")
+        for data in (b"broken", zlib.compress(b""), zlib.compress(b"\x00\x01"),
+                     zlib.compress(b"\x05\x01\x02\x03"), zlib.compress(b"\0" * 1000000),
+                     zlib.compress(b"\x00\x01\x02\x03") + b"tail"):
+            with self.subTest(size=len(data)):
+                chunk = b"IDAT" + data
+                self.source.write_bytes(png(1)[:33] + struct.pack(">I", len(data)) + chunk
+                                        + struct.pack(">I", zlib.crc32(chunk)) + png(1)[-12:])
+                self.invoke("record", "--key", KEY, "--role", "current", "--revision", "v2",
+                            "--previous", first["id"], "--source", self.source, error=True)
+        self.assertEqual(self.pair("v1")["after_id"], first["id"])
+
+    def test_prune_interrupted_after_isolation_restores_the_unremoved_original(self):
+        first = self.record(1, "v1")
+        self.record(2, "v2", first["id"])
+        command = self.command("prune", "--apply", "--requested-close", "--integrated",
+                               "--references-checked", "--snapshot", self.invoke("prune")["snapshot"])
+        interrupt = """
+import os, runpy, sys
+def stop(event, args):
+    if event == "os.remove":
+        os._exit(95)
+sys.addaudithook(stop)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        result = subprocess.run([*command[:2], "-c", interrupt, *command[2:]], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 95)
+        self.assertEqual(self.invoke("status")["superseded"], 1)
+        self.assertEqual(self.original(first).read_bytes(), png(1))
+        self.assertEqual(self.prune()["removed"], 1)
+
+    def test_interruption_after_linking_a_new_view_can_resume(self):
+        self.source.write_bytes(png(2))
+        command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
+                               "--previous", "none", "--source", self.source)
+        interrupt = """
+import os, runpy, sys
+def stop(event, args):
+    if event == "os.remove" and ".view-" in str(args[0]):
+        os._exit(94)
+sys.addaudithook(stop)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        result = subprocess.run([*command[:2], "-c", interrupt, *command[2:]], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 94)
+        original = self.work / self.pair("v2")["after"]
+        self.assertEqual(original.read_bytes(), png(2))
+        self.assertEqual((self.album / "current" / (KEY + ".png")).stat().st_nlink, 1)
+        self.assertEqual(self.invoke("status")["current"], 1)
+
+    def test_multichunk_capture_crosses_decompression_blocks(self):
+        def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        header = struct.pack(">IIBBBBB", 1537, 320, 8, 6, 0, 0, 0)
+        pixels = zlib.compress((b"\x04" + b"\x00\x40\x80\xff" * 1537) * 320)
+        encoded = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels[:50])
+                   + chunk(b"IDAT", pixels[50:]) + chunk(b"IEND", b""))
+        self.source.write_bytes(encoded)
+        receipt = self.invoke("record", "--role", "current", "--key", KEY, "--revision", "v1",
+                              "--previous", "none", "--source", self.source)
+        self.assertEqual(self.original(receipt).read_bytes(), encoded)
+
     def test_invalid_source_cannot_be_promoted(self):
         self.source.write_bytes(png(1)[:16] + png(1)[-12:])
         args = ("record", "--key", KEY, "--role", "current", "--revision", "v1",
@@ -303,15 +442,16 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_no_prune_without_a_verified_replacement_and_registered_unit(self):
         self.invoke("prune", error=True)
-        self.prune(error=True)
+        self.prune("0" * 64, error=True)
         self.assertFalse(self.album.parent.exists())
         first = self.record(1, "v1")
         failed = self.record(2, "v2", first["id"], role="failure")
         self.assertEqual(self.prune()["removed"], 0)
         self.assertEqual(self.original(first).read_bytes(), png(1))
         last = self.record(3, "v3", failed["id"])
+        snapshot = self.invoke("prune")["snapshot"]
         self.original(last).unlink()
-        self.prune(error=True)
+        self.prune(snapshot, error=True)
         self.assertEqual(self.original(first).read_bytes(), png(1))
 
     def test_failure_does_not_make_previous_success_disposable(self):
@@ -352,10 +492,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         draft = self.record(1, "v1")
         self.record(2, "v2", draft["id"])
         current = self.album / "current" / f"{KEY}.png"
+        snapshot = self.invoke("prune")["snapshot"]
         current.write_bytes(png(3))
         self.invoke("status", "--key", KEY, error=True)
         self.pair("v2", error=True)
-        self.prune(error=True)
+        self.prune(snapshot, error=True)
         self.assertEqual(self.original(draft).read_bytes(), png(1))
         self.assertEqual(current.read_bytes(), png(3))
 
@@ -365,9 +506,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
         draft = self.record(1, "v1")
         self.record(2, "v2", draft["id"])
+        snapshot = self.invoke("prune")["snapshot"]
         copied = self.album.parent / "copied"
         shutil.copytree(self.album, copied)
-        self.prune(unit="copied", error=True)
+        self.prune(snapshot, unit="copied", error=True)
         os.link(self.original(draft), self.root / "saved.png")
-        self.prune(error=True)
+        self.prune(snapshot, error=True)
         self.assertEqual(self.original(draft).read_bytes(), png(1))

@@ -20,7 +20,7 @@ For a visual PR with authorized attachments show one comparison after the accept
 | <primary variant> | ![Before](<before-path>) | ![After](<after-path>) |
 ```
 
-For a new screen with a missing original, write `New screen` in the first cell. For a removed view use only its verified base receipt and write `Removed view` in the second cell. Explain any other missing side. Note different test data under the row. If the base, variant or final revision cannot be confirmed, use text and report the gap. Do not substitute a prior iteration or another PR's image. On correction update the same row, keeping a confirmed URL for an unchanged side. Preserve published history outside this PR.
+For a new screen with a missing original, write `New screen` under `Before`. For a removed view use only its verified base receipt and write `Removed view` under `After`. Explain any other missing side. Note different test data under the row. If the base, variant or final revision cannot be confirmed, use text and report the gap. Do not substitute a prior iteration or another PR's image. On correction update the same row, keeping a confirmed URL for an unchanged side. Preserve published history outside this PR.
 
 Before each authorized creation or edit, [protect the inputs](../../hive-core/ui/walkthrough.md#record-a-revision) and record the [attempt](../../hive-core/plan/checkpoint/resume.md#attempts-and-resumption) with the repository, branch pair or PR number and each capture's ID, file and position.
 

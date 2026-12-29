@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import sys
 import uuid
 import zlib
@@ -58,23 +59,74 @@ def read(path, *, source=False):
 
 
 def check_png(data):
-    message = "Use a complete PNG capture."
+    message = "Use a complete non-interlaced gray or RGB PNG, up to 128 MiB decoded."
     require(data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), message)
+    width, height, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", data[16:29])
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color)
+    require(channels and width and height and depth in (8, 16)
+            and not (compression or filtering or interlace), message)
+    stride = 1 + width * channels * (depth // 8)
+    remaining = stride * height
+    require(remaining <= 128 * 1024 * 1024, message)
+    stream = zlib.decompressobj()
     offset = 8
-    pixels = False
+    ended = started = palette = False
     while offset + 12 <= len(data):
         size = int.from_bytes(data[offset:offset + 4], "big")
         kind = data[offset + 4:offset + 8]
         end = offset + 8 + size
-        require(end + 4 <= len(data) and zlib.crc32(memoryview(data)[offset + 4:end])
-                == int.from_bytes(data[end:end + 4], "big"), message)
-        offset = end + 4
-        if kind == b"IDAT" and size:
-            pixels = True
-        if kind == b"IEND":
-            require(size == 0 and pixels and offset == len(data), message)
+        payload = memoryview(data)[offset + 8:end]
+        require(end + 4 <= len(data) and re.fullmatch(rb"[a-zA-Z]{2}[A-Z][a-zA-Z]", kind)
+                and zlib.crc32(memoryview(data)[offset + 4:end]) == int.from_bytes(data[end:end + 4], "big"),
+                message)
+        if kind == b"IDAT":
+            require(not ended, message)
+            started = True
+            for start in range(0, size, 65536):
+                part = payload[start:start + 65536]
+                while part:
+                    pixels = stream.decompress(part, min(remaining + 1, 1 << 20))
+                    require(not stream.unused_data and len(pixels) <= remaining
+                            and all(n <= 4 for n in pixels[remaining % stride::stride]), message)
+                    remaining -= len(pixels)
+                    part = stream.unconsumed_tail
+        elif kind == b"IEND":
+            require(size == 0 and stream.eof and not remaining and end + 4 == len(data), message)
             return
+        elif kind == b"PLTE":
+            require(not palette and not started and color in (2, 6) and 0 < size <= 768 and size % 3 == 0, message)
+            palette = True
+        else:
+            require(offset == 8 or kind[0] & 32, message)
+            ended = started
+        offset = end + 4
     raise Conflict(message)
+
+
+def place(source, target):
+    if not os.path.lexists(target):
+        os.link(source, target, follow_symlinks=False)
+    info = source.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and os.path.samestat(info, target.lstat()),
+            "A file appeared at the destination. Preserve both files and reconcile the receipt.")
+    source.unlink()
+
+
+def withdraw(path, slot, inode, digest):
+    if not os.path.lexists(slot):
+        slot.parent.mkdir(mode=0o700, exist_ok=True)
+        directory(slot.parent)
+        path.rename(slot)
+    try:
+        data, actual = read(slot)
+        require(actual == inode and sha256(data).hexdigest() == digest)
+    except (Conflict, OSError):
+        if not os.path.lexists(path) and stat.S_ISREG(slot.lstat().st_mode):
+            place(slot, path)
+        raise Conflict("A file changed during removal. Preserve the unit and inspect any .hold folder.")
+    require(not os.path.lexists(path), "Another file was written. Keep it and inspect the .hold folder.")
+    slot.unlink()
+    slot.parent.rmdir()
 
 
 def create(path, data):
@@ -140,8 +192,8 @@ class Album:
                     "An unregistered folder already exists. Choose a new unit.")
             self.save()
         data = json.loads(read(self.index)[0], object_pairs_hook=unique)
-        checksum = data.pop("checksum")
-        require(checksum == sha256(encode(data)).hexdigest())
+        self.checksum = data.pop("checksum")
+        require(self.checksum == sha256(encode(data)).hexdigest())
         rows = data.pop("entries")
         self.retiring = data.pop("retiring")
         self.publishing = data.pop("publishing")
@@ -157,6 +209,13 @@ class Album:
         if self.retiring is not None:
             item = self.entries[self.retiring]
             require(self.publishing is None and self.eligible(item) and not item.removed)
+            parked = self.parked(item)
+            if os.path.lexists(parked):
+                directory(parked.parent)
+                require(parked.lstat().st_ino == item.inode)
+                place(parked, self.original(item))
+                parked.parent.rmdir()
+                self.verified(item)
             item.removed = not os.path.lexists(self.original(item))
             self.retiring = None
             self.save()
@@ -168,7 +227,7 @@ class Album:
     def save(self):
         data = dict(self.owner, entries=[asdict(i) for i in self.entries.values()], publishing=self.publishing,
                     retiring=self.retiring)
-        data["checksum"] = sha256(encode(data)).hexdigest()
+        self.checksum = data["checksum"] = sha256(encode(data)).hexdigest()
         temporary = self.root / (".stage-" + uuid.uuid4().hex)
         create(temporary, encode(data))
         temporary.replace(self.index)
@@ -225,20 +284,26 @@ class Album:
 
     def publish(self, item):
         path = self.view(item)
-        if item.role == "failure":
-            if item.digest:
-                self.verified(item)
-            if self.check_view(item):
-                path.unlink()
-        else:
+        pending = self.root / (".view-" + item.id)
+        parked = self.root / (".hold-" + item.id) / "display"
+        if item.digest:
             self.verified(item)
-            pending = self.root / (".view-" + item.id)
-            staged = os.path.lexists(pending)
-            data, inode = read(pending if staged else path)
-            require(inode == item.view_inode and sha256(data).hexdigest() == item.digest)
+        staged = os.path.lexists(pending)
+        if staged and os.path.lexists(path) and os.path.samestat(pending.lstat(), path.lstat()):
+            require(pending.lstat().st_ino == item.view_inode)
+            place(pending, path)
+            staged = False
+        if item.role == "failure" or staged:
             if staged:
-                self.check_view(item)
-                pending.replace(path)
+                data, inode = read(pending)
+                require(inode == item.view_inode and sha256(data).hexdigest() == item.digest)
+            if os.path.lexists(parked) or self.check_view(item):
+                previous = self.entries[item.previous]
+                self.verified(previous)
+                withdraw(path, parked, previous.view_inode, previous.digest)
+            if staged:
+                place(pending, path)
+        self.verify_receipt(item)
         self.publishing = None
         self.save()
 
@@ -312,22 +377,31 @@ class Album:
             counts.update(self.receipt(head) if head else dict(id="none", path=None))
         return counts
 
-    def prune(self, apply):
-        drafts = [i for i in self.entries.values() if self.eligible(i) and not i.removed
-                  and self.heads[i.slot].role == "current"]
+    def prune(self, apply, snapshot, full):
+        pending = any(i.role == "failure" for i in self.heads.values())
+        drafts = [] if pending else [i for i in self.entries.values() if self.eligible(i) and not i.removed]
         for item in self.entries.values():
             if not item.removed:
                 self.verify_receipt(item)
+        ids = [item.id for item in drafts]
+        fingerprint = sha256(encode([self.checksum, ids])).hexdigest()
         if apply:
+            require(snapshot == fingerprint, "The reviewed inventory changed. Check references and preview again.")
             for item in drafts:
                 self.retiring = item.id
                 self.save()
-                self.verified(item)
-                self.original(item).unlink()
+                withdraw(self.original(item), self.parked(item), item.inode, item.digest)
                 self.retiring = None
                 item.removed = True
                 self.save()
-        return dict(eligible=len(drafts), removed=len(drafts) if apply else 0)
+        result = dict(eligible=len(drafts), removed=len(drafts) if apply else 0, pending=pending,
+                      snapshot=fingerprint)
+        if full:
+            result["ids"] = ids
+        return result
+
+    def parked(self, item):
+        return self.root / (".hold-" + item.id) / "original"
 
 
 class Parser(argparse.ArgumentParser):
@@ -355,6 +429,8 @@ def arguments():
     protect.add_argument("--id", required=True)
     protect.add_argument("--reason", choices=REASONS, required=True)
     prune = commands.add_parser("prune", allow_abbrev=False)
+    prune.add_argument("--snapshot")
+    prune.add_argument("--full", action="store_true")
     for option in ("apply", "integrated", "requested-close", "references-checked"):
         prune.add_argument("--" + option, action="store_true")
     flags = [a.split("=")[0] for a in sys.argv[1:] if a.startswith("--")]
@@ -367,8 +443,8 @@ def arguments():
     if args.command == "record" and args.role == "before":
         require(args.revision == args.base and args.previous == "none", "Use the original base for before.")
     if args.command == "prune" and args.apply:
-        require(args.integrated and args.requested_close and args.references_checked,
-                "Removal needs confirmed integration, requested close and checked references.")
+        require(args.integrated and args.requested_close and args.references_checked and args.snapshot,
+                "Removal needs confirmed integration, requested close, checked references and a preview snapshot.")
     return args
 
 
@@ -395,7 +471,7 @@ def main():
         if args.command == "protect":
             return album.protect(args.id, args.reason)
         if args.command == "prune":
-            return album.prune(args.apply)
+            return album.prune(args.apply, args.snapshot, args.full)
         return album.status(args.key)
     finally:
         os.close(fd)
@@ -406,5 +482,5 @@ if __name__ == "__main__":
         print(json.dumps(main()))
     except Conflict as exc:
         sys.exit(str(exc))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RuntimeError):
+    except (OSError, struct.error, zlib.error, ValueError, KeyError, TypeError, AttributeError, RecursionError, RuntimeError):
         sys.exit("Cannot verify capture storage or input. Preserve the files and check permissions and receipts.")

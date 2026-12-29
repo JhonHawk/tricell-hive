@@ -26,7 +26,7 @@ Record which widths and themes were checked, and claim no coverage for a width, 
 
 At the same viewport, theme and state, compare the changed region and an adjacent control against the before capture when available. Check focus, scroll position and Back navigation where the change can affect them, within the walk's authorized effects. Record the revision for each capture. Run comparisons in parallel only on a stable revision with separate sessions, outputs and mutable test resources. Otherwise run them in sequence.
 
-For a correction, check and recapture only the affected screens and states, including neighbors, widths or themes whose layout can change; retain the checked evidence for unaffected variants. [Record the revision](walkthrough.md#record-a-revision) for each affected key. Repeat a complete mobile journey only when navigation or the flow changed or the user asks.
+On correction recapture affected states, including neighbors, widths or themes whose layout can change. For an attached PR comparison also capture the primary variant on the final build. Keep other evidence. [Record each changed key](walkthrough.md#record-a-revision). Repeat a complete mobile journey only when navigation or the flow changed or the user asks.
 
 ## Browser tool
 
