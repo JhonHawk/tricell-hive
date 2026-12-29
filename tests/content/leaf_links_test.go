@@ -340,6 +340,20 @@ func entryProblems(root, guide, before string, required ...string) []string {
 	return problems
 }
 
+func TestValidationGateFollowsReview(t *testing.T) {
+	const root = "../.."
+	guide := filepath.Join(root, "content/skills/flow-verify/SKILL.md")
+	data, err := os.ReadFile(guide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after, found := strings.Cut(string(data), "\n## Final validation\n")
+	gate := filepath.Join(root, "content/skills/hive-core/messages/questions/gate.md")
+	if !found || linkedDestinations(root, guide, before)[gate] || !linkedDestinations(root, guide, after)[gate] {
+		t.Fatal("link the approval round only in final validation, after review")
+	}
+}
+
 func TestDirectEntryGuards(t *testing.T) {
 	for _, scope := range []struct {
 		guide, before string
@@ -348,6 +362,7 @@ func TestDirectEntryGuards(t *testing.T) {
 		{"flow-build/SKILL.md", "Start the build", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "build/security-boundaries", "plan/checkpoint"}},
 		{"flow-verify/SKILL.md", "Acceptance walk", []string{"plan/scope-changes", "plan/external-effects", "build/checks", "plan/checkpoint"}},
 		{"flow-verify/SKILL.md", "Reviews and validation", []string{"build/verification-floor", "review/no-comments", "review/suppression-review"}},
+		{"flow-verify/SKILL.md", "Final validation", []string{"review/review-evidence", "review/review-findings", "build/background-wait#before-you-wait", "delegation/reviewer-brief"}},
 		{"git-workflow/SKILL.md", "Publication", []string{"git/foreign-commits", "git/git-commit", "git/git-commit#publication-text"}},
 		{"hive-core/git/git-commit.md", "Stage and commit", []string{"../git-workflow/SKILL#publication"}},
 		{"git-workflow/references/pr-captures.md", "Upload and edit", []string{"plan/checkpoint/resume"}},

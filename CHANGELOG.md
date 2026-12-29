@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Keep previews available during review. Ask for final approval after the
+  required reviews and fixes, and show only affected changes again.
+
 - A new decision during an active build holds the affected tasks and their
   dependents. Checks and reviews keep an owner until the result is handled.
   Unattended delegation now requires an explicit instruction.
