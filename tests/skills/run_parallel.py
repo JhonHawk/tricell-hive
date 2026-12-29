@@ -11,6 +11,7 @@ Exit status: 0 when every discovered test ran or was skipped and none failed;
 1 when a test failed, or a process ended without accounting for its tests.
 """
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
@@ -90,20 +91,24 @@ def work(report, ids):
 
 
 def run_block(ids, folder, number):
-    report = Path(folder) / f"{number}.json"
-    done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker", str(report), *ids],
-                          cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, errors="replace")
+    report, log = Path(folder) / f"{number}.json", Path(folder) / f"{number}.log"
+    # A file, not a pipe: a process that a test left behind would hold a pipe open.
+    with open(log, "wb") as out:
+        status = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker", str(report), *ids],
+                                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT).returncode
     try:
         told = json.loads(report.read_text())
     except (OSError, ValueError):
         told = {"started": [], "class_skipped": [], "skipped": 0, "passed": False}
-    missing = sorted(set(ids) - set(told["started"]) - set(told["class_skipped"]))
+    missing = sorted((Counter(ids) - Counter(told["started"]) - Counter(told["class_skipped"])).elements())
     problem = ""
     if missing:
-        problem = (f"a test process ended with exit {done.returncode} without accounting for "
+        problem = (f"a test process ended with exit {status} without accounting for "
                    f"{len(missing)} of its {len(ids)} tests:\n  " + "\n  ".join(missing))
-    return told, done, problem
+    elif told["passed"] and status:
+        problem = f"a test process ended with exit {status} after its tests passed:\n  " + "\n  ".join(ids)
+    return told, log.read_text(errors="replace"), problem
 
 
 def names(text, path):
@@ -169,16 +174,20 @@ def main(paths):
     with tempfile.TemporaryDirectory(prefix="hive-skill-tests-") as folder, \
             ThreadPoolExecutor(WORKERS) as pool:
         running = [pool.submit(run_block, ids, folder, n) for n, ids in enumerate(blocks)]
-        for future in as_completed(running):
-            told, done, problem = future.result()
-            ran += len(told["started"])
-            skipped += told["skipped"]
-            if problem or not told["passed"]:
-                failed += 1
-                print(done.stdout.rstrip())
-                if problem:
-                    print(problem)
-                sys.stdout.flush()
+        try:
+            for future in as_completed(running):
+                told, output, problem = future.result()
+                ran += len(told["started"])
+                skipped += told["skipped"]
+                if problem or not told["passed"]:
+                    failed += 1
+                    print(output.rstrip())
+                    if problem:
+                        print(problem)
+                    sys.stdout.flush()
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
     print(f"\nRan {ran} tests in {time.monotonic() - began:.3f}s "
           f"({len(tests)} discovered, {WORKERS} processes)")
     if failed:

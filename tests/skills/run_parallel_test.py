@@ -1,9 +1,13 @@
+import contextlib
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
 RUNNER = Path(__file__).resolve().parent / "run_parallel.py"
@@ -86,6 +90,63 @@ class RunParallelTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("without accounting for 1 of its 1 tests", out)
         self.assertIn("dies_test.Case.test_one", out)
+
+    def test_a_process_that_crashes_after_its_tests_fails_the_run(self):
+        self.passing("late_test.py", "import atexit, os; atexit.register(os._exit, 3)")
+        code, out = self.run_it()
+        self.assertEqual(code, 1, out)
+        self.assertIn("ended with exit 3", out)
+        self.assertIn("late_test.Case.test_one", out)
+
+    def test_two_tests_with_one_name_are_both_accounted_for(self):
+        self.write("tests/skills/twice_test.py", """\
+            import unittest
+            def case(body):
+                class Case(unittest.TestCase):
+                    test_one = body
+                return Case
+            First = case(lambda self: None)
+            Second = case(lambda self: self.fail("hidden"))
+            """)
+        code, out = self.run_it()
+        self.assertEqual(code, 1, out)
+
+    def test_a_process_left_behind_by_a_test_does_not_hold_the_run(self):
+        self.passing("leaves_test.py",
+                     'import subprocess; subprocess.Popen(["sleep", "30"]); self.fail("the reason")')
+        began = time.monotonic()
+        code, out = self.run_it()
+        self.assertEqual(code, 1, out)
+        self.assertIn("the reason", out)
+        self.assertLess(time.monotonic() - began, 20)
+
+    def test_one_interrupt_starts_no_more_tests(self):
+        self.write("tests/skills/queue_test.py", """\
+            import pathlib, time, unittest
+            def case(name):
+                def test_one(self):
+                    with open(pathlib.Path(__file__).with_name("started"), "a") as f:
+                        f.write("x")
+                    time.sleep(30)
+                return type(name, (unittest.TestCase,), {"test_one": test_one, "__module__": __name__})
+            for n in range(40):
+                globals()[f"Case{n}"] = case(f"Case{n}")
+            """)
+        started = self.tests / "started"
+        with open(self.root / "log", "w") as log:
+            run = subprocess.Popen([sys.executable, "-B", str(self.tests / "run_parallel.py")],
+                                   cwd=self.root, stdout=log, stderr=log, start_new_session=True)
+        try:
+            until = time.monotonic() + 30
+            while not started.exists() and time.monotonic() < until:
+                time.sleep(0.05)
+            os.killpg(run.pid, signal.SIGINT)
+            self.assertNotEqual(run.wait(timeout=20), 0)
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+        self.assertLess(len(started.read_text()), 40)
 
     def test_a_test_file_that_cannot_load_fails_the_run(self):
         self.passing("good_test.py")
