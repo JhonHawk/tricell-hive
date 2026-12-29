@@ -2,7 +2,9 @@
 // table, each command through content/skills/hive-core/scripts/checks/run_check.py,
 // which keeps its log and reuses a passing run on an unchanged tree.
 //
-//	go run ./tooling/checks [--dry-run] [--fresh] <group>...
+//	go run ./tooling/checks [--dry-run] [--fresh] <group>... [<path>...]
+//
+// Paths narrow the skills group to the tests that cover them.
 package main
 
 import (
@@ -15,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -63,6 +66,10 @@ func quote(arg string) string {
 // ignore it and may still write some.
 var noBytecode = []string{"PYTHONDONTWRITEBYTECODE=1"}
 
+// skillTests runs the skill tests in several processes; paths after it narrow
+// them to the tests that cover those files.
+var skillTests = []string{"python3", "tests/skills/run_parallel.py"}
+
 var groups = map[string][]step{
 	"text": {
 		{argv: []string{"go", "test", "-count=1", "./tests/content/...", "./integrations/..."}},
@@ -70,7 +77,7 @@ var groups = map[string][]step{
 		{argv: []string{"go", "test", "-count=1", "-run", "TestFrozenInputsIncludeRuntimeAndLocalDependencies", "./tooling/package/"}},
 		{argv: []string{"go", "test", "-count=1", "-run", "TestVoiceListShowsRepositoryVoices", "./tooling/cli/"}},
 	},
-	"skills": {{env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}}},
+	"skills": {{env: noBytecode, argv: skillTests}},
 	// The tests of what create-report prints. HIVE_CHECKS_PDF gives them a real
 	// browser, which loads the computer: the other groups skip those that need it.
 	"pdf":     {{env: append([]string{"HIVE_CHECKS_PDF=1"}, noBytecode...), argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "print_*_test.py"}}},
@@ -91,7 +98,7 @@ var groups = map[string][]step{
 	"full": {
 		{argv: []string{"go", "vet", "./..."}},
 		{env: []string{"HIVE_CHECKS_FULL=1"}, argv: []string{"go", "test", "./..."}},
-		{alongside: true, env: noBytecode, argv: []string{"python3", "-m", "unittest", "discover", "-s", "tests/skills", "-p", "*_test.py"}},
+		{alongside: true, env: noBytecode, argv: skillTests},
 	},
 }
 
@@ -114,7 +121,7 @@ func usage(w io.Writer) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	fmt.Fprintf(w, "usage: go run ./tooling/checks [--dry-run] [--fresh] <group>...\ngroups: %s\n", strings.Join(names, ", "))
+	fmt.Fprintf(w, "usage: go run ./tooling/checks [--dry-run] [--fresh] <group>... [<path>...]\ngroups: %s\npaths, which hold a slash, narrow skills to the tests that cover them\n", strings.Join(names, ", "))
 }
 
 // run returns the exit status: 0 when every command passed, the status of the
@@ -122,7 +129,7 @@ func usage(w io.Writer) {
 // not started yet; those running alongside it end and show their result.
 func run(args []string, root string, stdout, stderr io.Writer) int {
 	dryRun, fresh := false, false
-	var names []string
+	var names, paths []string
 	for _, a := range args {
 		switch {
 		case a == "--dry-run":
@@ -136,6 +143,8 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "checks: unknown flag %q\n", a)
 			usage(stderr)
 			return 2
+		case strings.Contains(a, "/"):
+			paths = append(paths, a)
 		default:
 			if _, ok := groups[a]; !ok {
 				fmt.Fprintf(stderr, "checks: unknown group %q\n", a)
@@ -149,12 +158,20 @@ func run(args []string, root string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return 2
 	}
+	if len(paths) > 0 && !slices.Contains(names, "skills") {
+		fmt.Fprintf(stderr, "checks: paths narrow only the skills group, which was not named: %s\n", strings.Join(paths, " "))
+		return 2
+	}
 	if _, err := os.Stat(filepath.Join(root, helper)); err != nil && !dryRun {
 		fmt.Fprintf(stderr, "checks: cannot find %s under %s\n", helper, root)
 		return 127
 	}
 	for _, name := range names {
 		steps := groups[name]
+		if name == "skills" && len(paths) > 0 {
+			steps = slices.Clone(steps)
+			steps[0].argv = slices.Concat(steps[0].argv, paths)
+		}
 		if dryRun {
 			for _, s := range steps {
 				fmt.Fprintf(stdout, "%s: %s\n", name, s)
