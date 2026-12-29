@@ -74,11 +74,11 @@ B - <reply>
 
 It leaves out, except **Close**, each reply the delivery report or a findings round offered.
 
-It recommends closing, unless an open finding it still offers is P1 or higher or a plan is in progress (continue it); with no item pending and neither case, the heading is **▶ D<n> — Closed**, with no reason or `(★)`, or **▶ Closed** alone when no reply applies. Its replies, each only when it applies:
+It recommends closing, unless an unresolved blocker remains or a plan is in progress (continue it); with no item pending and neither case, the heading is **▶ D<n> — Closed**, with no reason or `(★)`, or **▶ Closed** alone when no reply applies. Its replies, each only when it applies:
 
 - **Close:** runs only the identified work's pending close items, as [close modes](../close/close-modes.md) sets.
-- **Resolve findings now**, naming them, such as "resolve H2 and H3 in this branch": they enter `flow-build` on the work's branch, with its checks and the review [review findings](../review/review-findings.md) «Fixing findings after the round» sets, or `flow-plan` when the fix is not a small understood change.
-- **See the findings**, only while a finding [review findings](../review/review-findings.md) asks on its own or puts in the ticket proposal has no answer, with their count and highest severity: it shows the table and the round of [findings at the close](../close/close-report.md#findings-at-the-close).
+- **Resolve findings now**, naming the IDs, only for corrections still in scope. Apply [fix review](../review/review-findings.md#corrections) and [when to plan](../plan/proportionality.md#when-to-plan) before starting the correction through `flow-build`.
+- **See the findings**, with their count and highest priority, when the receipt has follow-ups or blockers the user has not yet seen. Show [findings at the close](../close/close-report.md#findings-at-the-close) without requesting a disposition for each.
 - **Turn a repetition into a mechanism**, naming it, only for a repetition whose record counts two sessions or more; it enters `flow-build` as **Resolve findings now** does.
 - **Find the next ticket**, run only when the user picks it, as [Find the next ticket](../../hive-mode/playbooks/ticket-status.md#find-the-next-ticket) sets.
 - **Continue** with what remains, such as the next phase of a plan in progress.

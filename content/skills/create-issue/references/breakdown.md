@@ -22,7 +22,7 @@ Read at [create-issue](../SKILL.md) step 3, when the work names more than one ch
 
 Show the whole set before any write: the parent, or the project that stands in for it; each milestone and label [project structure](project-structure.md) would create; each child with its type, title, outcome, criteria, repository, phase and what it is blocked by; which tickets would be created as blocked; each shared capability with the child that holds it; and the coverage result. Ask one approval for the whole set, as one decision whose options are to create it or to correct it; a correction changes the set, which is shown again. No ticket of the set is written before that approval, and an earlier answer asking for "a ticket" does not cover a set, also inside a flow.
 
-While [unattended delegation](../../unattended-delegation/SKILL.md) is active, create no set: report the proposed set as unresolved. A single ticket for a finding is still created there without a confirmation.
+While [unattended delegation](../../unattended-delegation/SKILL.md) is active, create no set: report the proposed set as unresolved.
 
 ## Writes
 

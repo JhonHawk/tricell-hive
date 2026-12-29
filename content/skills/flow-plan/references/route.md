@@ -45,6 +45,6 @@ Once the plan is written, ask together what the route needs up to its end point:
 
 - The approved end point is the user's [objective](../../hive-core/build/background-wait.md#the-users-objective), and [when to stop](../../hive-core/build/background-wait.md#when-to-stop) lists the only reasons to stop for them.
 - Tick a step when its check passes, write in full the tasks of the next ones as a revision of the same plan, and continue without another reply.
-- Write one delivery report, at the end point, with the findings it asks about; one that [review findings](../../hive-core/review/review-findings.md) asks on its own is asked before the first production deployment that carries it. A merge or a deployment before the end point gets a progress line.
+- Write one [delivery report](../../hive-core/close/close-report.md#delivery) at the end point. Apply [blocking findings](../../hive-core/review/review-findings.md#blocking-findings) before promotion. Report intermediate merges and deployments in progress lines.
 - Before classifying a stalled run, follow [background waits](../../hive-core/build/background-wait.md#background-waits).
 - When a step fails, follow the rest of the route on paper again with what the failure showed, and put every correction it finds in one change before the next run. When the same check fails twice outside production, treat its cause as an unknown before a third run.

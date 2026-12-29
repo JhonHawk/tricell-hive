@@ -19,12 +19,13 @@ For explicit E2E work, read [coordination](../flow-build/references/e2e-coordina
    - Until the answers arrive, work under `hold` and decide nothing they cover: edit and verify the working tree as [flow-verify](../flow-verify/SKILL.md) does under `hold`, with the full suite when it runs, and no commit, publication, dedicated review or critical effect. The `hive-review-ux` child still runs for a UI change; it publishes nothing.
    - The work is then incomplete: the end report (step 9) names the review and any child that did not run as not run, lists the unanswered questions with their IDs or headers and ends with its pause line, not a second ask.
 5. **Decide everything else yourself.** Take the recommended option for every other question, log each decision with its reason, and list them in the end report.
-   - This includes questions whose own rule says never to act without the user's answer: adding test infrastructure, as [no test runner](../hive-core/build/tests-no-runner.md) sets, and opening a single ticket for a finding. This step is the instruction for those effects.
-   - Opening such a ticket is allowed (closing it as not planned reverts it); a parent ticket with children is never created here and is reported as unresolved, as [breakdown](../create-issue/references/breakdown.md) sets; step 6 bounds the rest, so a deletion with no verified way back is skipped and reported.
+   - This step authorizes adding test infrastructure under [no test runner](../hive-core/build/tests-no-runner.md). Step 6 still applies. Skip and report a deletion with no verified way back.
+   - Report a proposed [ticket set](../create-issue/references/breakdown.md) as unresolved without creating it.
    - The end report presents each with how to revert it; the work record identifies them as your decisions, not the user's, and not the test-infrastructure choice as a project decision.
    - The exceptions are:
      - a question whose own rule says what unattended work does with it, such as the external-project question of [scope changes](../hive-core/plan/scope-changes.md#an-external-project);
      - the open answers of step 4, which stay unauthorized;
+     - accepting an unresolved [blocking risk](../hive-core/review/review-findings.md#blocking-findings), opening a ticket or fixing an [independent follow-up](../hive-core/review/review-findings.md#independent-follow-ups). Leave these choices to the user unless they already authorized that specific action;
      - a security review, which runs only when the user asked for it or accepted it;
      - skipping [flow-verify](../flow-verify/SKILL.md), which only the user's own message can do;
      - a pending choice or approval of a screen example. Follow [create-design](../create-design/references/special-cases.md#unattended-delegation) for dependent frames and unresolved decisions.

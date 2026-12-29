@@ -32,11 +32,11 @@ Compare the candidate and prerequisites with the agreed work before the walk or 
 ## Reviews and validation
 
 2. Review the same candidate. Brief children per [reviewer brief](../hive-core/delegation/reviewer-brief.md).
-   - At Verify entry alongside the walk, start any requested or accepted [security review](../hive-core/build/security-boundaries.md). Launch the floor's code review, limited for earlier findings by [Fixing findings after the round](../hive-core/review/review-findings.md).
+   - At Verify entry alongside the walk, start any requested or accepted [security review](../hive-core/build/security-boundaries.md). Launch the floor's code review, limited for earlier findings by [fix review](../hive-core/review/review-findings.md#corrections).
    - For UI, launch one `hive-review-ux` child once the walk's captures are ready. Supply them for measurement and interaction.
    - Run `hive-verify-change` only on request.
    - Follow [waits](../hive-core/build/background-wait.md#before-you-wait) as results arrive. You may show a preview for early feedback. It grants no validation.
-3. Resolve required reviews and verify corrections before asking for final approval. Match the walk and verdicts to the candidate. Apply the naming rule to reported names and [review evidence](../hive-core/review/review-evidence.md) to code findings. Follow [review findings](../hive-core/review/review-findings.md), including the review of fixes. Refresh missing or stale evidence for affected work per [check reuse](../hive-core/build/checks.md#check-reuse) and the reviewer brief. A missing required verdict or unresolved blocker holds approval.
+3. Resolve required reviews and verify corrections before asking for final approval. Match the walk and verdicts to the candidate. Apply the naming rule to reported names and [review evidence](../hive-core/review/review-evidence.md) to code findings. Follow [review findings](../hive-core/review/review-findings.md), including the review of fixes. Refresh missing or stale evidence for affected work per [check reuse](../hive-core/build/checks.md#check-reuse) and the reviewer brief. A missing required verdict or [blocking finding](../hive-core/review/review-findings.md#blocking-findings) holds approval.
 
 ## Final validation
 

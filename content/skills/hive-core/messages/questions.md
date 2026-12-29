@@ -15,7 +15,7 @@ Read before you write a decision, finding, blocker or list for the user, before 
   - **e.** Only missing access, a person, production or spending can establish a necessary fact.
   - **f.** It contradicts the user, ticket or specs.
 - For the timing of a stop on an approved route see [when to stop](../build/background-wait.md#when-to-stop).
-- Keep other required rounds: effects, [gates](questions/gate.md) per [delivery questions](../git/delivery-ask.md), validation, findings, Figma approval and `proposed` rules, create-issue and create-prd, an unanswered card, external projects and test infrastructure.
+- Keep other required rounds: effects, [gates](questions/gate.md) per [delivery questions](../git/delivery-ask.md), validation, [blocking decisions](../review/review-findings.md#blocking-findings), Figma approval and `proposed` rules, create-issue and create-prd, an unanswered card, external projects and test infrastructure.
 - Ask all decisions whose prerequisites are settled in one round. Defer a dependent choice if an earlier answer or a pending check could change or void it. A single question following another round at the same stage names the answer it needed in `Situation:`.
 - Ask [open questions](../../hive-mode/SKILL.md#clarify-requirements) about what the user wants in text, one per message. Say why and offer to start without the answer. Omit IDs, options and the "ok" line.
 
@@ -47,7 +47,7 @@ B - **<two to five words>**: <…>
 
 - The context line opens every message that asks a decision or a validation, delivers a result or a blocker, or closes work; the waiting line ends it.
 - `Situation:` uses the user's words and explains each ID or name it uses. The `➡️` line gives its reason as [reasons and blockers](reasons-and-blockers.md) sets, plus what stays uncertain for a choice of scope, a contract, stored data, cost or one hard to reverse.
-- A finding asked in a round carries its title line `❓ **H1** - **…**` and option lines, such as fix now, ticket and ignore, without `Situation:` or `➡️`.
+- A finding asked in a round carries its title line `❓ **H1** - **…**` and option lines, for the unresolved decision, without `Situation:` or `➡️`.
 - IDs: decisions and blocks of lettered replies `D<n>` ([report endings](report-endings.md)), [gate questions](questions/gate.md) `G<n>`, findings `H<n>`, tasks `T<n>`, criteria `AC<n>`, numbered on through the session and never reused. Cite an option as `D2 B` or `G1 A` and an ID with a short gloss, such as "D2 (autonomous CI)".
 - In a list, report or close, each point carries one item and opens with its ID in bold and a dash, `- **D2** — Move the summary to the top`.
 

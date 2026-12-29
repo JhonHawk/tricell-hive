@@ -12,6 +12,10 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Fix regressions and blockers within scope. Group unrelated work by cause
+  with evidence and impact, without opening tickets or asking for a decision
+  on every finding.
+
 - Use project conventions for equivalent methods. Ask together about open
   tradeoffs and permissions. A partial answer leaves other choices open.
 
