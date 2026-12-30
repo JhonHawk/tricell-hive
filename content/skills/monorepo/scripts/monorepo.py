@@ -41,7 +41,7 @@ class Failure(Exception):
 def git(path, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
-    command = ["git", "-c", "core.fsmonitor=false", "-C", path, *args]
+    command = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", path, *args]
     try:
         return subprocess.run(command, text=True, encoding="utf-8", errors="replace", capture_output=True,
                               env=env, timeout=300, stdin=subprocess.DEVNULL)

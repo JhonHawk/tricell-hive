@@ -23,15 +23,18 @@ One authorization question per environment the run reaches, with production kept
 ## What it produces
 
 - A statement of the candidate, the environments in order and the tickets the run carries.
-- A check of what the promotion carries (migrations, compatibility, recovery) and the rollback triggers decided before any production deployment.
+- A comparison of the candidate with its destination before you see the selection and again before activation. It includes changes delivered outside pull requests and accounts for squash commits and reversals. If the candidate changes, the agent checks what your approval still covers.
+- A check of migrations, compatibility, recovery and the rollback triggers decided before any production deployment.
 - The promotion itself, through a pull request between environment branches or through the mechanism your project documents. The [promotion path rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/git/promotion-path.md) says that changes reach an environment after the base only through the declared promotion path, and the [merge gate rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/git/merge-gate.md) sets the CI wait, the current-base check and the reviewer hold before a pull request merges.
 - After each deployment, a check that the served version is the one you promoted and that the targets are healthy. A mismatch, an unfinished rollout or an error is reported as not verified, never as healthy.
+
+During a rollout the agent monitors the original run. If the watch expires, it checks the run before proceeding. A stalled job alone gives it no permission to restart a service, switch environments or repeat the deployment.
 
 When a deployment fails because of a defect, the fix goes through [Build](/flows/build/) and the run starts again with it.
 
 ## How it ends
 
-The agent reports the delivery with the observed identity, health and functional acceptance for each environment, each as met, failed, blocked or not run. It names the remaining actions and their owners. [Close](/flows/close/) runs when you explicitly ask to close the work. The steps and checks are in the [flow-deploy skill](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/SKILL.md) and its [deployment checks](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/references/deployment-checks.md).
+The agent reports the delivery with the observed identity, health and functional acceptance for each environment, each as met, failed, blocked or not run. It lists remaining actions with owners and blockers, or says none remain. It reports skipped checks separately. [Close](/flows/close/) runs when you explicitly ask to close the work. The steps and checks are in the [flow-deploy skill](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/SKILL.md) and its [deployment checks](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-deploy/references/deployment-checks.md).
 
 ## What it does not do
 

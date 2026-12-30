@@ -103,6 +103,10 @@ PORTS = [
     re.compile(r"-iTCP:(\d{2,5})\b"),
 ]
 REDACTED = "<redacted>"
+QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""")
+# A quoted operator is text, so it goes through the lexer as a character Unicode reserves for internal use.
+AS_TEXT = {ord(char): 0xFDD0 + at for at, char in enumerate("&|;()<>")}
+AS_TYPED = {code: char for char, code in AS_TEXT.items()}
 
 
 def mask_assignment(name, value):
@@ -214,8 +218,7 @@ def segments(command, cwd=None):
     masking; a cd inside parentheses ends with them.
     """
     first = command.strip().splitlines()[0] if command.strip() else ""
-    if "<<" in first:
-        first = first.split("<<", 1)[0]
+    first = QUOTED.sub(lambda quoted: quoted.group().translate(AS_TEXT), first).split("<<", 1)[0]
     lexer = shlex.shlex(first, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
@@ -253,7 +256,7 @@ def segments(command, cwd=None):
                 elif char == ")" and stack:
                     here = stack.pop()
         else:
-            current.append(token)
+            current.append(token.translate(AS_TYPED))
     close()
     result = []
     for part, place in parts:

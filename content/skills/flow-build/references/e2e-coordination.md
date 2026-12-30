@@ -10,7 +10,7 @@ Before assignment, inspect the host's delegation, completion and stop capabiliti
 
 ## Assign deliverables
 
-Decompose the approved plan into units. Give each unit a stable ID, its task and criterion IDs, its dependencies, its fixed interfaces, its allowed paths and its required evidence. Run units concurrently only with disjoint writes and exclusive resources, and a later check across their interface. Follow [delegation](../../hive-core/delegation/delegation.md) for brief construction and reviewers. An explicitly approved local-owner unit uses `hive-build-owner` regardless of the ordinary delegation size threshold; other tasks keep that threshold and ordinary implementers.
+Decompose the approved plan into units. Give each unit a stable ID, its task and criterion IDs, its dependencies, its fixed interfaces, its allowed paths and its required evidence. Run units concurrently only with disjoint writes and exclusive resources, and a later check across their interface. Follow [delegation](../../hive-core/delegation/delegation.md) for brief construction and reviewers. An explicitly approved local-owner unit uses `hive-build-owner`. Choose implementers for other tasks under the ordinary delegation rules.
 
 The coordinator creates each authorized worktree and branch and assigns it with its repository, base SHA and resources; owners create none. The owner brief includes the plan; the unit and assignment IDs; the exact paths; the effects and commands allowed; the evidence destination; the next checkpoint; the stop conditions. The coordinator supplies needed account rows and secret sources under the global account rules, never values, and shares no writable service or credential beyond the assignment.
 

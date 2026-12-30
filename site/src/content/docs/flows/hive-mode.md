@@ -1,15 +1,15 @@
 ---
 title: Hive mode
-description: The entry for every request to do work, which settles what you need and then answers, builds or plans; also investigates a question with evidence.
+description: Investigate open questions and scope changes, assess tickets and choose the next step.
 ---
 
-Hive mode settles what the work is; [Plan](/flows/plan/) settles how. Every request to do work enters here, so the agent understands what you need before it builds anything, and it is also where you ask a question and get an answer backed by evidence. It reads your code, documents and project state, then reports what it found and how sure it is.
+Hive mode checks your code, documents and project state to answer a question or resolve what needs to change. [Plan](/flows/plan/) handles design decisions.
 
 ## When it starts
 
-It starts on any request to do work, with no command to type, and when the next step depends on facts you do not have yet.
+Use Hive mode when the scope is unclear or the next step depends on missing facts. A specified local edit can start in [Build](/flows/build/) when no plan, design offer or specialized procedure applies. If a URL replacement turns out to require retiring a contract across consumers, the agent comes back here to estimate the larger change and choose a route before expanding the work.
 
-- A request that already says everything that matters, such as adding a user to the repository, is checked for blockers without questions: an action that changes no repository file is done and reported, and a change to the repository continues into [Build](/flows/build/) in the same turn when its how leaves you no decision, or goes to [Plan](/flows/plan/) otherwise.
+- The agent checks for blockers even when your request is complete. Deliverables, pull request reviews and promotions keep their own procedures. Operations that span sessions, change stored data or require an external route go to [Plan](/flows/plan/). A short record can carry a conversation plan across sessions. A direct action still requires permission, a checked result and a receipt. Risky actions receive independent verification. Operations without repository changes skip Git delivery.
 
 - Something fails and the cause is unknown, or a bug is reported without a request to fix it.
 - You want to compare two ways of solving a problem, or settle two sources that disagree.
@@ -18,6 +18,8 @@ It starts on any request to do work, with no command to type, and when the next 
 - You ask it to audit the codebase, or to find what to improve in it, as [Auditing a codebase](#auditing-a-codebase) describes.
 
 A single lookup that answers the question needs no investigation: the agent reports the answer with its source and any doubt. The project's status or backlog runs as Hive mode's [Status](/flows/status/) playbook, a request to audit, group or deduplicate the open tickets goes to the [audit-issues](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-issues/SKILL.md) skill, and whether a published security advisory affects your repositories as its advisory sweep ([Security review](/flows/security/) describes it).
+
+A question about your machine stays read-only. If you then choose a reversible local operation, the agent checks the result and reports how to undo it. With no repository change, there is no branch or pull request.
 
 Example requests:
 
@@ -30,16 +32,16 @@ Audit this codebase and tell me what is worth improving.
 
 ## Playbooks
 
-After it plays your request back, the agent classifies the work by kind. Six kinds have a playbook, a short page with the steps specific to them (`ui-change`, `data-change`, `dependency-security`, `ticket-status`, `refactor` and `perf`); for the others, the router's table carries what is specific to them. The kinds are `feature`, `ui-change`, `bugfix`, `hotfix`, `data-change`, `dependency-security`, `infra-ci`, `investigate`, `ticket-status`, `deliverable`, `pr-review-deploy`, `refactor` and `perf`. When none fits, or the work crosses two or more kinds and no single kind covers most of the changes the request names, it follows the general route described on this page.
+The agent uses the [shared criteria](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/plan/proportionality.md#playbook) and Hive mode's specialized entries. A kind can have its own playbook, such as `perf`. Screen changes keep the `ui-change` kind, including in older plans. The agent checks whether to offer design before planning or building, then applies the screen checks during implementation and review. If no kind covers most of the requested changes, it records `none` and follows the general entry criteria.
 
-- The stages stay commands (Create design, Plan, Build, Verify, Close, Deploy); a playbook only orders them and adds the steps of its kind, such as a baseline and a threshold before the first change in `perf`; a kind without a playbook, such as `bugfix`, carries its steps in the router's table row.
+- Create design, Plan, Build, Verify, Close and Deploy remain commands. A playbook orders the stages and adds steps for that kind of work. For example, `perf` asks for a baseline and a threshold before the first change.
 - A playbook never picks your delivery mode: each stop, push, pull request, merge and promotion it names happens under the delivery mode in force.
 - Changing playbook in the middle of the work, such as an investigation that confirms a defect you want fixed, is an explicit handoff that the agent states in one line as a change of scope, never a silent jump.
-- The chosen playbook is recorded in the `Playbook` field of the plan file's header table, or in a `- Playbook:` line of the checkpoint file when the plan stays in the conversation, so each later stage reads it from there.
+- Later stages find the selected playbook in the conversation, the short record or the plan file's `Playbook` field.
 
 ## What it asks you
 
-Very little, and only after it has read what the project already answers. It plays your request back: what you want, for whom and why, with any conflict, false premise or cheaper path it found. When something that changes the result is still open, it asks one open question per message, in the text, with the reason and the option to tell it to just start. A choice between options is a decision round, asked once: through the host's question card or written in full in the final reply, as the agent chooses; it goes in the reply when no card waits for your answer. Each decision has a `❓ **D<n>**` title with the question, a `Situation:` line, lettered options with the recommended one marked `(★)` and the effect of each, a `➡️` line with the reason, and a line saying what the agent waits for. The rules are in the [questions rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/messages/questions.md).
+The agent checks the facts it can reach before it asks you to decide. It groups independent choices. A partial answer resolves only the choices it clearly covers. It plays your request back: what you want, for whom and why, with any conflict, false premise or cheaper path it found. When something that changes the result is still open, it asks one open question per message, in the text, with the reason and the option to tell it to just start. A choice between options is a decision round, asked once: through the host's question card or written in full in the final reply, as the agent chooses; it goes in the reply when no card waits for your answer. Each decision has a `❓ **D<n>**` title with the question, a `Situation:` line, lettered options with the recommended one marked `(★)` and the effect of each, a `➡️` line with the reason, and a line saying what the agent waits for. The rules are in the [questions rule](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/messages/questions.md).
 
 When a ticket you picked has open scope, such as missing criteria or more than one change in it, the agent settles those scope decisions with you during research, before it closes the what.
 
@@ -47,11 +49,11 @@ When you bring several tickets, the first assessment explains which questions th
 
 ## What it does
 
-- Writes the aspects of the question, their sources and which go to a helper agent in its message before the first read, splits across helper agents each aspect that needs more than five large reads (whole files, web pages or logs; filtered reads stay in the main conversation), and hands over the rest of an aspect when its sixth large read in the main conversation still has no answer; names each system the decision touches and whether it searched it, then opens the cited sources of every claim that decides the answer before reporting.
+- Lists the aspects, their sources and any helpers before reading. It can assign an independent part of the research to a helper. It names each system the decision touches and whether it searched it, and opens the cited sources of every claim that decides the answer before reporting.
 - Resolves conflicting sources by date, version, scope and direct observation. Missing delivery evidence means delivery is not verified, not that it did not happen.
-- For a chosen ticket, reads its description and its comments and, when its project, milestone, parent or epic holds other open tickets, lists them with one short query and opens only the few that match a capability the ticket needs, as the [neighbor tickets leaf](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/tracker/neighbor-tickets.md) sets. It then writes the assessment in blocks: a summary of impact, complexity and dependencies, the latter naming a later ticket that owns a capability this one needs, a neighbor in progress on the same resource, or a capability no ticket owns; a verdict, ready or not, naming each readiness check it fails; the acceptance criteria it proposes when the ticket has none; the decisions it took without asking, which your reply can change; and, through the question card, only the decisions that change scope, set a business rule nothing names, are hard to reverse, trade a cheaper now for rework later, rest on a fact it cannot check without you, an access it lacks, production or spending, or contradict what you or the ticket said. A not-ready ticket's scope is settled here, not in the plan.
+- For a chosen ticket, reads its description and its comments and, when its project, milestone, parent or epic holds other open tickets, lists them with one short query and opens only the few that match a capability the ticket needs, as the [neighbor tickets leaf](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/tracker/neighbor-tickets.md) sets. It then writes the assessment in blocks: a summary of impact, complexity and dependencies, the latter naming a later ticket that owns a capability this one needs, a neighbor in progress on the same resource, or a capability no ticket owns; a verdict, ready or not, naming each readiness check it fails; the acceptance criteria it proposes when the ticket has none; any assumptions you may need to check and decisions about scope, business rules, tradeoffs, compatibility, risk or facts it cannot verify with its access. The agent settles the scope of a ticket that is not ready with you before planning.
 - When the host has a connection that can write to Figma and your project's Figma file is known (you named it in the conversation, your app's `DESIGN.md` declares it, or the project's memory records it), recommends [Create design](/flows/create-design/) in its next-step block, naming that file, also after assessing a ticket, for a new screen, even one your existing screens already shape and even a small change it would otherwise build at once, and for a screen that adds, removes or moves a region when nothing fixes its composition. It draws nothing itself. It makes no recommendation for a change that keeps the screen's layout, such as a button, a copy, a field or a column, nor while work runs [unattended](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/unattended-delegation/SKILL.md). A request whose deliverable is the design itself, such as replicating a screen in Figma, continues into that stage in the same turn, or stops at the missing Figma connection as its blocker. A request to review a design that already exists, given as a Figma link or an image, continues into that stage's review entry in the same turn: it needs no connection for an image, and a Figma link needs one that can read, not write. The review draws nothing and returns findings, missing states, unsettled rules as questions and a verdict.
-- Searches for an existing ticket before proposing one, as [Create issue](/flows/create-issue/) sets, and follows that flow when you answer that a finding becomes a ticket. A request whose deliverable is a requirement document, or the validation of one someone else wrote, follows [Create PRD](/flows/create-prd/) instead of being written here. It publishes nothing to the viewer: the [viewer](/viewer/) session starts at the first UI capture of a Build or Verify, with a one-paragraph summary of the work.
+- Searches for an existing ticket before proposing one, as [Create issue](/flows/create-issue/) sets, and follows that flow when you answer that a finding becomes a ticket. A request whose deliverable is a requirement document, or the validation of one someone else wrote, follows [Create PRD](/flows/create-prd/) instead of being written here. Research publishes nothing to the [viewer](/viewer/). Build and Verify can show captures locally without opening a viewer work.
 
 It does not change code, tickets, documents or deployments (a business rule you decide in research reaches the ticket later, when the design is approved or the build starts, as [Build](/flows/build/) and [Create design](/flows/create-design/) describe) and it does not treat "no search results" as proof that something is missing.
 
@@ -60,9 +62,9 @@ It does not change code, tickets, documents or deployments (a business rule you 
 The answer comes in the conversation: what was concluded, the evidence, and what is still uncertain, with what you said kept apart from what the agent proposes.
 
 - If you asked to analyze, explain or find out why, it ends at the findings with a footer headed by an ID you can cite, such as D5, that asks how to continue and lists the replies you can give, each with a letter and the best one starred, with no command to type and never a flow you did not ask for. When it confirmed a defect in your project, fixing it is one of those replies.
-- If you picked a ticket and the findings confirm work it asks for, it ends with the command to start [Plan](/flows/plan/), or [Build](/flows/build/) when the fix leaves you no decision, unless the screen goes to Create design first, as above, and waits for your reply before starting either.
-- If your request asked for a change and named it, and its how leaves you no decision and can be finished from your request and the `git diff`, it continues into Build in the same turn, except a new screen it offers to Create design first, as above. When you pick a reply that offers to perform a specific action, such as preparing a plan, the agent starts it once its prerequisites are settled. Choosing which items to include settles scope.
-- Otherwise it ends with the command to start [Plan](/flows/plan/) and the reason, unless the screen goes to Create design first, as above, because the how has a decision for you or the work could not be resumed from the request and the diff.
+- If you picked a ticket and the findings confirm work it asks for, it ends with the command to start [Plan](/flows/plan/), or [Build](/flows/build/) when planning is unnecessary, unless the screen goes to Create design first, as above, and waits for your reply before starting either.
+- If you asked for a specific change, Hive mode can continue into Build after a clarification when no planning condition or design offer applies. When you pick a reply that offers to perform a specific action, such as preparing a plan, the agent starts it once its prerequisites are settled. Choosing which items to include settles scope.
+- When planning is required, you see the [Plan](/flows/plan/) command and the reason, unless Create design comes first.
 
 Whenever it ends with the command to start Plan, Create design or Build, or continues into Build, one line estimates the scope: about how many files and which areas the work touches, and which stages and checks it will pass through, such as the plan, per-task verification, a review, CI, and a promotion only when [Plan](/flows/plan/) adds one, which it does for each environment on the way to the place where the result is real. You can narrow it in your reply; the agent then gives the revised estimate and continues if you already asked it to take that action.
 
@@ -86,12 +88,12 @@ It ends at the findings, like any analysis. You can ask for tickets for the find
 - [Status](/flows/status/) reports the backlog; Hive mode takes the one ticket you pick from it.
 - The [audit-issues](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/audit-issues/SKILL.md) skill audits the open tickets, closes the ones that no longer apply and groups the rest under parents, after you approve the whole set.
 - [Create design](/flows/create-design/) is the optional step it recommends before Plan for a new or recomposed screen.
-- [Build](/flows/build/) follows in the same turn when the how is settled, unless a new screen goes to Create design first; [Plan](/flows/plan/) follows when it has a decision for you.
+- [Plan](/flows/plan/) covers tradeoffs, sequencing, coordination and external routes. Other authorized changes can continue into [Build](/flows/build/) in the same turn.
 
 ## FAQ
 
 ### Does Hive mode give the agent permission to implement the fix?
-No for a question, an investigation or a recommendation. A request to do work, once its what is clear and its how leaves you no decision, does continue into Build.
+A question or investigation authorizes analysis only. An implementation request authorizes the change within the agreed scope and applicable permissions.
 
 ### Will it write a report file?
 Only if you ask for one. By default the findings stay in the chat, and nothing goes to the viewer.

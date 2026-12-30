@@ -1,6 +1,7 @@
 {
   "stage": [
     "hive-core/messages/questions.md",
-    "hive-core/messages/report-endings.md"
+    "hive-core/messages/report-endings.md",
+    "hive-core/delegation/delegation.md"
   ]
 }

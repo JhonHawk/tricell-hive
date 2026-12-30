@@ -1,6 +1,6 @@
 # Reuse before writing
 
-Read before new code, or when a plan weighs approaches. The code is that of a task, and the plan is [flow-plan](../../flow-plan/SKILL.md) step 2. A task or an approach that fixes a defect first reads [defect fix](../build/defect-fix.md). Take the first rung that fully does what the task needs:
+Read before writing new code for a task or [comparing approaches](../../flow-plan/SKILL.md#approaches) in a plan. A task or an approach that fixes a defect first reads [defect fix](../build/defect-fix.md). Take the first rung that fully does what the task needs:
 
 1. It need not exist: leave out features, options and flexibility the request does not name, and name them in the report. Remove dead code, redundant validators and stub references the change touches before you build on them.
 2. The codebase already has it, such as a helper, component or pattern: use it as the surrounding code does when it is a sound base. It is not when (a) it is a workaround, such as one a comment marks or a guard [defect fix](../build/defect-fix.md) rejects as a fix; (b) it breaks `CODING_STANDARDS.md`, lint rules or a documented convention; (c) using it needs a boolean flag or branch inside it that only the new code turns on; or (d) the same logic lives elsewhere, diverging. Name it and its condition in the report, and do not copy or extend it; a workaround whose comment names its ticket follows defect fix step 4 instead.

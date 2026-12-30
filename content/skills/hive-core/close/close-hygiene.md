@@ -1,10 +1,10 @@
 # Clean up and record pending work
 
-Read at steps 4 and 5 of [flow-close](../../flow-close/SKILL.md).
+Read for [cleanup](../../flow-close/SKILL.md#cleanup) and the [receipt](../../flow-close/SKILL.md#receipt).
 
 ## Clean up
 
-Clean up the branches and worktrees of each repository the work touched as [branch cleanup](../../flow-close/references/branch-cleanup.md) sets (using [cleanup_branches.py](../../flow-close/scripts/cleanup_branches.py)), and stop and remove only what [close cleanup](close-cleanup.md) authorizes. Keep the receipt and any checkpoint needed to resume pending work. List each remote resource the work created (storage objects, registry images, task definitions) with its removal command and its question: each is a critical effect, removed only when the user asks.
+For each resource, check [cleanup authority](close-cleanup.md) before stopping or removing it. Run [branch cleanup](../../flow-close/references/branch-cleanup.md) for Git resources, honoring earlier keep decisions. Retain the receipt and checkpoints for resumption. For each remote resource the work created, list its removal command and question. Removing that resource is a critical effect requiring the user's request.
 
 ## Pending work
 
@@ -12,7 +12,8 @@ A work item leaves something open on purpose when a task of its plan runs after 
 
 - a promotion along the declared environments (the ticket's state records it), unless a plan task promotes the change;
 - this close's own deferred steps, which [flow-close](../../flow-close/SKILL.md) records in the receipt;
-- anything of an operational task.
+- anything of an operational task;
+- [independent follow-ups](../review/review-findings.md#independent-follow-ups), which stay in the receipt.
 
 A promotion not yet made keeps no branch, worktree, process or support item.
 

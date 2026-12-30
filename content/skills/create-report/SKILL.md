@@ -1,6 +1,6 @@
 ---
 name: create-report
-description: Create a printed PDF laid out for its type of document, such as a quote, a short commercial proposal, a status or delivery report, an architecture document, an audit report or a requirement document (PRD) already written, with the issuer's brand when it has one; create a visual HTML report, printable paper, comparison, explainer, or deck when the requested deliverable needs presentation layout; or scaffold, extend or audit a Starlight documentation site, such as a user manual or a spec site. Not for a status question answered in the chat, resumable research notes, plans, or routine Markdown findings.
+description: Create a printed PDF laid out for its type of document, such as a quote, a short commercial proposal, a status or delivery report, an architecture document, an audit report or a requirement document (PRD) already written, with the issuer's brand when it has one; create a visual HTML report, printable paper, comparison, explainer, or deck when the requested deliverable needs presentation layout; or scaffold, extend or audit a Starlight documentation site, such as a user manual or a spec site. Not for routine verification evidence, status questions in chat, research notes, plans or Markdown findings.
 ---
 
 # Durable reports
@@ -9,7 +9,7 @@ When documentation should live as a maintained, searchable Starlight site, read 
 
 Before writing the support deliverable, read [layout and retention](../project-layout/references/layout.md).
 
-Use this skill when the requested deliverable benefits from an explicit visual or printable presentation. A request to save findings for later does not by itself call for a document: keep resumable research in a Markdown work record, placed where that reference puts research records. Preserve an explicitly requested format. What the user asks in the chat, such as how the work is going, a status update or a handoff, is answered in the chat as text; a status or delivery report they ask for as a document, or to give to someone, is a printed document. Viewer publication belongs to [walkthrough](../hive-core/ui/walkthrough.md), not these assets.
+For verification evidence, check [delivery](../hive-core/close/close-report.md#delivery) before choosing a document. Use this skill for a requested visual or printable deliverable. A request to save findings for later does not by itself call for a document: keep resumable research in a Markdown work record, placed where that reference puts research records. Preserve an explicitly requested format. What the user asks in the chat, such as how the work is going, a status update or a handoff, is answered in the chat as text; a separate report they request as a document follows its requested or required format. Viewer publication belongs to [walkthrough](../hive-core/ui/walkthrough.md), not these assets.
 
 Put the deliverable in the destination the workspace guidance resolves; do not invent one or overwrite a retained record without authorization.
 

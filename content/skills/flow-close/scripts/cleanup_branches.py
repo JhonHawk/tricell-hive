@@ -2,11 +2,14 @@
 """Plan and optionally execute branch and worktree cleanup for flow-close.
 
 Usage:
+  python3 cleanup_branches.py record-output --repo LINKED_DIR --root RELATIVE_PATH
+                              [--root OTHER_PATH]... [--previous SHA256] -- COMMAND [ARGS...]
   python3 cleanup_branches.py --repo DIR --base BRANCH [--env-branch BRANCH]...
                               [--active-branch BRANCH]... [--open-pr-base BRANCH]...
                               [--merged-pr BRANCH=SHA]... [--candidate BRANCH]...
                               [--worktree BRANCH PATH]... [--destination FINGERPRINT]
-                              [--apply | --verify | --resume]
+                              [--output-proof BRANCH=SHA256]...
+                              [--apply [--approve-ignored BRANCH=SHA256] | --verify | --resume]
 
 By default runs in dry-run mode and builds a JSON plan of `worktrees` and
 `branches` with their action (`remove_worktree`, `delete_branch`, or `keep`)
@@ -36,7 +39,7 @@ cannot read is listed with `error` instead.
 """
 
 import argparse
-import filecmp
+import fcntl
 import fnmatch
 import hashlib
 import json
@@ -50,21 +53,18 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
+from contextlib import ExitStack, contextmanager
 from urllib.parse import unquote, urlsplit
 
-DISPOSABLE_BUILD_DIRS = {"node_modules", ".venv", "venv", "dist", "build", ".next", "target", "out", "coverage",
-                         ".dart_tool", ".gradle", "storybook-static", "Pods", ".symlinks", ".cxx", ".kotlin"}
-DISPOSABLE_CACHE_DIRS = {".turbo", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
-DISPOSABLE_FILE_GLOBS = ("*.tsbuildinfo", "next-env.d.ts", "*.pyc", ".DS_Store", ".flutter-plugins",
-                         ".flutter-plugins-dependencies", "GeneratedPluginRegistrant.*", "gradlew", "gradlew.bat",
-                         "gradle-wrapper.jar", "Generated.xcconfig", "flutter_export_environment.sh")
-DISPOSABLE_PATH_PAIRS = {("flutter", "ephemeral"), ("Flutter", "ephemeral")}
 SECRET_FILE_GLOBS = (".env", ".env.*", "*.env", "local.properties")
 SECRET_DIR = ("_support", "secrets")
-UNIQUE_WALK_LIMIT = 2000
+PROOF_BYTES = 64 * 1024 * 1024
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+READ_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
-def run_git(repo, *args, timeout=None, input_data=None):
+def run_git(repo, *args, timeout=None, input_data=None, errors=None):
     git = shutil.which("git") or "git"
     try:
         proc = subprocess.run(
@@ -72,6 +72,7 @@ def run_git(repo, *args, timeout=None, input_data=None):
             **({"stdin": subprocess.DEVNULL} if input_data is None else {"input": input_data}),
             capture_output=True,
             text=True,
+            errors=errors,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
@@ -198,64 +199,129 @@ def parse_worktrees(repo):
     return items
 
 
-def is_disposable_ignored_path(rel_path):
-    parts = pathlib.PurePosixPath(rel_path.strip("/")).parts
-    if not parts:
-        return False
-    if any(p in DISPOSABLE_BUILD_DIRS or p in DISPOSABLE_CACHE_DIRS for p in parts):
-        return True
-    if any(parts[i:i + 2] in DISPOSABLE_PATH_PAIRS for i in range(len(parts) - 1)):
-        return True
-    name = parts[-1]
-    return any(fnmatch.fnmatch(name, pat) for pat in DISPOSABLE_FILE_GLOBS)
+def git_paths(repo, *args):
+    result = subprocess.run(["git", "-C", str(repo), "--no-optional-locks", "ls-files", "-z", *args],
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    if result.returncode or result.stderr or (result.stdout and not result.stdout.endswith(b"\0")):
+        raise OSError("incomplete path inventory")
+    return {os.fsdecode(path) for path in result.stdout.split(b"\0") if path}
 
 
-def dir_matches_main(main_dir, wt_dir):
-    if not main_dir.is_dir() or not wt_dir.is_dir():
-        return False
-    def raise_walk_error(error):
-        raise error
-
-    for root, dirs, files in os.walk(wt_dir, onerror=raise_walk_error):
-        rel = pathlib.Path(root).relative_to(wt_dir)
-        target_root = main_dir / rel
-        if target_root.is_symlink() or not target_root.is_dir():
-            return False
-        for dname in dirs:
-            if (pathlib.Path(root) / dname).is_symlink() or (target_root / dname).is_symlink():
-                return False
-        for fname in files:
-            wfile = pathlib.Path(root) / fname
-            mfile = target_root / fname
-            if (wfile.is_symlink() or mfile.is_symlink() or not mfile.is_file()
-                    or not wfile.is_file() or not filecmp.cmp(str(mfile), str(wfile), shallow=False)):
-                return False
-    return True
+def filesystem_key(root, rel):
+    if rel.isascii():
+        return rel
+    canonical = unicodedata.normalize("NFC", rel)
+    if canonical == rel:
+        return rel
+    try:
+        original = os.lstat(os.path.join(root, rel))
+        alias = os.lstat(os.path.join(root, canonical))
+    except FileNotFoundError:
+        return rel
+    if (original.st_nlink == 1 or stat.S_ISDIR(original.st_mode)) and os.path.samestat(original, alias):
+        return canonical
+    return rel
 
 
-def matches_main_checkout(main_path, wt_path, rel_path):
-    if not main_path:
-        return False
-    parts = pathlib.PurePosixPath(rel_path).parts
-    if not parts or "/" in parts or ".." in parts:
-        return False
-    m_target, w_target = pathlib.Path(main_path), pathlib.Path(wt_path)
+def visible_index(repo):
+    entries = git_paths(repo, "-v", "--cached")
+    if any(not entry.startswith("H ") for entry in entries):
+        raise OSError("Git may omit edits to tracked files")
+    return {filesystem_key(repo, entry[2:]) for entry in entries}
+
+
+def ignored_paths(repo):
+    return {filesystem_key(repo, path) for path in git_paths(repo, "--others", "--ignored", "--exclude-standard")}
+
+
+def worktree_entries(root):
+    root = os.path.realpath(root)
+
+    def walk(parent, prefix):
+        children = []
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                name = entry.name
+                if not prefix and name == ".git":
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if info.st_dev != device or name.casefold() == ".git":
+                    raise OSError("nested repository or mount")
+                if stat.S_ISDIR(info.st_mode):
+                    children.append((name, info))
+                else:
+                    yield filesystem_key(root, prefix + name), parent, name, info
+        for name, info in children:
+            child = os.open(name, DIRECTORY, dir_fd=parent)
+            try:
+                if not os.path.samestat(info, os.fstat(child)):
+                    raise OSError("directory changed during inventory")
+                yield from walk(child, prefix + name + "/")
+            finally:
+                os.close(child)
+
+    with relative_directory(root, []) as folder:
+        device = os.fstat(folder).st_dev
+        yield from walk(folder, "")
+
+
+def file_identity(info):
+    return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            info.st_nlink, info.st_uid]
+
+
+def file_state(parent, name, info):
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+        return None
+    key = file_identity(info)
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(name, READ_FILE, dir_fd=parent), "rb") as handle:
+        if key != file_identity(os.fstat(handle.fileno())):
+            raise OSError("changed before reading")
+        for chunk in iter(lambda: handle.read(128 * 1024), b""):
+            digest.update(chunk)
+        if key != file_identity(os.fstat(handle.fileno())):
+            raise OSError("changed during reading")
+    if key != file_identity(os.stat(name, dir_fd=parent, follow_symlinks=False)):
+        raise OSError("changed after reading")
+    return [*key, digest.hexdigest()]
+
+
+@contextmanager
+def relative_directory(root, parts, *, create=False):
+    folder = os.open(root, DIRECTORY)
     try:
         for part in parts:
-            m_target, w_target = m_target / part, w_target / part
-            if any(stat.S_ISLNK(target.lstat().st_mode) for target in (m_target, w_target)):
-                return False
-    except FileNotFoundError:
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=folder)
+                except FileExistsError:
+                    pass
+            child = os.open(part, DIRECTORY, dir_fd=folder)
+            os.close(folder)
+            folder = child
+            if create:
+                directory_id(os.fstat(folder))
+        yield folder
+    finally:
+        os.close(folder)
+
+
+def matches_main_checkout(main_path, rel, state):
+    if not main_path:
         return False
-    if w_target.is_file():
-        return m_target.is_file() and filecmp.cmp(str(m_target), str(w_target), shallow=False)
-    if w_target.is_dir():
-        return dir_matches_main(m_target, w_target)
-    return False
+    *parts, name = rel.split("/")
+    try:
+        with relative_directory(main_path, parts) as folder:
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            other = file_state(folder, name, info)
+            return bool(other and other[-1] == state[-1])
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def is_secret_path(rel_path):
-    parts = pathlib.PurePosixPath(rel_path.strip("/")).parts
+    parts = pathlib.PurePosixPath(rel_path.strip("/").casefold()).parts
     if any(parts[i:i + 2] == SECRET_DIR for i in range(len(parts) - 1)) and len(parts) > 2:
         return True
     return bool(parts) and any(fnmatch.fnmatch(parts[-1], pat) for pat in SECRET_FILE_GLOBS)
@@ -275,48 +341,9 @@ def main_links(main_path, rel):
     return False
 
 
-def sort_ignored_file(main_path, wt_path, rel, rescue, unique):
-    secret = is_secret_path(rel)
-    if not secret and is_disposable_ignored_path(rel):
-        return
-    mode = (pathlib.Path(wt_path) / rel).lstat().st_mode
-    if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
-        unique.append(rel)
-    elif matches_main_checkout(main_path, wt_path, rel):
-        return
-    elif secret and stat.S_ISREG(mode) and not main_links(main_path, rel):
-        rescue.append(rel)
-    else:
-        unique.append(rel)
-
-
-def unique_ignored_files(main_path, wt_path, rel, rescue, unique):
-    root = pathlib.Path(wt_path)
-    for current, dirs, files in os.walk(root / rel, onerror=lambda error: (_ for _ in ()).throw(error)):
-        for name in sorted(files) + sorted(d for d in dirs if (pathlib.Path(current) / d).is_symlink()):
-            sort_ignored_file(main_path, wt_path, (pathlib.Path(current) / name).relative_to(root).as_posix(),
-                              rescue, unique)
-            if len(rescue) + len(unique) > UNIQUE_WALK_LIMIT:
-                unique.append(f"{rel} (more files)")
-                return
-        dirs[:] = [d for d in dirs if not (pathlib.Path(current) / d).is_symlink()
-                   and not is_disposable_ignored_path((pathlib.Path(current) / d).relative_to(root).as_posix())]
-
-
-SECRET_SEARCH_SKIPS = ("node_modules", ".venv", "venv", "Pods", ".symlinks", ".gradle", ".dart_tool",
-                       *sorted(DISPOSABLE_CACHE_DIRS))
-
-
 def secret_files_in(checkout):
-    """Secret-named ignored files at any depth, such as `build/.env` that a folder entry would hide, outside
-    dependency folders whose packages ship sample `.env` files."""
-    specs = [f":(glob)**/{pat}" for pat in SECRET_FILE_GLOBS] + [f":(glob)**/{'/'.join(SECRET_DIR)}/**"]
-    specs += [f":(exclude,glob)**/{name}/**" for name in SECRET_SEARCH_SKIPS]
-    code, out, err = run_git(checkout, "--no-optional-locks", "ls-files", "--others", "--ignored",
-                             "--exclude-standard", "-z", "--", *specs, timeout=120)
-    if code != 0:
-        raise OSError(err or "git ls-files failed")
-    return [rel for rel in out.split("\0") if rel]
+    specs = [f":(icase,glob)**/{pat}" for pat in SECRET_FILE_GLOBS] + [f":(icase,glob)**/{'/'.join(SECRET_DIR)}/**"]
+    return git_paths(checkout, "--others", "--ignored", "--exclude-standard", "--", *specs)
 
 
 def main_secret_link_into(main_path, wt_path):
@@ -331,40 +358,366 @@ def main_secret_link_into(main_path, wt_path):
     return None
 
 
-def inspect_worktree_cleanliness(main_path, wt_path):
-    code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--ignored=matching",
-                             "--untracked-files=all", "--porcelain=v1", "-z")
-    if code != 0:
-        return False, f"git status failed: {err}", []
-    rescue, unique = [], []
+def directory_id(info):
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise OSError("unexpected directory owner")
+    return [info.st_dev, info.st_ino]
+
+
+def recovery_pending(path):
+    location = pathlib.Path(path)
+    return location.parent.name.startswith(".hive-retire-")
+
+
+def linked_tree(path):
+    if any(os.getenv(key) for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
+        raise OSError("Git directory or index overridden")
+    worktrees = parse_worktrees(path)
+    item = next((wt for wt in worktrees[1:] if wt["path"] == path), None)
+    if not item or not item.get("branch") or item.get("locked") or not item.get("head"):
+        raise OSError("not an available linked worktree")
+    code, out, _ = run_git(path, "rev-parse", "--absolute-git-dir")
+    admin = pathlib.Path(out.rstrip("\n"))
+    if (code or not admin.is_absolute() or admin.parent.name != "worktrees"
+            or str(admin.resolve()) != str(admin) or admin.parent.parent == pathlib.Path(path)
+            or not stat.S_ISREG(os.lstat(os.path.join(path, ".git")).st_mode)
+            or repository_identity(path) != fingerprint(str(admin.parent.parent))):
+        raise OSError("unverified administrative directory")
+    binding = {"branch": item["branch"], "root": path, "tree": directory_id(os.lstat(path)),
+               "admin": str(admin), "directory": directory_id(admin.lstat())}
+    return binding, item["head"]
+
+
+@contextmanager
+def exclusive_tree(binding):
+    fd = os.open(binding["admin"], DIRECTORY)
     try:
-        for line in out.split("\0"):
-            if len(line) < 4:
-                continue
-            status = line[:2]
-            rel = line[3:]
-            if status == "??":
-                return False, f"untracked entry: {rel}", []
-            if status != "!!":
-                return False, f"uncommitted change ({status.strip()}): {rel}", []
-            path = pathlib.Path(wt_path) / rel
-            if path.is_dir() and not path.is_symlink():
-                if not is_disposable_ignored_path(rel) and not matches_main_checkout(main_path, wt_path, rel):
-                    unique_ignored_files(main_path, wt_path, rel.rstrip("/"), rescue, unique)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if directory_id(os.fstat(fd)) != binding["directory"]:
+            raise OSError("worktree changed")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def proof_claims(binding, digest, *, current_tree=None):
+    if digest is None:
+        return {}
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("invalid output proof")
+    name = f"hive-outputs-{digest}.json"
+    folder = os.open(binding["admin"], DIRECTORY)
+    try:
+        if directory_id(os.fstat(folder)) != binding["directory"]:
+            raise OSError("worktree changed")
+        with os.fdopen(os.open(name, READ_FILE, dir_fd=folder), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > PROOF_BYTES):
+                raise OSError("untrusted output proof")
+            raw = handle.read(PROOF_BYTES + 1)
+    finally:
+        os.close(folder)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("output proof changed")
+    receipt = json.loads(raw)
+    if (not isinstance(receipt, dict) or receipt.get("binding") != binding
+            or not isinstance(receipt.get("files"), dict) or receipt.get("version") != 1
+            or not isinstance(receipt.get("head"), str) or not OID.fullmatch(receipt["head"])
+            or run_git(current_tree or binding["root"], "merge-base", "--is-ancestor", receipt["head"], "HEAD")[0]):
+        raise ValueError("output proof does not match this checkout")
+    return receipt["files"]
+
+
+def save_proof(folder, receipt):
+    raw = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
+    if len(raw) > PROOF_BYTES:
+        raise OSError("output proof too large")
+    digest = hashlib.sha256(raw).hexdigest()
+    temporary = f".hive-output-{os.urandom(16).hex()}"
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary, f"hive-outputs-{digest}.json", src_dir_fd=folder, dst_dir_fd=folder)
+    finally:
+        os.unlink(temporary, dir_fd=folder)
+    return digest
+
+
+def validate_roots(tree, roots):
+    for root in roots:
+        if "\\" in root or any(part.casefold() in ("", ".", "..", ".git", "_support") for part in root.split("/")):
+            raise ValueError("expected a relative output path")
+        current = pathlib.Path(tree)
+        for part in root.split("/"):
+            current /= part
+            if current.is_symlink():
+                raise ValueError("output path crosses a link")
+
+
+def protected_output(rel):
+    path = pathlib.PurePosixPath(rel.casefold())
+    return (is_secret_path(rel) or "_support" in path.parts or path.name in {".npmrc", ".netrc", ".pypirc"}
+            or path.suffix in {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"})
+
+
+def before_production(tree, previous):
+    names, inodes, verified = set(), set(), {}
+    ignored = ignored_paths(tree)
+    for rel, parent, name, info in worktree_entries(tree):
+        names.add(rel)
+        inodes.add((info.st_dev, info.st_ino))
+        if rel in previous and rel in ignored and previous[rel] == file_state(parent, name, info):
+            verified[rel] = previous[rel]
+    if not ignored <= names:
+        raise OSError("incomplete initial inventory")
+    return names, inodes, verified
+
+
+def produced_files(tree, roots, before):
+    names, inodes, verified = before
+    pending = ignored_paths(tree)
+    roots = {filesystem_key(tree, root) for root in roots}
+    files = {}
+    for rel, parent, name, info in worktree_entries(tree):
+        if rel not in pending:
+            continue
+        pending.remove(rel)
+        if protected_output(rel):
+            continue
+        owned = rel in verified
+        identity = info.st_dev, info.st_ino
+        if (rel in names and not owned) or (identity in inodes and (not owned or list(identity) != verified[rel][:2])):
+            continue
+        declared = any(rel == root or rel.startswith(root + "/") for root in roots)
+        if not declared and not owned:
+            continue
+        state = file_state(parent, name, info)
+        if state and (declared or state == verified[rel]):
+            files[rel] = state
+    if pending:
+        raise OSError("incomplete final inventory")
+    return files
+
+
+def record_output(argv):
+    parser = argparse.ArgumentParser(description="Record ignored output of one trusted, isolated check.")
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--root", action="append", required=True)
+    parser.add_argument("--previous")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    command = args.command[1:] if args.command[:1] == ["--"] else []
+
+    def fresh_check(tree, folder):
+        runner = pathlib.Path(__file__).resolve().parents[2] / "hive-core/scripts/checks/run_check.py"
+        run = subprocess.run([sys.executable, "-I", str(runner), "--fresh", "--grep", "(?!)", "--", *command],
+                             cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, pass_fds=(folder,))
+        first = os.fsdecode(run.stdout).partition("\n")[0]
+        if not first.startswith("log: ") or not os.path.isabs(first[5:]):
+            if run.returncode == 75:
+                return None, None, "running"
+            raise ValueError("missing check log")
+        if run.returncode < 0 or run.returncode == 127:
+            return (128 - run.returncode if run.returncode < 0 else 127), first[5:], "unknown"
+        return run.returncode, first[5:], "executed"
+
+    return supervise_output(args.repo, args.root, args.previous, command, fresh_check)
+
+
+def supervise_output(repo, roots, previous_digest, command, produce):
+    result = {"exit": 2, "proof": None, "files": 0, "log": None, "started": False,
+              "reused": False, "reason": "invalid_request"}
+    try:
+        if not os.path.isabs(repo) or os.path.islink(repo) or not command:
+            raise ValueError("expected an absolute linked tree and a command after --")
+        tree = os.path.realpath(repo)
+        if recovery_pending(tree):
+            result["reason"] = "worktree_recovery_required"
+            raise OSError("worktree requires recovery")
+        result["reason"] = "worktree_unverified"
+        binding, head = linked_tree(tree)
+        with exclusive_tree(binding) as folder:
+            result["reason"] = "invalid_output_root"
+            validate_roots(tree, roots)
+            result["reason"] = "proof_unverified"
+            previous = proof_claims(binding, previous_digest)
+            result["reason"] = "worktree_unverified"
+            before = before_production(tree, previous)
+            busy, reason = worktree_has_active_path(tree, *default_process_state())
+            if busy or linked_tree(tree) != (binding, head):
+                result["reason"] = safe_blocker(reason) if busy else "worktree_ownership_changed"
+                raise OSError("producer requires exclusive use")
+            result.update(started=None, reason="runner_unverified")
+            code, log, source = produce(tree, folder)
+            if code is None:
+                result.update(exit=75, started=False, reason="check_running")
+            elif code:
+                result.update(exit=code, log=log)
+                if source != "unknown":
+                    result.update(started=source == "executed", reason="producer_failed")
             else:
-                sort_ignored_file(main_path, wt_path, rel, rescue, unique)
-        for rel in secret_files_in(wt_path):
-            if is_disposable_ignored_path(rel) and rel not in rescue:
-                sort_ignored_file(main_path, wt_path, rel, rescue, unique)
+                result.update(started=source == "executed", reused=source == "cached", log=log)
+                result["reason"] = "output_unverified"
+                validate_roots(tree, roots)
+                files = None if result["reused"] else produced_files(tree, roots, before)
+                if worktree_has_active_path(tree, *default_process_state())[0] or linked_tree(tree) != (binding, head):
+                    raise OSError("producer lost exclusive use")
+                if files is not None:
+                    proof = save_proof(folder, {"version": 1, "binding": binding, "head": head, "files": files,
+                                                "roots": roots, "producer": fingerprint(json.dumps(command)),
+                                                "previous": previous_digest, "attempt": os.urandom(16).hex()})
+                    result.update(files=len(files), proof=proof)
+                result.update(exit=0, reason=None)
+    except BlockingIOError:
+        if result["started"] is False:
+            result["reason"] = "worktree_in_use"
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        pass
+    print(json.dumps(result))
+    return result["exit"]
+
+
+def link_state(parent, name, info):
+    if not stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        return None
+    key = file_identity(info)
+    target = os.readlink(name, dir_fd=parent)
+    if key != file_identity(os.stat(name, dir_fd=parent, follow_symlinks=False)):
+        raise OSError("link changed while reading")
+    return [*key, fingerprint(target)]
+
+
+def link_enters_tree(directory, target, roots):
+    parts = os.path.join(directory, target).split(os.sep)[::-1]
+    path = os.sep
+    hops = 0
+    while parts:
+        part = parts.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            path = os.path.dirname(path)
+            continue
+        candidate = os.path.join(path, part)
+        if unicodedata.normalize("NFC", candidate).casefold() in roots:
+            return True
+        try:
+            info = os.lstat(candidate)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        if not stat.S_ISLNK(info.st_mode):
+            path = candidate
+            continue
+        hops += 1
+        if hops > 40:
+            raise OSError("cannot resolve incoming link")
+        link = os.readlink(candidate)
+        if os.path.isabs(link):
+            path = os.sep
+        parts.extend(link.split(os.sep)[::-1])
+    return False
+
+
+def incoming_link(binding, original):
+    path = binding["root"]
+    roots = {unicodedata.normalize("NFC", root).casefold() for root in (path, original)}
+    pending = [item["path"] for item in parse_worktrees(path) if not item.get("bare")]
+    pending.append(str(pathlib.Path(binding["admin"]).parent.parent))
+    visited = {tuple(binding["tree"])}
+    while pending:
+        directory = pending.pop()
+        with relative_directory(directory, []) as folder:
+            info = os.fstat(folder)
+            identity = info.st_dev, info.st_ino
+            if identity in visited:
+                continue
+            visited.add(identity)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        if link_enters_tree(directory, os.readlink(entry.name, dir_fd=folder), roots):
+                            return True
+                    elif entry.is_dir(follow_symlinks=False):
+                        pending.append(os.path.join(directory, entry.name))
+    return False
+
+
+class RemovalInventory:
+    def __init__(self):
+        self.entries = {}
+        self.links = {}
+        self.index = None
+        self.main_copies = {}
+        self.rescue = []
+
+
+def inspect_worktree_cleanliness(main_path, wt_path, proof=None, details=None, observed=None):
+    code, out, err = run_git(wt_path, "--no-optional-locks", "status", "--untracked-files=all", "--porcelain=v1", "-z")
+    if code or err:
+        return False, "git status failed: cannot verify working tree", []
+    rescue = observed.rescue if observed is not None else []
+    unique, inspected, links = [], {}, {}
+    reviewable = True
+    try:
+        binding, _ = linked_tree(os.path.realpath(wt_path))
+        claimed = proof_claims(binding, proof)
+        tracked, ignored = visible_index(wt_path), ignored_paths(wt_path)
+        for rel, parent, name, info in worktree_entries(wt_path):
+            if observed is not None:
+                observed.entries[rel] = file_identity(info)
+            if rel in tracked:
+                continue
+            if rel not in ignored:
+                reviewable = False
+                unique.append(rel)
+                continue
+            state = file_state(parent, name, info)
+            if stat.S_ISLNK(info.st_mode):
+                state = link_state(parent, name, info)
+                links[rel] = state
+            inspected[rel] = state
+            if state is None or main_links(main_path, rel):
+                reviewable = False
+                unique.append(rel)
+            elif rel in claimed:
+                if rel in links or claimed[rel] != state or protected_output(rel):
+                    reviewable = False
+                    unique.append(rel)
+            elif rel not in links and matches_main_checkout(main_path, rel, state):
+                if observed is not None:
+                    observed.main_copies[rel] = state
+            elif rel not in links and is_secret_path(rel):
+                rescue.append(rel)
+            else:
+                if protected_output(rel):
+                    reviewable = False
+                unique.append(rel)
+        if ignored != inspected.keys():
+            raise OSError("incomplete ignored file inventory")
         linked = main_secret_link_into(main_path, wt_path)
         if linked:
+            reviewable = False
             unique.append(f"{linked} (main checkout link into the worktree)")
-    except OSError:
+        if observed is not None:
+            observed.links = links
+            observed.index = (tracked, ignored)
+        if details is not None and unique and reviewable and not out and claimed.keys() <= ignored:
+            if not rescue_files(main_path, wt_path, binding["branch"], rescue, verify_only=True)[0]:
+                details.update(reviewable=True, link_count=len(links))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return False, "git status failed: cannot verify ignored material", []
-    unique = list(dict.fromkeys(unique))
+    if details is not None:
+        details.update(exceptions=sorted(unique), binding=binding, output_proof=proof)
+        details["inventory"] = fingerprint(json.dumps(inspected, sort_keys=True))
+    if out:
+        return False, "untracked entry" if out.startswith("??") else "uncommitted change", sorted(rescue)
     if unique:
-        return False, f"non-disposable ignored entry differs from main checkout: {', '.join(unique)}", []
-    return True, None, list(dict.fromkeys(rescue))
+        return False, f"non-disposable ignored entry differs from main checkout: {listed(unique)}", sorted(rescue)
+    return True, None, sorted(rescue)
 
 
 def rescue_name(branch, rel):
@@ -376,73 +729,96 @@ def rescue_name(branch, rel):
     return f"{branch.replace('/', '-')}-{'-'.join(parts)}"
 
 
-def ensure_ignored(main, names):
+def ensure_ignored(main, names, *, verify_only):
     """Each destination is checked, since a negated pattern can unignore one file of an ignored folder."""
     paths = ["/".join(SECRET_DIR) + "/" + name for name in names]
+    if git_paths(main, "--cached", "--", *[f":(literal){path}" for path in paths]):
+        raise OSError("rescue path is tracked")
+
     def ignored():
-        codes = [run_git(main, "check-ignore", "-q", "--no-index", "--", path)[0] for path in paths]
+        codes = [run_git(main, "check-ignore", "-q", "--", path)[0] for path in paths]
         if any(code not in (0, 1) for code in codes):
             raise OSError("check-ignore failed")
         return all(code == 0 for code in codes)
     if ignored():
         return
+    if verify_only:
+        raise OSError("secret folder is not ignored")
     code, common, _ = run_git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if code != 0:
         raise OSError("git common dir unavailable")
-    exclude = pathlib.Path(common.strip(), "info", "exclude")
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    with exclude.open("a") as handle:
-        handle.write(f"\n/{'/'.join(SECRET_DIR)}/\n")
+    with relative_directory(common.rstrip("\n"), ["info"], create=True) as folder:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open("exclude", flags, 0o600, dir_fd=folder), "a") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise OSError("cannot update local excludes")
+            handle.write(f"\n/{'/'.join(SECRET_DIR)}/\n")
     if not ignored():
         raise OSError("secret folder is not ignored")
 
 
-def ensure_secret_dir(main, names):
-    ensure_ignored(main, names)
-    target = pathlib.Path(main, *SECRET_DIR)
-    target.mkdir(parents=True, exist_ok=True)
-    target.chmod(0o700)
-    return target
+def rescue_matches(target, name, state):
+    info = os.stat(name, dir_fd=target, follow_symlinks=False)
+    if stat.S_IMODE(info.st_mode) != 0o600:
+        return False
+    copy = file_state(target, name, info)
+    return bool(copy and copy[-1] == state[-1] and copy[:2] != state[:2])
 
 
-def copy_regular_file(source, dest):
-    fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise OSError("not a regular file")
-        out_fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+def copy_regular_file(main, parent, source, target, name, state):
+    temporary = f".hive-rescue-{os.urandom(16).hex()}"
+    ensure_ignored(main, [name, temporary], verify_only=True)
+    with os.fdopen(os.open(source, READ_FILE, dir_fd=parent), "rb") as src:
+        info = os.fstat(src.fileno())
+        if [info.st_dev, info.st_ino] != state[:2] or not stat.S_ISREG(info.st_mode):
+            raise OSError("rescue source changed")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=target)
         try:
-            with os.fdopen(out_fd, "wb") as out:
+            with os.fdopen(fd, "wb") as out:
                 shutil.copyfileobj(src, out)
-        except OSError:
-            dest.unlink(missing_ok=True)
-            raise
-    os.chmod(dest, 0o600)
+                out.flush()
+                os.fsync(out.fileno())
+            if not rescue_matches(target, temporary, state):
+                raise OSError("rescue source changed during copy")
+            os.link(temporary, name, src_dir_fd=target, dst_dir_fd=target)
+        finally:
+            os.unlink(temporary, dir_fd=target)
 
 
-def rescue_files(main, wt_path, branch, rels):
-    """Copies only: `git worktree remove` deletes the originals, so a refused removal keeps both copies."""
-    if not rels:
-        return None, []
-    if not main:  # a bare repository has no checkout to keep them in
-        return "rescue_failed", []
-    try:
-        target = ensure_secret_dir(main, [rescue_name(branch, rel) for rel in rels])
-    except OSError:
-        return "rescue_failed", []
+def rescue_files(main, wt_path, branch, rels, *, verify_only=False):
+    """Copies only. A refused removal leaves the originals in place."""
     moved = []
-    for rel in rels:
-        source, dest = pathlib.Path(wt_path) / rel, target / rescue_name(branch, rel)
-        try:
-            if dest.exists() or dest.is_symlink():
-                if (dest.is_file() and not dest.is_symlink() and source.is_file() and not source.is_symlink()
-                        and filecmp.cmp(str(source), str(dest), shallow=False)):
-                    continue
-                return "rescue_target_exists", moved
-            copy_regular_file(source, dest)
-        except OSError:
-            return "rescue_failed", moved
-        moved.append(str(dest))
+    if not rels:
+        return None, moved
+    if not main:
+        return "rescue_failed", moved
+    try:
+        names = [rescue_name(branch, rel) for rel in rels]
+        ensure_ignored(main, names, verify_only=verify_only)
+        with relative_directory(main, SECRET_DIR, create=not verify_only) as target:
+            directory_id(os.fstat(target))
+            if not verify_only:
+                os.fchmod(target, 0o700)
+            if stat.S_IMODE(os.fstat(target).st_mode) != 0o700:
+                return "rescue_failed", moved
+            for rel, name in zip(rels, names):
+                *parts, source = rel.split("/")
+                with relative_directory(wt_path, parts) as parent:
+                    info = os.stat(source, dir_fd=parent, follow_symlinks=False)
+                    state = file_state(parent, source, info)
+                    if not state:
+                        return "rescue_failed", moved
+                    try:
+                        if not rescue_matches(target, name, state):
+                            return "rescue_target_exists", moved
+                    except FileNotFoundError:
+                        if verify_only:
+                            return "rescue_failed", moved
+                        copy_regular_file(main, parent, source, target, name, state)
+                        moved.append(str(pathlib.Path(main, *SECRET_DIR, name)))
+    except OSError:
+        return "rescue_failed", moved
     return None, moved
 
 
@@ -505,7 +881,34 @@ def read_agents_env_branches(repo):
     return envs
 
 
-def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, heads=None):
+FAST_FORWARD = re.compile(r"(?:merge|pull|fetch)\b.*: [Ff]ast-forward\b")
+
+
+def base_holding(repo, base_ref, tip):
+    """The commit where the base is now, when it holds the tip."""
+    code, oid, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
+    oid = oid.strip()
+    held = code == 0 and OID.fullmatch(oid) and run_git(repo, "merge-base", "--is-ancestor", tip, oid)[0] == 0
+    return oid if held else None
+
+
+def fast_forwarded_into(repo, fetched_base, ref, pr_head, tip):
+    """Whether the branch only fast-forwarded from its merged PR head to a tip that the fetched base holds.
+    Its reflog tells: a newer branch of the same name, or one reset after a dropped commit, can have that tip too."""
+    if not fetched_base or not base_holding(repo, fetched_base, tip):
+        return False
+    _, moves, _ = run_git(
+        repo, "log", "--walk-reflogs", "--no-show-signature", "--format=%H %gs", ref, "--", errors="replace"
+    )
+    for oid, _, move in (line.partition(" ") for line in moves.splitlines()):
+        if oid == pr_head:
+            return True
+        if not FAST_FORWARD.match(move):
+            return False
+    return False
+
+
+def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, heads=None, fetched_base=None):
     ref = full_branch(repo, branch)
     code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
     local_status, local_oid = observed_ref(code, out, ref, None)
@@ -524,8 +927,10 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, h
 
     if expected:
         if local_oid and local_oid != expected:
-            reason = "local branch head differs from merged PR headRefOid" if pr_merged else "head_changed"
-            return {**entry, "reason": reason}
+            if not pr_merged or not fast_forwarded_into(repo, fetched_base, ref, expected, local_oid):
+                reason = "local branch head differs from merged PR headRefOid" if pr_merged else "head_changed"
+                return {**entry, "reason": reason}
+            entry["base_ref"] = fetched_base
         if remote_oid and remote_oid != expected:
             reason = "remote branch head differs from merged PR headRefOid" if pr_merged else "head_changed"
             return {**entry, "reason": reason}
@@ -535,18 +940,28 @@ def branch_plan(repo, branch, base, expected, pr_merged, origin, origin_issue, h
         if remote_oid and remote_oid != local_oid:
             return {**entry, "reason": "head_changed"}
         base_ref = full_branch(repo, base)
-        code, base_oid, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
-        base_oid = base_oid.strip()
-        if code or not OID.fullmatch(base_oid) or run_git(repo, "merge-base", "--is-ancestor", local_oid, base_oid)[0] != 0:
+        if not base_holding(repo, base_ref, local_oid):
             return {**entry, "reason": "branch has commits not merged into base"}
-        entry["base_oid"] = base_oid
-        entry["authorized_oid"] = local_oid
+        entry.update(base_ref=base_ref, authorized_oid=local_oid)
         if origin and remote_status != "absent":
             return {**entry, "reason": reason or "remote_integration_not_atomic"}
     if not local_oid and not remote_oid:
         return {**entry, "reason": "no_branch"}
     return {**entry, "action": "delete_branch", "has_local": bool(local_oid),
             "delete_remote": bool(remote_oid), "reason": "merged into base"}
+
+
+def review_inventory(repo, destination, base, entry, details, merged):
+    if not repo or not details.get("reviewable") or entry["local_oid"] is None:
+        return None
+    try:
+        if incoming_link(details["binding"], details["path"]):
+            return None
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None
+    scope = [repo, destination, base, merged, entry["branch"], entry["authorized_oid"],
+             entry["local_oid"], entry["remote_oid"], details]
+    return fingerprint(json.dumps(scope, sort_keys=True))
 
 
 def plan_cleanup(
@@ -562,6 +977,10 @@ def plan_cleanup(
     candidate_oid=None,
     heads=None,
     read_origin=False,
+    fetched_base=None,
+    output_proofs=None,
+    review_branches=(),
+    approval=None,
 ):
     env_branches = set(env_branches or []) | read_agents_env_branches(repo)
     active_branches = set(active_branches or [])
@@ -596,12 +1015,15 @@ def plan_cleanup(
             reason = "branch is not in merged PRs or explicit cleanup candidates"
         else:
             branch_plans[branch] = branch_plan(
-                repo, branch, base, scopes[branch], branch in (merged_prs or {}), origin, origin_issue, heads
+                repo, branch, base, scopes[branch], branch in (merged_prs or {}), origin, origin_issue, heads,
+                fetched_base,
             )
             continue
         branch_plans[branch] = {"branch": branch, "action": "keep", "reason": reason}
 
     wt_plans = []
+    identity = repository_identity(repo)
+    matched = False
     processes = lsof_runner() if any(wt.get("branch") in scopes for wt in worktrees[1:]) else (0, "")
     for idx, wt in enumerate(worktrees):
         branch, path = wt.get("branch"), wt["path"]
@@ -610,31 +1032,218 @@ def plan_cleanup(
             if entry.get("action") == "delete_branch":
                 entry.update(action="keep", reason="protected_worktree")
             continue
+        details = {"path": path, "branch": branch, "exceptions": [], "rescue": []}
         if branch in protected:
             reason = "protected branch"
         elif branch is None:
             reason = "detached HEAD worktree"
         elif entry.get("action") != "delete_branch":
             reason = entry.get("reason", "remaining")
+        elif recovery_pending(path):
+            reason = "worktree_recovery_required"
+            details["recovery_path"] = path
         elif wt.get("locked"):
             reason = "worktree_locked"
         else:
             busy, reason = worktree_has_active_path(path, *processes)
             if not busy:
-                clean, reason, rescue = inspect_worktree_cleanliness(main_checkout, path)
-                if clean:
-                    wt_plans.append({"path": path, "branch": branch, "action": "remove_worktree",
-                                     "reason": "clean merged worktree", "rescue": rescue})
+                proof = (output_proofs or {}).get(branch)
+                clean, reason, details["rescue"] = inspect_worktree_cleanliness(main_checkout, path, proof, details)
+                if not clean and branch in review_branches:
+                    digest = review_inventory(identity, current_destination, base, entry, details, branch in (merged_prs or {}))
+                    if digest and not approval:
+                        details["review_digest"] = digest
+                    if digest and approval == (branch, digest):
+                        matched = True
+                        details["reviewed"] = True
+                details.pop("reviewable", None)
+                if details.get("reviewed") or (clean and not approval):
+                    reason = "reviewed ignored inventory" if not clean else "clean merged worktree"
+                    wt_plans.append({**details, "action": "remove_worktree", "reason": reason})
                     continue
+                if clean:
+                    reason = "review_inventory_changed"
         if entry.get("action") == "delete_branch":
             entry.update(action="keep", reason=reason)
-        wt_plans.append({"path": path, "branch": branch, "action": "keep", "reason": reason})
+        wt_plans.append({**details, "action": "keep", "reason": reason})
+
+    mismatch = bool(approval and not matched)
+    if mismatch:
+        entry = branch_plans.get(approval[0])
+        if entry and entry["action"] == "delete_branch":
+            entry.update(action="keep", reason="review_inventory_changed")
 
     return {
         "repo": str(repo), "base": base, "main_checkout": main_checkout,
-        "repository": repository_identity(repo), "destination": destination or current_destination,
+        "repository": identity, "destination": destination or current_destination,
+        "review_mismatch": mismatch,
         "destination_issue": origin_issue, "worktrees": wt_plans, "branches": list(branch_plans.values()),
     }
+
+
+def final_worktree_blocker(main, path, binding, oid, observed, details):
+    if linked_tree(path) != (binding, oid):
+        return "worktree_ownership_changed"
+    busy, reason = worktree_has_active_path(path, *default_process_state())
+    if busy:
+        return safe_blocker(reason)
+    if directory_id(os.lstat(path)) != binding["tree"]:
+        return "worktree_ownership_changed"
+    changed = []
+    if details.get("output_proof"):
+        proof_claims(details["binding"], details["output_proof"], current_tree=path)
+    if details.get("reviewed"):
+        if incoming_link(binding, details["path"]):
+            return "protected_ignored_material"
+        if (visible_index(path), ignored_paths(path)) != observed.index:
+            return "review_inventory_changed"
+        code, out, err = run_git(path, "--no-optional-locks", "status", "--untracked-files=all", "--porcelain=v1", "-z")
+        if code or err or out:
+            return "worktree_unverified"
+    for rel, parent, name, info in worktree_entries(path):
+        if (observed.entries.pop(rel, None) != file_identity(info)
+                or (rel in observed.links and link_state(parent, name, info) != observed.links[rel])):
+            changed.append(rel)
+    if changed or observed.entries:
+        details["exceptions"] = sorted(changed + list(observed.entries))
+        if not observed.entries and set(changed) <= ignored_paths(path):
+            return "protected_ignored_material"
+        return "worktree_ownership_changed"
+    missing = [rel for rel, state in observed.main_copies.items() if not matches_main_checkout(main, rel, state)]
+    if missing:
+        details["exceptions"] = sorted(missing)
+        return "protected_ignored_material"
+    return rescue_files(main, path, binding["branch"], observed.rescue, verify_only=True)[0]
+
+
+def removal_blocker(main, wt, oid, observed):
+    path = wt["path"]
+    busy, reason = worktree_has_active_path(path, *default_process_state())
+    if busy:
+        return safe_blocker(reason)
+    if linked_tree(path) != (wt["binding"], oid):
+        return "worktree_ownership_changed"
+    details = {}
+    clean, reason, rescue = inspect_worktree_cleanliness(main, path, wt["output_proof"], details, observed)
+    if wt.get("reviewed"):
+        if clean or not details.pop("reviewable", False) or incoming_link(wt["binding"], path):
+            return "review_inventory_changed"
+    elif not clean:
+        wt.update(details, rescue=rescue)
+        return safe_blocker(reason)
+    if any(wt[key] != value for key, value in details.items()) or rescue != wt["rescue"]:
+        return "worktree_ownership_changed"
+    return None
+
+
+def restore_worktree(repo, original, isolated, binding, oid):
+    if os.path.lexists(original) or linked_tree(isolated) != (binding, oid):
+        return False
+    os.mkdir(original, 0o700)
+    reserved = directory_id(os.lstat(original))
+    try:
+        if run_git(repo, "worktree", "move", "--", isolated, os.path.dirname(original))[0]:
+            return False
+        return linked_tree(original) == ({**binding, "root": original}, oid)
+    finally:
+        if os.path.lexists(original) and directory_id(os.lstat(original)) == reserved:
+            os.rmdir(original)
+
+
+def retire_worktree(repo, plan, wt, entry, observed):
+    main, oid = plan["main_checkout"], entry["local_oid"]
+    original = wt["path"]
+    busy, reason = worktree_has_active_path(original, *default_process_state())
+    if busy:
+        return safe_blocker(reason)
+    if linked_tree(original) != (wt["binding"], oid):
+        return "worktree_ownership_changed"
+    parent = tempfile.mkdtemp(prefix=".hive-retire-", dir=os.path.dirname(original))
+    isolated = os.path.join(parent, os.path.basename(original))
+    binding = {**wt["binding"], "root": isolated}
+    try:
+        if run_git(repo, "worktree", "move", "--", original, parent)[0]:
+            return "worktree_remove_refused"
+        if wt.get("reviewed"):
+            blocker = branch_removal_blocker(repo, plan, entry, *single_origin(repo))
+            if blocker:
+                return blocker
+            inventory = worktree_inventory(repo)
+            if inventory is None or detached_operation_present(inventory):
+                return "worktree_unverified"
+            attached = {p for p, item in inventory.items() if item.get("branch") == wt["branch"]}
+            if attached != {isolated} or first_checkout(inventory.values()) != main:
+                return "worktree_ownership_changed"
+        blocker = final_worktree_blocker(main, isolated, binding, oid, observed, wt)
+        if blocker:
+            return blocker
+        if os.path.lexists(original):
+            return "worktree_ownership_changed"
+        code, _, _ = run_git(repo, "worktree", "remove", "--", isolated)
+        return "worktree_remove_refused" if code or os.path.lexists(isolated) else None
+    finally:
+        if os.path.lexists(isolated):
+            wt["recovery_path"] = isolated
+            if restore_worktree(repo, original, isolated, binding, oid):
+                del wt["recovery_path"]
+        if "recovery_path" not in wt:
+            os.rmdir(parent)
+
+
+def remove_worktree(repo, plan, wt, entry):
+    main, oid = plan["main_checkout"], entry["local_oid"]
+    moved = []
+    try:
+        with exclusive_tree(wt["binding"]):
+            observed = RemovalInventory()
+            blocker = removal_blocker(main, wt, oid, observed)
+            if not blocker and wt["rescue"]:
+                args = main, wt["path"], wt["branch"], wt["rescue"]
+                blocker, moved = rescue_files(*args)
+                if not blocker:
+                    observed = RemovalInventory()
+                    blocker = removal_blocker(main, wt, oid, observed)
+            if not blocker:
+                blocker = retire_worktree(repo, plan, wt, entry, observed)
+    except BlockingIOError:
+        blocker = "worktree_in_use"
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        blocker = "worktree_unverified"
+    if "recovery_path" in wt:
+        blocker = "worktree_recovery_required"
+    return blocker, moved
+
+
+def destination_blocker(repo, plan, branch, origin, issue):
+    if not plan["repository"] or repository_identity(repo) != plan["repository"]:
+        return IDENTITY_CHANGED
+    if issue not in (None, "no_origin") or (fingerprint(origin) if origin else None) != plan["destination"]:
+        return issue or IDENTITY_CHANGED
+    try:
+        if branch in read_agents_env_branches(repo):
+            return "protected_branch"
+    except (OSError, UnicodeError):
+        return "worktree_unverified"
+    return None
+
+
+def branch_removal_blocker(repo, plan, entry, origin, issue):
+    branch, local_oid = entry["branch"], entry["local_oid"]
+    blocker = destination_blocker(repo, plan, branch, origin, issue)
+    if blocker:
+        return blocker
+    ref = full_branch(repo, branch)
+    base_ref = entry.get("base_ref")
+    if base_ref and not base_holding(repo, base_ref, local_oid):
+        return "integration_unverified"
+    code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
+    if observed_ref(code, out, ref, None) != (("present", local_oid) if local_oid else ("absent", None)):
+        return "head_changed"
+    status, oid, reason = remote_ref(repo, origin, ref) if origin else ("unverified", None, "no_origin")
+    if (reason not in (None, "remote_ref_not_advertised", "no_origin")
+            or (status, oid) != (entry["remote_status"], entry["remote_oid"])):
+        return reason or "head_changed"
+    return None
 
 
 def apply_cleanup(repo, plan):
@@ -647,39 +1256,20 @@ def apply_cleanup(repo, plan):
         entry.update(action="keep", reason=reason)
         errors.append(f"cleanup {entry['branch']}: {reason}")
 
+    if plan.get("review_mismatch"):
+        errors.append("review_inventory_changed")
     if plan["destination_issue"] not in (None, "no_origin"):
         errors.append(plan["destination_issue"])
     for entry in plan["branches"]:
         if entry["action"] != "delete_branch":
             continue
         branch, local_oid, remote_oid = entry["branch"], entry["local_oid"], entry["remote_oid"]
-        if not plan["repository"] or repository_identity(repo) != plan["repository"]:
-            retain(entry, IDENTITY_CHANGED)
-            continue
-        actual_destination = fingerprint(origin) if origin else None
-        if issue not in (None, "no_origin") or actual_destination != plan["destination"]:
-            retain(entry, issue or IDENTITY_CHANGED)
+        blocker = branch_removal_blocker(repo, plan, entry, origin, issue)
+        if blocker:
+            retain(entry, blocker)
             continue
         ref = full_branch(repo, branch)
-        base_ref = full_branch(repo, plan["base"])
-        local_base_oid = entry.get("base_oid")
-        if local_base_oid:
-            code, out, _ = run_git(repo, "rev-parse", "--verify", "--quiet", base_ref)
-            if code or out.strip() != local_base_oid:
-                retain(entry, "integration_unverified")
-                continue
-            if remote_oid:
-                retain(entry, "remote_integration_not_atomic")
-                continue
-        code, out, _ = run_git(repo, "for-each-ref", "--format=%(objectname)%09%(refname)", ref)
-        if observed_ref(code, out, ref, None) != (("present", local_oid) if local_oid else ("absent", None)):
-            retain(entry, "head_changed")
-            continue
-        status, oid, reason = remote_ref(repo, origin, ref) if origin else ("unverified", None, "no_origin")
-        if (reason not in (None, "remote_ref_not_advertised", "no_origin")
-                or (status, oid) != (entry["remote_status"], remote_oid)):
-            retain(entry, reason or "head_changed")
-            continue
+        base_ref = entry.get("base_ref")
         inventory = worktree_inventory(repo)
         planned = {wt["path"]: wt for wt in plan["worktrees"]
                    if wt["branch"] == branch and wt["action"] == "remove_worktree"}
@@ -696,7 +1286,7 @@ def apply_cleanup(repo, plan):
             current, head, _ = run_git(path, "symbolic-ref", "--quiet", "HEAD")
             located, root, _ = run_git(path, "rev-parse", "--show-toplevel")
             if (
-                path == main or item.get("head") != local_oid or item.get("bare")
+                path == main or main != plan["main_checkout"] or item.get("head") != local_oid or item.get("bare")
                 or repository_identity(path) != plan["repository"] or current != 0 or head.rstrip("\n") != ref
                 or located != 0 or root.rstrip("\n") != path
             ):
@@ -704,15 +1294,8 @@ def apply_cleanup(repo, plan):
             elif item.get("locked"):
                 blocker = "worktree_locked"
             else:
-                clean, reason, rescue = inspect_worktree_cleanliness(main, path)
-                busy, cwd_reason = worktree_has_active_path(path, *default_process_state()) if clean else (False, None)
-                blocker = safe_blocker(cwd_reason or reason) if busy or not clean else None
-                if not blocker:
-                    blocker, moved = rescue_files(main, path, branch, rescue)
-                    rescued += moved
-            if not blocker:
-                code, _, _ = run_git(repo, "worktree", "remove", "--", path)
-                blocker = "worktree_remove_refused" if code else None
+                blocker, moved = remove_worktree(repo, plan, wt, entry)
+                rescued += moved
             if blocker:
                 wt.update(action="keep", reason=blocker)
                 retain(entry, blocker)
@@ -720,6 +1303,12 @@ def apply_cleanup(repo, plan):
             removed_worktrees.append(path)
         if entry["action"] == "keep":
             continue
+        reviewed = any(wt.get("reviewed") for wt in planned.values())
+        if reviewed:
+            blocker = destination_blocker(repo, plan, branch, *single_origin(repo))
+            if blocker:
+                retain(entry, blocker)
+                continue
         inventory = worktree_inventory(repo)
         if not local_deletion_safe(inventory, branch):
             retain(entry, "worktree_unverified" if inventory is None else "worktree_ownership_changed")
@@ -733,14 +1322,23 @@ def apply_cleanup(repo, plan):
             if not prune_tracking_ref(repo, origin, branch, ref, remote_oid):
                 metadata_retained.append({"branch": branch, "kind": "remote_tracking_ref"})
         if local_oid:
+            if reviewed and remote_oid:
+                blocker = destination_blocker(repo, plan, branch, *single_origin(repo))
+                if blocker:
+                    retain(entry, blocker)
+                    continue
             inventory = worktree_inventory(repo)
             if not local_deletion_safe(inventory, branch):
                 retain(entry, "worktree_unverified" if inventory is None else "worktree_ownership_changed")
                 continue
-            if local_base_oid:
+            if base_ref:
+                base_oid = base_holding(repo, base_ref, local_oid)
+                if not base_oid:
+                    retain(entry, "integration_unverified")
+                    continue
                 code, _, _ = run_git(
                     repo, "update-ref", "--no-deref", "--stdin",
-                    input_data=f"verify {base_ref} {local_base_oid}\ndelete {ref} {local_oid}\n",
+                    input_data=f"verify {base_ref} {base_oid}\ndelete {ref} {local_oid}\n",
                 )
             else:
                 code, _, _ = run_git(repo, "update-ref", "--no-deref", "-d", ref, local_oid)
@@ -935,7 +1533,7 @@ def update_base(repo, base, origin=None):
     if code != 0:
         reason = f"cannot fetch origin/{base}"
         return {"action": "keep", "checkout": checkout, "reason": reason}, reason
-    entry = plan_base(checkout, base)
+    entry = {**plan_base(checkout, base), "fetched": True}
     if entry["action"] != "fast_forward":
         return entry, None
     # Merge the exact commit plan_base checked: a short name such as
@@ -1199,10 +1797,10 @@ def safe_blocker(reason):
     if reason in {
         IDENTITY_CHANGED, "origin_ambiguous", "origin_unavailable", "head_changed",
         "worktree_ownership_changed", "worktree_unverified", "worktree_locked",
-        "worktree_remove_refused", "protected_worktree", "cleanup_refused",
+        "worktree_remove_refused", "worktree_recovery_required", "protected_worktree", "cleanup_refused",
         "worktree_in_use", "local_delete_refused", "local_recovery_unverified", "ownership_unverified",
         "integration_unverified", "remote_integration_not_atomic", "remote_ref_not_advertised",
-        "rescue_target_exists", "rescue_failed",
+        "rescue_target_exists", "rescue_failed", "review_inventory_changed",
     }:
         return reason
     for prefix, category in (
@@ -1218,7 +1816,7 @@ def safe_blocker(reason):
         ("used as base", "protected_branch"),
         ("named in active", "protected_branch"),
     ):
-        if reason and reason.startswith(prefix):
+        if reason == category or (reason and reason.startswith(prefix)):
             return category
     return "remaining"
 
@@ -1259,16 +1857,24 @@ def local_deletion_safe(inventory, branch):
             and not detached_operation_present(inventory))
 
 
-def worktree_blocker(main, path, process_state, item=None):
+def worktree_blocker(main, path, process_state, item=None, proof=None, observed=None):
     if path == main:
         return "protected_worktree"
+    if recovery_pending(path):
+        return "worktree_recovery_required"
     if item and item.get("locked"):
         return "worktree_locked"
     busy, reason = worktree_has_active_path(path, *process_state)
     if busy:
         return safe_blocker(reason)
-    clean, reason, _ = inspect_worktree_cleanliness(main, path)
-    return None if clean else safe_blocker(reason)
+    clean, reason, rescue = inspect_worktree_cleanliness(main, path, proof, observed=observed)
+    if not clean:
+        return safe_blocker(reason)
+    if rescue and observed is None:
+        if not item or not item.get("branch"):
+            return "worktree_unverified"
+        return rescue_files(main, path, item["branch"], rescue, verify_only=True)[0]
+    return None
 
 
 def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, protected, expected, path=None,
@@ -1319,7 +1925,7 @@ def resource_row(repo, branch, kind, identity, *, ref, origin, origin_issue, pro
     return row
 
 
-def hygiene_readback(repo, scopes, paths, protected, plan=None):
+def hygiene_readback(repo, fetched_base, scopes, paths, protected, plan=None, output_proofs=None):
     identity = repository_identity(repo)
     if identity is None:
         raise ValueError("repository identity unavailable")
@@ -1357,12 +1963,17 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
             for path in worktree_paths or [None]:
                 blocker = worktree_keep.get(path)
                 if path and inventory and path in inventory and inventory[path].get("branch") == branch:
-                    blocker = blocker or worktree_blocker(main, path, processes, inventory[path])
+                    blocker = blocker or worktree_blocker(
+                        main, path, processes, inventory[path], (output_proofs or {}).get(branch)
+                    )
                 row = resource_row(
                     repo, branch, kind, identity, ref=ref, origin=origin, origin_issue=issue,
                     protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
                     heads=heads,
                 )
+                if (kind != "remote_branch" and row["reason"] == "head_changed"
+                        and fast_forwarded_into(repo, fetched_base, ref, expected, row["oid"])):
+                    row["reason"] = blocker or "remaining"
                 if destination and kind == "remote_branch":
                     row["destination"] = destination
                 if kind == "remote_branch" and branch in remote_deleted:
@@ -1383,10 +1994,11 @@ def hygiene_readback(repo, scopes, paths, protected, plan=None):
     return {"resources": rows}
 
 
-def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, selected):
+def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, selected, output_proofs=None):
     if not isinstance(selected, dict):
         raise ValueError("select one authorized resource row")
     kind, branch = resource
+    proof = (output_proofs or {}).get(branch)
     if kind not in RESOURCE_KINDS or branch not in scopes or (kind, branch) != (
         selected.get("kind"), selected.get("branch")
     ):
@@ -1450,7 +2062,7 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
     def observe():
         blocker = None
         if path and inventory and path in inventory and inventory[path].get("branch") == branch:
-            blocker = worktree_blocker(main, path, default_process_state(), inventory[path])
+            blocker = worktree_blocker(main, path, default_process_state(), inventory[path], proof)
         return resource_row(
             repo, branch, kind, identity, ref=ref, origin=origin, origin_issue=issue,
             protected=protected, expected=expected, path=path, inventory=inventory, blocker=blocker,
@@ -1480,13 +2092,30 @@ def resume_resource(repo, scopes, protected, resource, paths, explicit_oid, sele
         return finish(row)
     current_main = first_checkout(current_inventory.values())
     attached = [item for item in current_inventory.values() if item.get("branch") == branch]
-    processes = default_process_state() if attached else (0, "")
-    for item in attached:
-        blocker = worktree_blocker(current_main, item["path"], processes, item)
-        if blocker:
-            row["reason"] = blocker
+    with ExitStack() as locks:
+        try:
+            for item in attached:
+                path = item["path"]
+                if path == current_main or item.get("locked"):
+                    row["reason"] = "protected_worktree" if path == current_main else "worktree_locked"
+                    return finish(row)
+                binding, _ = linked_tree(path)
+                locks.enter_context(exclusive_tree(binding))
+                if binding["branch"] != branch:
+                    return unverified("worktree_ownership_changed")
+                observed = RemovalInventory()
+                blocker = worktree_blocker(current_main, path, default_process_state(), item, proof, observed)
+                if not blocker:
+                    blocker = final_worktree_blocker(current_main, path, binding, item["head"], observed, {})
+                if blocker:
+                    row["reason"] = blocker
+                    return finish(row)
+        except BlockingIOError:
+            row["reason"] = "worktree_in_use"
             return finish(row)
-    deleted = delete_remote_ref(repo, origin, ref, recorded)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            return unverified("worktree_unverified")
+        deleted = delete_remote_ref(repo, origin, ref, recorded)
     remaining = observe()
     if remaining["status"] == "present" and not deleted and remaining["reason"] == "remaining":
         remaining["reason"] = "head_changed" if remaining.get("oid") != recorded else "cleanup_refused"
@@ -1598,11 +2227,25 @@ def summarize(result):
         removed = applied.get("removed_worktrees", [])
         rows += [f"- worktree of {w['branch']}: " + ("removed" if w.get("path") in removed else "not removed")
                  for w in removing]
-        rows += [f"- moved to the main checkout: {path}" for path in applied.get("rescued", [])]
+        if applied.get("rescued"):
+            rows.append(f"- copied to the main checkout: {len(applied['rescued'])} private files")
         lines += capped(rows)
+    if any(w.get("recovery_path") for w in worktrees):
+        lines.insert(1, "- worktree recovery required (see recovery_path in private inventory)")
+    removed = set(applied.get("removed_worktrees", [])) if applied else set()
+    count = sum(len(w.get("exceptions", [])) for w in worktrees if w.get("path") not in removed)
+    if applied is None:
+        lines += capped([shortened(f"- {w['branch']}: {len(w['exceptions'])} exceptions, {w['link_count']} links "
+                                   "(see private inventory for review)")
+                         for w in worktrees if w.get("review_digest")])
+    if count:
+        lines.append(f"- retained files or links: {count} (see private inventory)")
     by_reason = {}
     for b in kept:
-        by_reason.setdefault(b.get("reason"), []).append(b["branch"])
+        reason = b.get("reason")
+        if safe_blocker(reason) == "protected_ignored_material":
+            reason = "protected ignored files (see private inventory)"
+        by_reason.setdefault(reason, []).append(b["branch"])
     lines += capped([shortened(f"- keep {listed(names)}: {reason}")
                      for reason, names in sorted(by_reason.items(), key=lambda item: str(item[0]))])
     for w in worktrees:
@@ -1641,14 +2284,25 @@ def emit(result, args):
             fd, path = tempfile.mkstemp(prefix="cleanup-branches-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(result, handle, indent=2)
-    except OSError as exc:
-        print(f"cannot write the JSON result ({exc.strerror}); it follows in full")
-        print(json.dumps(result, indent=2))
-        return
-    print("\n".join([*summarize(result), f"full: {path}"]))
+    except OSError:
+        print("Cannot save private result. Verify current state before retrying.", file=sys.stderr)
+        raise SystemExit(2)
+    footer = [f"full: {path}"]
+    lines = []
+    remaining = 8000 - len(os.fsencode(footer[0])) - 1
+    for line in summarize(result):
+        if line.startswith("destination: "):
+            footer.insert(0, line)
+        elif len(os.fsencode(line)) + 1 <= remaining - 80:
+            lines.append(line)
+            remaining -= len(os.fsencode(line)) + 1
+    print("\n".join([*lines, *footer]))
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "record-output":
+        return record_output(argv[1:])
     parser = argparse.ArgumentParser(description="Plan and execute branch and worktree cleanup.")
     parser.add_argument("--repo", default=".", help="Repository path")
     parser.add_argument("--base", required=True, help="Base branch name")
@@ -1656,6 +2310,10 @@ def main(argv=None):
     parser.add_argument("--active-branch", action="append", default=[], help="Branch named in active plan/checkpoint")
     parser.add_argument("--open-pr-base", action="append", default=[], help="Branch used as base of an open PR")
     parser.add_argument("--merged-pr", action="append", default=[], help="Merged PR mapping BRANCH=HEAD_SHA")
+    parser.add_argument("--output-proof", action="append", default=[], metavar="BRANCH=SHA256",
+                        help="Digest retained by this work for ignored producer output")
+    parser.add_argument("--approve-ignored", action="append", default=[], metavar="BRANCH=SHA256",
+                        help="Apply one confirmed inventory for one explicitly selected branch")
     parser.add_argument("--candidate", action="append", default=[], help="Explicit non-PR candidate for local-only ancestry cleanup")
     parser.add_argument("--worktree", action="append", nargs=2, metavar=("BRANCH", "PATH"), default=[],
                         help="Include the exact path of a worktree already recorded for a selected branch")
@@ -1687,6 +2345,20 @@ def main(argv=None):
             raise ValueError("invalid authorized retry OID or missing full cleanup binding")
         scopes = dict.fromkeys(args.candidate, args.authorized_oid if full_retry else None)
         scopes.update(merged_prs)
+        approval = None
+        if args.approve_ignored:
+            branch, _, digest = args.approve_ignored[0].rpartition("=")
+            if (not args.apply or len(args.approve_ignored) != 1 or args.merged_prs_file
+                    or len(args.merged_pr) + len(args.candidate) != 1 or branch not in scopes
+                    or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+                raise ValueError("approval requires --apply and one explicit branch with its inventory digest")
+            approval = branch, digest
+        output_proofs = {}
+        for value in args.output_proof:
+            branch, _, digest = value.rpartition("=")
+            if branch not in scopes or branch in output_proofs or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("expected one --output-proof BRANCH=SHA256 per selected branch")
+            output_proofs[branch] = digest
         paths = {}
         full_branch(args.repo, args.base)
         for branch, expected in scopes.items():
@@ -1705,18 +2377,37 @@ def main(argv=None):
         # Read the protected environment branches before the fast-forward can
         # change AGENTS.md, so --apply protects what the dry run protected.
         env_branches = set(args.env_branch) | read_agents_env_branches(args.repo)
+        if args.apply:
+            roots = parse_worktrees(args.repo)
+            if not roots or not roots[0].get("path"):
+                raise ValueError("cannot locate a stable cleanup repository")
+            anchor = roots[0]["path"]
+            if approval and args.worktree:
+                selected = approval[0]
+                attached = {wt["path"] for wt in roots[1:] if wt.get("branch") == selected}
+                if len(attached) != 1 or paths.get(selected) != attached:
+                    raise ValueError("review requires the selected branch's exact linked worktree")
+            if os.path.realpath(args.repo) != anchor:
+                identity = repository_identity(args.repo)
+                if (not identity or repository_identity(anchor) != identity
+                        or single_origin(anchor) != single_origin(args.repo)):
+                    raise ValueError("cleanup repository or destination differs from the main checkout")
+                args.repo = anchor
+                env_branches.update(read_agents_env_branches(anchor))
         protected = env_branches | {args.base, "main", "master", *args.active_branch, *args.open_pr_base}
+        fetched_base = f"refs/remotes/origin/{args.base}"
         if args.verify or args.resume:
             if not scopes:
                 raise ValueError("select the branches of this work")
             if args.verify:
-                emit({"ok": True, "hygiene": hygiene_readback(args.repo, scopes, paths, protected)}, args)
+                hygiene = hygiene_readback(args.repo, fetched_base, scopes, paths, protected, output_proofs=output_proofs)
+                emit({"ok": True, "hygiene": hygiene}, args)
                 return 0
             raw = sys.stdin.read(65537)
             if not raw or len(raw) > 65536:
                 raise ValueError("select one authorized resource row")
             ok, row = resume_resource(
-                args.repo, scopes, protected, args.resource, paths, args.authorized_oid, json.loads(raw)
+                args.repo, scopes, protected, args.resource, paths, args.authorized_oid, json.loads(raw), output_proofs
             )
             emit({"ok": ok, "hygiene": {"resources": [row]}}, args)
             return 0 if ok else 1
@@ -1732,6 +2423,8 @@ def main(argv=None):
                 base_update, base_error = {"action": "keep", "reason": issue or IDENTITY_CHANGED}, None
             else:
                 base_update, base_error = update_base(args.repo, args.base, origin)
+            if not base_update.get("fetched"):
+                fetched_base = None
         else:
             base_update, base_error = plan_base(main_checkout_of(args.repo), args.base), None
         plan = plan_cleanup(
@@ -1746,6 +2439,10 @@ def main(argv=None):
             candidate_oid=args.authorized_oid if full_retry else None,
             heads=heads,
             read_origin=bool(swept_absent),
+            fetched_base=fetched_base,
+            output_proofs=output_proofs,
+            review_branches=named | set(args.candidate) if not args.apply or approval else (),
+            approval=approval,
         )
     except (ValueError, RuntimeError, OSError) as exc:
         error = "cannot verify the selected resources" if args.verify or args.resume else str(exc)
@@ -1768,7 +2465,8 @@ def main(argv=None):
                 if row["branch"] in scopes and row.get("authorized_oid")
             }}
             plan["hygiene"] = hygiene_readback(
-                args.repo, receipt_scopes, paths, protected | read_agents_env_branches(args.repo), plan
+                args.repo, fetched_base, receipt_scopes, paths, protected | read_agents_env_branches(args.repo), plan,
+                output_proofs,
             )
         except (ValueError, RuntimeError, OSError):
             plan["hygiene"] = {"resources": [], "error": "resource_readback_unavailable"}

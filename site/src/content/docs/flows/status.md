@@ -23,7 +23,7 @@ Nothing. The report is never replaced by a question card, and the flow is read-o
 ## What it reads
 
 - The tickets in every non-terminal state, as short summaries.
-- Unfinished local work: the current branch, uncommitted changes, branches not yet merged, worktrees, open pull requests, and plan files under `workspace/` in any checkout or worktree whose `Status` is not `Completed`.
+- Unfinished local work: the current branch, uncommitted changes, branches not yet merged, worktrees, open pull requests, plan files under `workspace/` in any checkout or worktree whose `Status` is not `Completed`, and active short resume records in the main work folder. The agent checks conflicting records against their sources, receipts and live state. A newer note alone cannot settle a conflict.
 - The work left open on purpose: the `Pending:` records [Close](/flows/close/) keeps in persistent memory, each marked ready to resume when everything that unblocks it is resolved. Status never deletes a record; a close does.
 - The local Git history of each repository's base branch, without fetching, to measure its stability.
 

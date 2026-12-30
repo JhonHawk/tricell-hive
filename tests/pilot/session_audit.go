@@ -63,10 +63,11 @@ type auditSession struct {
 	// ChildDone maps the tool-use ID of a Claude Code background child to the
 	// line of the task notification that reported it back, whether the host
 	// wrote it as a prompt or as a queued_command attachment mid-turn.
-	ChildDone   map[string]int
-	First, Last string
-	Trace       traceReport
-	Turn        []int
+	ChildDone     map[string]int
+	codexChildren []codexChildRun
+	First, Last   string
+	Trace         traceReport
+	Turn          []int
 	// ResultsUnavailable says why the tool results of a Grok 2.x session could
 	// not be read; every criterion then reports not_observed.
 	ResultsUnavailable string
@@ -382,9 +383,10 @@ func claudePromptText(raw json.RawMessage) string {
 // --- Codex rollout ---
 
 type codexBuilder struct {
-	s      auditSession
-	turn   int
-	msgSeq int
+	children codexChildTracker
+	s        auditSession
+	turn     int
+	msgSeq   int
 	// ts is the normalized time of the line being read.
 	ts string
 }
@@ -433,6 +435,7 @@ func loadCodexSession(data []byte) (auditSession, error) {
 				b.s.ModelConfigured = b.s.Model != ""
 			}
 		case "event_msg":
+			b.childEvent(line, p)
 			switch str(p["type"]) {
 			case "task_started":
 				b.turn++
@@ -479,6 +482,9 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 		if str(p["role"]) != "assistant" {
 			return
 		}
+		if t := b.children.turn; t != nil && str(p["phase"]) == "final_answer" && strings.TrimSpace(strings.Join(parts, "")) != "" {
+			t.final = true
+		}
 		b.msgSeq++
 		key := str(p["id"])
 		if key == "" {
@@ -487,6 +493,14 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 		b.add(traceEvent{Line: line, Kind: "text", Role: "assistant", Text: strings.Join(parts, "\n"), Message: key})
 	case "function_call":
 		name, id := str(p["name"]), str(p["call_id"])
+		if calls := b.children.calls; calls != nil && id != "" {
+			switch name {
+			case "spawn_agent":
+				calls[id] = "started"
+			case "followup_task":
+				calls[id] = "interacted"
+			}
+		}
 		kind := toolKind(name)
 		if name == "request_user_input" || name == "request_user_input_async" {
 			kind = "question"
@@ -1963,12 +1977,63 @@ func unattendedActivation(events []traceEvent) int {
 	return -1
 }
 
-// roundTextAndCard fails when an assistant message writes a decision round as
-// text and a question card follows it in the same turn: the round is repeated.
-// A card with no text round before it in its turn passes, and so does a text
-// round in the full format with no card after it; a text round out of format is
-// judged by decision_round_format. A subagent rollout and the messages after
-// unattended delegation activates are not judged.
+// Only the decision title identifies a repeat. A close often mentions other
+// decisions in the reason or in its summary of finished work.
+func roundConflict(s auditSession, i int) bool {
+	events := s.Trace.Events
+	if cardDeclinedBefore(s, i) {
+		return true
+	}
+	if !isCloseReport(events[i].Text) {
+		return cardAfterInTurn(s, i) >= 0
+	}
+	text := events[i].Text
+	for _, b := range gateBlocksOf(text) {
+		if b.route {
+			return true
+		}
+	}
+	ids := make(map[string]bool)
+	for _, span := range starredTitles(text, roundTitles(text)) {
+		if id := gateBlockID.FindStringSubmatch(text[span[0]:span[1]]); id != nil {
+			ids[id[1]] = true
+		}
+	}
+	start := i
+	for start > 0 && s.Turn[start-1] == s.Turn[i] {
+		start--
+	}
+	for j := start; j < len(events) && s.Turn[j] == s.Turn[i]; j++ {
+		if events[j].Kind != "question" || cardNeverShown(events, j) || (j < i && cardResultIsEmpty(s.Host, events, j, i)) {
+			continue
+		}
+		var card struct {
+			Questions []struct{ Title, Header, Question, Prompt string }
+		}
+		if json.Unmarshal(events[j].Input, &card) != nil {
+			continue
+		}
+		for _, q := range card.Questions {
+			title := q.Header
+			for _, field := range []string{q.Title, q.Question, q.Prompt} {
+				if m := gateCardTitle.FindStringSubmatch(field); m != nil {
+					title = m[1]
+					break
+				}
+				if span := roundTitleLine.FindStringIndex(field); span != nil && span[0] == 0 {
+					title = field[:span[1]]
+					break
+				}
+			}
+			if id := gateBlockID.FindStringSubmatch(title); id != nil && ids[id[1]] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Outside close, a pending asynchronous card can require a final text round.
 func roundTextAndCard(s auditSession) criterionAssessment {
 	c := criterionAssessment{Criterion: "round_text_and_card", Status: "not_observed", Evidence: []string{}}
 	if s.Subagent {
@@ -1988,7 +2053,7 @@ func roundTextAndCard(s auditSession) criterionAssessment {
 				passed = append(passed, regressionEvidence(e))
 			}
 		case e.Kind == "text" && e.Role == "assistant" && isTextRound(e.Text):
-			if cardAfterInTurn(s, i) >= 0 || cardDeclinedBefore(s, i) {
+			if roundConflict(s, i) {
 				failed = append(failed, regressionEvidence(e))
 			} else if asks, full := roundFormat(e.Text); asks && full {
 				passed = append(passed, regressionEvidence(e))

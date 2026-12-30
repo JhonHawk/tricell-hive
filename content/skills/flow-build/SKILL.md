@@ -1,45 +1,60 @@
 ---
 name: flow-build
-description: Implement or resume authorized code or configuration work; reconcile current state, build the candidate, and hand it to flow-verify. Use for execution rather than research-only or planning-only requests; a formal plan is not a prerequisite for a small understood change.
+description: Implement or resume authorized work with or without a plan. Excludes research and planning alone.
 ---
 
 # Implement authorized work
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves verification-floor, checkpoint, checks, tests, reuse-before-writing, delegation, git-commit, so a step that links one of them needs no new read until a compaction, after which read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+Read `stage.md` here at Build entry.
 
-Read the [verification floor](../hive-core/build/verification-floor.md) at the start: it sets what always runs for the change's kind, in every delivery mode. Keep a checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, written at the start and after each task, and resume from it after a compaction. At entry, read the work's `Playbook` record, which [Pick the playbook](../hive-mode/SKILL.md#pick-the-playbook) «Record» sets.
+Apply the [verification floor](../hive-core/build/verification-floor.md) in every mode. Follow [checkpoint](../hive-core/plan/checkpoint.md) from entry. Use its [playbook](../hive-core/plan/proportionality.md#playbook) or select one if missing.
 
 For explicit E2E work, read [coordination](references/e2e-coordination.md) before dispatch, and [execution record](../flow-plan/references/execution-record.md) for its multiunit checkpoint. When adding or changing project verification commands or feature coverage, read [project verification](../hive-core/build/project-verification.md).
 
-When the build captures an interface, the primary producer publishes the captures as [walkthrough](../hive-core/ui/walkthrough.md) sets, except the before captures; for a changed interface read [UI verification](../hive-core/ui/ui-verification.md) for capture scope, and [before captures](../hive-core/ui/before-captures.md) before the first edit.
+For `ui-change` or a plan's `UI` section follow [UI decisions](../hive-core/ui/ui-plan.md). For `ui-change` without a plan, keep the decisions and sketches in the checkpoint.
 
-Enter with a ready plan, in a plan file or kept in the conversation as [flow-plan](../flow-plan/SKILL.md#where-the-plan-lives) sets, or with a small understood change (as [proportionality](../hive-core/plan/proportionality.md) defines it) handed over by `hive-mode` in the same turn, started by the user's typed command, or sent by the close footer or a findings round; other fixes go to `flow-plan`. When the change touches what a spec under `<Specs>/specs/` describes, read [plan record](../hive-core/plan/plan-record.md). Without a plan, ask the delivery and review questions as [delivery questions](../hive-core/git/delivery-ask.md) sets before the first edit.
+For every screen edit check [example coverage](../hive-core/ui/ui-example.md#coverage) when an example applies. Read [UI verification](../hive-core/ui/ui-verification.md) for scope, [before captures](../hive-core/ui/before-captures.md) before the first edit and [walkthrough](../hive-core/ui/walkthrough.md#where-captures-go) before taking or showing captures.
 
-1. With a plan file, run `tasks.py <plan-file> status-set "In build"`; a refusal names what to ask first. With a route, read [route](../flow-plan/references/route.md) and [waits](../hive-core/build/background-wait.md). Ask for each unmet prerequisite the user did not accept starting without, and start the tasks that do not need it; mark it done once confirmed, without writing a secret's value. Move the tracked ticket to in progress, except for an operational task, as [ticket state](../hive-core/tracker/ticket-state.md) sets, and write the work's business rules to it as [business rules ticket](../hive-core/business/business-ticket.md) sets. When the delivery makes commits, work on a branch named by the repository's convention.
+At [direct entry](../hive-core/plan/proportionality.md#entry), even by command, check [when to plan](../hive-core/plan/proportionality.md#when-to-plan) unless a [plan](../flow-plan/SKILL.md#where-the-plan-lives) covers the scope. Check the [design offer](../hive-core/ui/design-stage.md) for an unplanned screen. Enter Plan when due before acting.
+
+Before editing or operating, check dependencies and apply [what to ask](../hive-core/messages/questions.md#what-to-ask) to open choices. Reassess [scope changes](../hive-core/plan/scope-changes.md) before the affected step. For a change covered by a spec follow [plan record](../hive-core/plan/plan-record.md). Before using [shared resources](../hive-core/build/checks.md#shared-resources) check the actual assignment. For a boundary listed in global «Rule leaves» apply [security boundaries](../hive-core/build/security-boundaries.md) even without a commit. Hold the applicable [delivery and review round](../hive-core/git/delivery-ask.md) before editing. Identify any [external effects](../hive-core/plan/external-effects.md) before that round or, without one, before acting.
+
+## Start the build
+
+1. Start a plan file with `tasks.py <plan-file> status-set "In build"`. Resolve refusals first. Record entry and its authority in the checkpoint. On reentry or a new blocker follow [active Build](../hive-core/plan/checkpoint/resume.md#active-build). With a route, read [route](../flow-plan/references/route.md) and [waits](../hive-core/build/background-wait.md). Ask for each unmet prerequisite the user did not accept starting without, and start the tasks that do not need it; mark it done once confirmed, without writing a secret's value. Move the tracked ticket and write its business rules as [ticket state](../hive-core/tracker/ticket-state.md) and [business rules ticket](../hive-core/business/business-ticket.md) set. For a repository change, when delivery makes commits, work on a branch named by the repository's convention.
+
+## Implementation
+
 2. For each task:
    1. At the first task that depends on an unconfirmed verification prerequisite, check it before implementation, or as soon as it exists if the task supplies it. Implement the task, or delegate it as [delegation](../hive-core/delegation/delegation.md) sets.
-   2. Run the checks that cover the task, reading their results and ordering the reruns of a round of fixes as [check reuse](../hive-core/build/checks.md#check-reuse) sets.
-   3. Commit it when the delivery makes commits, reading [git commit](../hive-core/git/git-commit.md) before its first `git add`.
-   4. When the work has a plan file, tick the task's boxes in it and add one line: done, its commit, and anything left unverified, including each criterion whose only evidence is a check against a substitute or whose `Observed in:` names a deployed environment, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets.
+   2. Run the task's [checks](../hive-core/build/checks.md). Before waiting on any, follow [background waits](../hive-core/build/background-wait.md#background-waits).
+   3. When delivery includes commits, enter [Git workflow](../git-workflow/SKILL.md) for pull requests and apply [git commit](../hive-core/git/git-commit.md) before staging or committing.
+   4. Apply [task verification](#task-verification) before marking the task. When the work has a plan file, tick the task's boxes in it and add one line: done, its commit, and anything left unverified, including substitute-only checks and deployment criteria awaiting their walk, as [flow-plan](../flow-plan/SKILL.md#acceptance-criteria) sets.
       Use `python3 -I <flow-plan-dir>/scripts/tasks.py <plan-file> done T<n> --commit <sha> --unverified "<what>"` ([tasks](../flow-plan/scripts/tasks.py)), passing `none` as the commit when the delivery makes none and as the text when nothing stayed unverified, or write the line by hand when it cannot run; write one progress line in the message, such as `✓ T3 · 3/5 · export button`, which the script prints.
 
    Whenever one of these moments comes during a task, read its leaf:
    - before writing new code, apply [Reuse before writing](../hive-core/plan/reuse-before-writing.md) and [code principles](../hive-core/principles/index.md);
    - before the first edit of a defect fix, apply [defect fix](../hive-core/build/defect-fix.md);
    - before writing, changing or deleting a test and when a check fails, apply [Tests](../hive-core/build/tests.md);
-   - before a task takes an effect on an external system, read the [effects round](../hive-core/plan/external-effects.md);
+   - before changing stored data, read [stored data](../hive-core/build/stored-data.md), and for a form or typed endpoint input apply [form validation](../hive-core/build/form-validation.md);
    - when a decision or an assumed rule changes a business rule, read [business rules](../hive-core/business/business-rules.md).
-3. When a task of work with a plan file is risky by its `Risk:` line or, lacking one, by global «Proportionality», have one `hive-verify-task` child check it against its criteria, briefed as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets.
-4. When the change adds or rearranges a screen, run the tasks in the order of the dependencies the plan declares rather than its listing order, and read [first view](references/first-view.md) at the build's start: it sets when to show the render, ask for a decision or continue.
-5. When every task is done, or, on a route, each one before the next `flow-deploy` task, record each task's checks in the checkpoint; [local CI](../hive-core/build/checks.md#local-ci) waits for the push. Then:
-   - continue into `flow-verify` as [same-turn continuations](../hive-core/messages/report-endings.md#same-turn-continuations) sets, with no next-step block: read its skill whole, then hand it the candidate and that evidence;
-   - when the user asked to stop after build, end instead with the next-step block toward `flow-verify`; when they asked to skip verify, integrate as the delivery mode says and write the [delivery report](../hive-core/close/close-report.md#delivery);
-   - a mechanical change or an operational task, which [proportionality](../hive-core/plan/proportionality.md) routes, ends with the [delivery report](../hive-core/close/close-report.md#delivery);
-   - when a principle read from the code principles changes a decision, record it in the checkpoint as [checkpoint](../hive-core/plan/checkpoint.md) sets, and at this step record `none` when no line holds one, so the line survives a compaction;
-   - carry that line into the [delivery report](../hive-core/close/close-report.md#delivery) when this flow owns delivery, or hand it to `flow-verify` otherwise.
 
-Repairing the local environment the work needs, such as reinstalling or relinking dependencies, regenerating a client or seeding local data (read [test accounts](../hive-core/local/test-accounts.md) first when the data includes accounts), is part of the authorized work and needs no question: do it, name it in the final report, and record what it showed about this machine in `HIVE.local.md` as [local record](../hive-core/local/local-record.md) sets. Before naming, writing or running a local script for this machine, read [local script](../hive-core/local/local-script.md).
+## Task verification
 
-Between tasks, continue with the next tool call instead of ending the turn with a progress report; [when to stop](../hive-core/build/background-wait.md#when-to-stop) lists the only reasons to stop for the user. Record in the checkpoint each decision you take without asking, when you take it, and add no approval step of your own to the work.
+3. For each risky task (`Risk:` or, if absent, global «Proportionality»), with or without a plan file, brief one independent `hive-verify-task` child as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets. Check its evidence and address unmet criteria. Record any criterion lacking evidence or independent verification as unverified in the plan or message. If the candidate changes, have the verifier recheck affected criteria under [check reuse](../hive-core/build/checks.md#check-reuse).
 
-Before a change to stored data, read [stored data](../hive-core/build/stored-data.md); when the change touches a boundary that [security boundaries](../hive-core/build/security-boundaries.md) lists, read that.
+## First view
+
+4. For a new or rearranged screen, read [first view](references/first-view.md) at Build entry. Run tasks in dependency order. The reference sets when to show the render, ask or continue.
+
+## Handoff
+
+5. After all tasks, or on a route after all tasks preceding the next `flow-deploy` task, record each task's checks in the checkpoint; [local CI](../hive-core/build/checks.md#local-ci) waits for the push. Then:
+   - for a repository candidate, continue into `flow-verify` as [same-turn continuations](../hive-core/messages/report-endings.md#same-turn-continuations) sets, with no next-step block: read its skill whole, then hand it the candidate and that evidence;
+   - for a repository candidate, when the user asked to stop after build, end instead with the next-step block toward `flow-verify`; when they asked to skip verify, integrate as the delivery mode says and write the [delivery report](../hive-core/close/close-report.md#delivery);
+   - for a mechanical change or [operation](../hive-core/plan/proportionality.md), complete the approved route if any, then give the [delivery report](../hive-core/close/close-report.md#delivery);
+   - record principles that changed decisions or `none` in the current checkpoint and include them in the delivery report or handoff.
+
+Repair the local environment the work needs within its assigned resources, such as regenerating a client or relinking isolated dependencies. For seeding read [test accounts](../hive-core/local/test-accounts.md) first. Report the repair and record verified machine facts as [local record](../hive-core/local/local-record.md) sets. Before naming, writing or running a local script, read [local script](../hive-core/local/local-script.md).
+
+Between tasks continue with the next tool call. Follow [when to stop](../hive-core/build/background-wait.md#when-to-stop) without adding approvals.

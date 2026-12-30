@@ -90,7 +90,7 @@ func validateViewWorkCapture(c *viewWorkCommand) error {
 		if branch := strings.TrimSpace(out); gitErr == nil && branch != "" && branch != "HEAD" {
 			c.Key = branch
 		} else {
-			return &viewWorkError{Code: "key_required", Next: "pass --key with the ticket or the change folder name: the current checkout has no branch to name the work"}
+			return &viewWorkError{Code: "key_required", Next: "pass --key with a fresh key for a new work or --work-id with the confirmed ID to continue: the checkout has no branch to name the work"}
 		}
 	}
 	if c.Title == "" {
@@ -216,7 +216,7 @@ func (e *viewWorkEngine) captureWork(c viewWorkCommand) (string, error) {
 	real := s.ViewerSessionID
 	if s.State == viewer.TimelineClosed || s.State == viewer.TimelineFailed {
 		// Never make a closed work current: every later capture would land on it.
-		return "", &viewWorkError{Code: "session_closed", Next: "the work named by this key is closed: pass --key with a new key"}
+		return "", &viewWorkError{Code: "session_closed", Next: "this work is closed: use a fresh key only for a distinct new work"}
 	}
 	if err = addCurrentWork(e.state, c.Host, c.NativeSessionID, real); err != nil {
 		return "", err
@@ -332,15 +332,15 @@ hive view work capture --view-title TEXT --image FILE[:caption] ... [--stage bui
 --view-title names the screen, without a number. Repeat --image once per capture of the screen (1..8 files: PNG, JPEG or WebP).
 
 What one call does, in order, when the command is sent:
-1. Work: --key (the ticket or the change folder name) names the work and opens it when needed; a key whose work is closed is refused with session_closed. Without --key, it acts on the work this session has open (with several open, pass --work-id or --key), or opens one named after the current branch (in a detached HEAD, --key is required). --title defaults to the key and --summary (one paragraph on what the work is about; give it on the first capture) to "UI captures for KEY". --key and --work-id are exclusive.
+1. Work: use --key with a fresh key for each new work. Reusing a ticket key in one session can update a previous work even with a new --summary. Continue with --work-id ID from the receipt. The options are exclusive. A closed key returns session_closed. Without either option, the command uses the only open work or opens one named after the current branch when none is open. With several open works, specify the destination. --title defaults to the key and --summary to "UI captures for KEY". Give a one-paragraph summary on the first capture.
 2. Stage (default verify): started when it has no occurrence, resumed when paused, and a linked new occurrence when it ended. Nothing else is declared.
-3. Candidate: --candidate COMMIT, default HEAD, resolved when you run the command, on the current branch against origin/HEAD. Without a branch or a base the command stops with candidate_branch_required and publishes nothing: check out a branch, run git remote set-head origin -a, or pass --branch and --base.
+3. Candidate: --candidate COMMIT defaults to HEAD at command time, on the current branch against origin/HEAD. For a retained image, supply its original commit, --branch and --base. Without a branch or a base the command stops with candidate_branch_required and publishes nothing: check out a branch, run git remote set-head origin -a, or pass --branch and --base.
 4. Iteration: the view is titled "<screen> · #N". N is one more than the highest of the work's views with that screen, and the new view supersedes it; the first is "· #1". Another screen starts at "· #1".
 5. Repeat: the same images, captions and commit as the latest iteration reply unchanged and create nothing; another commit or another capture creates "· #N+1".
 
-The reply (at most 4096 bytes) is the receipt: work_id, result updated|unchanged, iteration, screen, candidate_id, event_id, view_ids and artifact_ids. A reply of result updated or unchanged confirms the write: do not read the work back.
+The reply (at most 4096 bytes) is the receipt: work_id, result updated|unchanged, iteration, screen, candidate_id, event_id, view_ids and artifact_ids. A matching updated or unchanged receipt confirms that batch. A lost reply leaves the outcome unknown.
 
-Viewer stopped or silent: the command replies queued (work_id is a local handle), never starts the viewer and freezes the images. The next work command that finds the viewer running (capture, sync, close) sends the queue in order: the work, the stage and each capture, numbered when it is sent, so two captures of one screen made while it was stopped come out as "· #1" and "· #2". Keep the image files until a later reply is not queued.
+Viewer stopped or silent: the command replies queued, freezes the images and never starts the viewer. A local handle is not a confirmed work ID. The originating session's next applicable command or hook when the viewer is up can send earlier queued batches in order. Keep each input until that batch is confirmed. A later success alone does not confirm it. Check queue.rejected and retain failed inputs.
 
-Close the work at its completion with: hive view work close --outcome completed|abandoned --reason TEXT (or work sync --stage STAGE --state in_review|paused|awaiting_validation --reason TEXT while it waits). hive view work contract lists every command.
+For an explicit close use hive view work close --work-id ID --outcome completed|abandoned --reason TEXT (or work sync --work-id ID --stage STAGE --state in_review|paused|awaiting_validation --reason TEXT while it waits). hive view work contract lists every command.
 `

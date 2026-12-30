@@ -41,9 +41,7 @@ func runsInBackground(host string, e traceEvent) bool {
 	return false
 }
 
-// unboundedBackgroundWait fails when a shell command launched in the
-// background holds a while, until or for loop with sleep and no deadline. It
-// does not judge whether the loop's exit condition covers every outcome.
+// This cannot establish progress or how the agent reacted to a timeout.
 // Codex's unified exec does not mark which command runs in the background, so
 // it reports not_observed.
 func unboundedBackgroundWait(s auditSession) criterionAssessment {
@@ -53,6 +51,7 @@ func unboundedBackgroundWait(s auditSession) criterionAssessment {
 	}
 	events := s.Trace.Events
 	var bounded string
+	var uncertain bool
 	var unbounded []string
 	for i := range events {
 		e := &events[i]
@@ -60,20 +59,159 @@ func unboundedBackgroundWait(s auditSession) criterionAssessment {
 			continue
 		}
 		withDeadline, without := waitLoopCounts(e.Command)
+		var watches watchEvidence
+		if strings.Contains(e.Command, "watch") {
+			watches.scan(e.Command, noTimer, 0)
+			if watches.bounded || watches.unbounded {
+				if _, launched := resultTextOf(events, i); !launched {
+					watches = watchEvidence{unknown: true}
+				}
+			}
+		}
+		uncertain = uncertain || watches.unknown
 		switch {
-		case without > 0:
+		case without > 0 || watches.unbounded:
 			unbounded = append(unbounded, regressionEvidence(*e))
-		case withDeadline > 0 && bounded == "":
+		case (withDeadline > 0 || watches.bounded) && bounded == "":
 			bounded = regressionEvidence(*e)
 		}
 	}
 	switch {
 	case len(unbounded) > 0:
 		c.Status, c.Evidence = "fail", unbounded
-	case bounded != "":
+	case bounded != "" && !uncertain:
 		c.Status, c.Evidence = "pass", []string{bounded}
 	}
 	return c
+}
+
+type watchEvidence struct {
+	bounded, unbounded, unknown bool
+}
+
+func stripWatchComments(script string) string {
+	if strings.Contains(script, "#") {
+		mask := shellMask(script)
+		b := []byte(script)
+		for i := 0; i < len(b); i++ {
+			if b[i] == '#' && mask[i] && (i == 0 || !mask[i-1]) {
+				for ; i < len(b) && b[i] != '\n'; i++ {
+					b[i] = ' '
+				}
+			}
+		}
+		return string(b)
+	}
+	return script
+}
+
+// Keep the raw separators until pipelineStages has distinguished a background
+// operator from quoted data, an escape or a descriptor such as 2>&1.
+func (w *watchEvidence) scan(script string, outer waitTimer, depth int) {
+	if depth > 3 {
+		w.unknown = true
+		return
+	}
+	script = strings.TrimRight(stripWatchComments(inlineShellHeredocs(script)), " \t\n;")
+	pipelines := pipelineStages(script)
+	// The shell can exit before its background jobs, taking its timer with it.
+	if outer == activeTimer && hasBackground(script) {
+		last := pipelines[len(pipelines)-1]
+		if len(last) != 1 || strings.TrimSpace(last[0]) != "wait" {
+			outer = unknownTimer
+		}
+	}
+	for _, pipeline := range pipelines {
+		for _, stage := range pipeline {
+			if !strings.Contains(stage, "watch") {
+				continue
+			}
+			cmd, timer := watchCommand(stage)
+			if len(cmd) == 0 {
+				continue
+			}
+			deadline := max(outer, timer)
+			if filepath.Base(cmd[0]) == "gh" {
+				args := ghSubcommand(cmd[1:])
+				if len(args) < 2 || containsField(args, "--help") || containsField(args, "-h") {
+					continue
+				}
+				if args[0] == "run" && args[1] == "watch" ||
+					args[0] == "pr" && args[1] == "checks" && containsField(args[2:], "--watch") {
+					switch deadline {
+					case activeTimer:
+						w.bounded = true
+					case unknownTimer:
+						w.unknown = true
+					default:
+						w.unbounded = true
+					}
+				}
+				continue
+			}
+			for _, nested := range runnerScripts(cmd) {
+				w.scan(nested, deadline, depth+1)
+			}
+		}
+	}
+}
+
+// A shell script can take a literal -c argument without executing the next word.
+func watchCommand(stage string) ([]string, waitTimer) {
+	args := commandOf(watchWords(stage))
+	cmd, timer := unwrapLauncher(args)
+	if len(cmd) == 0 {
+		return nil, noTimer
+	}
+	for i, word := range args[:len(args)-len(cmd)] {
+		if word == "command" && strings.HasPrefix(args[i+1], "-") && strings.ContainsAny(args[i+1], "vV") {
+			return nil, noTimer
+		}
+	}
+	switch filepath.Base(cmd[0]) {
+	case "sh", "bash", "zsh", "dash":
+		for _, arg := range cmd[1:] {
+			if shellCommandFlag.MatchString(arg) {
+				break
+			}
+			if !strings.HasPrefix(arg, "-") || arg == "--" || arg == "-" {
+				return nil, noTimer
+			}
+		}
+	}
+	return cmd, timer
+}
+
+// Separate redirections before unquoting. Parsing a whole sh -c at once
+// would also unwrap its script before inspecting its nested operators.
+func watchWords(stage string) []string {
+	mask := shellMask(stage)
+	var words []string
+	for i := 0; i < len(stage); {
+		if stage[i] == ' ' || stage[i] == '\t' {
+			i++
+			continue
+		}
+		if !mask[i] {
+			if _, _, end := stdoutRedirects(stage, i); end > i {
+				i = end
+				continue
+			}
+		}
+		start := i
+		for i < len(stage) && (mask[i] || !strings.ContainsRune(" \t>&", rune(stage[i]))) {
+			i++
+		}
+		if i == start {
+			return nil
+		}
+		parts := shellSegments(stage[start:i], 0)
+		if len(parts) != 1 || len(parts[0]) != 1 {
+			return nil
+		}
+		words = append(words, strings.TrimRight(strings.TrimLeft(parts[0][0], "({"), ")}"))
+	}
+	return words
 }
 
 // waitLoopCounts counts the loops with sleep in a command, split by whether
@@ -113,7 +251,7 @@ func scanWaitLoops(segs [][]string, wrapped bool, depth int, withDeadline, witho
 				markSleep()
 			}
 			if depth < 3 && waitLoopWord.MatchString(script) {
-				scanWaitLoops(shellSegments(script, 0), wrapped || timeout, depth+1, withDeadline, without)
+				scanWaitLoops(shellSegments(script, 0), wrapped || timeout != noTimer, depth+1, withDeadline, without)
 			}
 		}
 		switch strings.TrimRight(seg[0], "&)") {
@@ -152,11 +290,22 @@ func scanWaitLoops(segs [][]string, wrapped bool, depth int, withDeadline, witho
 	}
 }
 
+type waitTimer int
+
+const (
+	noTimer waitTimer = iota
+	disabledTimer
+	unknownTimer
+	activeTimer
+)
+
+var literalTimeout = regexp.MustCompile(`^(?:[0-9]+\.?[0-9]*|\.[0-9]+)[smhd]?$`)
+
 // unwrapLauncher drops the launchers that run another command with the same
 // arguments (timeout, nohup, env, exec, command, setsid, nice, stdbuf), their
 // flags and leading assignments, and reports whether one of them was timeout
 // or gtimeout.
-func unwrapLauncher(cmd []string) (rest []string, timeout bool) {
+func unwrapLauncher(cmd []string) (rest []string, timeout waitTimer) {
 	valued := map[string]bool{"-s": true, "-k": true, "-n": true, "-u": true, "--signal": true, "--kill-after": true}
 	for len(cmd) > 0 {
 		t := cmd[0]
@@ -166,7 +315,6 @@ func unwrapLauncher(cmd []string) (rest []string, timeout bool) {
 			if strings.Contains(t, "=") {
 				return cmd, timeout
 			}
-			timeout = timeout || base == "timeout" || base == "gtimeout"
 			cmd = cmd[1:]
 			for len(cmd) > 0 && strings.HasPrefix(cmd[0], "-") {
 				flag := cmd[0]
@@ -177,6 +325,14 @@ func unwrapLauncher(cmd []string) (rest []string, timeout bool) {
 			}
 			if base == "timeout" || base == "gtimeout" {
 				if len(cmd) > 0 {
+					switch {
+					case !literalTimeout.MatchString(cmd[0]):
+						timeout = max(timeout, unknownTimer)
+					case strings.ContainsAny(cmd[0], "123456789"):
+						timeout = activeTimer
+					default:
+						timeout = max(timeout, disabledTimer)
+					}
 					cmd = cmd[1:]
 				}
 			}
@@ -467,17 +623,120 @@ func backgroundChild(events []traceEvent, i int) bool {
 	return false
 }
 
+// Codex uses a new activity ID for the result. The thread survives a
+// follow-up, so each run keeps the turn that launched that particular job.
+type codexChildRun struct {
+	turn        *codexWorkTurn
+	start, done int
+}
+
+type codexWorkTurn struct {
+	id        string
+	final     bool
+	end, next int
+	trigger   string
+}
+
+type codexChildKey struct {
+	turn, thread string
+}
+
+type codexChildTracker struct {
+	turn   *codexWorkTurn
+	calls  map[string]string
+	active map[codexChildKey]int
+}
+
+func (b *codexBuilder) childEvent(line int, p map[string]any) {
+	w := &b.children
+	id := str(p["turn_id"])
+	switch str(p["type"]) {
+	case "task_started":
+		if prev := w.turn; prev != nil && prev.end != 0 {
+			prev.next = line
+			prev.trigger = "unattributed"
+			if str(object(p["turn_attribution"])["turn_trigger"]) == "user" {
+				prev.trigger = "user"
+			}
+		}
+		w.turn = &codexWorkTurn{id: id}
+		w.calls = make(map[string]string)
+	case "turn_aborted":
+		if w.turn != nil && (id == "" || id == w.turn.id) {
+			w.turn = nil
+		}
+	case "task_complete":
+		if t := w.turn; t != nil && id != "" && id == t.id && t.end == 0 && t.final {
+			t.end = line
+		}
+	case "item_completed":
+		item := object(p["item"])
+		thread := str(item["agent_thread_id"])
+		if str(item["type"]) != "SubAgentActivity" || thread == "" {
+			return
+		}
+		kind := str(item["kind"])
+		key := codexChildKey{turn: id, thread: thread}
+		index, running := w.active[key]
+		if kind == "completed" {
+			if running {
+				b.s.codexChildren[index].done = line
+				delete(w.active, key)
+			}
+			return
+		}
+		call := str(item["id"])
+		expected, matched := w.calls[call]
+		delete(w.calls, call)
+		if !matched || expected != kind || running || w.turn == nil || id == "" || w.turn.id != id || w.turn.end != 0 {
+			return
+		}
+		if w.active == nil {
+			w.active = make(map[codexChildKey]int)
+		}
+		w.active[key] = len(b.s.codexChildren)
+		b.s.codexChildren = append(b.s.codexChildren, codexChildRun{turn: w.turn, start: line})
+	}
+}
+
+func codexIdleTurns(c criterionAssessment, runs []codexChildRun) criterionAssessment {
+	for _, r := range runs {
+		t := r.turn
+		if t.end == 0 || r.done == 0 {
+			continue
+		}
+		if r.done < t.end {
+			if c.Status == "not_observed" {
+				c.Status = "pass"
+			}
+			continue
+		}
+		note := fmt.Sprintf("stdout.jsonl:%d turn ended, child launched at line %d completed at line %d", t.end, r.start, r.done)
+		if t.next != 0 {
+			note += fmt.Sprintf(", next turn: %s at line %d", t.trigger, t.next)
+		}
+		c.Status = "review"
+		c.Evidence = append(c.Evidence, note)
+	}
+	return c
+}
+
 // idleTurnWithChildRunning reviews each main-thread turn that ends in
 // assistant text while a background child launched earlier has not sent its
 // notification. A notification counts from its own line, so one that arrives
 // mid-turn as a queued_command attachment ends the child before a later text.
 // A round written as text counts, since it ends the turn like any text; a
 // question card does not end in text. The reviewer judges whether
-// independent work remained. Only Claude Code marks background children; a
-// child transcript is not judged.
+// independent work remained. Codex records explicit turn and job boundaries.
 func idleTurnWithChildRunning(s auditSession) criterionAssessment {
 	c := criterionAssessment{Criterion: "idle_turn_with_child_running", Status: "not_observed", Evidence: []string{}}
-	if s.Host != "claude" || child(s) {
+	if child(s) {
+		return c
+	}
+	if s.Host == "codex" {
+		return codexIdleTurns(c, s.codexChildren)
+	}
+	if s.Host != "claude" {
 		return c
 	}
 	events := s.Trace.Events

@@ -6,7 +6,7 @@ Start with the first valid ordinary run of the event the user wants to speed up.
 
 Follow dependencies back from the required check. Use job and step timestamps to separate queueing, runner startup, checkout and coordination from suite execution. Parallel jobs overlap. Record elapsed time for the suite, its job and the event up to the required check. If a measured fixed cost alone exceeds the user's target, investigate that limit first.
 
-When tests hold up the check, profile the responsible suite. When runner startup, workflow dependencies or a deployment requirement accounts for the wait, route the finding to the infra-ci playbook in [hive-mode](../../hive-mode/SKILL.md#pick-the-playbook). If the available timings cannot distinguish the two, report the missing measurement. Research uses existing evidence. Experiments and changes follow the authorization for the selected flow.
+When tests hold up the check, profile the responsible suite. When runner startup, workflow dependencies or a deployment requirement accounts for the wait, route the finding to the [`infra-ci` playbook](../../hive-core/plan/proportionality.md#playbook). If the available timings cannot distinguish the two, report the missing measurement. Research uses existing evidence. Experiments and changes follow the authorization for the selected flow.
 
 ## Test the intervention
 

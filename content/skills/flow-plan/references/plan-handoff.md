@@ -1,25 +1,25 @@
 # Plan handoff
 
-Read right before returning a ready plan, at `flow-plan` step 6.
+Read before the [plan handoff](../SKILL.md#handoff).
 
 ## Write the summary first
 
 Ask outstanding decisions with just the facts needed to choose. Then give the full summary once. Summarize even a saved plan in the message, in the session language: the reader may skip the file. A link, a question card or the entire plan pasted here does not serve as its summary. For a [conversation plan](../SKILL.md#where-the-plan-lives), include each task's `Closes:` and verification, each [external measurement](../../hive-core/plan/external-facts.md), and each verification command, result and date. Use this order:
 
-1. The objective in one or two sentences, and the files and areas of the scope line [hive-mode](../../hive-mode/SKILL.md) step 5 sets, recounted from the plan; its stages and checks go in items 8 and 9. When research gave that line in this conversation and the file count differs by more than a quarter, or an area was added or removed, say what changed and why, such as "~42 files, not ~30: the retired contract's tests are removed"; without that line, give the count alone.
+1. The objective in one or two sentences, and the files and areas in the [scope estimate](../../hive-mode/SKILL.md#scope-and-route), recounted from the plan. Give stages and checks in items 8 and 9. When research gave that line in this conversation and the file count differs by more than a quarter, or an area was added or removed, say what changed and why, such as "~42 files, not ~30: the retired contract's tests are removed"; without that line, give the count alone.
 2. The text of each acceptance criterion `AC<n>`: they are the contract the user approves.
-3. The decisions in force and those taken without asking, as [questions](../../hive-core/messages/questions.md) «Decide and list» sets.
+3. The decisions in force and assumptions made without asking under [Decide and list](../../hive-core/messages/questions.md#what-to-ask).
 4. Each external service the delivered code starts calling, by product name, with its price or `not measured` and any [local stand-in](../../hive-core/plan/external-facts.md#local-stand-in).
 5. For a change to a screen, the sketch of each changed region before and after from the `UI` part of the plan's `## Design`, with its components and states; for a region with an approved example, the example's record in place of its after sketch. Check that each sketch matches the text that describes it.
 6. Each task on one line: the change it delivers and who executes it.
 7. With a [route](route.md), its end point, each step on one line, the total to get there and what the result costs each month. Then the prerequisites still unmet, with who provides each, and each external fact written as not measured, with the task that meets it first.
 8. Group a shared check once by the task IDs it covers. Name each exception with its task. The verification: the tests, the UI walk and review, and the code review, and each verification command not measured.
-9. The delivery mode, with its validation stop when the work has a surface, as the global guidance's «Delivery» defines it, and the endpoint after it.
+9. For a repository change to deliver, the delivery mode, with its validation stop when the work has a surface, as the global guidance's «Delivery» defines it, and the endpoint after it; for an operational task, the result and receipt to check.
 10. Each scope of the [effects round](../../hive-core/plan/external-effects.md) with its answer, what remains open or unauthorized, and the plan file's path or that the plan lives in the conversation.
 
 ## Then end with the build route
 
-When [same-turn continuations](../../hive-core/messages/report-endings.md#same-turn-continuations) lets the plan continue, continue into `flow-build` with no block. Otherwise end the summary with the [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block).
+For planning alone, stop after the summary and [next-step block](../../hive-core/messages/report-endings.md#the-next-step-block). Otherwise follow [same-turn continuations](../../hive-core/messages/report-endings.md#same-turn-continuations), using the block when Build cannot start.
 
 - Recommend building unless something blocks it, and say in the block that typing the build command approves the criteria shown, by their IDs with a gloss, such as "approves AC1–AC4 (export, permissions and audit)", and, with a route, that it approves reaching its end point.
 - Recommend stopping with the plan ready only for a named blocker, such as an open decision, an unmet prerequisite they did not accept starting without or the user's statement not to implement now, and say which; that the user asked for a plan is not a blocker.

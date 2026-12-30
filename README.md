@@ -28,14 +28,15 @@ answers need no reference read. Questions, delegation, artifact details and proj
 settings have explicit read conditions. Installing a reference makes it available, not necessarily read
 or followed. This organization does not establish reliability for any model family.
 
-**Entry router, playbooks and rule leaves.** Every request to do work enters
-[hive-mode](content/skills/hive-mode/SKILL.md), which classifies it by kind of work and
-opens the [playbook](content/skills/hive-mode/playbooks/) of the kinds that have steps of their own. The
+**Entry, playbooks and rule leaves.** A fully specified local change can start in
+[Build](content/skills/flow-build/SKILL.md) under the [entry criteria](content/skills/hive-core/plan/proportionality.md#entry).
+[Hive mode](content/skills/hive-mode/SKILL.md) investigates unresolved requests.
+Both use the [same selection criteria](content/skills/hive-core/plan/proportionality.md#playbook). The
 rules that apply at one moment, such as staging a commit, moving a ticket or asking a
 round of questions, live in small files called rule leaves, stored as `content/skills/hive-core/<domain>/<name>.md`, one folder per domain. The
-[«Rule leaves» index](content/guidance/global.md) of the global guidance names the
-moment that requires each one, and the flow steps link them where they apply. A leaf
-is read as a file at that moment; it is not invoked as a skill. The leaves belong to
+[shared guidance](content/guidance/global.md) links rules that apply across activities.
+Each flow and role links the other rules at the action that needs them. Read a leaf
+as a file at that point. The leaves belong to
 one hidden skill, `hive-core`, marked `disable-model-invocation: true`, which Claude
 Code reads; for Codex the manager generates a hidden-skill policy file,
 `agents/openai.yaml`, beside that skill; Antigravity lists the skill in its catalog
@@ -70,7 +71,7 @@ Use it to investigate an uncertain request, plan a consequential change, or carr
 an understood task through implementation and verification—with clear boundaries
 between what was requested, what was authorized, and what was demonstrated.
 
-> **Version 0.11.0 · PDFs laid out for each type of document, plans that reach the environment you name, a code review by the change's risk, and four new skills**
+> **Version 0.12.0 · Start well-defined edits directly, approve a layout before reuse, and see the latest capture of each view**
 > Each release sets [VERSION](VERSION) to its product version; between releases,
 > `development` carries `dev`. Packages for macOS Apple
 > Silicon and Linux arm64/amd64 are published on
@@ -79,9 +80,9 @@ between what was requested, what was authorized, and what was demonstrated.
 
 ## Why Hive
 
-- **Start at the right depth.** A question can end with an answer. A small,
-  understood change can go straight to implementation. Larger work gets explicit
-  contracts, decisions, and acceptance criteria.
+- **Start at the right depth.** A question can end with an answer. A clarification
+  can lead straight to implementation. Plan makes tradeoffs, dependencies and
+  recovery steps explicit before work starts.
 - **Make handoffs useful.** Specialist roles receive a bounded task, owned paths,
   relevant context, and evidence to return. Implementation, review, and
   verification have separate responsibilities.
@@ -111,7 +112,7 @@ It asks which hosts to install and confirms before it writes.
 
 - **Preview first:** append `-s -- --dry-run`. No host changes; the package is
   still downloaded; behavior depends on the selected package version.
-- **Pick a release or hosts:** append `-s -- --version 0.11.0 --hosts claude,codex`.
+- **Pick a release or hosts:** append `-s -- --version 0.12.0 --hosts claude,codex`.
 - **Afterwards:** packages with the new update protocol register
   `~/.local/bin/hive` as the stable command. The installer does not edit `PATH`
   or overwrite an unowned file there. Older packages print their versioned path.
@@ -387,23 +388,23 @@ sequence for every task. Authorization and preservation apply throughout.
 Start each flow by typing its command, such as `/hive-mode status` or `/flow-plan ABC-123`
 (`$flow-plan` in Codex, `/skill:flow-plan` in Pi, `@flow-plan` in OpenCode). A typed
 command loads the skill whole for that flow, which the host's automatic selection does
-not guarantee. A request to do work does not need a command: it enters Hive mode, which
-continues into Build in the same turn when the request is complete, unless it brings a
-new screen and the host can write to Figma, when it offers Create design first. Where a flow needs
+not guarantee. You can also describe the change and target directly. A new screen
+may need a Create design offer first. Where a flow needs
 your go-ahead for the next one, it ends by naming that command.
 
 ```mermaid
 flowchart TD
     Entry{"What is needed?"}
     Entry -->|Status or what's next| Status["hive-mode (status)"]
-    Entry -->|Any request to do work, a question or a ticket| HiveMode["hive-mode"]
+    Entry -->|Unresolved scope, investigation or ticket assessment| HiveMode["hive-mode"]
+    Entry -->|Specified local edit without a plan, design offer or specialized route| Build
     Entry -.->|You ask for a plan| Plan["flow-plan"]
 
     Status -->|User picks a ticket| HiveMode
     HiveMode -->|New or recomposed screen| Figma["create-design"]
     Figma -->|Example approved| Plan
-    HiveMode -->|The how has a decision for you| Plan
-    HiveMode -->|The how is settled| Build
+    HiveMode -->|Planning required| Plan
+    HiveMode -->|Authorized change without planning conditions| Build
     HiveMode -->|An analysis| Findings["Findings, no flow recommended"]
     Plan --> Build["flow-build<br/><small>tasks · first rendered view (walkthrough)</small>"]
     Build --> Verify["flow-verify<br/><small>suite · UX review · code review · validation (walkthrough)</small>"]
@@ -412,7 +413,8 @@ flowchart TD
     Delivery -.->|User requests close| Close["flow-close"]
     Verify -->|Promotion requested or in the approved plan| Deploy["flow-deploy"]
 
-    Build -.->|scope grows| Plan
+    Build -.->|Scope expands beyond the direct request| HiveMode
+    Build -.->|Scope now requires planning| Plan
     Deploy -.->|defect| Build
 
     Rules["Every flow: Language · Scope and authorization · Preservation<br/>Secrets · Evidence · Proportionality · Support folder"]
@@ -423,43 +425,42 @@ flowchart TD
     class Rules rules
 ```
 
-Dotted arrows are the loops back. A change asked for while work is open stays in the
-current stage when it is a correction, returns to Plan or Build when it adds to the
-work, and gets its own destination when it is a separate topic; the [shared guidance](content/guidance/global.md)
+Dotted arrows show changes of direction. A correction or an added task can
+require planning before the affected step. A separate topic gets its own
+destination. The [shared guidance](content/guidance/global.md)
 classifies it, and the [flows overview](https://hive.tricell.tech/flows/overview/)
 lists where each flow loops.
 
 - Status, a playbook of Hive mode ([reference](content/skills/hive-mode/playbooks/ticket-status.md)), reports the backlog grouped by
   module and the unfinished local work, and recommends what to take next. It is read-only.
-- [Hive mode](https://hive.tricell.tech/flows/hive-mode/) ([skill](content/skills/hive-mode/SKILL.md)) is the entry for every
-  request to do work: it settles what you need, reading before it asks and asking one
-  open question at a time. A complete request is checked and done, or continues into
-  Build in the same turn, except a new screen it offers to Create design first; Plan comes only when the how has a decision for you or the work
-  cannot be finished from your request and the `git diff`. It also turns uncertainty into
+- [Hive mode](https://hive.tricell.tech/flows/hive-mode/) ([skill](content/skills/hive-mode/SKILL.md)) settles open questions, reading before it asks and asking one
+  open question at a time. A date filter can proceed to Build once you clarify
+  which date to use. Designing access controls requires a reviewed plan. See
+  [when to plan](content/skills/hive-core/plan/proportionality.md#when-to-plan). Hive mode also turns uncertainty into
   a supported answer, assesses a ticket you pick, and audits the codebase for what to
-  improve when you ask. It also classifies the work by kind: the kinds with steps of their own have a playbook
-  (`content/skills/hive-mode/playbooks/`), the rest carry what is specific to them in the router's
-  table, and work that fits no kind follows the general route. An analysis ends at its findings
+  improve when you ask. It classifies work by kind. Follow the shared criteria or the specialized
+  entry and open a [playbook](content/skills/hive-mode/playbooks/) only when linked.
+  Earlier plans keep their `ui-change` kind. Screen decisions, captures and review
+  now live in the stages that use them. Work that fits no kind follows the general route. An analysis ends at its findings
   with no flow recommended. It does not publish to the viewer.
 - [Create design](https://hive.tricell.tech/flows/create-design/) ([skill](content/skills/create-design/SKILL.md)) is an optional
   stage between Hive mode and Plan for a new or recomposed screen: it draws one example
   as frames in the project's Figma file, following your existing screens, has a reviewer
-  agent check it, asks you to approve or correct the completed set once, and records
-  the approved examples that
-  Plan, Build and Verify compare against, with a rule card beside each frame for the
-  business rules it does not say. A work's business rules are written to its ticket
-  when you approve the example, when the build starts and at delivery. It draws alternatives only for a screen you
-  name. Applicable mobile frames are ready before approval; corrections return only
-  the affected screens for approval. Hive mode recommends it only when the host can
-  write to Figma. A web app is drawn at its desktop width plus 440 px when served on
-  mobile; an app that runs only on mobile is drawn once at 440 px. A yes to recording the
+  agent check it and waits for your approval before repeating a new layout.
+  You decide only what remains open after that. Plan, Build and Verify use the
+  approved region, state, platform and revision. Business rules have separate
+  decisions and cards. Hive writes rules to the ticket after phase approval, at
+  Build entry and at the ticket's completion point. You get alternatives only for
+  screens you name. Hive mode recommends this stage only when the host can write
+  to Figma. For web apps served on mobile, 440 px designs follow desktop approval.
+  A mobile-only app is drawn once at 440 px. A yes to recording the
   Figma file or library in `DESIGN.md` stays pending and the plan writes it. The same skill
   also corrects frames you name, reviews a design someone else drew (a Figma link or an
   image; a reviewer agent returns findings and a verdict, and nothing is drawn), and creates
   or refreshes `DESIGN.md`. It does not publish to the viewer.
-- [Plan](https://hive.tricell.tech/flows/plan/) ([skill](content/skills/flow-plan/SKILL.md)) settles the how: it presents two or
-  three approaches before the tasks, resolves the decisions that are yours, and
-  defines contracts, verifiable tasks, and acceptance criteria. It plans as far as the
+- [Plan](https://hive.tricell.tech/flows/plan/) ([skill](content/skills/flow-plan/SKILL.md)) compares approaches, chooses
+  equivalent methods within scope and asks you about tradeoffs that affect the result,
+  compatibility, cost or risk. It defines contracts, verifiable tasks and acceptance criteria. It plans as far as the
   place where the result is real, such as QA, and asks in one round for what it needs
   from you to get there.
 - [Build](https://hive.tricell.tech/flows/build/) ([skill](content/skills/flow-build/SKILL.md)) reconciles current state and
@@ -519,10 +520,14 @@ Close this work item and clean up only the temporary resources it created.
 
 ### Review UI walkthroughs in one place
 
-The local viewer brings a shared work's research, plan, build, verification and
-delivery together in an ascending timeline. Several native sessions can
-contribute using their own identities and accepted producer IDs. Start and stop
-the service explicitly:
+Review captures inline in the host or follow the links to local files. To keep
+an iteration history, ask for the viewer. Hive also uses it when the project
+requires it or to continue the same active viewer work. A demo alone stays
+local. PR and ticket attachments have separate permissions.
+
+The local viewer groups published evidence by work. Several native sessions
+can contribute under their own identities after the lead accepts them.
+Start and stop the service explicitly:
 
 ```sh
 hive view start      # 127.0.0.1:4483, or a free port if that port is busy
@@ -532,14 +537,15 @@ hive view restart    # same port and access token: open tabs keep working
 hive view stop
 ```
 
-The viewer holds only UI captures and the iteration each belongs to. Build and
-Verify publish a batch of captures of one screen with one command, `hive view
-work capture --stage build|verify --view-title SCREEN --image FILE[:caption]`;
-it opens the work and stage when needed, links the current commit and numbers
-each later capture of the same title as `SCREEN · #N`, superseding the previous
-one. Plan and Hive mode publish nothing, and a flow without captures creates no
-work. A stable key and retained work ID keep two works separate within one
-native session; `work list` lists them with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
+For selected publications, Build and Verify send each batch with
+`hive view work capture --candidate COMMIT --branch BRANCH --base BASE --stage build|verify --view-title SCREEN --image FILE[:caption]`.
+Use a fresh `--key KEY --summary TEXT` to open a new work or `--work-id ID` to
+continue one. A matching key in another session does not select that work.
+Use the commit, branch and base of the captured build. Without `--candidate`,
+the CLI uses `HEAD` when you run the command. Keep captures without a matching
+commit local. A correction supersedes the earlier
+view as `SCREEN · #N` and keeps its history. Before images stay out of the
+viewer. Plan and Hive mode do not publish. `work list` lists works with each binding's project and state (`--full` prints the whole binding). The binary still offers stage, task,
 evidence and Markdown publication (`work open|sync|evidence|tasks|publish`) as
 advanced operations, described by `hive view work contract`.
 Everything the browser manages also has a command: `hive view work rename`,
@@ -547,11 +553,11 @@ Everything the browser manages also has a command: `hive view work rename`,
 join request, with a reason) and `delete` (with `--confirm` set to the work ID).
 They act as the local viewer, not as a producer, and an agent runs them only
 when you ask for that action on a named work.
-The agent passes no host or session identity, because the binary resolves it,
-and finishes a work with `work close` (or one `work sync` to leave it in review,
-paused or awaiting validation). With the viewer stopped, `capture` answers
-`queued` and the next command or hook run sends it in order. Nothing watches
-your files, and editing a checklist does not change live task status. Source
+The binary normally resolves the host and session. Explicit close uses
+`work close` (or `work sync` for review, pause or validation). With the
+viewer stopped, `capture` answers `queued`. The originating session's next
+applicable command or hook sends it in order once the viewer is running.
+Nothing watches your files. Editing a checklist does not change task status. Source
 files stay in the repository.
 
 #### Host hooks
@@ -664,8 +670,9 @@ native locations. The files an agent should read first are in
 - [tooling/](tooling/) — Go manager, distribution logic, and package builder.
 - [tests/](tests/) — content checks, fixtures, and evaluation tooling.
 
-For manager development, run `go vet ./...` and `go test ./...`; concurrency
-changes also require `go test -race ./...`. The
+For manager development, run `go vet ./...` and `go test ./...`. A change to Go
+code in which goroutines share memory also needs the race detector, as
+[CONTRIBUTING.md](CONTRIBUTING.md#run-the-full-local-test-suite) sets. The
 [verification contract](_support/docs/architecture/deployment-manager.md#verification)
 explains additional checks and their limits. Model behavior pilots remain paused.
 Ordinary source and installation tests do not establish model compliance or a
