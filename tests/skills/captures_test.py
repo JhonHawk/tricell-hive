@@ -443,31 +443,38 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertEqual(self.invoke("status")["current"], 1)
 
     def test_replacing_a_staged_view_does_not_publish_the_replacement(self):
-        first = self.record(1, "v1")
-        self.source.write_bytes(png(2))
-        foreign = self.root / "foreign"
-        foreign.write_bytes(png(33))
-        foreign.chmod(0o600)
-        command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
-                               "--previous", first["id"], "--source", self.source)
         inject = """
 import os, runpy, sys
-foreign = sys.argv[1]
+from pathlib import Path
+foreign, action = Path(sys.argv[1]), sys.argv[2]
 def change(event, args):
-    if event == "os.rename" and ".view-" in str(args[0]) and os.path.exists(foreign):
-        os.replace(foreign, args[0])
+    if event == "os.rename" and ".view-" in str(args[0]) and foreign.exists():
+        if action == "replace":
+            foreign.replace(args[0])
+        else:
+            Path(args[0]).write_bytes(foreign.read_bytes())
 sys.addaudithook(change)
-sys.argv = sys.argv[2:]
+sys.argv = sys.argv[3:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-        result = subprocess.run([*command[:2], "-c", inject, str(foreign), *command[2:]],
-                                cwd=self.root, capture_output=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(foreign.exists())
-        self.invoke("status", "--key", KEY, error=True)
-        self.assertEqual((self.album / "current" / f"{KEY}.png").read_bytes(), png(1))
-        pending, = self.album.glob(".view-*")
-        self.assertEqual(pending.read_bytes(), png(33))
+        for action in ("replace", "edit"):
+            with self.subTest(action=action):
+                first = self.record(1, "v1", unit=action)
+                self.source.write_bytes(png(2))
+                foreign = self.root / "foreign"
+                foreign.write_bytes(png(33))
+                foreign.chmod(0o600)
+                command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
+                                       "--previous", first["id"], "--source", self.source, unit=action)
+                result = subprocess.run([*command[:2], "-c", inject, str(foreign), action, *command[2:]],
+                                        cwd=self.root, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(foreign.exists(), action == "edit")
+                self.invoke("status", "--key", KEY, unit=action, error=True)
+                album = self.album.parent / action
+                self.assertEqual((album / "current" / f"{KEY}.png").read_bytes(), png(1))
+                pending, = album.glob(".view-*")
+                self.assertEqual(pending.read_bytes(), png(33))
 
     def test_multichunk_capture_crosses_decompression_blocks(self):
         def chunk(tag, data):
