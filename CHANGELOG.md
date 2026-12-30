@@ -12,6 +12,9 @@ raise the minor or the patch version.
 
 ### Changed
 
+- Ask about pending cleanup once in chat. Continue on a clear answer and
+  save the close menu for the final report.
+
 - Fix regressions and blockers within scope. Group unrelated work by cause
   with evidence and impact, without opening tickets or asking for a decision
   on every finding.
@@ -21,6 +24,9 @@ raise the minor or the patch version.
 
 - Keep previews available during review. Ask for final approval after the
   required reviews and fixes, and show only affected changes again.
+
+- Record known disposable output during isolated checks in a linked worktree.
+  Reusing a passing result keeps the previous record without claiming files.
 
 - A new decision during an active build holds the affected tasks and their
   dependents. Checks and reviews keep an owner until the result is handled.

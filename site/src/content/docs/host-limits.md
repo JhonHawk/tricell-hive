@@ -43,7 +43,9 @@ verified.
   you, not a hang.
 - While a card is open it covers the screen (an open Claude Code issue), so each
   card carries the context needed to answer on its own.
-- A round of decisions comes in the card or in the message, as the agent chooses, after its report; the round appears once per turn, not in both, unless the card closed by itself or is one that does not wait and is still pending when the turn ends.
+- [Close](/flows/close/) asks about pending cleanup in the message. For other
+  decisions the agent can use a card or text. A round appears once per turn
+  unless the card closed by itself or is still pending at turn end.
   When Claude Code shows a plan in its side panel, the agent still asks the open
   decisions in the card or in the message.
   Dismissing the card with Esc stops the turn, and what the agent does next
@@ -75,11 +77,11 @@ verified.
   this hook "Hive: add message formats as developer context and report session
   start"; approve it there for the entry to arrive, and again after a Hive update
   that changes it.
-- **A decision round is asked once, in the card or in the chat, as the agent
-  chooses, also in Default mode.**
+- **[Close](/flows/close/) asks about pending cleanup in chat. Other decisions
+  can use a card or chat, including in Default mode.**
   Codex's Default-mode instructions reserve the card for optional questions and
-  ask required input as a concise question in chat. Hive leaves the choice of
-  channel to the agent: it can use `request_user_input` when the mode offers it
+  ask required input as a concise question in chat. For those other decisions,
+  the agent can use `request_user_input` when the mode offers it
   and the card waits, or write the round in the chat with its full format (a
   `❓` title, options with their effects, the recommended one marked (★), and a
   `➡️` reason). The round goes in the chat when no tool waits for your answer and

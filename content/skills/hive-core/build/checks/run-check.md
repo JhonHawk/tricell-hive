@@ -2,6 +2,8 @@
 
 Read from [checks](../checks.md) before you run a check whose output you save to a file or filter other than through a plain pipe, such as a test suite, a typecheck or a local CI job.
 
+For disposable ignored output in a linked worktree, follow [generated output](../../../flow-close/references/branch-cleanup.md#generated-output) before running the command. That mode returns one JSON receipt instead of the log preview below. It accepts `--max-bytes` and `--fresh`, without `--log`, `--tail`, `--grep` or `--observe`.
+
 ```sh
 python3 -I <hive-core-dir>/scripts/checks/run_check.py [--tail N | --grep REGEX] [--max-bytes N] [--fresh] -- <command> [args…]
 ```

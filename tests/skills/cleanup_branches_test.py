@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -407,10 +408,47 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
         self.assertEqual(producer.returncode, 0)
 
+    def test_interrupted_recorder_does_not_start_a_check_after_inspection(self):
+        wt, _ = self.merged_worktree("feat/inspection", "wt-inspection")
+        ready, release = self.tmp / "inspecting", self.tmp / "continue"
+        self.env.update(INSPECTING=str(ready), CONTINUE=str(release))
+        (self.fixture_bin / "lsof").write_text(
+            '#!/bin/sh\n'
+            'echo "$PPID" > "$INSPECTING"\n'
+            'i=0; while [ "$i" -lt 150 ]; do [ ! -e "$CONTINUE" ] || exit 0; sleep 0.04; i=$((i+1)); done\n'
+            'exit 1\n'
+        )
+        with subprocess.Popen([sys.executable, "-I", str(SCRIPT), "record-output", "--repo", str(wt),
+                               "--root", "late.pyc", "--", "touch", "late.pyc"],
+                              cwd=self.tmp, env=self.env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as recorder:
+            try:
+                deadline = time.monotonic() + 7
+                while not (ready.exists() and ready.stat().st_size) and recorder.poll() is None:
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.04)
+                supervisor = int(ready.read_text())
+                recorder.kill()
+                recorder.wait(timeout=5)
+            finally:
+                release.touch()
+                recorder.communicate(timeout=8)
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            try:
+                os.kill(supervisor, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.04)
+        else:
+            self.fail("inspection did not finish")
+        self.assertFalse((wt / "late.pyc").exists())
+
     def test_interrupted_recorder_keeps_the_tree_until_its_check_exits(self):
         branch = "feat/interrupted"
         wt, head = self.merged_worktree(branch, "wt-interrupted")
         scope = ("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
         with self.running_producer(wt) as producer:
             producer.terminate()
             self.assertNotEqual(producer.wait(timeout=5), 0)
@@ -420,6 +458,7 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertTrue(wt.exists())
             for repo in (self.main_repo, self.origin):
                 self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+        self.assertFalse(list(admin.glob("hive-outputs-*.json")))
         code, result = self.cleanup(*scope)
         self.assertEqual(code, 0, result)
         self.assertFalse(wt.exists())
@@ -1038,6 +1077,147 @@ class CleanupBranchesTests(unittest.TestCase):
         self.assertEqual(self.resources(output)["worktree"]["reason"], "protected_ignored_material")
         self.assertNotIn(protected_file.name, json.dumps(output))
         self.assertTrue(protected_file.exists())
+
+    def checked_output(self, wt, command, *options, expected_exit=0):
+        runner = ROOT / "content/skills/hive-core/scripts/checks/run_check.py"
+        result = subprocess.run(
+            [sys.executable, "-I", str(runner), "--output-worktree", str(wt), *options, "--", *command],
+            cwd=self.main_repo, env=self.env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, expected_exit, result.stderr)
+        self.assertLessEqual(len(result.stdout.encode()), 8000)
+        self.assertNotIn("private producer output", result.stdout + result.stderr)
+        row = json.loads(result.stdout)
+        self.assertEqual(row["exit"], expected_exit)
+        return row
+
+    def test_check_reuse_does_not_run_the_command_or_claim_new_files(self):
+        branch = "feat/checked"
+        wt, head = self.merged_worktree(branch, "wt-checked")
+        counter = self.tmp / "invocations"
+        checkpoint = self.tmp / "checkpoint.json"
+        command = [sys.executable, "-I", "-c", """
+from pathlib import Path
+import sys
+with Path(sys.argv[1]).open("a") as stream:
+    stream.write("run\\n")
+Path("output.pyc").write_text(Path("settings.pyc").read_text())
+print('{"reused":true,"log":"/tmp/fake"}')
+print("private producer output")
+""", str(counter)]
+        options = ("--output-root", "output.pyc")
+        (wt / "settings.pyc").write_text("value=one\n")
+        first = self.checked_output(wt, command, *options)
+        self.assertEqual((first["started"], first["reused"], first["files"]), (True, False, 1))
+        self.assertRegex(first["proof"], r"^[0-9a-f]{64}$")
+        checkpoint.write_text(json.dumps({"branch": branch, "tree": str(wt), "proof": first["proof"]}))
+        self.assertEqual(counter.read_text(), "run\n")
+        saved = json.loads(checkpoint.read_text())
+        prior = ("--previous-output", saved["proof"])
+        extra = wt / "unexpected.pyc"
+        extra.write_text("unclaimed")
+        second = self.checked_output(wt, command, *options, *prior, "--output-root", extra.name)
+        self.assertEqual((second["started"], second["reused"], second["files"], second["proof"]),
+                         (False, True, 0, None))
+        self.assertEqual(second["log"], first["log"])
+        self.assertEqual(counter.read_text(), "run\n")
+        scope = ("--merged-pr", f"{branch}={head}")
+        code, preview = self.cleanup(*scope, "--output-proof", f"{branch}={saved['proof']}")
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(preview["worktrees"][0]["action"], "keep")
+        self.assertEqual(extra.read_text(), "unclaimed")
+        extra.unlink()
+        (wt / "settings.pyc").write_text("value=two\n")
+        fresh = self.checked_output(wt, command, *options, *prior, "--fresh")
+        self.assertEqual((fresh["started"], fresh["reused"], fresh["files"]), (True, False, 1))
+        self.assertNotEqual(fresh["proof"], first["proof"])
+        self.assertEqual(counter.read_text(), "run\nrun\n")
+        self.assertEqual((wt / "output.pyc").read_text(), "value=two\n")
+        (wt / "settings.pyc").unlink()
+        code, result = self.cleanup(*scope, "--output-proof", f"{branch}={fresh['proof']}",
+                                    "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists())
+        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"absent"})
+
+    def test_supervision_never_claims_a_cache_hit_from_an_ordinary_check(self):
+        wt, _ = self.merged_worktree("feat/cached", "wt-cached")
+        output = wt / "existing.pyc"
+        command = [sys.executable, "-I", "-c", "from pathlib import Path; Path('existing.pyc').touch(exist_ok=False)"]
+        runner = ROOT / "content/skills/hive-core/scripts/checks/run_check.py"
+        subprocess.run([sys.executable, "-I", str(runner), "--log", "../earlier.log", "--", *command], check=True,
+                       cwd=wt, env=self.env, capture_output=True)
+        row = self.checked_output(wt, command, "--output-root", output.name)
+        self.assertEqual((row["reused"], row["started"], row["proof"], row["files"]), (True, False, None, 0))
+        self.assertTrue(output.exists())
+        self.assertTrue(os.path.isabs(row["log"]))
+        self.assertEqual(pathlib.Path(row["log"]).resolve(), (wt.parent / "earlier.log").resolve())
+
+    def test_supervised_command_stops_when_its_runner_is_cancelled(self):
+        runner = ROOT / "content/skills/hive-core/scripts/checks/run_check.py"
+        job = """
+import os, sys, time
+from pathlib import Path
+ready, release = map(Path, sys.argv[1:])
+ready.write_text(str(os.getpid()))
+for _ in range(250):
+    if release.exists():
+        break
+    time.sleep(0.04)
+Path("late.pyc").touch()
+"""
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=sig.name):
+                wt, _ = self.merged_worktree(f"feat/stop-{sig}", f"wt-stop-{sig}")
+                admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+                ready, release = self.tmp / f"ready-{sig}", self.tmp / f"release-{sig}"
+                with subprocess.Popen(
+                    [sys.executable, "-I", str(runner), "--output-worktree", str(wt), "--output-root", "late.pyc",
+                     "--", sys.executable, "-I", "-c", job, str(ready), str(release)],
+                    cwd=self.main_repo, env=self.env, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as proc:
+                    try:
+                        deadline = time.monotonic() + 8
+                        while not (ready.exists() and ready.stat().st_size) and proc.poll() is None:
+                            self.assertLess(time.monotonic(), deadline)
+                            time.sleep(0.04)
+                        pid = int(ready.read_text())
+                        proc.send_signal(sig)
+                        proc.communicate(timeout=8)
+                        self.assertNotEqual(proc.returncode, 0)
+                        deadline = time.monotonic() + 2
+                        while time.monotonic() < deadline:
+                            try:
+                                os.kill(pid, 0)
+                            except ProcessLookupError:
+                                break
+                            time.sleep(0.04)
+                        else:
+                            self.fail("command outlived its cancelled runner")
+                        self.assertFalse((wt / "late.pyc").exists())
+                        self.assertFalse(list(admin.glob("hive-outputs-*.json")))
+                    finally:
+                        release.touch()
+
+    def test_supervision_distinguishes_failed_commands_from_refusals(self):
+        wt, _ = self.merged_worktree("feat/failure", "wt-failure")
+        command = [sys.executable, "-I", "-c", "from pathlib import Path; Path('partial.pyc').touch(); raise SystemExit(7)"]
+        options = ("--output-root", "partial.pyc")
+        rejected = self.checked_output(wt, command, *options, "--previous-output", "0" * 64, expected_exit=2)
+        self.assertEqual((rejected["started"], rejected["proof"], rejected["reason"]), (False, None, "proof_unverified"))
+        self.assertFalse((wt / "partial.pyc").exists())
+        failed = self.checked_output(wt, command, *options, expected_exit=7)
+        self.assertEqual((failed["started"], failed["reused"], failed["proof"]), (True, False, None))
+        self.assertTrue((wt / "partial.pyc").exists())
+        missing = self.checked_output(wt, [str(self.tmp / "missing-tool")], *options, expected_exit=127)
+        self.assertIsNone(missing["proof"])
+        self.assertFalse(missing["started"])
+        self.assertTrue(missing["log"] and pathlib.Path(missing["log"]).is_file())
+        capped = self.checked_output(wt, [sys.executable, "-I", "-c", "print('x' * 50)"],
+                                     *options, "--max-bytes", "10", expected_exit=125)
+        self.assertEqual((capped["started"], capped["proof"]), (True, None))
+        self.assertEqual(pathlib.Path(capped["log"]).stat().st_size, 10)
 
     def test_apply_removes_only_proven_outputs_and_identical_ignored_files(self):
         branch = "feat/merged"

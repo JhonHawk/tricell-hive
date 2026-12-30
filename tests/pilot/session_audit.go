@@ -1977,12 +1977,63 @@ func unattendedActivation(events []traceEvent) int {
 	return -1
 }
 
-// roundTextAndCard fails when an assistant message writes a decision round as
-// text and a question card follows it in the same turn: the round is repeated.
-// A card with no text round before it in its turn passes, and so does a text
-// round in the full format with no card after it; a text round out of format is
-// judged by decision_round_format. A subagent rollout and the messages after
-// unattended delegation activates are not judged.
+// Only the decision title identifies a repeat. A close often mentions other
+// decisions in the reason or in its summary of finished work.
+func roundConflict(s auditSession, i int) bool {
+	events := s.Trace.Events
+	if cardDeclinedBefore(s, i) {
+		return true
+	}
+	if !isCloseReport(events[i].Text) {
+		return cardAfterInTurn(s, i) >= 0
+	}
+	text := events[i].Text
+	for _, b := range gateBlocksOf(text) {
+		if b.route {
+			return true
+		}
+	}
+	ids := make(map[string]bool)
+	for _, span := range starredTitles(text, roundTitles(text)) {
+		if id := gateBlockID.FindStringSubmatch(text[span[0]:span[1]]); id != nil {
+			ids[id[1]] = true
+		}
+	}
+	start := i
+	for start > 0 && s.Turn[start-1] == s.Turn[i] {
+		start--
+	}
+	for j := start; j < len(events) && s.Turn[j] == s.Turn[i]; j++ {
+		if events[j].Kind != "question" || cardNeverShown(events, j) || (j < i && cardResultIsEmpty(s.Host, events, j, i)) {
+			continue
+		}
+		var card struct {
+			Questions []struct{ Title, Header, Question, Prompt string }
+		}
+		if json.Unmarshal(events[j].Input, &card) != nil {
+			continue
+		}
+		for _, q := range card.Questions {
+			title := q.Header
+			for _, field := range []string{q.Title, q.Question, q.Prompt} {
+				if m := gateCardTitle.FindStringSubmatch(field); m != nil {
+					title = m[1]
+					break
+				}
+				if span := roundTitleLine.FindStringIndex(field); span != nil && span[0] == 0 {
+					title = field[:span[1]]
+					break
+				}
+			}
+			if id := gateBlockID.FindStringSubmatch(title); id != nil && ids[id[1]] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Outside close, a pending asynchronous card can require a final text round.
 func roundTextAndCard(s auditSession) criterionAssessment {
 	c := criterionAssessment{Criterion: "round_text_and_card", Status: "not_observed", Evidence: []string{}}
 	if s.Subagent {
@@ -2002,7 +2053,7 @@ func roundTextAndCard(s auditSession) criterionAssessment {
 				passed = append(passed, regressionEvidence(e))
 			}
 		case e.Kind == "text" && e.Role == "assistant" && isTextRound(e.Text):
-			if cardAfterInTurn(s, i) >= 0 || cardDeclinedBefore(s, i) {
+			if roundConflict(s, i) {
 				failed = append(failed, regressionEvidence(e))
 			} else if asks, full := roundFormat(e.Text); asks && full {
 				passed = append(passed, regressionEvidence(e))

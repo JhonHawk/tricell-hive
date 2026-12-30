@@ -23,9 +23,11 @@ A work on hold or paused retains the material needed to resume it. If the viewer
 
 Research can leave a useful note without a new report. When a record is already needed, Hive can keep the reason for a decision, the source and date, and what to check before relying on it again. Closing work preserves unique notes. It does not discard a document because it is old.
 
-In a linked worktree, Hive can remove unchanged build output [recorded during the work](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-close/references/branch-cleanup.md#generated-output). A familiar cache name alone proves nothing. If the check finds a link, an unexpected file or another process using the tree, it keeps the tree and its branches. For removal, Hive isolates the eligible tree in a private folder beside its original location and checks it again. If another writer takes the original path, Hive preserves both locations and reports where to recover the tree. The report gives a count and a private inventory of exceptions.
+In a linked worktree, Hive can remove unchanged build output [recorded during the work](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-close/references/branch-cleanup.md#generated-output). Reusing a passing check adds no files to that record. A familiar cache name alone proves nothing. If the check finds a link, an unexpected file or another process using the tree, it keeps the tree and its branches. For removal, Hive isolates the eligible tree in a private folder beside its original location and checks it again. If another writer takes the original path, Hive preserves both locations and reports where to recover the tree. The report gives a count and a private inventory of exceptions.
 
 ## How it ends
+
+If cleanup needs your decision, the agent finishes independent steps and asks once in chat. The closing menu waits. A single letter answers one matching question. If your reply is ambiguous, the agent clarifies the same decision. Once you answer, cleanup continues without a separate confirmation to proceed.
 
 Close reports what it did and what remains. It uses the delivery receipt to preserve decisions and groups independent findings by cause. You can review the details without reopening the work or deciding whether to create a ticket for each finding. Any blocker stays with its owner. See the [close report](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/close/close-report.md).
 

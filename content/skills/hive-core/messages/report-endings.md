@@ -7,7 +7,7 @@ Read before ending a message that reports, hands over or closes, or offering a s
 | Analysis, explanation, review or diagnosis the user asked for without asking for a change, not one made on the way to approved work or an objective, which [waits](../build/background-wait.md#the-users-objective) covers | Its findings, then [the reply block](#the-reply-block); it recommends no flow the user did not ask for, and when the findings confirm a defect in the current project, one reply fixes it. |
 | Assessment of a ticket the user picked for research | When the findings confirm work the ticket asks for, [the next-step block](#the-next-step-block) toward [Plan or Build](../plan/proportionality.md#when-to-plan), unless the design stage of [hive-mode](../../hive-mode/SKILL.md) sends it to its own block; otherwise as the first row. |
 | Hand-over to another flow | [The next-step block](#the-next-step-block). |
-| Explicit close | The report, then [the close footer](#the-close-footer), then the waiting line of [questions](questions.md) «Format». |
+| Explicit close | [The close footer](#the-close-footer) sets when the report is due. |
 | Delivery | The single [Delivery](../close/close-report.md#delivery), with no required acknowledgement or automatic close. After three or more recorded compactions, one line offers a new session for the next work and names the file to resume from. |
 | A single action outside a plan that changes no repository file and is not a tracker write «Scope and authorization» already authorizes, such as creating a ticket, closing one as not planned, deleting a merged branch or saving to memory | Never routed through a flow's command: offer it as one more reply of the block, such as `C - Create the ticket`, when the message ends with one, and otherwise ask it as a decision of the round. The answer authorizes only that action; creating the ticket then follows [create-issue](../../create-issue/SKILL.md), in the same turn. An answer to another decision authorizes a ticket or other single action only when the chosen option's label or description, as the question tool shows it, names that action. |
 
@@ -57,7 +57,7 @@ The reply is the host's compaction command followed, where the host accepts inst
 
 ## The close footer
 
-`flow-close` ends the report with this block, not with the question tool:
+If a decision holds up cleanup, finish independent work and end with the [round](questions.md#channel) alone. On a clear answer, resume without asking to continue. Once no decision holds up cleanup, give the close report, this block in text and the [waiting line](questions.md#format):
 
 ```
 ---
