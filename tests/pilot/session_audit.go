@@ -1994,7 +1994,7 @@ func roundConflict(s auditSession, i int) bool {
 		}
 	}
 	ids := make(map[string]bool)
-	for _, span := range roundTitles(text) {
+	for _, span := range starredTitles(text, roundTitles(text)) {
 		if id := gateBlockID.FindStringSubmatch(text[span[0]:span[1]]); id != nil {
 			ids[id[1]] = true
 		}
@@ -2014,16 +2014,19 @@ func roundConflict(s auditSession, i int) bool {
 			continue
 		}
 		for _, q := range card.Questions {
-			for _, title := range []string{q.Title, q.Question, q.Prompt, q.Header} {
-				if m := gateCardTitle.FindStringSubmatch(title); m != nil {
+			title := q.Header
+			for _, field := range []string{q.Title, q.Question, q.Prompt} {
+				if m := gateCardTitle.FindStringSubmatch(field); m != nil {
 					title = m[1]
-				}
-				if id := gateBlockID.FindStringSubmatch(title); id != nil {
-					if ids[id[1]] {
-						return true
-					}
 					break
 				}
+				if span := roundTitleLine.FindStringIndex(field); span != nil && span[0] == 0 {
+					title = field[:span[1]]
+					break
+				}
+			}
+			if id := gateBlockID.FindStringSubmatch(title); id != nil && ids[id[1]] {
+				return true
 			}
 		}
 	}

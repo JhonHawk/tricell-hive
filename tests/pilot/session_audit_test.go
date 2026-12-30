@@ -2957,6 +2957,8 @@ func TestCloseRoundPresentation(t *testing.T) {
 	plainRound := strings.Replace(round, "❓ **D5** -", "D5 —", 1)
 	plainCard := strings.Replace(card, "Close · ❓ **D5** -", "D5 —", 1)
 	question := strings.Replace(plainCard, `\"title\"`, `\"header\":\"Cleanup\",\"question\"`, 1)
+	statusCard := strings.Replace(strings.Replace(question, "Cleanup", "D5", 1), "D5 — **Remove these files?**", "D50 A applied.", 1)
+	other := strings.Replace(round, "D5", "D50", 1)
 	for _, tc := range []struct{ name, before, message, after, want string }{
 		{"pending card then same decision", card + receipt, round, "", "fail"},
 		{"same decision then card", "", round, card + receipt, "fail"},
@@ -2964,10 +2966,12 @@ func TestCloseRoundPresentation(t *testing.T) {
 		{"plain title after text", "", round, plainCard + receipt, "fail"},
 		{"plain text after card", card + receipt, plainRound, "", "fail"},
 		{"plain text before card", "", plainRound, card + receipt, "fail"},
-		{"different decision then card", "", strings.Replace(round, "D5", "D50", 1), card + receipt, "pass"},
+		{"different decision then card", "", other, card + receipt, "pass"},
+		{"title without its own options", card + receipt, strings.Replace(other, "❓", "D5 — Completed\n\n❓", 1), "", "pass"},
+		{"status in card body", statusCard + receipt, round, "", "fail"},
 		{"text round competes with close footer", "", round + footer, "", "fail"},
 		{"question only", "", round, "", "pass"},
-		{"different ID", card + receipt, strings.Replace(round, "D5", "D50", 1), "", "pass"},
+		{"different ID", card + receipt, other, "", "pass"},
 		{"outside close", card + receipt, gateRound("❓", "D5"), "", "pass"},
 		{"self-closed card", strings.Replace(card, "_async", "", 1) + timeout, round, "", "pass"},
 		{"completed close", "", "**Close · Completed**\n\nD5 A applied.\n\n**▶ Closed**", "", "not_observed"},
