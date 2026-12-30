@@ -501,11 +501,25 @@ def record_output(argv):
     parser.add_argument("--previous")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    command = args.command[1:] if args.command[:1] == ["--"] else []
-    return supervise_output(args.repo, args.root, args.previous, command, fresh=True)
+    runner = pathlib.Path(__file__).resolve().parents[2] / "hive-core/scripts/checks/run_check.py"
+    options = [f"--output-worktree={args.repo}", "--fresh", *(f"--output-root={root}" for root in args.root)]
+    if args.previous is not None:
+        options.append(f"--previous-output={args.previous}")
+    if args.command[:1] == ["--"] and len(args.command) > 1 and args.repo:
+        run = subprocess.run([sys.executable, "-I", str(runner), *options, *args.command],
+                             stdin=subprocess.DEVNULL, capture_output=True)
+        if run.stdout:
+            sys.stdout.buffer.write(run.stdout)
+            return run.returncode
+        reason, started = "runner_unverified", None
+    else:
+        reason, started = "invalid_request", False
+    print(json.dumps({"exit": 2, "proof": None, "files": 0, "log": None, "started": started,
+                      "reused": False, "reason": reason}))
+    return 2
 
 
-def supervise_output(repo, roots, previous_digest, command, *, fresh, max_bytes=None):
+def supervise_output(repo, roots, previous_digest, command, produce):
     result = {"exit": 2, "proof": None, "files": 0, "log": None, "started": False,
               "reused": False, "reason": "invalid_request"}
     try:
@@ -528,30 +542,14 @@ def supervise_output(repo, roots, previous_digest, command, *, fresh, max_bytes=
             if busy or linked_tree(tree) != (binding, head):
                 result["reason"] = safe_blocker(reason) if busy else "worktree_ownership_changed"
                 raise OSError("producer requires exclusive use")
-            runner = pathlib.Path(__file__).resolve().parents[2] / "hive-core/scripts/checks/run_check.py"
-            flags = ["--producer-receipt"]
-            if fresh:
-                flags.append("--fresh")
-            if max_bytes is not None:
-                flags.extend(("--max-bytes", str(max_bytes)))
             result.update(started=None, reason="runner_unverified")
-            run = subprocess.run([sys.executable, "-I", str(runner), *flags, "--", *command],
-                                 cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, pass_fds=(folder,))
-            if run.returncode:
-                result["exit"] = run.returncode if run.returncode > 0 else 128 - run.returncode
-            if not run.stdout and run.returncode == 75:
-                result.update(started=False, reason="check_running")
+            check = produce(tree)
+            if check.code is None:
+                result.update(exit=75, started=False, reason="check_running")
+            elif check.code:
+                result.update(exit=check.code, started=check.source == "executed", log=check.log, reason="producer_failed")
             else:
-                receipt = json.loads(run.stdout)
-                if (not isinstance(receipt, dict) or not isinstance(receipt.get("log"), str)
-                        or not os.path.isabs(receipt["log"])
-                        or receipt.get("source") not in ("executed", "cached", "not_started")
-                        or (receipt["source"] == "cached" and (fresh or run.returncode))
-                        or (receipt["source"] == "not_started" and run.returncode != 127)):
-                    raise ValueError("invalid check receipt")
-                result.update(log=receipt["log"], reused=receipt["source"] == "cached",
-                              started=receipt["source"] == "executed", reason="producer_failed")
-            if run.returncode == 0:
+                result.update(started=check.source == "executed", reused=check.source == "cached", log=check.log)
                 result["reason"] = "output_unverified"
                 validate_roots(tree, roots)
                 files = None if result["reused"] else produced_files(tree, roots, before)

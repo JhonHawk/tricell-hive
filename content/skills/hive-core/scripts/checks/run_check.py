@@ -43,7 +43,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Callable, Sequence, Tuple
+from typing import Callable, NamedTuple, Optional, Sequence, Tuple
 
 DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 SHOWN_BYTES = 16 * 1024
@@ -70,12 +70,11 @@ def parse(argv):
     parser.add_argument("--output-worktree", metavar="DIR", help="supervise ignored output in this absolute linked worktree")
     parser.add_argument("--output-root", action="append", metavar="PATH", help="relative disposable output path, repeatable")
     parser.add_argument("--previous-output", metavar="SHA256", help="this work's prior output proof")
-    parser.add_argument("--producer-receipt", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv[:split])
     if args.output_worktree is not None or args.output_root or args.previous_output is not None:
         if not args.output_worktree or not args.output_root:
             parser.error("--output-worktree and --output-root must be supplied together")
-        if args.observe or args.log is not None or args.tail is not None or args.grep is not None or args.producer_receipt:
+        if args.observe or args.log is not None or args.tail is not None or args.grep is not None:
             parser.error("--output-worktree returns a receipt and cannot be combined with observation or log options")
     if args.tail is None:
         args.tail = 40
@@ -456,10 +455,14 @@ def holder_alive(holder):
     return recorded is None or start is None or start == recorded
 
 
-def show_result(args, path, *, source="executed"):
-    if args.producer_receipt:
-        print(json.dumps({"log": path, "source": source}))
-    elif args.grep is not None:
+class CheckResult(NamedTuple):
+    code: Optional[int]
+    log: Optional[str]
+    source: str
+
+
+def show_result(args, path):
+    if args.grep is not None:
         show(matching_lines(path, args.grep))
     else:
         show(end_of_log(path, args.tail))
@@ -469,29 +472,29 @@ def run(args, command):
     store = Store(command)
     holder = store.lock(args.log or "")
     if holder:
-        print(f"run_check: already running as pid {holder.get('pid')}; log: {holder.get('log') or '?'}; "
-              "wait for it and read that log", file=sys.stderr)
-        return None
+        if not args.output_worktree:
+            print(f"run_check: already running as pid {holder.get('pid')}; log: {holder.get('log') or '?'}; "
+                  "wait for it and read that log", file=sys.stderr)
+        return CheckResult(None, None, "running")
     try:
         earlier = store.earlier()
         skip = {p for p in (store.inside(args.log), store.inside((earlier or {}).get("log"))) if p}
         before = store.fingerprint(skip)
         reused = None if args.fresh else store.reusable(earlier, before)
         if reused:
-            if args.producer_receipt:
-                show_result(args, reused["log"], source="cached")
-                return 0
-            print(f"log: {reused['log']}")
-            print(f"reused: passed at {reused.get('finished', '?')} on this tree; pass --fresh to run it again", flush=True)
-            if args.log:
-                print(f"run_check: --log {args.log} unused: the earlier result was reused", file=sys.stderr)
-            show_result(args, reused["log"])
-            return 0
-        code, log_path = execute(args, command, store)
-        if log_path is not None:
-            after = store.fingerprint(skip | {p for p in (store.inside(log_path),) if p})
-            store.record(before if before is not None and before == after else None, code, log_path)
-        return code
+            if not args.output_worktree:
+                print(f"log: {reused['log']}")
+                print(f"reused: passed at {reused.get('finished', '?')} on this tree; pass --fresh to run it again", flush=True)
+                if args.log:
+                    print(f"run_check: --log {args.log} unused: the earlier result was reused", file=sys.stderr)
+                show_result(args, reused["log"])
+            log = reused["log"]
+            return CheckResult(0, log if os.path.isabs(log) else os.path.realpath(log), "cached")
+        result = execute(args, command, store)
+        if result.log is not None:
+            after = store.fingerprint(skip | {p for p in (store.inside(result.log),) if p})
+            store.record(before if before is not None and before == after else None, result.code, result.log)
+        return result
     finally:
         store.unlock()
 
@@ -501,16 +504,16 @@ def execute(args, command, store):
         log_fd, log_path = open_log(args.log)
     except OSError as err:
         print(f"run_check: cannot create the log {args.log}: {err.strerror}", file=sys.stderr)
-        return 2, None
+        return CheckResult(2, None, "not_started")
     if store.locked:
         lock = read_json(store.locked) or {}
         lock["log"] = log_path
         write_json(store.locked, lock)
-    return run_logged(args, command, log_fd, log_path), log_path
+    return run_logged(args, command, log_fd, log_path)
 
 
 def run_logged(args, command, log_fd, log_path):
-    if not args.producer_receipt:
+    if not args.output_worktree:
         print(f"log: {log_path}", flush=True)
 
     def write(data: bytes) -> None:
@@ -519,19 +522,19 @@ def run_logged(args, command, log_fd, log_path):
     try:
         code, capped = run_process(command, write, args.max_bytes)
     except subprocess.SubprocessError as err:
-        if args.producer_receipt:
-            show_result(args, log_path, source="not_started")
-        print(f"run_check: cannot run {command[0]}: {err}", file=sys.stderr)
-        return 127
+        if not args.output_worktree:
+            print(f"run_check: cannot run {command[0]}: {err}", file=sys.stderr)
+        return CheckResult(127, log_path, "not_started")
     finally:
         try:
             os.close(log_fd)
         except OSError:
             pass
-    show_result(args, log_path)
-    if capped:
-        print(f"run_check: stopped at {args.max_bytes} bytes; log: {log_path}", file=sys.stderr)
-    return code
+    if not args.output_worktree:
+        show_result(args, log_path)
+        if capped:
+            print(f"run_check: stopped at {args.max_bytes} bytes; log: {log_path}", file=sys.stderr)
+    return CheckResult(code, log_path, "executed")
 
 
 def run_process(command: Sequence[str], write: Callable[[bytes], None], max_bytes: int) -> Tuple[int, bool]:
@@ -620,8 +623,19 @@ def checked_output(args, command):
     except (OSError, ImportError):
         print("run_check: cannot load the output supervisor", file=sys.stderr)
         return 2
-    return cleanup.supervise_output(args.output_worktree, args.output_root, args.previous_output,
-                                     command, fresh=args.fresh, max_bytes=args.max_bytes)
+
+    def produce(tree):
+        original = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.chdir(tree)
+            return run(args, command)
+        finally:
+            try:
+                os.fchdir(original)
+            finally:
+                os.close(original)
+
+    return cleanup.supervise_output(args.output_worktree, args.output_root, args.previous_output, command, produce)
 
 
 def main(argv=None):
@@ -629,7 +643,7 @@ def main(argv=None):
     if args.output_worktree:
         return checked_output(args, command)
     if args.observe is None:
-        code = run(args, command)
+        code = run(args, command).code
     else:
         code = observed_check(args, command)
     return RUNNING if code is None else code
@@ -644,7 +658,7 @@ def observed_check(args, command):
     except (OSError, ImportError):
         print("run_check: cannot load observe.py", file=sys.stderr)
         return 2
-    return observer.produce(*args.observe, lambda: run(args, command))
+    return observer.produce(*args.observe, lambda: run(args, command).code)
 
 
 if __name__ == "__main__":

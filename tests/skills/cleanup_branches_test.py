@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -1106,11 +1107,60 @@ print("private producer output")
         output = wt / "existing.pyc"
         command = [sys.executable, "-I", "-c", "from pathlib import Path; Path('existing.pyc').touch(exist_ok=False)"]
         runner = ROOT / "content/skills/hive-core/scripts/checks/run_check.py"
-        subprocess.run([sys.executable, "-I", str(runner), "--", *command], check=True,
+        subprocess.run([sys.executable, "-I", str(runner), "--log", "../earlier.log", "--", *command], check=True,
                        cwd=wt, env=self.env, capture_output=True)
         row = self.checked_output(wt, command, "--output-root", output.name)
         self.assertEqual((row["reused"], row["started"], row["proof"], row["files"]), (True, False, None, 0))
         self.assertTrue(output.exists())
+        self.assertTrue(os.path.isabs(row["log"]))
+        self.assertEqual(pathlib.Path(row["log"]).resolve(), (wt.parent / "earlier.log").resolve())
+
+    def test_supervised_command_stops_when_its_runner_is_cancelled(self):
+        runner = ROOT / "content/skills/hive-core/scripts/checks/run_check.py"
+        job = """
+import os, sys, time
+from pathlib import Path
+ready, release = map(Path, sys.argv[1:])
+ready.write_text(str(os.getpid()))
+for _ in range(250):
+    if release.exists():
+        break
+    time.sleep(0.04)
+Path("late.pyc").touch()
+"""
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=sig.name):
+                wt, _ = self.merged_worktree(f"feat/stop-{sig}", f"wt-stop-{sig}")
+                admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+                ready, release = self.tmp / f"ready-{sig}", self.tmp / f"release-{sig}"
+                with subprocess.Popen(
+                    [sys.executable, "-I", str(runner), "--output-worktree", str(wt), "--output-root", "late.pyc",
+                     "--", sys.executable, "-I", "-c", job, str(ready), str(release)],
+                    cwd=self.main_repo, env=self.env, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as proc:
+                    try:
+                        deadline = time.monotonic() + 8
+                        while not (ready.exists() and ready.stat().st_size) and proc.poll() is None:
+                            self.assertLess(time.monotonic(), deadline)
+                            time.sleep(0.04)
+                        pid = int(ready.read_text())
+                        proc.send_signal(sig)
+                        proc.communicate(timeout=8)
+                        self.assertNotEqual(proc.returncode, 0)
+                        deadline = time.monotonic() + 2
+                        while time.monotonic() < deadline:
+                            try:
+                                os.kill(pid, 0)
+                            except ProcessLookupError:
+                                break
+                            time.sleep(0.04)
+                        else:
+                            self.fail("command outlived its cancelled runner")
+                        self.assertFalse((wt / "late.pyc").exists())
+                        self.assertFalse(list(admin.glob("hive-outputs-*.json")))
+                    finally:
+                        release.touch()
 
     def test_supervision_distinguishes_failed_commands_from_refusals(self):
         wt, _ = self.merged_worktree("feat/failure", "wt-failure")
