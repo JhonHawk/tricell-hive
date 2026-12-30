@@ -7,6 +7,7 @@ Usage:
           --next "<action>" [--finding "<ID: decision>"]... [--check "<command> · <result> · <commit>"]...
           [--worktree "<path> · <branch>"] [--unwritten "<text>|none"]
           [--rules "<flow>/<packet>.md[, …][ · extra: <leaf>, …]"|none] [--principles "<name>, …"|none]
+  python3 -I tasks.py <plan.md> blocked-by T<n> [T<n> ...] [--full]
   python3 -I tasks.py <plan.md> status-set Draft|"Ready for flow-build"|"In build"|Completed
   python3 -I tasks.py <plan.md> execution init|check|update|validate-handoff --record FILE ...
 
@@ -34,6 +35,10 @@ lines up to the next `##` or `###` heading.
   decision: new names join the line's names without duplicates, `none` is written only
   while the line holds no name and a name replaces it, and no value removes the line.
   Boxes under `## Delivery units` belong to no task: `done` never ticks them.
+- blocked-by: in an active build, list only the task IDs held by a new decision
+  and their transitive dependents, in plan order. Use one **Depends on:** line
+  per task, with none or comma-separated task IDs. This read-only query evaluates
+  no permission, never changes the plan and does not replace status-set.
 - status-set: writes the value of the `| Status | … |` row of the header table, above the first
   `##` heading. The value stays in English whatever the session language. Exit 2 when the row
   or the value is invalid. `Ready for flow-build` and `In build` also exit 2, naming every line
@@ -53,7 +58,7 @@ lines up to the next `##` or `###` heading.
   its plan_ref is this plan's path, and `init` links it from `## Checkpoint`. The record sits
   outside the plan's work folder, inside the repository's `_support/workspace`.
 
-Writes the plan file directly. Exit status: 0 on success, 2 when the arguments are invalid,
+Only done, checkpoint, status-set and execution init write the plan. Exit status: 0 on success, 2 when the arguments are invalid,
 the plan cannot be read or written, the task does not exist, or the progress section is
 missing for `done`. Standard library only; self-contained.
 """
@@ -148,6 +153,56 @@ def parse_tasks(lines):
         task["end"] = end
         task["boxes"] = [j for j in range(task["start"] + 1, end) if BOX.match(lines[j])]
     return tasks
+
+
+def dependency_order(dependencies, kind):
+    """Validate the whole graph, including components not reached by a blocker."""
+    incoming = {key: len(parents) for key, parents in dependencies.items()}
+    children = {key: [] for key in dependencies}
+    for key, parents in dependencies.items():
+        for parent in parents:
+            require(parent in children, f"unknown dependency {kind}")
+            children[parent].append(key)
+    order = [key for key, count in incoming.items() if count == 0]
+    for key in order:
+        for child in children[key]:
+            incoming[child] -= 1
+            if not incoming[child]:
+                order.append(child)
+    require(len(order) == len(dependencies), f"{kind} dependencies contain a cycle")
+    return order
+
+
+def blocked_tasks(lines, blockers):
+    header = lines[:next((i for i, s in enumerate(lines) if LEVEL2.match(s)), len(lines))]
+    statuses = [match[2] for line in header if (match := STATUS_ROW.match(line))]
+    require(len(statuses) == 1 and re.match(r"^In build\b", statuses[0]),
+            "blocked-by needs one In build status; it cannot start a build")
+    dependencies = {}
+    tasks = parse_tasks(lines)
+    field_label = re.compile(r"^\s*(?:[-*]\s+)?[*_`]*(?:Depends\s+on|Depende\s+de)[*_`]*\s*:", re.IGNORECASE)
+    require(len(tasks) == sum(bool(field_label.match(line)) for line in lines),
+            "expected one **Depends on:** line per task and none outside tasks")
+    for task in tasks:
+        name = task["id"]
+        require(re.match(r"^###\s+T[0-9]+(?=$|\s|[—–:-])", lines[task["start"]]), "malformed task ID")
+        require(name not in dependencies, "duplicate task ID")
+        body = lines[task["start"] + 1:task["end"]]
+        fields = [line for line in body if line.lstrip().startswith("**Depends on:")]
+        require(len(fields) == 1, "each task needs one **Depends on:** field")
+        pos = body.index(fields[0])
+        require(pos + 1 == len(body) or not body[pos + 1].strip() or body[pos + 1].startswith("**"),
+                "keep **Depends on:** on one line")
+        match = re.fullmatch(r"\*\*Depends on:\*\*\s+(none|T[0-9]+(?:,\s*T[0-9]+)*)", fields[0].strip())
+        require(match, "expected **Depends on:** none or a comma-separated list of task IDs")
+        parents = [] if match[1] == "none" else re.split(r",\s*", match[1])
+        dependencies[name] = set(unique_strings(parents, "task dependencies"))
+    blocked = set(blockers)
+    require(blocked <= dependencies.keys(), "unknown blocked task")
+    for name in dependency_order(dependencies, "task"):
+        if blocked.intersection(dependencies[name]):
+            blocked.add(name)
+    return [name for name in dependencies if name in blocked]
 
 
 def ticked(lines, task):
@@ -830,18 +885,7 @@ def validate_execution(data, plan, record, check_git=True, revision=True):
             active.append((unit, common, worktree))
     by_id = {u["id"]: u for u in units}
     dependencies = {uid: set(unit["depends_on"]) for uid, unit in by_id.items()}
-    require(all(deps <= set(by_id) for deps in dependencies.values()), "unknown dependency unit")
-    ready = [uid for uid, deps in dependencies.items() if not deps]
-    visited = set()
-    while ready:
-        uid = ready.pop()
-        visited.add(uid)
-        for other, deps in dependencies.items():
-            if uid in deps:
-                deps.remove(uid)
-                if not deps and other not in visited:
-                    ready.append(other)
-    require(len(visited) == len(by_id), "unit dependencies contain a cycle")
+    dependency_order(dependencies, "unit")
     if any(u["state"] == "integrated" for u in units) and check_git:
         validate_integration(data, record)
     publication = data.get("publication")
@@ -997,6 +1041,9 @@ def build_parser():
     done.add_argument("task", type=task_id)
     done.add_argument("--commit", required=True, type=sha)
     done.add_argument("--unverified", required=True, type=single_line)
+    held = sub.add_parser("blocked-by", help="list affected task IDs without evaluating authorization")
+    held.add_argument("tasks", type=task_id, nargs="+")
+    held.add_argument("--full", action="store_true")
     status = sub.add_parser("status-set")
     status.add_argument("value", type=single_line)
     cp = sub.add_parser("checkpoint")
@@ -1033,6 +1080,11 @@ def main(argv):
         if not path.is_file():
             raise Failure(f"{path}: not a plan file (pass the path of <YYYY-MM-DD>-<work>.plan.md, not a folder)")
         lines = read(path)
+        if args.command == "blocked-by":
+            result = json.dumps({"blocked": blocked_tasks(lines, args.tasks), "authorization": "not_evaluated"})
+            require(args.full or len(result) < 8000, "blocked set exceeds the display limit; rerun with --full")
+            print(result)
+            return 0
         if args.command == "execution":
             cmd_execution(args)
             return 0

@@ -28,11 +28,13 @@ import (
 // started through the real launcher; every launched process group is killed
 // when the test ends.
 type viewFixture struct {
-	t        *testing.T
-	stateDir string
-	launched []int
-	opened   []string
-	hivePort bool // start and serve keep the default port instead of --port 0
+	t         *testing.T
+	stateDir  string
+	launchMu  sync.Mutex
+	launchers sync.WaitGroup
+	launched  []int
+	opened    []string
+	hivePort  bool // start and serve keep the default port instead of --port 0
 }
 
 func newViewFixture(t *testing.T) *viewFixture {
@@ -47,6 +49,7 @@ func newViewFixture(t *testing.T) *viewFixture {
 	}
 	f := &viewFixture{t: t, stateDir: state}
 	t.Cleanup(func() {
+		f.launchers.Wait()
 		for _, pid := range f.launched {
 			_ = syscall.Kill(-pid, syscall.SIGKILL)
 		}
@@ -58,13 +61,19 @@ func newViewFixture(t *testing.T) *viewFixture {
 	return f
 }
 
+func (f *viewFixture) recordLaunch(pid int) {
+	if pid > 0 {
+		f.launchMu.Lock()
+		f.launched = append(f.launched, pid)
+		f.launchMu.Unlock()
+	}
+}
+
 func (f *viewFixture) deps() viewDeps {
 	return viewDeps{
 		launch: func(args []string, logPath string, stdin []byte) (int, error) {
 			pid, err := defaultViewLauncher(args, logPath, stdin)
-			if pid > 0 {
-				f.launched = append(f.launched, pid)
-			}
+			f.recordLaunch(pid)
 			return pid, err
 		},
 		open: func(url string) error {
@@ -776,7 +785,7 @@ func TestViewServeRetriesALockHeldMomentarily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.launched = append(f.launched, pid)
+	f.recordLaunch(pid)
 	time.Sleep(300 * time.Millisecond) // serve is now retrying
 	if err := probe.Release(); err != nil {
 		t.Fatal(err)
@@ -1318,12 +1327,12 @@ func TestViewRestartWaitsForAReplacementStillStarting(t *testing.T) {
 	f.mustView("stop")
 	p := newViewPaths(f.stateDir)
 	launched := make(chan error, 1)
-	go func() {
+	f.launchers.Go(func() {
 		// The replacement comes up after the stop wait of a short restart.
 		time.Sleep(500 * time.Millisecond)
 		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(before.Port), "--token-stdin"}, p.log, []byte(before.Token+"\n"))
 		launched <- err
-	}()
+	})
 	var out bytes.Buffer
 	replaced := fmt.Errorf("pid %d exited, but %w", before.PID, errViewServerReplaced)
 	if launch, err := viewRestartStopFailed(p, &out, before, replaced); launch || err != nil {
@@ -1453,13 +1462,13 @@ func TestViewRestartLostWaitsForAServerStillStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	launched := make(chan error, 1)
-	go func() {
+	f.launchers.Go(func() {
 		// A concurrent restart's server holds the lock through its Startup pass.
 		time.Sleep(500 * time.Millisecond)
 		rival.Release()
 		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(before.Port), "--token-stdin"}, p.log, []byte(before.Token+"\n"))
 		launched <- err
-	}()
+	})
 	var out bytes.Buffer
 	if err := viewRestartLost(p, &out, before, 0, errors.New("own server lost the lock")); err != nil {
 		t.Fatalf("restart whose rival was still starting: %v", err)
@@ -1561,11 +1570,11 @@ func TestViewRestartWaitsForAServerInTransition(t *testing.T) {
 // as a concurrent restart's launch does.
 func launchViewServer(f *viewFixture, info serverInfo, delay time.Duration) <-chan error {
 	launched := make(chan error, 1)
-	go func() {
+	f.launchers.Go(func() {
 		time.Sleep(delay)
 		_, err := f.deps().launch([]string{"view", "serve", "--state-dir", f.stateDir, "--port", fmt.Sprint(info.Port), "--token-stdin"}, newViewPaths(f.stateDir).log, []byte(info.Token+"\n"))
 		launched <- err
-	}()
+	})
 	return launched
 }
 
@@ -1605,11 +1614,12 @@ func TestViewRestartWaitsForAServerStillInStartup(t *testing.T) {
 	}
 	// The new server holds the lock through a Startup pass longer than the
 	// stop wait before it writes server.json.
-	go func() {
-		time.Sleep(viewStopWait() + 500*time.Millisecond)
+	delay := viewStopWait() + 500*time.Millisecond
+	f.launchers.Go(func() {
+		time.Sleep(delay)
 		rival.Release()
-	}()
-	launched := launchViewServer(f, before, viewStopWait()+500*time.Millisecond)
+	})
+	launched := launchViewServer(f, before, delay)
 	var out bytes.Buffer
 	if err := runView(f.args("restart"), &out, f.deps()); err != nil {
 		t.Fatalf("restart while another server was in Startup: %v", err)

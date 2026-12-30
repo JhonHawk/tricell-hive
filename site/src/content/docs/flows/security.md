@@ -22,7 +22,7 @@ Review the security of the commit we merged yesterday.
 
 ### What you get
 
-A report of findings by priority, each with the conditions that make it exploitable, its impact and its evidence, plus what was covered and what could not be checked. The reviewer exploits nothing on live systems, rotates no credentials and fixes no source. Confirmed blocking findings are fixed in the verification round; the rest go to the findings of [Close](/flows/close/).
+A report of findings by priority, each with the conditions that make it exploitable, its impact and its evidence, plus what was covered and what could not be checked. The reviewer exploits nothing on live systems, rotates no credentials and fixes no source. During [Verify](/flows/verify/), the agent fixes confirmed blockers within scope or explains what is needed to proceed. An unresolved security risk holds approval, integration and the affected production deployment even when evidence is incomplete. Critical findings reach you immediately. Independent follow-ups appear separately at delivery.
 
 ## Checking an advisory
 

@@ -2,6 +2,8 @@
 
 Read before adding, updating or marking stale a `HIVE.local.md` entry. It covers `~/.config/hive/HIVE.local.md` and a project's or workspace's `HIVE.local.md`. How to write the file is [local write](local-write.md); local scripts are [local script](local-script.md).
 
+Record machine-wide facts in the machine file, even when one project revealed them. Keep repository-specific facts in the project file. Neither is a project decision.
+
 - An entry is one line of at most 200 characters, pointer included, that holds a fact and the date it was last verified; a stale mark, and the date and cause an `unverified` entry gains when it fails, do not count toward that length. Record a fact when all three hold:
   - it says what this machine, account or environment has, lacks, uses or needs (a tool, container, port, host alias, script, cloud profile with its region, the account a tool uses and what it serves, or a tool limitation here with its workaround);
   - a later session can run or check it;

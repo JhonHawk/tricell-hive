@@ -933,13 +933,53 @@ func BindSourceCommit(plan Plan, commit string) (Plan, error) {
 	return plan, nil
 }
 
+// validateResolution checks what another process can change on disk while a
+// plan is applied: the roots, the hook executable or retained package, the Pi
+// declaration a release update needs, and the overrides, imports and links that
+// decide each destination. Everything else validatePlan checks comes from the
+// plan and the state in memory, which Apply validates once under its lock.
+func validateResolution(p Plan, state State) ([]resource, error) {
+	if p.ReleaseUpdate {
+		if err := releasePiPreflight(p); err != nil {
+			return nil, err
+		}
+	}
+	for _, path := range p.roots() {
+		if err := target.Safe(path); err != nil {
+			return nil, err
+		}
+	}
+	if hookExecutableNeeded(p.Action, p.Config.Scope, p.Hosts) {
+		if err := checkPlanExecutable(p); err != nil {
+			return nil, err
+		}
+	}
+	if p.Action == "voice" {
+		return nil, nil
+	}
+	gs, err := desiredResources(p.Config, p.Hosts, state, p.Action, p.Release)
+	if err != nil {
+		return nil, err
+	}
+	if len(gs) != len(p.Changes) {
+		return nil, fmt.Errorf("changed target resolution")
+	}
+	for i, g := range gs {
+		if ch := p.Changes[i]; ch.Target != g.Target || !reflect.DeepEqual(ch.Replaces, g.Replaces) {
+			return nil, fmt.Errorf("changed target resolution")
+		}
+	}
+	return gs, nil
+}
+
+func (p Plan) roots() []string {
+	return []string{p.Config.Home, p.Config.CodexHome, p.Config.ClaudeHome, p.Config.GrokHome, p.Config.PiHome, p.Config.OpenCodeHome, p.Config.CursorHome, p.Config.AntigravityHome, p.StateDir}
+}
+
 func validatePlan(p Plan, state State) error {
 	if p.ReleaseUpdate {
 		if p.Action != "install" || p.Config.Scope != "user" || p.UpdatePackage == nil || p.PiPackage != nil || p.CodexWaitFloor != nil || p.PiSubagentConfig != nil {
 			return fmt.Errorf("invalid release update core plan; repair providers separately with hive install")
-		}
-		if err := releasePiPreflight(p); err != nil {
-			return err
 		}
 	} else if p.PackageInstall {
 		if p.Action != "install" || p.Config.Scope != "user" || p.UpdatePackage == nil {
@@ -970,19 +1010,12 @@ func validatePlan(p Plan, state State) error {
 	if p.Config.Scope != "user" && p.Config.Scope != "project" {
 		return fmt.Errorf("invalid plan scope")
 	}
-	for _, path := range []string{p.Config.Home, p.Config.CodexHome, p.Config.ClaudeHome, p.Config.GrokHome, p.Config.PiHome, p.Config.OpenCodeHome, p.Config.CursorHome, p.Config.AntigravityHome, p.StateDir} {
+	for _, path := range p.roots() {
 		if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			return fmt.Errorf("invalid root")
 		}
-		if err = target.Safe(path); err != nil {
-			return err
-		}
 	}
-	if hookExecutableNeeded(p.Action, p.Config.Scope, p.Hosts) {
-		if err = checkPlanExecutable(p); err != nil {
-			return err
-		}
-	} else if p.Executable != "" {
+	if !hookExecutableNeeded(p.Action, p.Config.Scope, p.Hosts) && p.Executable != "" {
 		return fmt.Errorf("unexpected hive executable in the plan")
 	}
 	if p.Config.Scope == "project" && (!filepath.IsAbs(p.Config.Root) || filepath.Clean(p.Config.Root) != p.Config.Root) {
@@ -1022,19 +1055,13 @@ func validatePlan(p Plan, state State) error {
 	if err := validateHostHooks(p); err != nil {
 		return err
 	}
+	gs, err := validateResolution(p, state)
+	if err != nil {
+		return err
+	}
 	if p.Action != "voice" {
-		gs, err := desiredResources(p.Config, p.Hosts, state, p.Action, p.Release)
-		if err != nil {
-			return err
-		}
-		if len(gs) != len(p.Changes) {
-			return fmt.Errorf("changed target resolution")
-		}
 		for i, g := range gs {
 			ch := p.Changes[i]
-			if ch.Target != g.Target || !reflect.DeepEqual(ch.Replaces, g.Replaces) {
-				return fmt.Errorf("changed target resolution")
-			}
 			var old *Record
 			if r, ok := state.Records[g.Target.Path]; ok {
 				old = &r

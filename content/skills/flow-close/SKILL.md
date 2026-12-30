@@ -5,14 +5,23 @@ description: Close a work item and its session hygiene. Use when the user explic
 
 # Close a work item and the session
 
-At entry, read `stage.md` in this skill's folder whole: it holds the leaves close-modes, ticket-state, close-hygiene, close-report, business-rules, support-material. After a compaction, read the packet again. A missing or cut packet follows the global guidance's «Rule leaves».
+For an explicit close read `stage.md` here at entry.
 
 [Close modes](../hive-core/close/close-modes.md) sets entry and scope. For explicit E2E work, read [coordination](../flow-build/references/e2e-coordination.md).
 
-1. Identify the work from its delivery receipt or checkpoint, including an older pending-close record. Verify its state and recorded effects under the [checkpoint](../hive-core/plan/checkpoint.md) procedure. When it has captures, follow [close the viewer](../hive-core/ui/viewer-close.md) and read it back before cleanup. Do not start or stop the viewer service; if it is unavailable, preserve inputs and report the pending viewer action.
+1. Identify the work from its delivery receipt or checkpoint, including an older pending-close record. Check recorded effects against current state. When resuming, resolving discrepancies or before an action unsafe to repeat, follow [resume](../hive-core/plan/checkpoint/resume.md). For PR images [read back the state and body](../git-workflow/references/pr-captures.md#read-back). For captures check [viewer state and input retention](../hive-core/ui/viewer-close.md) before cleanup. Leave the service running or stopped as found.
 2. Apply any ticket, time, business rule or evidence effect still due under [ticket state](../hive-core/tracker/ticket-state.md), [trackers](../hive-core/tracker/trackers.md) and [business rules](../hive-core/business/business-rules.md).
-3. Inventory this work's support material as [support material](references/support-material.md) sets. Take the checkpoint's `Principles:` line before removing anything.
-4. Clean this work's eligible resources and sweep earlier eligible merged branches in its repositories as [close hygiene](../hive-core/close/close-hygiene.md) and [close cleanup](../hive-core/close/close-cleanup.md) set. Keep items requiring the user with their questions.
+
+## Support material
+
+3. Before removal, check the [inventory](references/support-material.md), the checkpoint’s `Principles:` and each linked worktree’s [output receipt](references/branch-cleanup.md#generated-output) and [exception decisions](references/branch-cleanup.md#reviewed-exceptions).
+
+## Cleanup
+
+4. Apply [close hygiene](../hive-core/close/close-hygiene.md) within [cleanup authority](../hive-core/close/close-cleanup.md). For a pending decision follow [close endings](../hive-core/messages/report-endings.md#the-close-footer). Reconcile [independent follow-ups](../hive-core/review/review-findings.md#independent-follow-ups) against the receipt.
+
+## Receipt
+
 5. Update the receipt with what ran and remains, and write the close record to persistent memory, including [test account index rows](../hive-core/local/test-accounts.md), pending-work and repetition records as [close hygiene](../hive-core/close/close-hygiene.md#pending-work) and [repetitions](../hive-core/close/close-report.md#repetitions) set.
 
 Reply: report as [close report](../hive-core/close/close-report.md#close-report) and [report endings](../hive-core/messages/report-endings.md) set.

@@ -10,6 +10,80 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Changed
+
+- Ask about pending cleanup once in chat. Continue on a clear answer and
+  save the close menu for the final report.
+
+- Fix regressions and blockers within scope. Group unrelated work by cause
+  with evidence and impact, without opening tickets or asking for a decision
+  on every finding.
+
+- Use project conventions for equivalent methods. Ask together about open
+  tradeoffs and permissions. A partial answer leaves other choices open.
+
+- Keep previews available during review. Ask for final approval after the
+  required reviews and fixes, and show only affected changes again.
+
+- Record known disposable output during isolated checks in a linked worktree.
+  Reusing a passing result keeps the previous record without claiming files.
+
+- A new decision during an active build holds the affected tasks and their
+  dependents. Checks and reviews keep an owner until the result is handled.
+  Unattended delegation now requires an explicit instruction.
+
+- Limit cleanup approval to one verified inventory of disposable files and
+  symbolic links. Keep decisions protect later sweeps and retries.
+
+- The session audit flags Codex child results that arrived after the parent
+  ended its turn. It shows where to check the launch, result and next turn
+  without assuming the user had to restart the work.
+
+- Say when a rule costs the work more than it protects, with its cost and a
+  proposed change, and keep following it until the user decides. Skip a check
+  over ten minutes that could not find a failure of the change, unless a rule
+  requires it: that one runs without a question from Build on. After three or
+  more compactions, a delivery offers a new session for the next work.
+
+- Review one representative design before repeating a new layout in Figma.
+  Wait for approval and reuse it only for the parts and revision shown.
+- Show captures inline or as local files. Use the viewer on request, when
+  required by the project or to continue the same active work. Report what
+  was verified and what remains, without printing a routine delivery PDF.
+
+- Resume reconstructible edits from the conversation and live state. Keep a
+  local record when evidence could be lost. Recheck visible answers, active
+  operations and uploaded captures before relying on a previous session.
+
+- Choose the starting flow by the requested result. Recheck access, shared
+  resources and the actual release contents before an affected action.
+- Bound each watch independently and investigate a stall at the first deadline.
+  The session auditor now detects background CI watches without a visible limit.
+- Link workflow guidance to named responsibilities so renumbering a step keeps
+  its readers on the right procedure. Check the timing of security review for
+  operations that make no repository edit.
+- Start fully specified local edits in Build when planning and specialized
+  procedures do not take precedence. Estimate any expansion before acting on it.
+
+- Delegate for independent review, specialist work or a task that benefits from
+  splitting. Read and file counts alone no longer require a handoff.
+
+- Let an authorized change proceed after a clarification. Require planning for
+  consequential alternatives, order-sensitive changes, coordination and external
+  routes. Review access and recovery designs before implementation.
+
+- Keep a short local resume record when continuity alone needs durable state,
+  and reconcile receipts and current state before repeating an action.
+
+- Keep operations outside Git delivery when they retain a local plan or
+  checkpoint; check the result and receipt, preserving effect permissions and
+  independent verification of risky tasks.
+
+- Build now assigns an independent verifier to each risky task even when
+  there is no plan file. Hive mode applies the same check to risky direct
+  actions such as granting access. The verifier reports evidence for each criterion
+  and can check an operation's receipts without repeating the operation.
+
 ### Fixed
 
 - The `monorepo` inventory gives only the date of each repository's base commit

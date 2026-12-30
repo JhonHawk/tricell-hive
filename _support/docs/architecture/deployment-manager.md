@@ -207,10 +207,12 @@ block each other; creation and journal migration keep the global lock. Nothing
 watches files, and no dependency or storage migration was added. Downgrading the client preserves this journal but cannot resume its
 pending requests; restore a compatible client to recover them.
 
-`work capture` publishes a batch of captures of one screen: it opens the work and
-the stage when needed, links the current commit, and numbers the iteration as
-`SCREEN · #N` in the view title, superseding the previous view of that title,
-resolving all of it when it is sent. The advanced commands
+`work capture` publishes a batch of captures of one screen. The command resolves
+`--candidate` (default `HEAD`) when invoked, so a queued batch keeps that commit.
+For an earlier capture, pass its original commit, branch and base explicitly.
+At send time the client opens the work and stage when needed and numbers the
+iteration as `SCREEN · #N`, superseding the previous view of that title.
+The advanced commands
 `work open|sync|evidence|close` apply one declaration per stage change (stage
 state with reason, missing tasks bound to that stage, task states, optional
 close with readback); all need no plan file. They resolve
@@ -556,6 +558,8 @@ Antigravity is the `agy` CLI (1.5.2 observed) and the Antigravity App (2.29 obse
 
 Each user-scoped Claude skill has one managed directory alias, shared by its entrypoint and references. Only these managed Claude skill-directory aliases are supported. Each alias's exact relative link text is journaled and checked; unknown links, retargeted links, unsafe ancestors, changed override resolution, unowned skill directories, or malformed/unknown Hive blocks conflict. Payload creation precedes alias creation; alias removal precedes final payload removal. Whole skills roots and instruction files are never linked. The installed payload is a versioned copy, not a link to this checkout.
 
+Apply validates the whole plan before and after taking the lock. Before writing each destination of the plan it checks again only what another process can change on disk: the configured roots, the hook executable or the retained package, the Pi declaration a release update needs, the overrides, imports and links that decide every destination, and the content of the one it is about to write. A link or an edit in a later destination is therefore found when its turn comes, before it is written. The shared hook files, Codex's `config.toml` and the Pi configuration are written afterwards, each checked against its own content. `recover` restores the files already written and keeps what somebody else wrote. While one of its paths is a link, a file Hive writes whole or the text inside a Hive block was edited, or the retained package of a release update does not match its manifest, it refuses and restores nothing.
+
 The manager does not follow arbitrary import graphs, adopt unrelated deployments, or detect every unregistered CLI consuming a conventional shared path. A successful `status` reports filesystem state, not runtime discovery or loading.
 
 ### Grok read-whole hook
@@ -744,10 +748,10 @@ The repository runs no tests in CI: verification runs locally, once on the final
 ```sh
 go vet ./...
 go test ./...
-python3 -m unittest discover -s tests/skills -p '*_test.py'
+python3 tests/skills/run_parallel.py
 ```
 
-Run `go test -race ./...` as well when a change touches concurrency: goroutines, locks, state shared across goroutines, or the manager's concurrent-write tests.
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#run-the-full-local-test-suite) sets when a change also needs the race detector and on which packages.
 
 Every writer under `tooling/` flushes through `durable.Sync`. Test binaries of `tooling/management`, `tooling/cli`, `tooling/viewer` and `tooling/distribution` call `durable.DisableForTests` from `TestMain`, because fsync dominates their run time on macOS; the `hive` binary always syncs, since `DisableForTests` panics outside a test binary. The `tooling/cli` test binary also calls it when it serves the viewer as a subprocess. The `TestMain` functions of `tooling/management` and `tooling/cli` also clear `test.testlogfile`, which disables Go's test-result cache for these packages on purpose: their tests Lstat path ancestors some 700k times, and the go command re-verifies that log line by line on every cached run (112–300 s and several GB without it, about 20 s with it), so running them each time is cheaper than the cache.
 

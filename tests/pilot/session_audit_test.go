@@ -451,11 +451,30 @@ func TestAuditCriteria(t *testing.T) {
 	const reply = "analysis_reply_block"
 	const wait = "unbounded_background_wait"
 	const idle = "idle_turn_with_child_running"
+	const cxMeta = `{"type":"session_meta","payload":{"id":"parent","cwd":"project","source":"cli"}}`
+	const cxStart = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`
+	const cxSpawn = `{"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","call_id":"c"}}`
+	const cxLaunched = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"c","kind":"started","agent_thread_id":"agent1"}}}`
+	const cxFollow = `{"type":"response_item","payload":{"type":"function_call","name":"followup_task","call_id":"f"}}`
+	const cxResumed = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"f","kind":"interacted","agent_thread_id":"agent1"}}}`
+	const cxNote = `{"type":"response_item","payload":{"type":"function_call","name":"send_message","call_id":"n"}}`
+	const cxNotified = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"n","kind":"interacted","agent_thread_id":"agent1"}}}`
+	const cxDone = `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"SubAgentActivity","id":"result","kind":"completed","agent_thread_id":"agent1"}}}`
+	const cxFinal = `{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Close ·"}]}}`
+	const cxEnd = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}`
+	const cxNext = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"t2","turn_attribution":{"turn_trigger":"user"}}}`
+	const cxAbort = `{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}`
 	const cards = "card_option_format"
 	const planRoute = "plan_without_build_route"
 	const scopeRoute = "route_scope_line"
 	const suite, rounds = "full_suite_after_text_fix", "review_rounds_per_candidate"
 	const facts = "local_facts_before_action"
+	watch := func(command string) string {
+		return idleLines(idlePrompt("Wait for checks."),
+			idleLaunch("Bash", `{"command":`+strconv.Quote(command)+`,"run_in_background":true}`, "w"),
+			idleResult("w", "Command running in background."),
+		)
+	}
 	cases := []sessionCase{
 		{name: "facts claude hook block before the first edit", host: "claude", criterion: facts, want: "pass", evidence: []string{":1 hook context"}, transcript: `
 {"type": "attachment", "timestamp": "2026-01-01T10:00:00.000Z", "cwd": "project", "isSidechain": false, "attachment": {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart", "content": "<hive-local-facts>\nFacts.\n\n## /home/example/.config/hive/HIVE.local.md\n- a fact\n</hive-local-facts>", "stdout": "<hive-local-facts>\nFacts.\n</hive-local-facts>\n", "exitCode": 0}}
@@ -1435,6 +1454,13 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "g1", "content": "ok", "is_error": false}]}, "timestamp": "2026-01-01T11:00:05.000Z", "cwd": "/work/project", "isSidechain": false}
 {"type": "assistant", "message": {"id": "msg_5", "model": "claude-example-1", "role": "assistant", "content": [{"type": "text", "text": "Done."}]}, "timestamp": "2026-01-01T11:00:06.000Z", "cwd": "/work/project", "isSidechain": false}
 `},
+		{name: "wait claude parallel watches have independent deadlines", host: "claude", criterion: wait, want: "fail", evidence: []string{".jsonl:2 shell"}, transcript: watch(`
+cd project
+gh run watch 1 --exit-status >one 2>&1 &
+gh run watch 2 --exit-status >two 2>&1 &
+timeout 5m gh run watch 3 &
+timeout 5m gh run watch 4 &
+wait`)},
 		{name: "wait claude a background loop with sleep and no deadline", host: "claude", criterion: wait, want: "fail", evidence: []string{".jsonl:2 shell"}, transcript: `
 {"type": "user", "timestamp": "2026-01-01T10:00:01.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": "Wait for the deploy."}}
 {"type": "assistant", "timestamp": "2026-01-01T10:00:02.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "msg_1", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "w1", "name": "Bash", "input": {"command": "while :; do status=$(example-cli deploy status --job 1 --output text); if [ \"$status\" = DONE ]; then break; fi; sleep 20; done", "description": "example", "run_in_background": true}}]}}
@@ -1513,6 +1539,50 @@ func TestAuditCriteria(t *testing.T) {
 			idleResult("g1", "Async agent launched successfully."),
 			idleText("m3", "The review is running."),
 		), `"isSidechain": false`, `"isSidechain": true`)},
+		{name: "idle turn codex late result before user return", host: "codex", criterion: idle, want: "review", evidence: []string{":6 ", "line 4", "line 7", "user at line 8"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxDone, cxNext,
+		)},
+		{name: "idle turn codex same thread receives new work", host: "codex", criterion: idle, want: "review", evidence: []string{":9 ", "line 7", "line 11", "user at line 10"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxDone, cxFollow, cxResumed, cxFinal, cxEnd, cxNext, cxDone,
+		)},
+		{name: "idle turn codex missing result before a new job on the same thread", host: "codex", criterion: idle, want: "pass", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd,
+			cxNext, cxFollow, strings.Replace(cxResumed, "t1", "t2", 1), strings.Replace(cxDone, "t1", "t2", 1), cxFinal, strings.Replace(cxEnd, "t1", "t2", 1),
+		)},
+		{name: "idle turn codex delayed result belongs to the previous turn", host: "codex", criterion: idle, want: "review", evidence: []string{":6 ", "line 4", "line 10"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd,
+			cxNext, cxFollow, strings.Replace(cxResumed, "t1", "t2", 1), cxDone, strings.Replace(cxDone, "t1", "t2", 1), cxFinal, strings.Replace(cxEnd, "t1", "t2", 1),
+		)},
+		{name: "idle turn codex notification between answer and end", host: "codex", criterion: idle, want: "pass", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxDone, cxEnd,
+		)},
+		{name: "idle turn codex send message to idle agent", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxNote, cxNotified, cxFinal, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex incomplete turn", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxDone,
+		)},
+		{name: "idle turn codex cancelled parent", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxAbort, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex missing result", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxNext,
+		)},
+		{name: "idle turn codex another child completed", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, strings.Replace(cxDone, "agent1", "agent2", 1),
+		)},
+		{name: "idle turn codex activity without matching call", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxFollow, cxLaunched, cxFinal, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex only commentary", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, strings.Replace(cxFinal, "final_answer", "commentary", 1), cxEnd, cxDone,
+		)},
+		{name: "idle turn codex child transcript", host: "codex", criterion: idle, want: "not_observed", transcript: idleLines(
+			strings.Replace(cxMeta, `"cli"`, `{"subagent":"review"}`, 1), cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxDone,
+		)},
+		{name: "idle turn codex untrusted trigger", host: "codex", criterion: idle, want: "review", evidence: []string{":6 ", "line 7", "line 8"}, transcript: idleLines(
+			cxMeta, cxStart, cxSpawn, cxLaunched, cxFinal, cxEnd, cxDone, strings.Replace(cxNext, "user", "Which delivery", 1),
+		)},
 		{name: "idle turn codex is not observed", host: "codex", criterion: idle, want: "not_observed", transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-0000000000e2", "cwd": "project", "source": "cli"}}
 {"timestamp": "2026-01-01T11:00:04.000Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
@@ -1645,6 +1715,55 @@ func TestAuditCriteria(t *testing.T) {
 {"type":"assistant","timestamp":"2026-01-01T10:00:04.000Z","cwd":"project","isSidechain":false,"message":{"id":"msg_2","model":"claude-example-1","role":"assistant","content":[{"type":"text","text":"Staged."}]}}
 `},
 	}
+	for _, tc := range []struct{ name, command, want string }{
+		{"each watch bounded", "timeout 300 gh run watch 1 & gtimeout -k 5 6m gh pr checks 2 --watch & wait", "pass"},
+		{"one group deadline", "timeout 300 sh -c 'gh run watch 1 & gh run watch 2 & wait'", "pass"},
+		{"timer ends before detached watch", "timeout 300 sh -c 'gh run watch 1 &'", "not_observed"},
+		{"unknown deadline beside a valid one", `timeout 300 gh run watch 1 & timeout "$LIMIT" gh run watch 2 & wait`, "not_observed"},
+		{"nested operator inside quotes", `sh -c "echo '&' gh run watch 1"`, "not_observed"},
+		{"nested real operator", `sh -c "echo & gh run watch 1"`, "fail"},
+		{"nested unbounded after timer", `timeout 300 sh -c 'true' && sh -c 'gh run watch 1'`, "fail"},
+		{"both streams to file", "gh run watch 1 &>out & wait", "fail"},
+		{"quoted flag in output", "echo 'gh pr checks 1 --watch'", "not_observed"},
+		{"one deadline outside a nested shell", "env X=x timeout 6m bash -lc 'gh -R org/project run watch 1 --exit-status'", "pass"},
+		{"nested script", "sh -c 'timeout 300 gh run watch 1 & gh run watch 2 & wait'", "fail"},
+		{"sibling bounded", "timeout 60 true && gh pr checks 7 --watch --fail-fast", "fail"},
+		{"bounded loop next to watch", "for x in 1 2; do sleep 1; done; gh run watch 1", "fail"},
+		{"unbounded loop next to watch", "timeout 300 gh run watch 1; while :; do sleep 1; done", "fail"},
+		{"real operator", "echo & gh run watch 1", "fail"},
+		{"watch flag before output file", "timeout 5m gh run watch 7 & gh pr checks 8 --watch>>result 2>&1 & wait", "fail"},
+		{"watch flag before redirection", "gh pr checks 8 --watch>result", "fail"},
+		{"quoted watch flag and redirection", `gh pr checks 8 "--watch>result"`, "not_observed"},
+		{"watch flag as redirect target", "gh pr checks 8 >--watch", "not_observed"},
+		{"quoted script argument", `bash worker.sh -c "gh run watch 7"`, "not_observed"},
+		{"program lookup", "command -v gh run watch 7", "not_observed"},
+		{"quoted operator", "echo '&' gh run watch 1", "not_observed"},
+		{"escaped operator", `echo \& gh run watch 1`, "not_observed"},
+		{"file descriptor", "echo 2>&1 gh run watch 1", "not_observed"},
+		{"quoted script", `printf '%s' 'gh run watch 1 & wait'`, "not_observed"},
+		{"comment", "true # ignore & gh run watch 1", "not_observed"},
+		{"heredoc data", "cat <<'TEXT'\ngh run watch 1\nTEXT", "not_observed"},
+		{"snapshot only", "gh pr checks 1 && gh run view 2", "not_observed"},
+		{"usage only", "gh run watch --help", "not_observed"},
+		{"disabled timer", "timeout 0 gh run watch 1", "fail"},
+		{"unknown timer", `timeout "$LIMIT" gh run watch 1`, "not_observed"},
+	} {
+		cases = append(cases, sessionCase{name: "wait claude " + tc.name, host: "claude", criterion: wait, want: tc.want, transcript: watch(tc.command)})
+	}
+	noReceipt := idleLines(idlePrompt("Watch the run."), idleLaunch("Bash", `{"command":"gh run watch 1","run_in_background":true}`, "pending"))
+	rejected := noReceipt + strings.Replace(idleResult("pending", "Rejected"), `"is_error": false`, `"is_error": true`, 1)
+	boundedWatch := watch("timeout 300 sh -c 'gh run watch 1 & gh run watch 2 & wait'")
+	cases = append(cases,
+		sessionCase{name: "wait claude missing receipt", host: "claude", criterion: wait, want: "not_observed", transcript: noReceipt},
+		sessionCase{name: "wait claude launch rejected", host: "claude", criterion: wait, want: "not_observed", transcript: rejected},
+		sessionCase{name: "wait claude missing receipt after bounded watch", host: "claude", criterion: wait, want: "not_observed", transcript: boundedWatch + noReceipt},
+		sessionCase{name: "wait claude rejected launch after bounded watch", host: "claude", criterion: wait, want: "pass", transcript: boundedWatch + rejected},
+		sessionCase{name: "wait claude confirmed failure despite missing receipt", host: "claude", criterion: wait, want: "fail", transcript: noReceipt + watch("gh run watch 1")},
+		sessionCase{name: "wait claude missing mode", host: "claude", criterion: wait, want: "not_observed",
+			transcript: strings.Replace(watch("gh run watch 1"), `,"run_in_background":true`, "", 1)},
+		sessionCase{name: "wait claude tool timeout does not cover background handoff", host: "claude", criterion: wait, want: "fail",
+			transcript: strings.Replace(watch("gh run watch 1"), `"run_in_background"`, `"timeout":300000,"run_in_background"`, 1) + idleAttachment("w")},
+	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts
@@ -2823,6 +2942,52 @@ func wantWait(t *testing.T, c gateCount, total, max float64) {
 
 func gateRound(id, title string) string {
 	return fmt.Sprintf("**Plan · example · 1 of 2**\n\n%s **%s** - **Which way?**\n\nSituation: a fact.\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", id, title)
+}
+
+func TestCloseRoundPresentation(t *testing.T) {
+	const header = `{"type":"session_meta","payload":{"id":"00000000-0000-0000-0000-000000000012","cwd":"project","source":"cli"}}
+{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Close the work."}]}}
+`
+	const card = `{"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"q1","arguments":"{\"questions\":[{\"title\":\"Close · ❓ **D5** - **Remove these files?**\",\"options\":[\"A - (★) Remove\",\"B - Keep\"]}]}"}}` + "\n"
+	const receipt = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"{\"accepted\":true}"}}` + "\n"
+	const timeout = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"{\"status\":\"timeout\"}"}}` + "\n"
+	const footer = "\n\n---\n**▶ D6 — Continue**\n\nA - (★) Finish closing\n\nB - Automate it"
+	round := strings.Replace(gateRound("❓", "D5"), "Plan ·", "Cierre ·", 1)
+	plainRound := strings.Replace(round, "❓ **D5** -", "D5 —", 1)
+	plainCard := strings.Replace(card, "Close · ❓ **D5** -", "D5 —", 1)
+	question := strings.Replace(plainCard, `\"title\"`, `\"header\":\"Cleanup\",\"question\"`, 1)
+	statusCard := strings.Replace(strings.Replace(question, "Cleanup", "D5", 1), "D5 — **Remove these files?**", "D50 A applied.", 1)
+	other := strings.Replace(round, "D5", "D50", 1)
+	for _, tc := range []struct{ name, before, message, after, want string }{
+		{"pending card then same decision", card + receipt, round, "", "fail"},
+		{"same decision then card", "", round, card + receipt, "fail"},
+		{"plain question before text", question + receipt, round, "", "fail"},
+		{"plain title after text", "", round, plainCard + receipt, "fail"},
+		{"plain text after card", card + receipt, plainRound, "", "fail"},
+		{"plain text before card", "", plainRound, card + receipt, "fail"},
+		{"different decision then card", "", other, card + receipt, "pass"},
+		{"title without its own options", card + receipt, strings.Replace(other, "❓", "D5 — Completed\n\n❓", 1), "", "pass"},
+		{"status in card body", statusCard + receipt, round, "", "fail"},
+		{"text round competes with close footer", "", round + footer, "", "fail"},
+		{"question only", "", round, "", "pass"},
+		{"different ID", card + receipt, other, "", "pass"},
+		{"outside close", card + receipt, gateRound("❓", "D5"), "", "pass"},
+		{"self-closed card", strings.Replace(card, "_async", "", 1) + timeout, round, "", "pass"},
+		{"completed close", "", "**Close · Completed**\n\nD5 A applied.\n\n**▶ Closed**", "", "not_observed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			phase := "final_answer"
+			if tc.after != "" {
+				phase = "commentary"
+			}
+			body := fmt.Sprintf(`{"type":"response_item","payload":{"type":"message","role":"assistant","phase":%q,"content":[{"type":"output_text","text":%q}]}}`, phase, tc.message)
+			report := auditTranscript(t, "codex", auditOptions{}, header+tc.before+body+"\n"+tc.after)
+			if got := auditStatus(t, report, "round_text_and_card"); got.Status != tc.want {
+				t.Fatalf("got %+v, want %s", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestAuditGateAnswers(t *testing.T) {

@@ -2,10 +2,10 @@
 
 Read before briefing a reviewing or verifying child. It also applies when a reviewer's finding is reread after a correction.
 
-Give a reviewer what it needs to judge the work and nothing that argues for it:
+Give each reviewer only what it needs to judge the work:
 
-- the artifact: the diff, the plan files or the captures; a code review's diff leaves out the files `git diff -M --name-status` reports as `R100`, named in one line; a native review mechanism that accepts paths gets every changed path except those `R100` files, so added files and files renamed with changes are included;
-- the requirements it must meet: the request, the ticket's criteria and the acceptance criteria, the diff base's `## Skills` lines [child brief](child-brief.md) copies, or the current ones without a diff, and for a UX review the image of the approved example when the work has one;
+- the artifact: the diff, plan files, captures or operational evidence. A code review's diff leaves out the files `git diff -M --name-status` reports as `R100`, named in one line. A native review mechanism that accepts paths gets every changed path except those `R100` files, so added files and files renamed with changes are included;
+- the requirements it must meet: the request, the ticket's criteria and the acceptance criteria, the diff base's `## Skills` lines [child brief](child-brief.md) copies, or the current ones without a diff, and for a UX review the image and [coverage](../ui/ui-example.md#coverage) of any approved example;
 - the output of the checks already run, as their commands and results;
 - for a reviewer that signs in, the account rows and saved browser state paths of [child brief](child-brief.md), never a value.
 
@@ -16,3 +16,12 @@ A UX reviewer's brief names the regions the change alters and the layouts and sh
 Reread a revised plan, or a correction of a UX reviewer's findings, with one follow-up to that same child; when its ID is gone, the host has no tool to message it, or the message returns an error, brief a new child of its role with the earlier findings. Of several plan reviewers, those [plan review](../../flow-plan/references/plan-review.md) names reread. A UX reread names the corrected regions and states, which it rereads as its role's step 3 sets, with the means to reach them; never run a new full UX review.
 
 The review of a fix that [review findings](../review/review-findings.md) sets gets the fix's commit range and that leaf's scope, regressions only; a native review mechanism runs it on that range at its lowest effort level.
+
+## Task verification
+
+Give `hive-verify-task` the task ID (`T<n>`) and the inputs for its case.
+
+- For a saved plan, supply the plan file's path and diff base (task commits, commit or working tree).
+- Without a plan file, supply the user's request and decisions verbatim with secrets redacted, numbered criteria (`AC<n>`), scope, base, candidate and permitted checks.
+
+For either input without a diff, replace Git references with the result ID and existing receipts.

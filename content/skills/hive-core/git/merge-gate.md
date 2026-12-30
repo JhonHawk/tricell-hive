@@ -2,13 +2,13 @@
 
 Read after a pull request's push, before its merge or a `ready` stop.
 
-Wait for CI with one command that blocks until the run ends, such as `gh pr checks --watch` or `gh run watch --exit-status`, or the CI tool's own blocking wait, in the foreground or as a background command whose exit the host reports. When the host stops the command before the run ends, start the same command again, with no message between runs. Never redirect it to a file to read at intervals, never wait with a loop of sleeps and status queries, and send one message when it ends, not one per check or interval.
+Before watching CI, apply [background waits](../build/background-wait.md#background-waits) to each run. Watch the same attempt through the provider's blocking command with exit status, such as `gh run watch --exit-status` or `gh pr checks --watch`. Do not poll logs or alternate sleeps with status queries. If the watch expires or fails, check the original run at the provider. Proceed only once CI ends or you confirm no checks apply. Give one completion update.
 
-Then answer the reviews as [PR reviews](pr-reviews.md) sets, and merge or stop as the bullets below set.
+After CI, answer [PR reviews](pr-reviews.md) and merge or stop as the bullets below set.
 
 When a CI job fails, fix its cause from its log; rerun it only when the log shows a transient failure.
 
-After the merge or a push to the base, identify the CI run it triggered. If passing base CI is part of the agreed endpoint, wait with `gh run watch <run-id> --exit-status` before Delivery. If integration is the endpoint, report any unfinished run as pending and end the turn. A host with background exit notifications may start the wait in the background; otherwise report its result when next observed. Report only that result, handling a failure on a new branch from the base.
+After the merge or a push to the base, identify the CI run it triggered. If passing base CI is part of the agreed endpoint, apply the same watch before Delivery. If integration is the endpoint, report any unfinished run as pending and end the turn. A host with background exit notifications may start the wait in the background; otherwise report its result when next observed. Report only that result, handling a failure on a new branch from the base.
 
 - **Gate read.** On GitHub, right before each merge or `ready` stop run `python3 -I <git-workflow-dir>/scripts/git_state.py merge-gate --repo <dir> --pr <n>` ([state](../../git-workflow/scripts/git_state.py)), instead of reading the pull request by hand: it reads in one call the facts the bullets below judge. Confirm that its `repo` is the pull request's, act on each line of its `holds` and `to_check` as the bullet or paragraph that covers it sets, and pass its `head` to the merge, such as `gh pr merge --match-head-commit <head>`, so a later push is not merged unread. A line that names only a review bot, its machine account included, holds nothing. Exit 0 (`clear`) says only that no line was found, and authorizes no merge. When it is missing or exits 1 or 2, use the commands those bullets name.
 - Use the merge method the repository declares or its base branch's recent merges show, otherwise a merge commit; squash or rebase only when one of those sets it.

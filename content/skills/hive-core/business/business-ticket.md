@@ -4,8 +4,8 @@ Read before writing rules to a ticket.
 
 The main thread writes the record's rules to the work's ticket at three moments, without asking the user:
 
-1. when the user approves a design example, at step 7 of [create-design](../../create-design/SKILL.md);
-2. when the build starts, with the ticket's move to in progress, at step 1 of [flow-build](../../flow-build/SKILL.md);
+1. at [recording approval](../../create-design/SKILL.md#record-approval) when the user approves the completed design phase. An intermediate pattern choice does not trigger this write.
+2. when the build starts, with the ticket's move to in progress, at [Build entry](../../flow-build/SKILL.md#start-the-build);
 3. when the work reaches the completion point [ticket state](../tracker/ticket-state.md) defines.
 
 Write nothing when the work names no ticket or was abandoned; the close then lists the record's rules in its final report. An operational task writes as the global «Scope and authorization» sets. Make each write through the tracker's own CLI or tool, in the tracker that declares the ticket's key, and in each ticket when the work names more than one. A write has two parts.

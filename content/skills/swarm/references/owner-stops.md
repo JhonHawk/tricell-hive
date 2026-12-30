@@ -6,8 +6,8 @@ You work only in your worktree and at the plan-file path your brief assigns. You
 
 ## Run 1: research and plan
 
-1. Read each ticket of your group with its comments, the code they touch, the project's `AGENTS.md` and `## Hive` settings, and the contract specs the change touches, as [flow-plan](../../flow-plan/SKILL.md) step 1 sets.
-2. Weigh the approaches as flow-plan step 2 sets, writing them in your return instead of asking. Measure each fact outside the repository yourself, as a read-only command and the excerpt of its output that shows the fact.
+1. Read each ticket of your group with its comments, the code they touch, the project's `AGENTS.md` and `## Hive` settings, and the contract specs the change touches, following [Plan's source checks](../../flow-plan/SKILL.md#sources).
+2. [Weigh approaches](../../flow-plan/SKILL.md#approaches), writing them in your return instead of asking. Measure each fact outside the repository yourself, as a read-only command and the excerpt of its output that shows the fact.
 3. Write one plan file for the group at your assigned path as [plan record](../../hive-core/plan/plan-record.md) sets, named from its first ticket's key, with the acceptance criteria of every ticket, each written `- AC<n> (<key>) — …` with the key of the ticket it belongs to, and the task verification lines [Verification lines](../../flow-plan/SKILL.md#verification-lines) sets. Leave `## Delivery` and `## Effects` for the coordinator.
 4. Write the checkpoint with `tasks.py <plan-file> checkpoint`, check that `git status` shows your worktree clean, then stop with the plan return.
 
@@ -15,7 +15,7 @@ You work only in your worktree and at the plan-file path your brief assigns. You
 
 1. Read the plan, its decisions and the checkpoint in your plan file; an answer from the coordinator in your brief is a decision of the plan.
 2. For a group with a ticket that changes a screen, serve your worktree on your assigned port and take the before captures of each region the plan changes, as [before captures](../../hive-core/ui/before-captures.md) sets for the main thread, before your first edit of it.
-3. Build the tasks in the order of the dependencies between your tickets, each as [flow-build](../../flow-build/SKILL.md) step 2 sets, doing inline what it would delegate: its checks, its tests, and a commit per task through `python3 -I <git-workflow-dir>/scripts/git_state.py commit` with explicit paths, as [git commit](../../hive-core/git/git-commit.md) sets. Tick each task with `tasks.py <plan-file> done`. Install no dependency: a missing one is a blocker.
+3. Build the tasks in the order of the dependencies between your tickets, following [task implementation](../../flow-build/SKILL.md#implementation), doing inline what it would delegate: its checks, its tests, and a commit per task through `python3 -I <git-workflow-dir>/scripts/git_state.py commit` with explicit paths, as [git commit](../../hive-core/git/git-commit.md) sets. Tick each task with `tasks.py <plan-file> done`. Install no dependency: a missing one is a blocker.
 4. For a screen, take the after captures on your port at the widths, themes and states the plan names.
 5. Stop processes you started, check that `git status` shows the worktree clean, then stop with the build return.
 

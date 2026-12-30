@@ -20,10 +20,10 @@ before proposing a change:
 ```sh
 go vet ./...
 go test ./...
-python3 -m unittest discover -s tests/skills -p '*_test.py'
+python3 tests/skills/run_parallel.py
 ```
 
-`go run ./tooling/checks full` runs the full suite through `run_check.py`, which saves each log and reuses a passing run on an unchanged tree. After `go vet` it runs the Go and the Python tests at the same time and shows the output of each when it ends. It needs **Node 24.11 or later**, which the pinned `@babel/parser` 8 requires, and the pinned parsers of the `audit-comments` template test, installed with `npm ci --ignore-scripts --prefix tests/content/testdata/audit-comments`: it runs `go test ./...` with `HIVE_CHECKS_FULL=1`, under which `TestAuditCommentsTemplate` fails, naming what is missing, where a plain `go test ./...` skips it. The other groups run the checks the root `AGENTS.md` «Checks by path» table assigns to each kind of change; `go run ./tooling/checks --help` lists them and `--dry-run <group>` prints a group's commands.
+`go run ./tooling/checks full` runs the full suite through `run_check.py`, which saves each log and reuses a passing run on an unchanged tree. After `go vet` it runs the Go and the Python tests at the same time and shows the output of each when it ends. It needs **Node 24.11 or later**, which the pinned `@babel/parser` 8 requires, and the pinned parsers of the `audit-comments` template test, installed with `npm ci --ignore-scripts --prefix tests/content/testdata/audit-comments`: it runs `go test ./...` with `HIVE_CHECKS_FULL=1`, under which `TestAuditCommentsTemplate` fails, naming what is missing, where a plain `go test ./...` skips it. The other groups run the checks the root `AGENTS.md` «Checks by path» table assigns to each kind of change; `go run ./tooling/checks --help` lists them and `--dry-run <group>` prints a group's commands. `run_parallel.py` spreads the same tests `python3 -m unittest discover -s tests/skills -p '*_test.py'` finds over several processes, and fails when any of them is not accounted for.
 
 The suite skips the tests that print with a real browser, because they load the
 computer. Run them by hand, with `go run ./tooling/checks pdf`, only when you
@@ -32,13 +32,17 @@ Chromium-family browser.
 
 While you fix a change, run the narrower check that
 [AGENTS.md «Checks by path»](AGENTS.md#checks-by-path) assigns to each path you
-edited, and the whole suite once on the final candidate.
+edited, and the whole suite once on the final candidate. For a skill script,
+`go run ./tooling/checks skills <path>...` runs only the tests that cover it.
 
 Run the suite with the default `umask 022`: under a stricter mask such as `077`,
 `tooling/management` and `tooling/package` fail on file modes.
 
-Also run `go test -race ./...` when a change touches concurrency: goroutines,
-locks, state shared across goroutines, or the manager's concurrent-write tests.
+When a change edits Go code or tests in which goroutines share memory, also run
+`go test -race` on those packages, narrowed with `-run` to the tests that
+exercise that code when a package takes minutes. The detector sees only goroutines
+of one Go process: it proves nothing about a Python change or a lock between
+processes, which needs a test that starts both. Never run it on `./...`.
 The [deployment manager reference](_support/docs/architecture/deployment-manager.md)
 describes what the tests cover.
 

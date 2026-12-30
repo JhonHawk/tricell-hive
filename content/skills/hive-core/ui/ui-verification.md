@@ -6,7 +6,7 @@ For a web interface, drive the browser as [Browser tool](#browser-tool) sets. Fo
 
 Exercise changed screens, each state the change adds or alters and each existing state of a changed screen, such as loading, empty, error, invalid input, permission, success or disabled, and regions displaced, resized or reflowed, with realistic data, and capture what a person needs to review. Check the widths and themes of a web interface as follows:
 
-- A web app that runs only on mobile, as [draw](../../create-design/references/draw.md#width) sets: check the 440 px mobile viewport alone and compare it against its approved example.
+- A web app that runs only on mobile, as [draw](../../create-design/references/draw.md#width) sets: check the 440 px mobile viewport alone and compare it with the [approved example](ui-example.md#coverage) where it applies.
 - Any other web app: capture desktop at the presentation width, 1440 CSS px unless the project's `DESIGN.md` or guidance names another, which shows the person the screen as most of its users see it. Capture it also at the shell floor, the narrowest desktop width the project's `DESIGN.md` or guidance names, else 1280 CSS px, with each collapsible sidebar or panel of the app shell expanded, when the change adds a screen, changes the app shell (sidebar, header, panels), adds or changes a horizontal arrangement (a row of actions, a toolbar, a grid or list of cards, a table's columns, a form row), an element inside one or its text included, or changes a shared spacing, size or typography token or a component's size or padding, since those break first where the shell leaves the least space. Take both in the same browser session and state by changing the viewport (such as `agent-browser set viewport <width> <height>`) rather than walking the flow again; when the screen sets its layout from the width at load, such as a sidebar collapsed on mount, reload the same URL at the new width before capturing and measuring.
 
   Check also the mobile viewport of 440 × 956 CSS pixels (iPhone 16 Pro Max) when the application has a responsive layout (a breakpoint or a viewport meta tag) and the diff changes a rendered component, style or layout, and each affected supported theme.
@@ -24,7 +24,9 @@ Record which widths and themes were checked, and claim no coverage for a width, 
 - Not covered: <state, action or field check>, <its reason>
 ```
 
-For a correction, check and recapture only the affected screens and states, including neighbors, widths or themes whose layout can change; keep earlier evidence for unaffected views and distinguish the new revision. Repeat a complete mobile journey only when navigation or the flow changed or the user asks.
+At the same viewport, theme and state, compare the changed region and an adjacent control against the before capture when available. Check focus, scroll position and Back navigation where the change can affect them, within the walk's authorized effects. Record the revision for each capture. Run comparisons in parallel only on a stable revision with separate sessions, outputs and mutable test resources. Otherwise run them in sequence.
+
+On correction recapture affected states, including neighbors, widths or themes whose layout can change. For an attached PR comparison also capture the primary variant on the final build. Keep other evidence. [Record each changed key](walkthrough.md#record-a-revision). Repeat a complete mobile journey only when navigation or the flow changed or the user asks.
 
 ## Browser tool
 
@@ -44,4 +46,4 @@ For a correction, check and recapture only the affected screens and states, incl
   - When a project's sign-in needs more than an identifier, a password and a code, such as single sign-on or a link sent by email, `flow-build` writes a sign-in script for it, as [local script](../local/local-script.md) sets, that ends by saving the state as above.
 - Give each flow its own `--session` and close every session you opened with `agent-browser close --session <name>` when the flow ends, except the window of [open the browser](browser-open.md#the-window), which stays open until [close cleanup](../close/close-cleanup.md) closes it.
 
-The caller owns acceptance and review. For publishing captures, use [walkthrough](walkthrough.md); follow [layout and retention](../../project-layout/references/layout.md) for the evidence destination.
+The caller owns acceptance and review. Before sharing captures use [walkthrough](walkthrough.md#where-captures-go) and follow [layout and retention](../../project-layout/references/layout.md) for the evidence destination.

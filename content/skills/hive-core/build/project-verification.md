@@ -4,7 +4,7 @@ Read when adding or changing a project verification command. It applies when E2E
 
 ## Reuse and maintain
 
-Inspect the project's maintained verification documentation and scripts first. Reuse an equivalent contract and record its location in the checkpoint. Do not create a second active source. Convert an existing source only explicitly, preserving its intent and callers. Keep application scripts in their code locations.
+Inspect the project's maintained verification documentation and scripts first. Reuse an equivalent contract and keep its location in the plan file or [short record](../plan/checkpoint.md). Do not create a second active source. Convert an existing source only explicitly, preserving its intent and callers. Keep application scripts in their code locations.
 
 When no equivalent source exists, initialize the [template](../../flow-verify/assets/project-verification.json) at `_support/docs/verification/project.json` under the project's existing support home with the [contract helper](../../flow-verify/scripts/check_contract.py) (`init`, then `check`, each with `--repo` and `--path`; flags and exit codes in `--help`). `init` generates one `project` target with five `unverified` capabilities and no invented commands or features. Neither action executes commands or proves behavior. When writing or checking the contract's JSON, read [verification format](project-verification-format.md).
 

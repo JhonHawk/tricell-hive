@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"tricell-hive/integrations/mdlinks"
 )
 
 // The boundary block is the closing paragraph every role in content/agents
@@ -207,6 +210,273 @@ func TestAgentBoundaryBlock(t *testing.T) {
 		if !seenOverride[name] {
 			t.Errorf("boundaryOverrides names %q, but no role has that name", name)
 		}
+	}
+}
+
+func TestTaskVerifierInputs(t *testing.T) {
+	data, err := os.ReadFile("../../content/agents/quality/hive-verify-task.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if profile, ok, err := frontmatterScalar(text, "access_profile"); err != nil || !ok || profile != "verify" {
+		t.Errorf("hive-verify-task must retain verify access, got %q (error %v)", profile, err)
+	}
+	if !strings.Contains(text, "Do not modify source, tests or the plan file") {
+		t.Error("hive-verify-task must forbid edits for both inputs")
+	}
+	const briefPath = "hive-core/delegation/reviewer-brief.md"
+	if !strings.Contains(text, "skill:"+briefPath+"#task-verification") {
+		t.Error("hive-verify-task must use the same inputs as the parent briefing it")
+	}
+	inputs, err := os.ReadFile("../../content/skills/" + briefPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, handoff, ok := strings.Cut(string(inputs), "## Task verification")
+	if !ok {
+		t.Fatal("the parent needs the task verification inputs in its own brief")
+	}
+	withPlan, withoutPlan, ok := strings.Cut(handoff, "Without a plan file")
+	if !ok {
+		t.Fatal("hive-verify-task lacks an input for tasks without a plan file")
+	}
+	if !strings.Contains(withPlan, "plan file's path") || !strings.Contains(withPlan, "task ID") || !strings.Contains(withPlan, "diff base") {
+		t.Error("hive-verify-task must still accept the plan path, task ID and diff base")
+	}
+	brief, _, _ := strings.Cut(withoutPlan, "\n")
+	if !strings.Contains(brief, "criteria") || !strings.Contains(brief, "candidate") || !strings.Contains(brief, "permitted checks") {
+		t.Error("without a plan file, the brief must identify the criteria, candidate and permitted checks")
+	}
+
+	_, verdicts, _ := strings.Cut(text, "- `not met`:")
+	omission, unavailable, _ := strings.Cut(verdicts, "- `cannot verify`:")
+	if !strings.Contains(omission, "plan or brief") || !strings.Contains(omission, "omit") || !strings.Contains(omission, "no stage") {
+		t.Error("an omitted check with no later stage must be not met for both the plan and the brief")
+	}
+	limits, _, _ := strings.Cut(unavailable, "\n")
+	if !strings.Contains(limits, "deployment walk") || strings.Contains(limits, "`Observed in:` names a deployed environment") {
+		t.Error("an operational receipt can prove a result in QA, only a deployment walk must wait for Deploy")
+	}
+	if !strings.Contains(limits, "missing evidence") {
+		t.Error("missing evidence for a specified check must remain cannot verify")
+	}
+}
+
+type operationGuidance struct {
+	entry, floor, security, verification string
+}
+
+func operationSection(text, heading string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.EqualFold(line, heading) {
+			body, _ := sectionText("\n"+text, line)
+			return body
+		}
+	}
+	return ""
+}
+
+func readOperationGuidance(t *testing.T) operationGuidance {
+	t.Helper()
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("../../content/skills", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mdlinks.OutsideFences(string(data))
+	}
+	security := operationSection(read("hive-core/git/delivery-ask.md"), "## Security review")
+	verification := operationSection(read("flow-build/SKILL.md"), "## Task verification")
+	entry := operationSection(read("hive-mode/SKILL.md"), "## Complete requests")
+	return operationGuidance{entry, read("hive-core/build/verification-floor.md"), security, verification}
+}
+
+// Match the command from its clause boundary. A verb inside a negation or
+// a suggestion carries the same links but reverses or weakens the rule.
+func (g operationGuidance) problem() string {
+	words := func(text string) string { return strings.ToLower(strings.Join(strings.Fields(text), " ")) }
+	entry := words(g.entry)
+	scope := regexp.MustCompile(`(?:without a repository edit|changes no repository file)`).FindStringIndex(entry)
+	if scope == nil {
+		return "identify the route for operations without repository edits"
+	}
+	before, action := entry[:scope[0]], entry[scope[1]:]
+	const start = `(?:^|[.] | - )`
+	const stop = `(?:[.]|$)`
+	route := regexp.MustCompile(start + `(?:route|handle|follow(?: the dedicated entry for a)?) \[([^]]+)\]\(#pick-the-playbook\) first` + stop).FindStringSubmatch(before)
+	if route == nil || !strings.Contains(route[1], "deliverable") || !regexp.MustCompile(`\b(?:pr|pull request) reviews?\b`).MatchString(route[1]) || !strings.Contains(route[1], "promotion") {
+		return "route deliverables, PR reviews and promotions before operations without repository edits"
+	}
+	plan := regexp.MustCompile(`^, (?:check|consult|apply) \[[^]]+\]\(\.\./hive-core/plan/proportionality\.md#when-to-plan\)[^.]*`).FindString(action)
+	if !strings.Contains(plan, "session") || !strings.Contains(plan, "data") || !strings.Contains(plan, "route") {
+		return "check planning requirements for operations spanning sessions, changing data or needing a route"
+	}
+	const checks = `(?:apply|check) effect (?:permissions|rules) and \[[^]]+\]\(\.\./hive-core/build/verification-floor\.md\)`
+	const deadline = `before (?:acting(?: on the (?:request|operation))?|execution)`
+	const timed = `(?:` + checks + ` ` + deadline + `|` + deadline + `, ` + checks + `)`
+	const direct = `(?:for direct (?:operations|actions), )?` + timed
+	const risky = `for risky (operations|actions), (run|perform) \[[^]]+\]\(\.\./flow-build/skill\.md#task-verification\) before reporting`
+	continuation := regexp.MustCompile(`^(?:` + direct + `|` + risky + `)` + stop)
+	parts := strings.Split(action, " - ")
+	for i, item := range parts[1:] {
+		if !continuation.MatchString(item) {
+			action = strings.Join(parts[:i+1], " - ")
+			break
+		}
+	}
+	if !regexp.MustCompile(start + direct + stop).MatchString(action) {
+		return "check permissions and apply the operational floor before acting"
+	}
+	if !regexp.MustCompile(start + risky + stop).MatchString(action) {
+		return "require task verification before reporting a risky operation"
+	}
+	const operational = `(?im)^\| *\[(?:operations?|operational(?: tasks?| work| changes?)?)\]\(\.\./plan/proportionality\.md\) *\| *`
+	if !regexp.MustCompile(operational + deadline + `, (ask about|offer) \[[^]]+\]\(\.\./git/delivery-ask\.md#security-review\)(?: (?:when|if) applicable)?[.]`).MatchString(g.floor) {
+		return "ask the security review question in the operational row before acting"
+	}
+	if !regexp.MustCompile(`(?im)^\| *risky\b[^|\n]*\| *\[[^]]+\]\(\.\./\.\./flow-build/skill\.md#task-verification\)`).MatchString(g.floor) {
+		return "link the risky row to independent task verification"
+	}
+	security := words(g.security)
+	const boundary = `(?:at|for (?:each|every|a) work item (?:touching|affecting|that touches)) (?:a|the) \[[^]]+\]\(\.\./build/security-boundaries\.md\)`
+	if !regexp.MustCompile(start+boundary+", recommend `hive-review-security`"+stop).MatchString(security) ||
+		!regexp.MustCompile(start+`for (?:operations|an operation), (?:ask|offer review) `+deadline+`(?:, with effect permissions or separately)?`+stop).MatchString(security) ||
+		!regexp.MustCompile(start+`if accepted for that operation, (?:have|let) the (?:child|reviewer) review the action, target and permissions `+deadline+stop).MatchString(security) {
+		return "ask on a security boundary and complete an accepted operational review before execution"
+	}
+	verification := words(g.verification)
+	const independent = "(?:brief|assign|use) one independent `hive-verify-task` child"
+	if !regexp.MustCompile(start + `for (?:each|every|a) risky task(?: \([^)]*\))?, with or without a plan file, ` +
+		independent + `(?: as \[[^]]+\]\(\.\./hive-core/delegation/reviewer-brief\.md\) sets)?` + stop).MatchString(verification) {
+		return "verify risky tasks independently even without a plan file"
+	}
+	contradiction := regexp.MustCompile(`\b(?:` +
+		`(?:skip|omit|bypass|defer|do not|without|optional(?:ly)?) (?:the |a |an )?(?:security review|review|verification|task verification|checks|ask|apply|check|brief|run)|` +
+		`never (?:apply|check) effect (?:permissions|rules)|` +
+		`effect (?:permissions|rules) (?:are optional|can wait)|` +
+		`(?:implementer|author) (?:may|can) verify (?:their )?own work|` +
+		`(?:security review|task verification) (?:is optional|can wait|after (?:acting|execution|reporting))` +
+		`)\b`)
+	for _, part := range []string{entry, words(g.floor), security, verification} {
+		if conflict := contradiction.FindString(part); conflict != "" {
+			return "conflicting instruction: " + conflict
+		}
+	}
+	return ""
+}
+
+func TestRiskyDirectActionVerification(t *testing.T) {
+	g := readOperationGuidance(t)
+	if problem := g.problem(); problem != "" {
+		t.Fatal(problem)
+	}
+}
+
+// Exercise the contract with independent prose, so editing the shipped
+// wording cannot disable a negative case by making a replacement a no-op.
+func TestRiskyDirectActionAlternatives(t *testing.T) {
+	const route = "7. Handle [deliverables, PR reviews and promotions](#pick-the-playbook) first. " +
+		"If work changes no repository file, consult [Plan](../hive-core/plan/proportionality.md#when-to-plan) for session, data and route constraints. " +
+		"Check effect rules and [the floor](../hive-core/build/verification-floor.md) before execution. " +
+		"For risky actions, perform [an independent check](../flow-build/SKILL.md#task-verification) before reporting."
+	const floor = "| [Operational task](../plan/proportionality.md) | Before execution, offer [a review](../git/delivery-ask.md#security-review) if applicable. |\n" +
+		"| Risky | [Verify independently](../../flow-build/SKILL.md#task-verification) plus any accepted review of a [boundary](security-boundaries.md) |"
+	const security = "At a [boundary](../build/security-boundaries.md), recommend `hive-review-security`. For an operation, ask before execution. If accepted for that operation, have the reviewer review the action, target and permissions before acting."
+	const verify = "8. For every risky task, with or without a plan file, assign one independent `hive-verify-task` child."
+	if body := operationSection("## Task Verification\n"+verify, "## Task verification"); body != verify {
+		t.Errorf("heading case lost the section: %q", body)
+	}
+	for _, tc := range []struct{ name, route string }{
+		{"equivalent", route},
+		{"different order", strings.Replace(route, "deliverables, PR reviews and promotions", "promotions, PR reviews and deliverables", 1)},
+		{"dedicated entry", strings.Replace(route, "Handle", "Follow the dedicated entry for a", 1)},
+		{"full name", strings.Replace(route, "PR reviews", "pull request reviews", 1)},
+		{"explicit target", strings.Replace(route, "before execution.", "before acting on the request.", 1)},
+		{"timing first", strings.Replace(route, "Check effect rules and [the floor](../hive-core/build/verification-floor.md) before execution.", "Before acting, check effect rules and [the floor](../hive-core/build/verification-floor.md).", 1)},
+		{"next bullet", strings.Replace(route, "Check effect rules", "\n- Check effect rules", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := operationGuidance{tc.route, floor, security, verify}
+			if problem := g.problem(); problem != "" {
+				t.Fatal(problem)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*operationGuidance)
+	}{
+		{"different route", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "Check effect", "\n- Only for repository edits:\n  - Check effect", 1)
+		}},
+		{"unrelated clause", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "Check effect", "\n- Draw a design. Check effect", 1)
+		}},
+		{"no deliverable", func(g *operationGuidance) { g.entry = strings.Replace(route, "deliverables, ", "", 1) }},
+		{"no PR review", func(g *operationGuidance) { g.entry = strings.Replace(route, "PR reviews ", "", 1) }},
+		{"no promotion", func(g *operationGuidance) { g.entry = strings.Replace(route, " and promotions", "", 1) }},
+		{"conditional checks", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "before execution", "before execution unless a prior plan approved it", 1)
+		}},
+		{"conditional verification", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "before reporting", "before reporting only for remote work", 1)
+		}},
+		{"inverted boundary", func(g *operationGuidance) {
+			g.security = strings.Replace(security, "At a", "For work not touching a", 1)
+		}},
+		{"prior session", func(g *operationGuidance) {
+			g.security = strings.Replace(security, "ask before execution", "ask before execution only if the previous session recorded no approval", 1)
+		}},
+		{"old approval", func(g *operationGuidance) {
+			g.security = strings.Replace(security, "before acting", "before acting unless an earlier plan recorded approval", 1)
+		}},
+		{"optional verifier", func(g *operationGuidance) {
+			g.verification = strings.Replace(verify, "child.", "child if available.", 1)
+		}},
+		{"wrong risk link", func(g *operationGuidance) { g.floor = strings.Replace(floor, "#task-verification", "#handoff", 1) }},
+		{"late condition", func(g *operationGuidance) {
+			g.floor = strings.Replace(floor, "if applicable", "only after publication", 1)
+		}},
+		{"waiver", func(g *operationGuidance) { g.entry += " For local operations, effect permissions are optional." }},
+		{"self verification", func(g *operationGuidance) {
+			g.entry += " For local operations, the implementer may verify their own work instead."
+		}},
+		{"ignored routing", func(g *operationGuidance) { g.entry = strings.Replace(route, "Handle", "Ignore", 1) }},
+		{"negated planning", func(g *operationGuidance) { g.entry = strings.Replace(route, "consult", "never consult", 1) }},
+		{"negated permissions", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "Check effect", "For direct operations, never apply effect", 1)
+		}},
+		{"optional permissions", func(g *operationGuidance) {
+			g.entry = strings.Replace(route, "Check effect", "You may check effect", 1)
+		}},
+		{"no recommendation", func(g *operationGuidance) { g.security = strings.Replace(security, "recommend", "never recommend", 1) }},
+		{"no verifier", func(g *operationGuidance) { g.verification = strings.Replace(verify, "assign", "never assign", 1) }},
+		{"no planning", func(g *operationGuidance) { g.entry = strings.Replace(route, "consult", "skip", 1) }},
+		{"late checks", func(g *operationGuidance) { g.entry = strings.Replace(route, "before execution", "after execution", 1) }},
+		{"wrong section", func(g *operationGuidance) { g.entry = strings.Replace(route, "#task-verification", "#handoff", 1) }},
+		{"link alone", func(g *operationGuidance) { g.entry = strings.Replace(route, "perform", "see", 1) }},
+		{"late verification", func(g *operationGuidance) { g.entry = strings.Replace(route, "before reporting", "after reporting", 1) }},
+		{"wrong row", func(g *operationGuidance) { g.floor = strings.Replace(floor, "Operational task", "Mechanical", 1) }},
+		{"late question", func(g *operationGuidance) { g.floor = strings.Replace(floor, "Before", "After", 1) }},
+		{"no question", func(g *operationGuidance) { g.security = strings.Replace(security, "ask before execution", "act", 1) }},
+		{"missing review", func(g *operationGuidance) { g.security = strings.Split(security, "If accepted")[0] }},
+		{"late review", func(g *operationGuidance) { g.security = strings.Replace(security, "before acting", "after acting", 1) }},
+		{"plan required", func(g *operationGuidance) {
+			g.verification = strings.Replace(verify, "with or without", "only with", 1)
+		}},
+		{"conflicting permission", func(g *operationGuidance) { g.entry += " For local work, never apply effect permissions." }},
+		{"contradiction", func(g *operationGuidance) { g.security += " For local work skip the security review." }},
+		{"optional", func(g *operationGuidance) { g.verification += " Task verification is optional." }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := operationGuidance{route, floor, security, verify}
+			tc.change(&g)
+			if g.problem() == "" {
+				t.Error("accepted a weakened instruction")
+			}
+		})
 	}
 }
 

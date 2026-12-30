@@ -1,6 +1,6 @@
 # <TICKET, or the work name without a ticket> — <one-line title>
 
-<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**`, `**Risk:**` and `**Execution:**`, and the headings `## Prerequisites`, `## Route`, `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
+<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**`, `**Depends on:**`, `**Risk:**` and `**Execution:**`, and the headings `## Prerequisites`, `## Route`, `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
 
 | Field | Value |
 | --- | --- |
@@ -11,7 +11,7 @@
 
 ## Decisions
 
-<!-- One line per decision the user took, under its date: the decision ID and letter in bold, a dash, the question in plain words, and the answer and what it changes, such as "- **D62 B** — Who links each event to its stage? The server; the agent no longer declares it.". No line here or in any other section relies on an ID alone. A decision taken without asking, as «Decide and list» of the `questions` leaf sets, goes here too, marked with the session language's word for "assumption" in place of the ID, with the alternative discarded; a business rule taken that way also gets its `assumption` line under `## Business rules`. -->
+<!-- One line per decision the user took, under its date: the decision ID and letter in bold, a dash, the question in plain words, and the answer and what it changes, such as "- **D62 B** — Who links each event to its stage? The server; the agent no longer declares it.". No line here or in any other section relies on an ID alone. An assumption reportable under «Decide and list» of the `questions` leaf goes here too, marked with the session language's word for "assumption" in place of the ID, with the alternative discarded; a business rule taken that way also gets its `assumption` line under `## Business rules`. -->
 
 <date>
 - **<D<n> letter>** — <question?> <answer and what it changes>.
@@ -62,7 +62,7 @@ None: the build needs nothing from outside the repository.
 
 <What was read and observed before planning, with paths, commits and dates.>
 
-<!-- One line per consumer of a contract, stored field, symbol or rule text the change alters that was read and is unaffected, as flow-plan step 1 sets; an affected consumer goes in a task's `Locations:` instead. -->
+<!-- One line per consumer of a contract, stored field, symbol or rule text the change alters that was read and is unaffected, as the Sources section of flow-plan sets; an affected consumer goes in a task's `Locations:` instead. -->
 
 - <consumer, as path:line> · <the search command that found it> · read, unaffected · <date>
 
@@ -90,9 +90,9 @@ None: the tasks take no effect on an external system.
 
 <!-- Only when there are design decisions to record; delete the section otherwise. -->
 
-**Approaches.** <The two or three ways of building it that were presented, each with its tradeoff, the one chosen and why; or why only one way was sensible. For an approach whose code calls a service the external-facts leaf's «Local stand-in» covers: the service, its price or not measured, the stand-in with its rung and price, and what it leaves unproven.>
+**Approaches.** <The approaches considered, their tradeoffs and the reason for the choice, including why only one fit when applicable. For an approach whose code calls a service the external-facts leaf's «Local stand-in» covers: the service, its price or not measured, the stand-in with its rung and price, and what it leaves unproven.>
 
-**Decisions.** <Each design decision with its options, the one chosen and why. Contracts, data shapes, components and how they connect.>
+**Decisions.** <Design choices affecting the result, their options and rationale. Contracts, data shapes, components and how they connect.>
 
 **UI.** <Only for a change to a screen: the pattern, where each action goes and its weight, the states (loading, empty, error, permissions, invalid input), each field's limits and an ASCII sketch of the region, or the record of its approved example.>
 
@@ -112,7 +112,7 @@ None: the tasks take no effect on an external system.
 
 **Closes:** <AC<n>, …>
 
-**Depends on:** <T<n>, or none>
+**Depends on:** <comma-separated task IDs such as T1, T2 or none, on one line without notes>
 
 **Locations:** <files and packages it changes>
 
@@ -149,7 +149,7 @@ None: the tasks take no effect on an external system.
 
 ## Checkpoint
 
-<Written by `scripts/tasks.py checkpoint`: Updated, Stage, Last commit, Open findings, Next, Worktree when the work has one (`- Worktree: <path> · <branch>`), Unwritten at a pause (`--unwritten`), Rules with the stage packets read (`--rules`), Principles with the code principles that changed a decision (`--principles`), the `- Execution record:` link when an E2E execution exists, then `### Evidence` with the checks recorded so far.>
+<Written by `scripts/tasks.py checkpoint`: Updated, Stage, Last commit, Open findings, Next, Worktree when the work has one (`- Worktree: <path> · <branch>`), Unwritten at a pause (`--unwritten`), Rules with the stage packets read (`--rules`), Principles with the code principles that changed a decision (`--principles`), the `- Execution record:` link when an E2E execution exists, then `### Evidence` with checks, attempt IDs, results and question references as applicable.>
 
 ## Review status and progress
 
