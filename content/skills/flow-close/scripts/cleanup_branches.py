@@ -501,22 +501,22 @@ def record_output(argv):
     parser.add_argument("--previous")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    runner = pathlib.Path(__file__).resolve().parents[2] / "hive-core/scripts/checks/run_check.py"
-    options = [f"--output-worktree={args.repo}", "--fresh", *(f"--output-root={root}" for root in args.root)]
-    if args.previous is not None:
-        options.append(f"--previous-output={args.previous}")
-    if args.command[:1] == ["--"] and len(args.command) > 1 and args.repo:
-        run = subprocess.run([sys.executable, "-I", str(runner), *options, *args.command],
-                             stdin=subprocess.DEVNULL, capture_output=True)
-        if run.stdout:
-            sys.stdout.buffer.write(run.stdout)
-            return run.returncode
-        reason, started = "runner_unverified", None
-    else:
-        reason, started = "invalid_request", False
-    print(json.dumps({"exit": 2, "proof": None, "files": 0, "log": None, "started": started,
-                      "reused": False, "reason": reason}))
-    return 2
+    command = args.command[1:] if args.command[:1] == ["--"] else []
+
+    def fresh_check(tree, folder):
+        runner = pathlib.Path(__file__).resolve().parents[2] / "hive-core/scripts/checks/run_check.py"
+        run = subprocess.run([sys.executable, "-I", str(runner), "--fresh", "--grep", "(?!)", "--", *command],
+                             cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, pass_fds=(folder,))
+        first = os.fsdecode(run.stdout).partition("\n")[0]
+        if not first.startswith("log: ") or not os.path.isabs(first[5:]):
+            if run.returncode == 75:
+                return None, None, "running"
+            raise ValueError("missing check log")
+        if run.returncode < 0 or run.returncode == 127:
+            return (128 - run.returncode if run.returncode < 0 else 127), first[5:], "unknown"
+        return run.returncode, first[5:], "executed"
+
+    return supervise_output(args.repo, args.root, args.previous, command, fresh_check)
 
 
 def supervise_output(repo, roots, previous_digest, command, produce):
@@ -543,13 +543,15 @@ def supervise_output(repo, roots, previous_digest, command, produce):
                 result["reason"] = safe_blocker(reason) if busy else "worktree_ownership_changed"
                 raise OSError("producer requires exclusive use")
             result.update(started=None, reason="runner_unverified")
-            check = produce(tree)
-            if check.code is None:
+            code, log, source = produce(tree, folder)
+            if code is None:
                 result.update(exit=75, started=False, reason="check_running")
-            elif check.code:
-                result.update(exit=check.code, started=check.source == "executed", log=check.log, reason="producer_failed")
+            elif code:
+                result.update(exit=code, log=log)
+                if source != "unknown":
+                    result.update(started=source == "executed", reason="producer_failed")
             else:
-                result.update(started=check.source == "executed", reused=check.source == "cached", log=check.log)
+                result.update(started=source == "executed", reused=source == "cached", log=log)
                 result["reason"] = "output_unverified"
                 validate_roots(tree, roots)
                 files = None if result["reused"] else produced_files(tree, roots, before)

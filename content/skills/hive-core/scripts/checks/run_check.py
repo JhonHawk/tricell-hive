@@ -624,7 +624,7 @@ def checked_output(args, command):
         print("run_check: cannot load the output supervisor", file=sys.stderr)
         return 2
 
-    def produce(tree):
+    def produce(tree, _folder):
         original = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.chdir(tree)

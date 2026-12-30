@@ -408,10 +408,47 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
         self.assertEqual(producer.returncode, 0)
 
+    def test_interrupted_recorder_does_not_start_a_check_after_inspection(self):
+        wt, _ = self.merged_worktree("feat/inspection", "wt-inspection")
+        ready, release = self.tmp / "inspecting", self.tmp / "continue"
+        self.env.update(INSPECTING=str(ready), CONTINUE=str(release))
+        (self.fixture_bin / "lsof").write_text(
+            '#!/bin/sh\n'
+            'echo "$PPID" > "$INSPECTING"\n'
+            'i=0; while [ "$i" -lt 150 ]; do [ ! -e "$CONTINUE" ] || exit 0; sleep 0.04; i=$((i+1)); done\n'
+            'exit 1\n'
+        )
+        with subprocess.Popen([sys.executable, "-I", str(SCRIPT), "record-output", "--repo", str(wt),
+                               "--root", "late.pyc", "--", "touch", "late.pyc"],
+                              cwd=self.tmp, env=self.env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as recorder:
+            try:
+                deadline = time.monotonic() + 7
+                while not (ready.exists() and ready.stat().st_size) and recorder.poll() is None:
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.04)
+                supervisor = int(ready.read_text())
+                recorder.kill()
+                recorder.wait(timeout=5)
+            finally:
+                release.touch()
+                recorder.communicate(timeout=8)
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            try:
+                os.kill(supervisor, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.04)
+        else:
+            self.fail("inspection did not finish")
+        self.assertFalse((wt / "late.pyc").exists())
+
     def test_interrupted_recorder_keeps_the_tree_until_its_check_exits(self):
         branch = "feat/interrupted"
         wt, head = self.merged_worktree(branch, "wt-interrupted")
         scope = ("--merged-pr", f"{branch}={head}", "--destination", self.destination(), "--apply")
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
         with self.running_producer(wt) as producer:
             producer.terminate()
             self.assertNotEqual(producer.wait(timeout=5), 0)
@@ -421,6 +458,7 @@ class CleanupBranchesTests(unittest.TestCase):
             self.assertTrue(wt.exists())
             for repo in (self.main_repo, self.origin):
                 self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+        self.assertFalse(list(admin.glob("hive-outputs-*.json")))
         code, result = self.cleanup(*scope)
         self.assertEqual(code, 0, result)
         self.assertFalse(wt.exists())
