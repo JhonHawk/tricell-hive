@@ -10,92 +10,91 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
+### Added
+
+- For new work, open `images/<unit>/current/` in the work folder to see the
+  latest verified capture of each view, state, platform, width and theme.
+  Originals stay in `before/` alongside it. A visual pull request with
+  authorized attachments shows one matching before-and-after pair.
+- A short `*.resume.md` record in the work folder preserves decisions,
+  attempts and receipts when a handoff or an action that is unsafe to repeat
+  needs a record. An existing plan remains the source for its work.
+
 ### Changed
 
-- Ask about pending cleanup once in chat. Continue on a clear answer and
-  save the close menu for the final report.
-
-- Fix regressions and blockers within scope. Group unrelated work by cause
-  with evidence and impact, without opening tickets or asking for a decision
-  on every finding.
-
-- Use project conventions for equivalent methods. Ask together about open
-  tradeoffs and permissions. A partial answer leaves other choices open.
-
-- Keep previews available during review. Ask for final approval after the
-  required reviews and fixes, and show only affected changes again.
-
-- Record known disposable output during isolated checks in a linked worktree.
-  Reusing a passing result keeps the previous record without claiming files.
-
-- A new decision during an active build holds the affected tasks and their
-  dependents. Checks and reviews keep an owner until the result is handled.
-  Unattended delegation now requires an explicit instruction.
-
-- Limit cleanup approval to one verified inventory of disposable files and
-  symbolic links. Keep decisions protect later sweeps and retries.
-
-- The session audit flags Codex child results that arrived after the parent
-  ended its turn. It shows where to check the launch, result and next turn
-  without assuming the user had to restart the work.
-
-- Say when a rule costs the work more than it protects, with its cost and a
-  proposed change, and keep following it until the user decides. Skip a check
-  over ten minutes that could not find a failure of the change, unless a rule
-  requires it: that one runs without a question from Build on. After three or
-  more compactions, a delivery offers a new session for the next work.
-
-- Review one representative design before repeating a new layout in Figma.
-  Wait for approval and reuse it only for the parts and revision shown.
-- Show captures inline or as local files. Use the viewer on request, when
-  required by the project or to continue the same active work. Report what
-  was verified and what remains, without printing a routine delivery PDF.
-
-- Resume reconstructible edits from the conversation and live state. Keep a
-  local record when evidence could be lost. Recheck visible answers, active
-  operations and uploaded captures before relying on a previous session.
-
-- Choose the starting flow by the requested result. Recheck access, shared
-  resources and the actual release contents before an affected action.
-- Bound each watch independently and investigate a stall at the first deadline.
-  The session auditor now detects background CI watches without a visible limit.
-- Link workflow guidance to named responsibilities so renumbering a step keeps
-  its readers on the right procedure. Check the timing of security review for
-  operations that make no repository edit.
-- Start fully specified local edits in Build when planning and specialized
-  procedures do not take precedence. Estimate any expansion before acting on it.
-
-- Delegate for independent review, specialist work or a task that benefits from
-  splitting. Read and file counts alone no longer require a handoff.
-
-- Let an authorized change proceed after a clarification. Require planning for
-  consequential alternatives, order-sensitive changes, coordination and external
-  routes. Review access and recovery designs before implementation.
-
-- Keep a short local resume record when continuity alone needs durable state,
-  and reconcile receipts and current state before repeating an action.
-
-- Keep operations outside Git delivery when they retain a local plan or
-  checkpoint; check the result and receipt, preserving effect permissions and
-  independent verification of risky tasks.
-
-- Build now assigns an independent verifier to each risky task even when
-  there is no plan file. Hive mode applies the same check to risky direct
-  actions such as granting access. The verifier reports evidence for each criterion
-  and can check an operation's receipts without repeating the operation.
+- A well-defined local edit can start in Build. A clarification can settle the
+  scope without a separate planning step. Plan still covers consequential
+  choices, order-sensitive changes, multiple writers and work across
+  environments. Access and recovery designs get reviewed before implementation.
+- Agents follow project conventions for equivalent methods and ask about
+  outstanding tradeoffs and permissions together. A partial answer settles
+  only the choices it addresses. A pending decision holds the affected work
+  and its dependents while independent work continues. Unattended delegation
+  requires an explicit instruction.
+- Delegate for independent review, specialist knowledge or work worth splitting.
+  File and read counts alone no longer require a handoff. An independent
+  verifier checks risky actions even without a plan file, including operations
+  that leave no code change.
+- Resume straightforward edits from the conversation and live state. Before
+  repeating an action, check the original permission, visible answers, active
+  operations and receipts, including the images in a published pull request.
+  Keeping a local record of an operation does not start a Git delivery.
+- In Figma, review one example of a new layout and wait for your approval
+  before repeating it. Reuse only the parts and revision you approved. Keep a
+  preview available during review and show the affected parts again after
+  corrections. Final approval follows the required reviews and fixes.
+- Show captures inline or link local files. Use the viewer on request, when
+  the project requires it or to continue the same active work. Keep older
+  folders intact. At the requested close of integrated work, retire only
+  unreferenced drafts after rechecking the inventory. Preserve approvals,
+  failed captures and pending uploads.
+- Track each background job until its result is handled. Investigate a stall
+  at the first deadline. A different job finishing does not extend the wait.
+  Repeated measurements need distinct runs with the same inputs. A cached
+  result can satisfy an ordinary check but cannot count as another sample.
+- Skip optional checks over ten minutes when they cannot detect a failure of
+  the change. Required checks still run from Build onward. Agents report a
+  rule's cost and suggest a change when the protection no longer justifies
+  the cost, while continuing to follow the rule.
+- Fix regressions and blockers within scope. Group unrelated findings by
+  cause and report their impact without opening tickets or asking about each
+  one. Delivery lists what was verified and what remains. A routine delivery
+  no longer generates a PDF. After three or more compactions, the agent
+  offers a fresh session for the next work.
+- Ask once in chat about pending cleanup and reserve the close menu for the
+  final report. Approval covers one verified inventory of disposable files
+  and symbolic links. A decision to keep files also protects them on retries.
+  Reusing a check does not claim ownership of the files it finds.
+- The installer validates the plan's in-memory contents once under lock and
+  rechecks mutable destinations before each write. After an interruption,
+  `hive recover` can refuse to overwrite a destination that changed.
+- For maintainers, the session audit flags CI watches without a visible
+  deadline and Codex child results that arrived after the parent ended its
+  turn. It points to the launch, result and next turn for investigation.
+  Workflow references now name responsibilities instead of step numbers.
 
 ### Fixed
 
-- The `monorepo` inventory gives only the date of each repository's base commit
-  when `log.showSignature` is on. It used to put what gpg prints before the
-  date, also in the provenance note of a repository it copies.
-- `audit-harness` lists the commands of a line that holds `<<` in quotes, which
-  it used to drop. Any other quoted operator, such as `'|'`, is now text too,
-  where it used to end the command.
-- The close's branch cleanup deletes a merged branch, with its clean worktree,
-  when after the merge the branch was only fast-forwarded to a commit the base
-  holds. It used to keep both until someone moved the branch back by hand. A
-  branch with unmerged commits, or a newer one of the same name, is still kept.
+- If a file in a pending capture slot changes after an interruption, Hive
+  reports the conflict and leaves the unrelated file out of the current view.
+- The `monorepo` inventory and the local refresh tool handle commits when
+  `log.showSignature` is on. Signature output no longer appears in a copied
+  repository's date or distorts the number of commits to install.
+- `audit-harness` treats quoted shell operators such as `'|'` and `'<<'` as
+  text when identifying commands. A real here-document still ends the scan
+  of the command line.
+- Close can remove a merged branch and its clean worktree after a fast-forward
+  to a commit already on the base. It keeps branches with unmerged commits
+  and newer branches that reuse a name.
+
+### Updating
+
+For release installations since 0.9.0, run `hive update` and restart your
+CLI sessions. On 0.8.0 or earlier, run the installer once first. Leave
+existing plans and screenshots in place. If a script looks for new captures
+in a flat folder, point it to the unit's `current/` directory.
 
 ## [0.11.0] - 2026-12-27
 
