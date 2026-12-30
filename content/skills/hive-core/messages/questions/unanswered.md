@@ -2,7 +2,7 @@
 
 Read from [questions](../questions.md) when a card comes back without answers.
 
-Follow the host's required response first. Apply [reply rules](../questions.md#channel) to answers received. Clarify ambiguity under the same ID.
+Follow the host's required response first. Apply [reply rules](../questions.md#channel) to answers received.
 
 - **A card that carried the round alone closed by itself:** an empty answer or a timeout with no rejection, as a Codex card after about 120 seconds. Write in one message every open decision and finding of the round in full, those not yet asked included, ending with a waiting line saying "ok" applies every starred option and a reply such as `D2 B` changes one.
 - **The user left it** in any of these cases:

@@ -18,7 +18,7 @@ For an explicit close read `stage.md` here at entry.
 
 ## Cleanup
 
-4. Apply [close hygiene](../hive-core/close/close-hygiene.md) within [cleanup authority](../hive-core/close/close-cleanup.md). Keep items needing a decision with their questions. Reconcile [independent follow-ups](../hive-core/review/review-findings.md#independent-follow-ups) against the receipt.
+4. Apply [close hygiene](../hive-core/close/close-hygiene.md) within [cleanup authority](../hive-core/close/close-cleanup.md). For a pending decision follow [close endings](../hive-core/messages/report-endings.md#the-close-footer). Reconcile [independent follow-ups](../hive-core/review/review-findings.md#independent-follow-ups) against the receipt.
 
 ## Receipt
 
