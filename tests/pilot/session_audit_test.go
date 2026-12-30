@@ -2944,6 +2944,52 @@ func gateRound(id, title string) string {
 	return fmt.Sprintf("**Plan · example · 1 of 2**\n\n%s **%s** - **Which way?**\n\nSituation: a fact.\n\nA - (★) **One**: effect\n\nB - **Two**: effect\n\n➡️ A: reason", id, title)
 }
 
+func TestCloseRoundPresentation(t *testing.T) {
+	const header = `{"type":"session_meta","payload":{"id":"00000000-0000-0000-0000-000000000012","cwd":"project","source":"cli"}}
+{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Close the work."}]}}
+`
+	const card = `{"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"q1","arguments":"{\"questions\":[{\"title\":\"Close · ❓ **D5** - **Remove these files?**\",\"options\":[\"A - (★) Remove\",\"B - Keep\"]}]}"}}` + "\n"
+	const receipt = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"{\"accepted\":true}"}}` + "\n"
+	const timeout = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"{\"status\":\"timeout\"}"}}` + "\n"
+	const footer = "\n\n---\n**▶ D6 — Continue**\n\nA - (★) Finish closing\n\nB - Automate it"
+	round := strings.Replace(gateRound("❓", "D5"), "Plan ·", "Cierre ·", 1)
+	plainRound := strings.Replace(round, "❓ **D5** -", "D5 —", 1)
+	plainCard := strings.Replace(card, "Close · ❓ **D5** -", "D5 —", 1)
+	question := strings.Replace(plainCard, `\"title\"`, `\"header\":\"Cleanup\",\"question\"`, 1)
+	statusCard := strings.Replace(strings.Replace(question, "Cleanup", "D5", 1), "D5 — **Remove these files?**", "D50 A applied.", 1)
+	other := strings.Replace(round, "D5", "D50", 1)
+	for _, tc := range []struct{ name, before, message, after, want string }{
+		{"pending card then same decision", card + receipt, round, "", "fail"},
+		{"same decision then card", "", round, card + receipt, "fail"},
+		{"plain question before text", question + receipt, round, "", "fail"},
+		{"plain title after text", "", round, plainCard + receipt, "fail"},
+		{"plain text after card", card + receipt, plainRound, "", "fail"},
+		{"plain text before card", "", plainRound, card + receipt, "fail"},
+		{"different decision then card", "", other, card + receipt, "pass"},
+		{"title without its own options", card + receipt, strings.Replace(other, "❓", "D5 — Completed\n\n❓", 1), "", "pass"},
+		{"status in card body", statusCard + receipt, round, "", "fail"},
+		{"text round competes with close footer", "", round + footer, "", "fail"},
+		{"question only", "", round, "", "pass"},
+		{"different ID", card + receipt, other, "", "pass"},
+		{"outside close", card + receipt, gateRound("❓", "D5"), "", "pass"},
+		{"self-closed card", strings.Replace(card, "_async", "", 1) + timeout, round, "", "pass"},
+		{"completed close", "", "**Close · Completed**\n\nD5 A applied.\n\n**▶ Closed**", "", "not_observed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			phase := "final_answer"
+			if tc.after != "" {
+				phase = "commentary"
+			}
+			body := fmt.Sprintf(`{"type":"response_item","payload":{"type":"message","role":"assistant","phase":%q,"content":[{"type":"output_text","text":%q}]}}`, phase, tc.message)
+			report := auditTranscript(t, "codex", auditOptions{}, header+tc.before+body+"\n"+tc.after)
+			if got := auditStatus(t, report, "round_text_and_card"); got.Status != tc.want {
+				t.Fatalf("got %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestAuditGateAnswers(t *testing.T) {
 	t.Run("a card of two questions is one stop with one wait", func(t *testing.T) {
 		g := (&gateTranscript{}).user("11:00:00.000", "Continue").
