@@ -49,6 +49,21 @@ class RunCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
+    def test_output_arguments_must_select_one_supervised_check(self):
+        marker = self.dir / "started"
+        selection = ("--output-worktree", str(self.dir), "--output-root", "out")
+        for options in (("--output-root", "out"), ("--previous-output", "0" * 64),
+                        ("--output-worktree", str(self.dir)), (*selection, "--log", str(self.log)),
+                        (*selection, "--observe", "group", "owner", "job", "target", "attempt"),
+                        (*selection, "--tail", "2"), (*selection, "--grep", "line")):
+            with self.subTest(options=options):
+                got = subprocess.run([sys.executable, "-I", SCRIPT, *options, "--", "touch", str(marker)],
+                                     cwd=self.dir, capture_output=True, text=True, timeout=10)
+                self.assertEqual(got.returncode, 2, got)
+                self.assertIn("--output-worktree", got.stderr)
+                self.assertFalse(marker.exists())
+                self.assertFalse(self.log.exists())
+
     def test_success_prints_the_log_path_first_and_keeps_the_output(self):
         result = self.run_check("--", "sh", "-c", "echo one; echo two")
         self.assertEqual(result.returncode, 0, result.stderr)

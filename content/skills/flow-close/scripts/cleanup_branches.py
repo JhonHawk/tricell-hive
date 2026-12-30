@@ -501,12 +501,17 @@ def record_output(argv):
     parser.add_argument("--previous")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    result = {"exit": 2, "proof": None, "files": 0, "log": None, "started": False, "reason": "invalid_request"}
+    command = args.command[1:] if args.command[:1] == ["--"] else []
+    return supervise_output(args.repo, args.root, args.previous, command, fresh=True)
+
+
+def supervise_output(repo, roots, previous_digest, command, *, fresh, max_bytes=None):
+    result = {"exit": 2, "proof": None, "files": 0, "log": None, "started": False,
+              "reused": False, "reason": "invalid_request"}
     try:
-        if (not os.path.isabs(args.repo) or os.path.islink(args.repo) or len(args.command) < 2
-                or args.command[0] != "--"):
+        if not os.path.isabs(repo) or os.path.islink(repo) or not command:
             raise ValueError("expected an absolute linked tree and a command after --")
-        tree = os.path.realpath(args.repo)
+        tree = os.path.realpath(repo)
         if recovery_pending(tree):
             result["reason"] = "worktree_recovery_required"
             raise OSError("worktree requires recovery")
@@ -514,9 +519,9 @@ def record_output(argv):
         binding, head = linked_tree(tree)
         with exclusive_tree(binding) as folder:
             result["reason"] = "invalid_output_root"
-            validate_roots(tree, args.root)
+            validate_roots(tree, roots)
             result["reason"] = "proof_unverified"
-            previous = proof_claims(binding, args.previous)
+            previous = proof_claims(binding, previous_digest)
             result["reason"] = "worktree_unverified"
             before = before_production(tree, previous)
             busy, reason = worktree_has_active_path(tree, *default_process_state())
@@ -524,29 +529,40 @@ def record_output(argv):
                 result["reason"] = safe_blocker(reason) if busy else "worktree_ownership_changed"
                 raise OSError("producer requires exclusive use")
             runner = pathlib.Path(__file__).resolve().parents[2] / "hive-core/scripts/checks/run_check.py"
-            command = args.command[1:]
+            flags = ["--producer-receipt"]
+            if fresh:
+                flags.append("--fresh")
+            if max_bytes is not None:
+                flags.extend(("--max-bytes", str(max_bytes)))
             result.update(started=None, reason="runner_unverified")
-            run = subprocess.run([sys.executable, "-I", str(runner), "--fresh", "--grep", "(?!)", "--", *command],
+            run = subprocess.run([sys.executable, "-I", str(runner), *flags, "--", *command],
                                  cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, pass_fds=(folder,))
-            first = os.fsdecode(run.stdout).partition("\n")[0]
-            if first.startswith("log: ") and os.path.isabs(first[5:]):
-                result["log"] = first[5:]
-                if run.returncode >= 0 and run.returncode != 127:
-                    result.update(started=True, reason="producer_failed")
-            elif run.returncode == 75:
-                result.update(started=False, reason="check_running")
             if run.returncode:
                 result["exit"] = run.returncode if run.returncode > 0 else 128 - run.returncode
-            elif result["log"]:
+            if not run.stdout and run.returncode == 75:
+                result.update(started=False, reason="check_running")
+            else:
+                receipt = json.loads(run.stdout)
+                if (not isinstance(receipt, dict) or not isinstance(receipt.get("log"), str)
+                        or not os.path.isabs(receipt["log"])
+                        or receipt.get("source") not in ("executed", "cached", "not_started")
+                        or (receipt["source"] == "cached" and (fresh or run.returncode))
+                        or (receipt["source"] == "not_started" and run.returncode != 127)):
+                    raise ValueError("invalid check receipt")
+                result.update(log=receipt["log"], reused=receipt["source"] == "cached",
+                              started=receipt["source"] == "executed", reason="producer_failed")
+            if run.returncode == 0:
                 result["reason"] = "output_unverified"
-                validate_roots(tree, args.root)
-                files = produced_files(tree, args.root, before)
+                validate_roots(tree, roots)
+                files = None if result["reused"] else produced_files(tree, roots, before)
                 if worktree_has_active_path(tree, *default_process_state())[0] or linked_tree(tree) != (binding, head):
                     raise OSError("producer lost exclusive use")
-                proof = save_proof(folder, {"version": 1, "binding": binding, "head": head, "files": files,
-                                            "roots": args.root, "producer": fingerprint(json.dumps(command)),
-                                            "previous": args.previous, "attempt": os.urandom(16).hex()})
-                result.update(exit=0, files=len(files), proof=proof, reason=None)
+                if files is not None:
+                    proof = save_proof(folder, {"version": 1, "binding": binding, "head": head, "files": files,
+                                                "roots": roots, "producer": fingerprint(json.dumps(command)),
+                                                "previous": previous_digest, "attempt": os.urandom(16).hex()})
+                    result.update(files=len(files), proof=proof)
+                result.update(exit=0, reason=None)
     except BlockingIOError:
         if result["started"] is False:
             result["reason"] = "worktree_in_use"

@@ -3,6 +3,11 @@
 
 Usage: run_check.py [--observe GROUP OWNER JOB TARGET ATTEMPT] [--log PATH]
                     [--max-bytes N] [--tail N | --grep REGEX] [--fresh] -- COMMAND [ARGS...]
+       run_check.py --output-worktree DIR --output-root PATH [--output-root PATH]...
+                    [--previous-output SHA256] [--max-bytes N] [--fresh] -- COMMAND [ARGS...]
+
+Output supervision returns a JSON receipt. Only an executed check can
+produce a new proof. A reused result leaves the previous proof unchanged.
 
 The command runs without a shell, in its own process group, with stdin from
 /dev/null and stdout and stderr in the log. The log is closed before its end
@@ -59,10 +64,21 @@ def parse(argv):
     parser.add_argument("--log", help="log path to create; refuses an existing file or link")
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES, help="stop the command past this many bytes of output")
     shown = parser.add_mutually_exclusive_group()
-    shown.add_argument("--tail", type=int, default=40, help="lines of the log's end to show")
+    shown.add_argument("--tail", type=int, help="lines of the log's end to show")
     shown.add_argument("--grep", help="show the log's lines that match this regular expression instead")
     parser.add_argument("--fresh", action="store_true", help="run even when a passing run of the same check matches this tree")
+    parser.add_argument("--output-worktree", metavar="DIR", help="supervise ignored output in this absolute linked worktree")
+    parser.add_argument("--output-root", action="append", metavar="PATH", help="relative disposable output path, repeatable")
+    parser.add_argument("--previous-output", metavar="SHA256", help="this work's prior output proof")
+    parser.add_argument("--producer-receipt", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv[:split])
+    if args.output_worktree is not None or args.output_root or args.previous_output is not None:
+        if not args.output_worktree or not args.output_root:
+            parser.error("--output-worktree and --output-root must be supplied together")
+        if args.observe or args.log is not None or args.tail is not None or args.grep is not None or args.producer_receipt:
+            parser.error("--output-worktree returns a receipt and cannot be combined with observation or log options")
+    if args.tail is None:
+        args.tail = 40
     if not command:
         parser.error("no command after --")
     if args.max_bytes <= 0 or args.tail <= 0:
@@ -440,8 +456,10 @@ def holder_alive(holder):
     return recorded is None or start is None or start == recorded
 
 
-def show_result(args, path):
-    if args.grep is not None:
+def show_result(args, path, *, source="executed"):
+    if args.producer_receipt:
+        print(json.dumps({"log": path, "source": source}))
+    elif args.grep is not None:
         show(matching_lines(path, args.grep))
     else:
         show(end_of_log(path, args.tail))
@@ -460,6 +478,9 @@ def run(args, command):
         before = store.fingerprint(skip)
         reused = None if args.fresh else store.reusable(earlier, before)
         if reused:
+            if args.producer_receipt:
+                show_result(args, reused["log"], source="cached")
+                return 0
             print(f"log: {reused['log']}")
             print(f"reused: passed at {reused.get('finished', '?')} on this tree; pass --fresh to run it again", flush=True)
             if args.log:
@@ -489,7 +510,8 @@ def execute(args, command, store):
 
 
 def run_logged(args, command, log_fd, log_path):
-    print(f"log: {log_path}", flush=True)
+    if not args.producer_receipt:
+        print(f"log: {log_path}", flush=True)
 
     def write(data: bytes) -> None:
         os.write(log_fd, data)
@@ -497,6 +519,8 @@ def run_logged(args, command, log_fd, log_path):
     try:
         code, capped = run_process(command, write, args.max_bytes)
     except subprocess.SubprocessError as err:
+        if args.producer_receipt:
+            show_result(args, log_path, source="not_started")
         print(f"run_check: cannot run {command[0]}: {err}", file=sys.stderr)
         return 127
     finally:
@@ -586,8 +610,24 @@ def run_process(command: Sequence[str], write: Callable[[bytes], None], max_byte
     return proc.returncode, False
 
 
+def checked_output(args, command):
+    path = Path(__file__).resolve().parents[3] / "flow-close/scripts/cleanup_branches.py"
+    spec = importlib.util.spec_from_file_location("cleanup_branches", path)
+    cleanup = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(cleanup)
+    except (OSError, ImportError):
+        print("run_check: cannot load the output supervisor", file=sys.stderr)
+        return 2
+    return cleanup.supervise_output(args.output_worktree, args.output_root, args.previous_output,
+                                     command, fresh=args.fresh, max_bytes=args.max_bytes)
+
+
 def main(argv=None):
     args, command = parse(sys.argv[1:] if argv is None else argv)
+    if args.output_worktree:
+        return checked_output(args, command)
     if args.observe is None:
         code = run(args, command)
     else:

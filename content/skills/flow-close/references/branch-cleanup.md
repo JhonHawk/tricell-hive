@@ -18,17 +18,21 @@ If an input cannot be established, keep the affected candidates and report why: 
 
 ## Generated output
 
-Before a check that will create disposable ignored files in an isolated linked worktree, identify its output paths from the trusted build configuration. Use this route only for a command you already need to run and can supervise, in a tree and destinations reserved for this producer alone. Keep sensitive inputs, logs, and private or irreplaceable data outside those destinations. If you cannot guarantee that isolation, or the check needs a different runner, keep the usual check and leave its output unclaimed. A scan cannot distinguish a short-lived writer that starts and finishes between observations.
+Before a necessary check in a linked worktree, identify disposable ignored outputs from trusted build configuration. Use the supervised route below on the first run when the command is trusted and the tree and destinations are reserved for it alone. Verify that assignment independently. A scan cannot detect a short-lived writer between observations. Keep sensitive inputs, logs and irreplaceable data outside those destinations. Without isolation or known paths, or if another runner is required, run the usual check and leave its output unclaimed.
 
-From the main checkout, run the installed helper once, with one relative `--root` per output file or directory. Do not pass secrets in the arguments or print them to the log.
+From the main checkout, use [run_check](../../hive-core/build/checks/run-check.md) with one relative `--output-root` per file or directory. Keep secrets out of arguments and logs. Use `--fresh` when ignored inputs, dependencies, services, tools or other unmeasured inputs changed or are uncertain.
 
 ```sh
-python3 -I <flow-close-dir>/scripts/cleanup_branches.py record-output --repo <absolute-linked-worktree> --root <relative-output> [--previous <digest>] -- <command> [args…]
+python3 -I <hive-core-dir>/scripts/checks/run_check.py --output-worktree <absolute-linked-worktree> --output-root <relative-output> [--previous-output <digest>] [--fresh] -- <command> [args…]
 ```
 
-The helper takes an inventory, runs the trusted command in that worktree through [run_check](../../hive-core/build/checks/run-check.md) with `--fresh`, then checks the tree and process use again. Its JSON gives the exit status, log path, file count, proof digest and a safe refusal reason. `started` is `false` for a known refusal before launch, `true` for a confirmed run and `null` when launch is uncertain. Only a zero exit with a digest establishes a record. Preserve that digest with its branch and worktree in the work’s private [checkpoint](../../hive-core/plan/checkpoint.md) outside the linked tree. For the next producer on that tree, pass this same work’s last digest as `--previous`. If interrupted or refused, reconcile the attempt and log before considering another run. Do not rerun a check to obtain a record.
+The JSON receipt gives the exit status, log path, file count, proof digest and refusal reason. `started` means the command ran, `false` means it did not and `null` leaves launch uncertain.
 
-At an authorized cleanup, include `--output-proof <branch>=<digest>` from that record in the plan, apply, verification and retry inputs. The digest selects one private inventory in the linked tree’s Git administration directory. Do not discover or replace it from the checkout. It covers new regular ignored files created under the declared roots and previous outputs verified before another run. A path alone gives no ownership. Changed files, links, private material and unverified inputs stay protected. Missing proof confers no right to remove files, and valid proof grants no authority to close or retry.
+- On zero exit with a new proof, save the digest, branch and worktree in this work’s private [checkpoint](../../hive-core/plan/checkpoint.md) outside the tree. Pass that digest as `--previous-output` for the next producer on this tree.
+- On `reused: true`, keep the previous record, if any. The earlier log supplies the check result. No files were claimed.
+- On refusal, failure or interruption, reconcile the attempt and log before another run. Do not rerun a check to obtain a proof. The earlier `cleanup_branches.py record-output --repo … --root … [--previous …]` entry still forces a fresh check.
+
+At authorized cleanup pass `--output-proof <branch>=<digest>` from that record to plan, apply, verification and retry. It selects a private inventory in the worktree’s Git administration directory. Never substitute a digest discovered there. It covers new regular ignored files under the declared roots and verified outputs from the previous run. A path alone proves no ownership. Changed files, links, private material and unverified inputs stay protected. Proof grants no authority to close or retry.
 
 ## Plan and apply
 

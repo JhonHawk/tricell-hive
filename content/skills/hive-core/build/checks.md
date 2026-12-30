@@ -8,7 +8,7 @@ Inspect only the resource the step needs. Check executor, path visibility, ident
 
 Reserve an isolated target there. Verify the binding before writing. Lock a singleton or confirm release and exclusive use. Stop on unclear ownership, failed isolation or changed binding. Do not displace another session, relink its dependencies or silently switch hosts.
 
-For ignored output in a linked worktree, read [generated output](../../flow-close/references/branch-cleanup.md#generated-output) before the check.
+Before the first check in a linked worktree, select the runner and output paths under [generated output](../../flow-close/references/branch-cleanup.md#generated-output).
 
 Run checks together only with stable inputs and isolated effects. Record the observed revision, environment and target. Rerun affected checks when inputs changed during execution.
 
