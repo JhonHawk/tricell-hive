@@ -446,18 +446,30 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         inject = """
 import os, runpy, sys
 from pathlib import Path
-foreign, action = Path(sys.argv[1]), sys.argv[2]
+foreign, action, current = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+armed = True
 def change(event, args):
-    if event == "os.rename" and ".view-" in str(args[0]) and foreign.exists():
-        if action == "replace":
-            foreign.replace(args[0])
-        else:
-            Path(args[0]).write_bytes(foreign.read_bytes())
+    global armed
+    if not armed or event not in ("open", "os.rename") or ".view-" not in str(args[0]):
+        return
+    if action.startswith("target-"):
+        if event != "open" or args[2] & os.O_ACCMODE != os.O_RDONLY:
+            return
+        path = current
+    elif event == "os.rename":
+        path = Path(args[0])
+    else:
+        return
+    armed = False
+    if action.endswith("replace"):
+        foreign.replace(path)
+    else:
+        path.write_bytes(foreign.read_bytes())
 sys.addaudithook(change)
-sys.argv = sys.argv[3:]
+sys.argv = sys.argv[4:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-        for action in ("replace", "edit"):
+        for action in ("replace", "edit", "target-replace", "target-edit"):
             with self.subTest(action=action):
                 first = self.record(1, "v1", unit=action)
                 self.source.write_bytes(png(2))
@@ -466,15 +478,18 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 foreign.chmod(0o600)
                 command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
                                        "--previous", first["id"], "--source", self.source, unit=action)
-                result = subprocess.run([*command[:2], "-c", inject, str(foreign), action, *command[2:]],
+                album = self.album.parent / action
+                current = album / "current" / f"{KEY}.png"
+                result = subprocess.run([*command[:2], "-c", inject, str(foreign), action, str(current), *command[2:]],
                                         cwd=self.root, capture_output=True, timeout=10)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(foreign.exists(), action == "edit")
+                self.assertEqual(foreign.exists(), action.endswith("edit"))
                 self.invoke("status", "--key", KEY, unit=action, error=True)
-                album = self.album.parent / action
-                self.assertEqual((album / "current" / f"{KEY}.png").read_bytes(), png(1))
+                changed_target = action.startswith("target-")
+                self.assertEqual(current.read_bytes(), png(33 if changed_target else 1))
                 pending, = album.glob(".view-*")
-                self.assertEqual(pending.read_bytes(), png(33))
+                self.assertEqual(pending.read_bytes(), png(2 if changed_target else 33))
+                self.assertEqual(self.original(first).read_bytes(), png(1))
 
     def test_multichunk_capture_crosses_decompression_blocks(self):
         def chunk(tag, data):

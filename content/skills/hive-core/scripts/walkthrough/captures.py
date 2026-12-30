@@ -117,11 +117,18 @@ def parent_fd(path):
         os.close(fd)
 
 
+def file_stamp(path, parent):
+    info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+
 def verify_file(path, parent, expected):
+    stamp = file_stamp(path, parent)
     data, inode = read(path)
-    require((inode, sha256(data).hexdigest()) == expected
-            and os.stat(path.name, dir_fd=parent, follow_symlinks=False).st_ino == inode,
+    require((inode, sha256(data).hexdigest()) == expected and inode == stamp[1]
+            and file_stamp(path, parent) == stamp,
             "A capture changed. Preserve the files and check the receipt.")
+    return stamp
 
 
 def move(source, target, expected, *, exchange=None):
@@ -137,9 +144,11 @@ def move(source, target, expected, *, exchange=None):
     flags = 2 if exchange is not None else exclusive  # RENAME_SWAP and RENAME_EXCHANGE share the same value.
     with parent_fd(source) as src, parent_fd(target) as dst:
         sys.audit("os.rename", str(source), str(target), -1, -1)
-        if exchange is not None:
-            verify_file(target, dst, exchange)
+        predecessor = verify_file(target, dst, exchange) if exchange is not None else None
         verify_file(source, src, expected)
+        if predecessor is not None:
+            require(file_stamp(target, dst) == predecessor,
+                    "The destination changed during the exchange. Preserve both files and check the receipt.")
         if rename(src, os.fsencode(source.name), dst, os.fsencode(target.name), flags):
             raise Conflict("Atomic move failed. Preserve both files and check storage and ownership.")
 
