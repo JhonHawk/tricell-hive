@@ -1987,12 +1987,15 @@ func roundConflict(s auditSession, i int) bool {
 	if !isCloseReport(events[i].Text) {
 		return cardAfterInTurn(s, i) >= 0
 	}
-	ids := make(map[string]bool)
-	for _, b := range gateBlocksOf(events[i].Text) {
+	text := events[i].Text
+	for _, b := range gateBlocksOf(text) {
 		if b.route {
 			return true
 		}
-		if id := gateBlockID.FindStringSubmatch(b.title); id != nil {
+	}
+	ids := make(map[string]bool)
+	for _, span := range roundTitles(text) {
+		if id := gateBlockID.FindStringSubmatch(text[span[0]:span[1]]); id != nil {
 			ids[id[1]] = true
 		}
 	}
@@ -2011,12 +2014,16 @@ func roundConflict(s auditSession, i int) bool {
 			continue
 		}
 		for _, q := range card.Questions {
-			title := q.Header
-			if m := gateCardTitle.FindStringSubmatch(q.Title + "\n" + q.Question + "\n" + q.Prompt); m != nil {
-				title = m[1]
-			}
-			if id := gateBlockID.FindStringSubmatch(title); id != nil && ids[id[1]] {
-				return true
+			for _, title := range []string{q.Title, q.Question, q.Prompt, q.Header} {
+				if m := gateCardTitle.FindStringSubmatch(title); m != nil {
+					title = m[1]
+				}
+				if id := gateBlockID.FindStringSubmatch(title); id != nil {
+					if ids[id[1]] {
+						return true
+					}
+					break
+				}
 			}
 		}
 	}
