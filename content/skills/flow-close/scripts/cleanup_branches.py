@@ -238,25 +238,27 @@ def worktree_entries(root):
     root = os.path.realpath(root)
 
     def walk(parent, prefix):
+        children = []
         with os.scandir(parent) as entries:
             for entry in entries:
                 name = entry.name
                 if not prefix and name == ".git":
                     continue
-                rel = prefix + name
                 info = entry.stat(follow_symlinks=False)
                 if info.st_dev != device or name.casefold() == ".git":
                     raise OSError("nested repository or mount")
-                if not stat.S_ISDIR(info.st_mode):
-                    yield filesystem_key(root, rel), parent, name, info
-                    continue
-                child = os.open(name, DIRECTORY, dir_fd=parent)
-                try:
-                    if not os.path.samestat(info, os.fstat(child)):
-                        raise OSError("directory changed during inventory")
-                    yield from walk(child, rel + "/")
-                finally:
-                    os.close(child)
+                if stat.S_ISDIR(info.st_mode):
+                    children.append((name, info))
+                else:
+                    yield filesystem_key(root, prefix + name), parent, name, info
+        for name, info in children:
+            child = os.open(name, DIRECTORY, dir_fd=parent)
+            try:
+                if not os.path.samestat(info, os.fstat(child)):
+                    raise OSError("directory changed during inventory")
+                yield from walk(child, prefix + name + "/")
+            finally:
+                os.close(child)
 
     with relative_directory(root, []) as folder:
         device = os.fstat(folder).st_dev

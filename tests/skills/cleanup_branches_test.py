@@ -1723,6 +1723,27 @@ raise SystemExit(7)
         self.assertTrue((wt / "out.pyc").exists())
         self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
 
+    def test_nested_output_can_be_inspected_under_a_descriptor_limit(self):
+        branch = "feat/nested-output"
+        wt, head = self.merged_worktree(branch, "wt-nested")
+        folder = wt / "node_modules" / pathlib.Path(*(["a"] * 130))
+        folder.mkdir(parents=True)
+        (folder / "output").touch()
+        script = """
+import resource, runpy, sys
+sys.argv.pop(0)
+resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", script, str(SCRIPT), "--repo", str(self.main_repo),
+             "--base", "development", "--json", "--merged-pr", f"{branch}={head}"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        item = json.loads(result.stdout)["worktrees"][0]
+        self.assertIn("review_digest", item)
+
     def test_inventory_does_not_query_the_target_of_an_ignored_link(self):
         wt, _ = self.merged_worktree("feat/directory-link", "wt-directory-link")
         shared = self.tmp / "shared"
