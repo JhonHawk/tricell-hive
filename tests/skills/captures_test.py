@@ -395,11 +395,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertEqual(self.original(first).read_bytes(), png(1))
         self.assertEqual(self.prune()["removed"], 1)
 
-    def test_interruption_after_exchanging_a_view_can_resume(self):
-        first = self.record(1, "v1")
+    def interrupt_view_retirement(self, role="current", unit="filters"):
+        first = self.record(1, "v1", unit=unit)
         self.source.write_bytes(png(2))
-        command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
-                               "--previous", first["id"], "--source", self.source)
+        command = self.command("record", "--role", role, "--revision", "v2", "--key", KEY,
+                               "--previous", first["id"], "--source", self.source, unit=unit)
         interrupt = """
 import os, runpy, sys
 def stop(event, args):
@@ -411,10 +411,85 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
         result = subprocess.run([*command[:2], "-c", interrupt, *command[2:]], capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 94)
+        return first
+
+    def test_recovery_never_displays_an_unrelated_file_from_a_pending_slot(self):
+        for role in ("current", "failure"):
+            with self.subTest(role=role):
+                first = self.interrupt_view_retirement(role, role)
+                album = self.album.parent / role
+                pending, = album.glob(".view-*")
+                current = album / "current" / (KEY + ".png")
+                parked = pending.rename(self.root / (role + "-parked"))
+                pending.write_bytes(png(99))
+                pending.chmod(0o600)
+                for _ in range(2):
+                    self.invoke("status", "--key", KEY, unit=role, error=True)
+                    if role == "current":
+                        self.assertEqual(current.read_bytes(), png(2))
+                    else:
+                        self.assertFalse(current.exists())
+                    self.assertEqual(pending.read_bytes(), png(99))
+                    self.assertEqual(self.original(first).read_bytes(), png(1))
+                pending.rename(self.root / (role + "-foreign"))
+                parked.rename(pending)
+                self.assertEqual(self.invoke("status", "--key", KEY, unit=role)["role"], role)
+
+    def test_interruption_after_exchanging_a_view_can_resume(self):
+        self.interrupt_view_retirement()
         original = self.work / self.pair("v2")["after"]
         self.assertEqual(original.read_bytes(), png(2))
         self.assertEqual((self.album / "current" / (KEY + ".png")).stat().st_nlink, 1)
         self.assertEqual(self.invoke("status")["current"], 1)
+
+    def test_replacing_a_staged_view_does_not_publish_the_replacement(self):
+        inject = """
+import os, runpy, sys
+from pathlib import Path
+foreign, action, current = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+armed = True
+def change(event, args):
+    global armed
+    if not armed or event not in ("open", "os.rename") or ".view-" not in str(args[0]):
+        return
+    if action.startswith("target-"):
+        if event != "open" or args[2] & os.O_ACCMODE != os.O_RDONLY:
+            return
+        path = current
+    elif event == "os.rename":
+        path = Path(args[0])
+    else:
+        return
+    armed = False
+    if action.endswith("replace"):
+        foreign.replace(path)
+    else:
+        path.write_bytes(foreign.read_bytes())
+sys.addaudithook(change)
+sys.argv = sys.argv[4:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        for action in ("replace", "edit", "target-replace", "target-edit"):
+            with self.subTest(action=action):
+                first = self.record(1, "v1", unit=action)
+                self.source.write_bytes(png(2))
+                foreign = self.root / "foreign"
+                foreign.write_bytes(png(33))
+                foreign.chmod(0o600)
+                command = self.command("record", "--role", "current", "--revision", "v2", "--key", KEY,
+                                       "--previous", first["id"], "--source", self.source, unit=action)
+                album = self.album.parent / action
+                current = album / "current" / f"{KEY}.png"
+                result = subprocess.run([*command[:2], "-c", inject, str(foreign), action, str(current), *command[2:]],
+                                        cwd=self.root, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(foreign.exists(), action.endswith("edit"))
+                self.invoke("status", "--key", KEY, unit=action, error=True)
+                changed_target = action.startswith("target-")
+                self.assertEqual(current.read_bytes(), png(33 if changed_target else 1))
+                pending, = album.glob(".view-*")
+                self.assertEqual(pending.read_bytes(), png(2 if changed_target else 33))
+                self.assertEqual(self.original(first).read_bytes(), png(1))
 
     def test_multichunk_capture_crosses_decompression_blocks(self):
         def chunk(tag, data):

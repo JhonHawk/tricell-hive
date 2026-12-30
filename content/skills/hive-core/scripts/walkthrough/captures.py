@@ -117,7 +117,21 @@ def parent_fd(path):
         os.close(fd)
 
 
-def move(source, target, *, exchange=False):
+def file_stamp(path, parent):
+    info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+
+def verify_file(path, parent, expected):
+    stamp = file_stamp(path, parent)
+    data, inode = read(path)
+    require((inode, sha256(data).hexdigest()) == expected and inode == stamp[1]
+            and file_stamp(path, parent) == stamp,
+            "A capture changed. Preserve the files and check the receipt.")
+    return stamp
+
+
+def move(source, target, expected, *, exchange=None):
     libc = ctypes.CDLL(None)
     if sys.platform == "darwin":
         rename = libc.renameatx_np
@@ -127,9 +141,14 @@ def move(source, target, *, exchange=False):
         exclusive = 1  # RENAME_NOREPLACE in linux/fs.h.
     else:
         raise Conflict("Missing exclusive rename or exchange. Keep the captures separately.")
-    flags = 2 if exchange else exclusive  # RENAME_SWAP and RENAME_EXCHANGE share the same value.
+    flags = 2 if exchange is not None else exclusive  # RENAME_SWAP and RENAME_EXCHANGE share the same value.
     with parent_fd(source) as src, parent_fd(target) as dst:
         sys.audit("os.rename", str(source), str(target), -1, -1)
+        predecessor = verify_file(target, dst, exchange) if exchange is not None else None
+        verify_file(source, src, expected)
+        if predecessor is not None:
+            require(file_stamp(target, dst) == predecessor,
+                    "The destination changed during the exchange. Preserve both files and check the receipt.")
         if rename(src, os.fsencode(source.name), dst, os.fsencode(target.name), flags):
             raise Conflict("Atomic move failed. Preserve both files and check storage and ownership.")
 
@@ -138,23 +157,15 @@ def discard(slot, inode, digest):
     libc = ctypes.CDLL(None)
     with parent_fd(slot) as fd:
         sys.audit("os.remove", str(slot), -1)
-        data, actual = read(slot)
-        require(actual == inode and sha256(data).hexdigest() == digest
-                and os.stat(slot.name, dir_fd=fd, follow_symlinks=False).st_ino == inode,
-                "A file changed during retirement. Preserve the unit and inspect the receipt.")
+        verify_file(slot, fd, (inode, digest))
         require(libc.unlinkat(fd, os.fsencode(slot.name), 0) == 0, "Could not retire the isolated file.")
 
 
 def withdraw(path, slot, inode, digest):
     if not os.path.lexists(slot):
-        move(path, slot)
+        move(path, slot, (inode, digest))
     require(not os.path.lexists(path), "Another file appeared. Preserve both and reconcile the receipt.")
-    try:
-        discard(slot, inode, digest)
-    except (Conflict, OSError):
-        if stat.S_ISREG(slot.lstat().st_mode):
-            move(slot, path)
-        raise
+    discard(slot, inode, digest)
 
 
 def create(path, data):
@@ -241,9 +252,7 @@ class Album:
             require(self.publishing is None and self.eligible(item) and not item.removed)
             parked = self.root / (".retire-" + nonce)
             if os.path.lexists(parked):
-                data, inode = read(parked)
-                require(inode == item.inode and sha256(data).hexdigest() == item.digest)
-                move(parked, self.original(item))
+                move(parked, self.original(item), (item.inode, item.digest))
                 self.verified(item)
             item.removed = not os.path.lexists(self.original(item))
             self.retiring = None
@@ -309,7 +318,7 @@ class Album:
                 and previous.view_inode == inode,
                 "The destination is not the registered predecessor. Keep it and inspect the conflict.")
         self.verified(previous)
-        return digest
+        return inode, digest
 
     def publish(self, item):
         path = self.view(item)
@@ -322,20 +331,12 @@ class Album:
                 self.verified(previous)
                 withdraw(path, pending, previous.view_inode, previous.digest)
         elif os.path.lexists(pending):
-            data, inode = read(pending)
-            if inode == item.view_inode:
-                require(sha256(data).hexdigest() == item.digest)
-                move(pending, path, exchange=bool(self.check_view(item)))
+            if pending.lstat().st_ino == item.view_inode:
+                move(pending, path, (item.view_inode, item.digest), exchange=self.check_view(item))
             self.verify_view(item)
             if os.path.lexists(pending):
                 self.verified(previous)
-                try:
-                    discard(pending, previous.view_inode, previous.digest)
-                except (Conflict, OSError):
-                    self.verify_view(item)
-                    if stat.S_ISREG(pending.lstat().st_mode):
-                        move(pending, path, exchange=True)
-                    raise
+                discard(pending, previous.view_inode, previous.digest)
         self.verify_receipt(item)
         self.publishing = None
         self.save()
