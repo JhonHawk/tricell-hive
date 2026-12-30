@@ -4,7 +4,7 @@ Read for [cleanup](../../flow-close/SKILL.md#cleanup) and the [receipt](../../fl
 
 ## Clean up
 
-For each resource, check [cleanup authority](close-cleanup.md) before stopping or removing it. Run [branch cleanup](../../flow-close/references/branch-cleanup.md) for Git resources. Keep the receipt and checkpoints needed to resume. For each remote resource the work created, list its removal command and question. Removing that resource is a critical effect requiring the user's request.
+For each resource, check [cleanup authority](close-cleanup.md) before stopping or removing it. Run [branch cleanup](../../flow-close/references/branch-cleanup.md) for Git resources, honoring earlier keep decisions. Retain the receipt and checkpoints for resumption. For each remote resource the work created, list its removal command and question. Removing that resource is a critical effect requiring the user's request.
 
 ## Pending work
 

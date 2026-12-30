@@ -29,6 +29,8 @@ In a linked worktree, Hive can remove unchanged build output [recorded during th
 
 Close reports what it did and what remains. It uses the delivery receipt to preserve decisions and groups independent findings by cause. You can review the details without reopening the work or deciding whether to create a ticket for each finding. Any blocker stays with its owner. See the [close report](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/hive-core/close/close-report.md).
 
+If you can decide on a set of disposable files and links, Hive shows the counts and a private inventory. Approval applies only to that exact set. A changed file or link stops removal. Removing a link leaves its shared target intact. A choice to keep the worktree protects it and its branches on future passes until you change that choice. See [reviewed exceptions](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-close/references/branch-cleanup.md#reviewed-exceptions).
+
 If Git cleanup is partial, the close lists what remains or could not be verified. A local branch, its remote copy and its worktree are tracked separately, with a reason and what would unblock each one. You can authorize a retry for just the remote branch without reopening the ticket or touching either local resource. An occupied worktree and both branch copies stay pending; a later explicit close in the same repository retries eligible resources after the blocker clears. A local branch or worktree that still needs removal requires the safeguards of a full cleanup. See [branch cleanup](https://github.com/JhonHawk/tricell-hive/blob/master/content/skills/flow-close/references/branch-cleanup.md#verify-and-retry).
 
 ## Related flows
