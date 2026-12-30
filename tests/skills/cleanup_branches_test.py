@@ -1646,7 +1646,7 @@ raise SystemExit(7)
         def assert_protected(*options):
             code, plan = self.cleanup(*scope, *options)
             self.assertEqual(code, 0, plan)
-            item = plan["worktrees"][0]
+            item = next(row for row in plan["worktrees"] if row.get("branch") == branch)
             self.assertEqual(item["action"], "keep")
             self.assertNotIn("review_digest", item)
             self.assertTrue((cache / "eligible").exists())
@@ -1664,10 +1664,19 @@ raise SystemExit(7)
         os.link(cache / "eligible", hardlink)
         assert_protected()
         hardlink.unlink()
-        incoming = self.main_repo / "alias"
-        incoming.symlink_to(cache)
-        assert_protected()
-        incoming.unlink()
+        neighbor = self.tmp / wt.name.upper()
+        if neighbor.exists():
+            neighbor = self.tmp / "neighbor"
+        self.git(self.main_repo, "worktree", "add", "-q", "--detach", str(neighbor), "development")
+        for incoming in (self.main_repo / "alias", self.main_repo / ".git/hooks/hook",
+                         self.main_repo / "node_modules/sub/.git", neighbor / "alias"):
+            with self.subTest(incoming=incoming):
+                incoming.parent.mkdir(exist_ok=True, parents=True)
+                incoming.symlink_to(cache)
+                try:
+                    assert_protected()
+                finally:
+                    incoming.unlink()
         assert_protected("--output-proof", f"{branch}=" + "0" * 64)
         proof = self.record_output(wt, 'Path("claimed.pyc").touch()', "--root", "claimed.pyc")
         (wt / "claimed.pyc").write_text("new owner")
@@ -1714,32 +1723,107 @@ raise SystemExit(7)
         self.assertTrue((wt / "out.pyc").exists())
         self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
 
+    def test_inventory_does_not_query_the_target_of_an_ignored_link(self):
+        wt, _ = self.merged_worktree("feat/directory-link", "wt-directory-link")
+        shared = self.tmp / "shared"
+        shared.mkdir()
+        (wt / "shared.pyc").symlink_to(shared)
+        scan = os.scandir
+
+        class LinkEntry:
+            def __init__(self, entry):
+                self.entry = entry
+
+            def __getattr__(self, name):
+                method = getattr(self.entry, name)
+                if name not in ("stat", "is_file", "is_dir"):
+                    return method
+
+                def metadata(*, follow_symlinks=True):
+                    if follow_symlinks:
+                        raise AssertionError("queried the external link target")
+                    return method(follow_symlinks=False)
+
+                return metadata
+
+        class CheckedScan(contextlib.AbstractContextManager):
+            def __init__(self, directory):
+                self.entries = scan(directory)
+
+            def __iter__(self):
+                return (LinkEntry(item) if item.name == "shared.pyc" else item for item in self.entries)
+
+            def __exit__(self, *exc):
+                self.entries.close()
+
+        mod = load_module()
+        with unittest.mock.patch.object(os, "scandir", CheckedScan):
+            names = {rel for rel, *_ in mod.worktree_entries(wt)}
+        self.assertIn("shared.pyc", names)
+
     def test_replacing_a_link_at_isolation_cancels_the_exact_removal(self):
-        branch = "feat/changed-link"
-        wt, head = self.merged_worktree(branch, "wt-link")
-        target = self.tmp / "shared"
+        for change in ("link", "proof", "protection", "origin", "head", "hook", "index"):
+            with self.subTest(change=change):
+                self.check_change_at_isolation(change)
+
+    def check_change_at_isolation(self, change):
+        branch = "feat/isolated-" + change
+        wt, head = self.merged_worktree(branch, "wt-" + change)
+        target = self.tmp / ("shared-" + change)
         target.write_text("protected")
         (wt / "link.pyc").symlink_to(target)
-        _, apply = self.inventory_preview(branch, head)
-        marker = self.tmp / "moved"
-        self.env.update(FIXTURE_GIT=GIT, FIXTURE_TREE=str(wt.resolve()), FIXTURE_MARKER=str(marker))
+        proof = self.record_output(wt, 'Path("out.pyc").touch()', "--root", "out.pyc")["proof"]
+        _, apply = self.inventory_preview(branch, head, "--output-proof", f"{branch}={proof}")
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+        marker = self.tmp / ("moved-" + change)
+        alternate = self.tmp / "alternate.git"
+        if change == "origin":
+            self.git(self.tmp, "clone", "-q", "--bare", str(self.origin), str(alternate))
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_TREE=str(wt.resolve()), FIXTURE_MARKER=str(marker),
+                        FIXTURE_BRANCH=branch, FIXTURE_CHANGE=change, FIXTURE_MAIN=str(self.main_repo),
+                        FIXTURE_PROOF=str(admin / f"hive-outputs-{proof}.json"), FIXTURE_ALT=str(alternate),
+                        FIXTURE_ORIGIN=str(self.origin), FIXTURE_PREVIOUS=self.git(wt, "rev-parse", "HEAD^"))
         wrapper = self.fixture_bin / "git"
         wrapper.write_text(
             '#!/bin/sh\n'
             'if [ "$3" = worktree ] && [ "$4" = move ] && [ "$6" = "$FIXTURE_TREE" ]; then\n'
-            '  "$FIXTURE_GIT" "$@" || exit 1\n'
-            '  ln -sf changed "$7/${6##*/}/link.pyc" && touch "$FIXTURE_MARKER"\n'
+            '  set -e\n'
+            '  "$FIXTURE_GIT" "$@"\n'
+            '  isolated="$7/$(basename "$6")"\n'
+            '  case "$FIXTURE_CHANGE" in\n'
+            '    link) ln -sf changed "$isolated/link.pyc" ;;\n'
+            '    proof) mv "$FIXTURE_PROOF" "$FIXTURE_PROOF.kept" ;;\n'
+            '    protection) echo "- Environments: $FIXTURE_BRANCH" > "$FIXTURE_MAIN/AGENTS.md" ;;\n'
+            '    origin) "$FIXTURE_GIT" -C "$FIXTURE_MAIN" remote set-url origin "$FIXTURE_ALT" ;;\n'
+            '    head) "$FIXTURE_GIT" -C "$FIXTURE_ORIGIN" update-ref "refs/heads/$FIXTURE_BRANCH" "$FIXTURE_PREVIOUS" ;;\n'
+            '    hook) ln -s "$FIXTURE_TREE/out.pyc" "$FIXTURE_MAIN/.git/hooks/example" ;;\n'
+            '    index) "$FIXTURE_GIT" -C "$isolated" update-index --assume-unchanged app.txt ;;\n'
+            '  esac\n'
+            '  touch "$FIXTURE_MARKER"\n'
             '  exit 0\n'
             'fi\n'
             'exec "$FIXTURE_GIT" "$@"\n'
         )
         wrapper.chmod(0o755)
-        code, result = self.cleanup(*apply)
-        self.assertEqual(code, 1, result)
+        try:
+            code, result = self.cleanup(*apply)
+        finally:
+            wrapper.unlink()
+            if change == "origin":
+                self.git(self.main_repo, "remote", "set-url", "origin", str(self.origin))
         self.assertTrue(marker.exists())
-        self.assertEqual(os.readlink(wt / "link.pyc"), "changed")
+        self.assertEqual(code, 1, result)
+        self.assertTrue((wt / "link.pyc").is_symlink(), result)
+        self.assertEqual(os.readlink(wt / "link.pyc"), "changed" if change == "link" else str(target))
         self.assertEqual(target.read_text(), "protected")
-        self.assertEqual({row["status"] for row in self.resources(result).values()}, {"present"})
+        self.assertTrue((wt / "out.pyc").exists())
+        self.assertEqual(self.git(self.main_repo, "rev-parse", f"refs/heads/{branch}"), head)
+        remote = self.env["FIXTURE_PREVIOUS"] if change == "head" else head
+        self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), remote)
+        if change == "origin":
+            self.assertEqual(self.git(alternate, "rev-parse", f"refs/heads/{branch}"), head)
+        elif change == "link":
+            self.assertEqual({row["status"] for row in self.resources(result).values()}, {"present"})
 
     def test_a_keep_decision_protects_a_later_sweep_and_remote_retry(self):
         branch = "feat/retained"
