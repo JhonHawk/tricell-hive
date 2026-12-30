@@ -32,6 +32,9 @@ raise the minor or the patch version.
   dependents. Checks and reviews keep an owner until the result is handled.
   Unattended delegation now requires an explicit instruction.
 
+- Limit cleanup approval to one verified inventory of disposable files and
+  symbolic links. Keep decisions protect later sweeps and retries.
+
 - The session audit flags Codex child results that arrived after the parent
   ended its turn. It shows where to check the launch, result and next turn
   without assuming the user had to restart the work.

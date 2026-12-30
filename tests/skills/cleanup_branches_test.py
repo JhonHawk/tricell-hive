@@ -1654,6 +1654,9 @@ raise SystemExit(7)
         item = json.loads(report.read_text())["worktrees"][0]
         self.assertEqual(item["action"], "keep")
         self.assertCountEqual(item["exceptions"], paths)
+        self.assertRegex(item.get("review_digest", ""), r"^[0-9a-f]{64}$")
+        self.assertNotIn(item["review_digest"], result.stdout)
+        self.assertIn("2010 exceptions", result.stdout)
 
     def merged_worktree(self, branch, name):
         wt = self.tmp / name
@@ -1686,6 +1689,365 @@ raise SystemExit(7)
         plan = mod.plan_cleanup(str(self.main_repo), base="development", merged_prs={branch: head},
                                 lsof_runner=lambda: (0, ""))
         return plan, next(item for item in plan["worktrees"] if item["branch"] == branch)
+
+    def inventory_preview(self, branch, head, *options):
+        scope = ("--merged-pr", f"{branch}={head}", *options)
+        code, plan = self.cleanup(*scope)
+        self.assertEqual(code, 0, plan)
+        item = next(row for row in plan["worktrees"] if row.get("branch") == branch)
+        self.assertEqual(item["action"], "keep")
+        self.assertRegex(item.get("review_digest", ""), r"^[0-9a-f]{64}$")
+        return item, (*scope, "--destination", self.destination(), "--apply",
+                      "--approve-ignored", f"{branch}={item['review_digest']}")
+
+    def test_only_the_reviewed_ignored_inventory_can_be_removed(self):
+        branch = "feat/outputs"
+        wt, head = self.merged_worktree(branch, "wt-outputs")
+        target = self.tmp / "shared-input"
+        target.write_text("outside")
+        cache = wt / "node_modules"
+        cache.mkdir()
+        (cache / "file").write_text("generated")
+        (cache / "link").symlink_to(target)
+        (cache / "missing").symlink_to("../absent")
+        proof = self.record_output(wt, 'Path("out.pyc").touch()', "--root", "out.pyc")
+        inputs = ("--output-proof", f"{branch}={proof['proof']}")
+        item, apply = self.inventory_preview(branch, head, *inputs)
+        self.assertEqual(item["exceptions"], ["node_modules/file", "node_modules/link", "node_modules/missing"])
+        self.assertEqual(item["link_count"], 2)
+        self.assertNotIn(str(target), json.dumps(item))
+        code, held = self.cleanup(*apply[:-2])
+        self.assertEqual(code, 0, held)
+        self.assertEqual({row["status"] for row in self.resources(held).values()}, {"present"})
+        code, removed = self.cleanup(*apply)
+        self.assertEqual(code, 0, removed)
+        self.assertFalse(wt.exists())
+        self.assertEqual(target.read_text(), "outside")
+        self.assertEqual({row["status"] for row in self.resources(removed).values()}, {"absent"})
+        self.assertNotIn("retained files or links", "\n".join(load_module().summarize(removed)))
+        self.assertEqual(self.git(self.origin, "ls-remote", str(self.origin), f"refs/heads/{branch}"), "")
+        self.assertFalse(self.git(self.main_repo, "branch", "--list", branch))
+
+    def test_an_inventory_decision_cannot_be_rebound_or_reused_for_a_retry(self):
+        branch = "feat/bound"
+        wt, head = self.merged_worktree(branch, "wt-bound")
+        (wt / "unproven.pyc").touch()
+        item, apply = self.inventory_preview(branch, head)
+        scope, approval = apply[:2], apply[-2:]
+        code, result = self.cleanup(*scope, "--verify")
+        self.assertEqual(code, 0, result)
+        remote = self.resources(result)["remote_branch"]
+        sweep = self.tmp / "sweep.json"
+        sweep.write_text(json.dumps([{"branch": branch, "oid": head}]))
+        for args in (
+            (*scope, *approval),
+            (*scope, "--verify", *approval),
+            (*scope, "--resume", "--resource", "remote_branch", branch, *approval),
+            ("--merged-prs-file", str(sweep), *apply[2:]),
+            (*apply, "--candidate", "feat/other"),
+            (*apply, *approval),
+            (*apply[:-1], "feat/other=" + item["review_digest"]),
+            (*apply[:-1], branch + "=bad"),
+        ):
+            with self.subTest(arguments=args):
+                code, _ = self.cleanup(*args, selection=remote)
+                self.assertEqual(code, 2)
+        code, result = self.cleanup(*apply, "--worktree", branch, str(self.tmp / "another-tree"))
+        self.assertNotEqual(code, 0, result)
+        self.assertTrue(wt.is_dir())
+        (wt / "unproven.pyc").unlink()
+        code, result = self.cleanup(*apply)
+        self.assertNotEqual(code, 0, result)
+        self.assertTrue(wt.is_dir())
+        self.git(self.main_repo, "worktree", "remove", str(wt))
+        code, result = self.cleanup(*apply)
+        self.assertNotEqual(code, 0, result)
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_review_requires_unchanged_entries_and_independent_protections(self):
+        branch = "feat/changes"
+        wt, head = self.merged_worktree(branch, "wt-changes")
+        file, link = wt / "data.pyc", wt / "link.pyc"
+        file.write_bytes(b"a")
+        link.symlink_to("one")
+        for change in ("link", "same-bytes", "extra", "usage", "protected", "incoming", "destination"):
+            with self.subTest(change=change):
+                item, apply = self.inventory_preview(branch, head)
+                extra = wt / "new.pyc"
+                incoming = self.main_repo / "other-name"
+                if change == "link":
+                    link.unlink()
+                    link.symlink_to("two")
+                elif change == "same-bytes":
+                    other = self.tmp / "replacement"
+                    other.write_bytes(b"a")
+                    other.replace(file)
+                elif change == "extra":
+                    extra.touch()
+                elif change == "usage":
+                    self.env["BUSY"] = str(wt / "app.txt")
+                    (self.fixture_bin / "lsof").write_text('#!/bin/sh\nprintf "n%s\\000" "$BUSY"\n')
+                elif change == "protected":
+                    apply += ("--open-pr-base", branch)
+                elif change == "incoming":
+                    incoming.symlink_to(link)
+                elif change == "destination":
+                    other = self.tmp / "another.git"
+                    self.git(self.tmp, "clone", "-q", "--bare", str(self.origin), str(other))
+                    self.git(self.main_repo, "remote", "set-url", "origin", str(other))
+                    apply = (*apply[:3], hashlib.sha256(os.fsencode(other.resolve())).hexdigest(), *apply[4:])
+                code, result = self.cleanup(*apply)
+                self.assertNotEqual(code, 0, result)
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(file.read_bytes(), b"a")
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+                if change in ("link", "same-bytes", "extra"):
+                    current, _ = self.inventory_preview(branch, head)
+                    self.assertNotEqual(current["review_digest"], item["review_digest"])
+                if change == "extra":
+                    extra.unlink()
+                if change == "usage":
+                    (self.fixture_bin / "lsof").write_text("#!/bin/sh\nexit 0\n")
+                if change == "incoming":
+                    incoming.unlink()
+                if change == "destination":
+                    self.assertEqual(self.git(other, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_mixed_or_uncertain_inventory_never_has_a_review_selector(self):
+        branch = "feat/mixed"
+        wt, head = self.merged_worktree(branch, "wt-mixed")
+        cache = wt / "node_modules"
+        cache.mkdir()
+        (cache / "eligible").touch()
+        scope = ("--merged-pr", f"{branch}={head}")
+
+        def assert_protected(*options):
+            code, plan = self.cleanup(*scope, *options)
+            self.assertEqual(code, 0, plan)
+            item = next(row for row in plan["worktrees"] if row.get("branch") == branch)
+            self.assertEqual(item["action"], "keep")
+            self.assertNotIn("review_digest", item)
+            self.assertTrue((cache / "eligible").exists())
+
+        self.inventory_preview(branch, head)
+        for rel in ("untracked", "node_modules/.npmrc", "node_modules/cert.pem", "node_modules/_support/notes",
+                    "node_modules/profile.key", "node_modules/.env", "node_modules/.netrc"):
+            with self.subTest(path=rel):
+                path = wt / rel
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("fixture")
+                assert_protected()
+                path.unlink()
+        hardlink = cache / "hard"
+        os.link(cache / "eligible", hardlink)
+        assert_protected()
+        hardlink.unlink()
+        neighbor = self.tmp / wt.name.upper()
+        if neighbor.exists():
+            neighbor = self.tmp / "neighbor"
+        self.git(self.main_repo, "worktree", "add", "-q", "--detach", str(neighbor), "development")
+        for incoming in (self.main_repo / "alias", self.main_repo / ".git/hooks/hook",
+                         self.main_repo / "node_modules/sub/.git", neighbor / "alias"):
+            with self.subTest(incoming=incoming):
+                incoming.parent.mkdir(exist_ok=True, parents=True)
+                incoming.symlink_to(cache)
+                try:
+                    assert_protected()
+                finally:
+                    incoming.unlink()
+        assert_protected("--output-proof", f"{branch}=" + "0" * 64)
+        proof = self.record_output(wt, 'Path("claimed.pyc").touch()', "--root", "claimed.pyc")
+        (wt / "claimed.pyc").write_text("new owner")
+        assert_protected("--output-proof", f"{branch}={proof['proof']}")
+        (wt / "app.txt").write_text("edited")
+        assert_protected()
+
+    def test_review_requires_an_existing_verified_private_copy(self):
+        branch = "feat/private"
+        wt, head = self.merged_worktree(branch, "wt-private")
+        (wt / "output.pyc").touch()
+        (wt / ".env").write_text("local fixture")
+        secrets = self.main_repo / "_support" / "secrets"
+        secrets.mkdir(mode=0o700, parents=True)
+        (self.main_repo / ".git" / "info" / "exclude").write_text("/_support/secrets/\n")
+        saved = secrets / "feat-private-.env"
+        saved.write_text("local fixture")
+        saved.chmod(0o600)
+        _, apply = self.inventory_preview(branch, head)
+        saved.write_text("other fixture")
+        code, result = self.cleanup(*apply)
+        self.assertNotEqual(code, 0, result)
+        self.assertEqual((wt / ".env").read_text(), "local fixture")
+        self.assertEqual(saved.read_text(), "other fixture")
+        saved.write_text("local fixture")
+        _, apply = self.inventory_preview(branch, head)
+        code, result = self.cleanup(*apply, "--worktree", branch, str(wt))
+        self.assertEqual(code, 0, result)
+        self.assertEqual(saved.read_text(), "local fixture")
+        self.assertFalse(wt.exists())
+
+    def test_review_of_a_local_candidate_does_not_adopt_a_remote_copy(self):
+        branch = "feat/local"
+        wt, head = self.merged_worktree(branch, "wt-local")
+        (wt / "out.pyc").touch()
+        scope = ("--candidate", branch)
+        self.git(self.origin, "update-ref", "-d", f"refs/heads/{branch}", head)
+        code, result = self.cleanup(*scope)
+        self.assertEqual(code, 0, result)
+        digest = result["worktrees"][0]["review_digest"]
+        self.git(self.origin, "update-ref", f"refs/heads/{branch}", head)
+        code, result = self.cleanup(*scope, "--apply", "--approve-ignored", f"{branch}={digest}")
+        self.assertNotEqual(code, 0, result)
+        self.assertTrue((wt / "out.pyc").exists())
+        self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
+
+    def test_nested_output_can_be_inspected_under_a_descriptor_limit(self):
+        branch = "feat/nested-output"
+        wt, head = self.merged_worktree(branch, "wt-nested")
+        folder = wt / "node_modules" / pathlib.Path(*(["a"] * 130))
+        folder.mkdir(parents=True)
+        (folder / "output").touch()
+        script = """
+import resource, runpy, sys
+sys.argv.pop(0)
+resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", script, str(SCRIPT), "--repo", str(self.main_repo),
+             "--base", "development", "--json", "--merged-pr", f"{branch}={head}"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        item = json.loads(result.stdout)["worktrees"][0]
+        self.assertIn("review_digest", item)
+
+    def test_inventory_does_not_query_the_target_of_an_ignored_link(self):
+        wt, _ = self.merged_worktree("feat/directory-link", "wt-directory-link")
+        shared = self.tmp / "shared"
+        shared.mkdir()
+        (wt / "shared.pyc").symlink_to(shared)
+        scan = os.scandir
+
+        class LinkEntry:
+            def __init__(self, entry):
+                self.entry = entry
+
+            def __getattr__(self, name):
+                method = getattr(self.entry, name)
+                if name not in ("stat", "is_file", "is_dir"):
+                    return method
+
+                def metadata(*, follow_symlinks=True):
+                    if follow_symlinks:
+                        raise AssertionError("queried the external link target")
+                    return method(follow_symlinks=False)
+
+                return metadata
+
+        class CheckedScan(contextlib.AbstractContextManager):
+            def __init__(self, directory):
+                self.entries = scan(directory)
+
+            def __iter__(self):
+                return (LinkEntry(item) if item.name == "shared.pyc" else item for item in self.entries)
+
+            def __exit__(self, *exc):
+                self.entries.close()
+
+        mod = load_module()
+        with unittest.mock.patch.object(os, "scandir", CheckedScan):
+            names = {rel for rel, *_ in mod.worktree_entries(wt)}
+        self.assertIn("shared.pyc", names)
+
+    def test_replacing_a_link_at_isolation_cancels_the_exact_removal(self):
+        for change in ("link", "proof", "protection", "origin", "head", "hook", "index"):
+            with self.subTest(change=change):
+                self.check_change_at_isolation(change)
+
+    def check_change_at_isolation(self, change):
+        branch = "feat/isolated-" + change
+        wt, head = self.merged_worktree(branch, "wt-" + change)
+        target = self.tmp / ("shared-" + change)
+        target.write_text("protected")
+        (wt / "link.pyc").symlink_to(target)
+        proof = self.record_output(wt, 'Path("out.pyc").touch()', "--root", "out.pyc")["proof"]
+        _, apply = self.inventory_preview(branch, head, "--output-proof", f"{branch}={proof}")
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+        marker = self.tmp / ("moved-" + change)
+        alternate = self.tmp / "alternate.git"
+        if change == "origin":
+            self.git(self.tmp, "clone", "-q", "--bare", str(self.origin), str(alternate))
+        self.env.update(FIXTURE_GIT=GIT, FIXTURE_TREE=str(wt.resolve()), FIXTURE_MARKER=str(marker),
+                        FIXTURE_BRANCH=branch, FIXTURE_CHANGE=change, FIXTURE_MAIN=str(self.main_repo),
+                        FIXTURE_PROOF=str(admin / f"hive-outputs-{proof}.json"), FIXTURE_ALT=str(alternate),
+                        FIXTURE_ORIGIN=str(self.origin), FIXTURE_PREVIOUS=self.git(wt, "rev-parse", "HEAD^"))
+        wrapper = self.fixture_bin / "git"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$3" = worktree ] && [ "$4" = move ] && [ "$6" = "$FIXTURE_TREE" ]; then\n'
+            '  set -e\n'
+            '  "$FIXTURE_GIT" "$@"\n'
+            '  isolated="$7/$(basename "$6")"\n'
+            '  case "$FIXTURE_CHANGE" in\n'
+            '    link) ln -sf changed "$isolated/link.pyc" ;;\n'
+            '    proof) mv "$FIXTURE_PROOF" "$FIXTURE_PROOF.kept" ;;\n'
+            '    protection) echo "- Environments: $FIXTURE_BRANCH" > "$FIXTURE_MAIN/AGENTS.md" ;;\n'
+            '    origin) "$FIXTURE_GIT" -C "$FIXTURE_MAIN" remote set-url origin "$FIXTURE_ALT" ;;\n'
+            '    head) "$FIXTURE_GIT" -C "$FIXTURE_ORIGIN" update-ref "refs/heads/$FIXTURE_BRANCH" "$FIXTURE_PREVIOUS" ;;\n'
+            '    hook) ln -s "$FIXTURE_TREE/out.pyc" "$FIXTURE_MAIN/.git/hooks/example" ;;\n'
+            '    index) "$FIXTURE_GIT" -C "$isolated" update-index --assume-unchanged app.txt ;;\n'
+            '  esac\n'
+            '  touch "$FIXTURE_MARKER"\n'
+            '  exit 0\n'
+            'fi\n'
+            'exec "$FIXTURE_GIT" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        try:
+            code, result = self.cleanup(*apply)
+        finally:
+            wrapper.unlink()
+            if change == "origin":
+                self.git(self.main_repo, "remote", "set-url", "origin", str(self.origin))
+        self.assertTrue(marker.exists())
+        self.assertEqual(code, 1, result)
+        self.assertTrue((wt / "link.pyc").is_symlink(), result)
+        self.assertEqual(os.readlink(wt / "link.pyc"), "changed" if change == "link" else str(target))
+        self.assertEqual(target.read_text(), "protected")
+        self.assertTrue((wt / "out.pyc").exists())
+        self.assertEqual(self.git(self.main_repo, "rev-parse", f"refs/heads/{branch}"), head)
+        remote = self.env["FIXTURE_PREVIOUS"] if change == "head" else head
+        self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), remote)
+        if change == "origin":
+            self.assertEqual(self.git(alternate, "rev-parse", f"refs/heads/{branch}"), head)
+        elif change == "link":
+            self.assertEqual({row["status"] for row in self.resources(result).values()}, {"present"})
+
+    def test_a_keep_decision_protects_a_later_sweep_and_remote_retry(self):
+        branch = "feat/retained"
+        wt, head = self.merged_worktree(branch, "wt-retained")
+        (wt / "temporary.pyc").touch()
+        _, apply = self.inventory_preview(branch, head)
+        protect = ("--active-branch", branch)
+        code, held = self.cleanup(*apply, *protect)
+        self.assertNotEqual(code, 0, held)
+        (wt / "temporary.pyc").unlink()
+        sweep = self.tmp / "sweep.json"
+        sweep.write_text(json.dumps([{"branch": branch, "oid": head}]))
+        code, later = self.cleanup("--merged-prs-file", str(sweep), "--destination", self.destination(),
+                                   "--apply", *protect)
+        self.assertEqual(code, 0, later)
+        rows = self.resources(later)
+        self.assertEqual({r["reason"] for r in rows.values()}, {"protected_branch"})
+        code, retry = self.resume((*apply[:2], *protect), rows["remote_branch"])
+        self.assertEqual(code, 1, retry)
+        self.assertEqual(self.resources(retry)["remote_branch"]["reason"], "protected_branch")
+        self.assertTrue(wt.exists())
+        for repo in (self.main_repo, self.origin):
+            self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
 
     def test_apply_keeps_a_plugin_link_under_an_ignored_cache(self):
         branch = "feat/plugin"
