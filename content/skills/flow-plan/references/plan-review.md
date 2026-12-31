@@ -1,12 +1,28 @@
 # Plan review
 
-Read from [plan review](../SKILL.md#plan-review) when the plan's tasks change files in two or more repositories. The `hive-review-plan` role reads «Domains» itself.
+Read for multiple repositories, [revisions](../../hive-core/plan/plan-record.md#revise-a-plan-in-progress), recovery or swarm groups. Reviewers read «Domains».
 
 ## How many reviewers
 
 One `hive-review-plan` child reviews the plan, whatever the number of domains it touches. When the tasks' `Locations:` change files in two or more repositories, launch one child per repository instead, together, before the [delivery questions](../SKILL.md#delivery-questions), at most three. A task that changes files of two repositories counts in both. With four or more repositories, merge the one with the fewest tasks into the one with the next fewest, a merged assignment counting the sum of its tasks, and repeat until at most three remain; on a tie, merge the one the plan names later.
 
-Several reviewers of one repository read the same files: a plan reviewed by two or three domain reviewers in one repository costs more than twice a plan with one reviewer, with fewer findings per reviewer.
+## Evidence
+
+Use the plan header `| Review scope | standard: api,web |` with one distinct short ASCII ID per repository in the tasks, or a single work ID outside Git. Only [swarm](../../swarm/SKILL.md) uses `swarm:` instead. It has one assignment covering the group if risky and needs no record only when every task says `**Risk:** none`.
+
+Follow [Plan review](../SKILL.md#plan-review) for timing and commands. While anything remains open, keep the draft and record the pending work in progress.
+
+Record the reviewed version before editing it. For example:
+
+```sh
+python3 -I tasks.py plan.md review-record "$revision" --result api=return-1 --result web=return-2 --resolution resolved:H1
+```
+
+Use distinct references to actual returns, never secrets or commands. Join a merged assignment's IDs with commas. The script checks coverage and version. The coordinator checks the returns, scope and reasons.
+
+Then apply corrections and answers. For a changed version take its ID and record again, with fresh results only for required [rereads](#reread-a-revision). For each other assignment replace its result with `--reuse api=unaffected`, `as-proposed` for its own proposal applied exactly, or `answers` for delivery or effects answers alone within the reviewed scope. Explain reuse in progress. A changed technical decision or permission outside that scope follows the revision rule. Status, progress ticks on tasks, prerequisites, route and delivery units, checkpoint and review progress need no new record.
+
+If interrupted, resume Plan with the saved answers and outstanding assignments. Leave the plan path and Plan as the next step. For older files add the header row and restore the template's progress heading. Record prior results only after verifying the reviewed content and assignments match, otherwise complete the missing reviews. Never hand off a pending review to Build.
 
 ## Domains
 

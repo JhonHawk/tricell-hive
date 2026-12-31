@@ -1,10 +1,11 @@
 # <TICKET, or the work name without a ticket> — <one-line title>
 
-<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the task labels `**Closes:**`, `**Depends on:**`, `**Risk:**` and `**Execution:**`, and the headings `## Prerequisites`, `## Route`, `## Effects`, `## Business rules`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
+<!-- Template from flow-plan. Write the text and the headings in the session language; keep code, identifiers, the field `Review scope`, the task labels `**Closes:**`, `**Depends on:**`, `**Risk:**` and `**Execution:**`, and the headings `## Prerequisites`, `## Route`, `## Effects`, `## Business rules`, `## Delivery units`, `## Checkpoint` and `## Review status and progress` as they are, since the rules and `scripts/tasks.py` look for them. Name the first field `Status` and start its value with the phase; keep the field name and its values `Draft`, `Ready for flow-build`, `In build` and `Completed` in English whatever the session language, since `scripts/tasks.py status-set` writes them and the ticket-status playbook reads `Completed`. This file lives at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md` and is never committed. Delete these comments and any section that does not apply. -->
 
 | Field | Value |
 | --- | --- |
 | Status | <Draft · Ready for flow-build · In build · Completed> |
+| Review scope | standard: <distinct short ASCII repository IDs separated by commas, or one work ID outside Git. Replace standard: with swarm: only in swarm mode> |
 | Tracker | <ticket link · state · priority · related tickets, or none> |
 | Git | <repository, base branch and commit, proposed branch; the worktrees, the branch and the changes not of this work that `git worktree list` and `git status` showed, with the date> |
 | Playbook | <the playbook `hive-mode` opened, such as bugfix or feature, or none> |

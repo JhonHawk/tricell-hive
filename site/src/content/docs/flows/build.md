@@ -11,7 +11,7 @@ For a local edit, specify the change and its target. If the agent can rule out p
 
 Build also starts on your instruction or continues an authorized change from [Hive mode](/flows/hive-mode/) when no [planning condition](/flows/plan/) applies. You can also request a correction by finding ID. Even a direct Build command checks whether planning or a [design offer](/flows/create-design/) must come first. The agent checks dependencies that could invalidate the work before editing.
 
-After [Plan](/flows/plan/), Build can begin in the same turn if you requested implementation and the required decisions, prerequisites and permissions are settled. A plan-only request stops after the summary and next step. Screenshots appear inline or as local links. Build uses the [viewer](/viewer/) when you request it, the project requires it or this work already has an active viewer history.
+After [Plan](/flows/plan/), Build can begin in the same turn if you requested implementation and the required decisions, prerequisites and permissions are settled. If a saved plan lacks current review evidence, the agent returns to Plan before starting work. Checking off tasks or saving a checkpoint keeps that evidence valid. A plan-only request stops after the summary and next step. Screenshots appear inline or as local links. Build uses the [viewer](/viewer/) when you request it, the project requires it or this work already has an active viewer history.
 
 ```text wrap
 Implement the agreed change locally and verify it. Do not commit or publish.

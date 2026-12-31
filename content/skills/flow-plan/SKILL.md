@@ -29,22 +29,22 @@ For screens check the [design offer](../hive-core/ui/design-stage.md) before pla
 ## Draft
 
 3. Write the plan:
-   1. Put it where [Where the plan lives](#where-the-plan-lives) sets, with acceptance criteria as [Acceptance criteria](#acceptance-criteria) sets and, when it has a plan file, as [plan record](../hive-core/plan/plan-record.md) sets.
+   1. Follow [location](#where-the-plan-lives), [acceptance criteria](#acceptance-criteria) and, for files, [plan record](../hive-core/plan/plan-record.md).
    2. Write each task's `Verification:` line as [Verification lines](#verification-lines) sets.
-   3. With a route, write its `## Route` and a promotion task for each deployment, even of an existing version. When the work ends at the merge to the base branch, the summary says in one line that the change waits for the grouped promotion.
-   4. When the plan has a plan file, run the check of [Revise a plan in progress](../hive-core/plan/plan-record.md#revise-a-plan-in-progress) step 3 on it and fix each line it prints before review.
+   3. Write `## Route` when applicable and one promotion task per deployment, even for existing versions. If work ends at base merge, summarize in one line that grouped promotion awaits.
+   4. Before review, check the file and fix every error per [revision](../hive-core/plan/plan-record.md#revise-a-plan-in-progress) step 3.
 
 ## Delivery questions
 
-4. Launch [plan review](#plan-review) when applicable. Without waiting for it, ask the applicable [delivery questions](../hive-core/git/delivery-ask.md) and, when a route or task foresees external effects, the [effects round](../hive-core/plan/external-effects.md), with the route in its message.
+4. Start [review](#plan-review) for saved plans. In parallel ask applicable [delivery questions](../hive-core/git/delivery-ask.md) and, for planned external effects, the [effects round](../hive-core/plan/external-effects.md) with the route.
 
 ## Plan review
 
-5. For a saved plan, assign one independent `hive-review-plan` child. For changes in multiple repositories, use [one per repository](references/plan-review.md) within its cap. Brief each as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets, launch several together as [delegation](../hive-core/delegation/delegation.md#when-children-run-at-the-same-time) sets, and apply supported findings before handoff. Record any failure the build could introduce or missed consumer in a criterion, a `Locations:` entry or a `Verification:` line and name it in progress. Resolve decisions and findings affecting protection before implementation.
+5. For a saved plan, assign one independent `hive-review-plan` child. For multiple repositories, revisions or recovery follow [assignments and reuse](references/plan-review.md). Run `tasks.py <plan-file> review-id`, [brief](../hive-core/delegation/reviewer-brief.md) and [launch together](../hive-core/delegation/delegation.md#when-children-run-at-the-same-time). Hold edits as answers arrive. Sidebar approval cannot replace review. Inspect completed returns and settle findings. Before applying answers and fixes run `tasks.py <plan-file> review-record <id> --result repo=return-ref --resolution clean` (or `resolved:<ref>` to dispositions in progress). Apply supported findings before handoff. For delivery answers alone record the new ID with `--reuse repo=answers` instead of `--result`. Log missed consumers and possible failures in progress and a criterion, `Locations:` or `Verification:`. Resolve protection decisions and findings before implementation.
 
 ## Handoff
 
-6. With a plan file, first run `tasks.py <plan-file> status-set "Ready for flow-build"`; a refusal names what to ask. Read and follow [plan handoff](references/plan-handoff.md). The work state saved when the plan is ready names this session's host, ID and first message on the ticket, as [time](../hive-core/tracker/trackers/time.md) sets.
+6. For a file require `tasks.py <plan-file> status-set "Ready for flow-build"` to succeed. Follow [plan handoff](references/plan-handoff.md). Save the host, session ID and first ticket message with the ready state per [time](../hive-core/tracker/trackers/time.md).
 
 ## Acceptance criteria
 

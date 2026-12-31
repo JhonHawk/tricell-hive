@@ -12,6 +12,8 @@ raise the minor or the patch version.
 
 ### Fixed
 
+- Plan checks independent review results before handing a saved plan to Build. The session auditor now detects a missed review after a direct Plan command in Claude Code.
+
 - Close distinguishes independent worktree links from incoming references.
   It tracks generated files and links across isolated checks and commit hooks,
   keeps changed or unverified material, and reports why cleanup is pending.
