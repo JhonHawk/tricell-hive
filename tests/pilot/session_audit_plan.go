@@ -231,10 +231,10 @@ func planReviewAt(s auditSession, start, save, handoff int, ambiguous bool) (str
 		return "review", "handoff names a different or ambiguous plan"
 	}
 	tickets := ticketIDPattern.FindAllString(planArguments(s, start)+" "+file.Path, -1)
-	for _, ticket := range ticketIDPattern.FindAllString(target, -1) {
-		if len(tickets) > 0 && !slices.Contains(tickets, ticket) {
-			return "review", "handoff names another ticket"
-		}
+	args := strings.TrimLeft(target, " \t\r\n\x60*_")
+	if id := ticketIDPattern.FindStringIndex(args); id != nil && id[0] == 0 &&
+		len(tickets) > 0 && !slices.Contains(tickets, args[:id[1]]) {
+		return "review", "handoff names another ticket"
 	}
 	if required == 0 {
 		return "not_observed", ""
