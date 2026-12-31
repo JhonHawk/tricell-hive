@@ -1508,6 +1508,211 @@ Path(".DS_Store").write_text("generated")
         for repo in (self.main_repo, self.origin):
             self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
 
+    def test_supervised_commit_renews_output_across_one_head_advance(self):
+        branch = "feat/hook-outputs"
+        wt, old = self.merged_worktree(branch, "wt-hook-outputs")
+        start = self.record_output(wt, 'Path("node_modules").mkdir();Path("node_modules/out").touch()',
+                                   "--root", "node_modules")
+        hook = self.main_repo / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nset -e\necho updated > node_modules/out\nln -s out node_modules/link\n")
+        hook.chmod(0o755)
+        (wt / "app.txt").write_text("ready")
+        result = self.commit_output(wt, start["proof"])
+        self.assertEqual(result["commit_state"], "committed")
+        self.assertEqual(result["output"]["files"], 2)
+        head = self.git(wt, "rev-parse", "HEAD")
+        self.assertEqual((result["sha"], self.git(wt, "rev-parse", "HEAD^")), (head, old))
+        self.git(wt, "push", "-q", "origin", branch)
+        self.git(self.main_repo, "merge", "--ff-only", branch)
+        self.git(self.main_repo, "push", "-q", "origin", "development")
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--destination", self.destination(),
+                                    "--output-proof", f"{branch}={result['output']['proof']}", "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists(), result)
+
+    def commit_output(self, wt, proof=None, *, expected=0, extra=()):
+        script = ROOT / "content/skills/git-workflow/scripts/git_state.py"
+        previous = ("--previous-output", proof) if proof else ()
+        result = subprocess.run([sys.executable, "-I", str(script), "commit", "--repo", str(wt),
+                                 "--output-root", "node_modules", *previous, *extra,
+                                 "-m", "commit subject", "--", "app.txt"], env=self.env, cwd=self.main_repo,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertLessEqual(len(result.stdout.encode()), 8000)
+        return json.loads(result.stdout)
+
+    def test_commit_outcome_remains_visible_when_a_hook_or_receipt_fails(self):
+        wt, old = self.merged_worktree("feat/hook-result", "wt-hook-result")
+        (wt / "app.txt").write_text("ready")
+        hook = self.main_repo / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        result = self.commit_output(wt, expected=1)
+        self.assertIsNone(result["output"]["proof"])
+        self.assertEqual(result["commit_state"], "unchanged")
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD"), old)
+        hook.write_text("#!/bin/sh\nln -s ../outside node_modules\n")
+        result = self.commit_output(wt, expected=1)
+        self.assertIsNone(result["output"]["proof"])
+        self.assertEqual(result["commit_state"], "committed")
+        self.assertIn("do not retry", result["error"])
+        self.assertEqual(result["sha"], self.git(wt, "rev-parse", "HEAD"))
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD^"), old)
+
+    def test_post_commit_replacing_a_staged_blob_prevents_output_proof(self):
+        wt, old = self.merged_worktree("feat/staged", "wt-staged")
+        (wt / "app.txt").write_text("ready")
+        (wt / "other.txt").write_text("staged")
+        self.git(wt, "add", "other.txt")
+        hook = self.main_repo / ".git/hooks/post-commit"
+        hook.write_text("#!/bin/sh\nset -e\nunset GIT_INDEX_FILE\necho later > other.txt\ngit add other.txt\n"
+                        "mkdir node_modules\ntouch node_modules/generated\n")
+        hook.chmod(0o755)
+        result = self.commit_output(wt, expected=1)
+        self.assertEqual(result["commit_state"], "committed")
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD^"), old)
+        self.assertEqual(self.git(wt, "show", ":other.txt"), "later")
+        self.assertIsNone(result["output"]["proof"])
+        self.assertEqual(result["preserved_staged"], [])
+        self.assertIn("do not retry", result["error"])
+
+    def test_only_a_supervised_single_commit_can_advance_the_producer_head(self):
+        wt, old = self.merged_worktree("feat/advanced", "wt-advanced")
+        command = [GIT, "commit", "--allow-empty", "-m", "unexpected"]
+        output = self.checked_output(wt, command, "--output-root", "node_modules", expected_exit=2)
+        self.assertEqual((output["proof"], output["reason"]), (None, "output_unverified"))
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD^"), old)
+        (wt / "app.txt").write_text("change")
+        hook = self.main_repo / ".git/hooks/post-commit"
+        hook.write_text("#!/bin/sh\nset -e\nmkdir node_modules\ntouch node_modules/output\n"
+                        "git branch second\ngit symbolic-ref HEAD refs/heads/second\n")
+        hook.chmod(0o755)
+        result = self.commit_output(wt, expected=1)
+        self.assertEqual(result["commit_state"], "unknown")
+        self.assertIsNone(result["output"]["proof"])
+        self.assertIn("do not retry", result["error"])
+        self.assertEqual(self.git(wt, "branch", "--show-current"), "second")
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD^^"), old)
+
+    def test_supervised_commit_timeout_has_no_receipt_or_second_commit(self):
+        wt, head = self.merged_worktree("feat/late-hook", "wt-late-hook")
+        (wt / "app.txt").write_text("change")
+        hook = self.main_repo / ".git/hooks/post-commit"
+        hook.write_text("#!/bin/sh\nmkdir node_modules\ntouch node_modules/late\nsleep 15\n")
+        hook.chmod(0o755)
+        result = self.commit_output(wt, expected=1, extra=("--timeout", "2"))
+        self.assertEqual(result["commit_state"], "committed")
+        self.assertIsNone(result["output"]["proof"])
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD^"), head)
+        self.assertTrue((wt / "node_modules/late").exists())
+
+    def test_checked_reinstall_preserves_owned_links_without_claiming_their_targets(self):
+        branch = "feat/reinstall"
+        wt, head = self.merged_worktree(branch, "wt-reinstall")
+        outside = self.tmp / "outside"
+        outside.write_text("preserve")
+        cache = self.main_repo / "node_modules"
+        cache.mkdir()
+        (cache / "alias").symlink_to(outside)
+        producer = [sys.executable, "-I", "-c", """
+import sys
+from pathlib import Path
+folder = Path("node_modules")
+folder.mkdir(exist_ok=True)
+(folder / "bundle").write_text(sys.argv[1])
+(folder / "alias").unlink(missing_ok=True)
+(folder / "alias").symlink_to(sys.argv[2])
+"""]
+        options = ("--output-root", "node_modules", "--fresh")
+        first = self.checked_output(wt, [*producer, "first", "bundle"], *options)
+        self.assertEqual(first["files"], 2)
+        second = self.checked_output(wt, [*producer, "second", str(outside)], *options,
+                                     "--previous-output", first["proof"])
+        self.assertEqual(second["files"], 2)
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+        receipt = (admin / f"hive-outputs-{second['proof']}.json").read_text()
+        self.assertNotIn(str(outside), receipt)
+        self.assertEqual(json.loads(receipt)["previous"], first["proof"])
+        self.assertEqual(json.loads(receipt)["version"], 2)
+        scope = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={second['proof']}")
+        code, result = self.cleanup(*scope, "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists())
+        self.assertEqual(outside.read_text(), "preserve")
+        self.assertEqual((cache / "alias").read_text(), "preserve")
+
+    def test_successor_cannot_hide_a_stale_claim_even_when_main_now_matches(self):
+        branch = "feat/stale"
+        wt, head = self.merged_worktree(branch, "wt-stale")
+        root = ("--root", "node_modules")
+        first = self.record_output(wt, """
+Path("node_modules").mkdir()
+Path("node_modules/old").write_text("original")
+Path("node_modules/touched").write_text("first")
+""", *root)
+        (wt / "node_modules/old").write_text("external")
+        (wt / "node_modules/touched").chmod(0o700)
+        (self.main_repo / "node_modules").mkdir()
+        (self.main_repo / "node_modules/old").write_text("external")
+        proof = first["proof"]
+        for text in ("next", "latest"):
+            run = self.record_output(wt, f'Path("node_modules/generated").write_text("{text}")',
+                                     *root, "--previous", proof)
+            proof = run["proof"]
+            self.assertEqual(run["files"], 1)
+            code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof}")
+            self.assertEqual(code, 0, result)
+            row = result["worktrees"][0]
+            self.assertNotIn("review_digest", row)
+            self.assertEqual(row["causes"], {"changed_content": 1, "changed_identity": 1})
+            self.assertCountEqual(row["exceptions"], ["node_modules/old", "node_modules/touched"])
+
+    def test_moving_a_stale_output_cannot_clear_its_blocker(self):
+        branch = "feat/moved"
+        wt, head = self.merged_worktree(branch, "wt-moved")
+        first = self.record_output(wt, 'Path("node_modules").mkdir(); Path("node_modules/out").touch()',
+                                   "--root", "node_modules")
+        (wt / "node_modules/out").write_text("external")
+        (self.main_repo / "node_modules").mkdir()
+        (self.main_repo / "node_modules/moved").write_text("external")
+        second = self.record_output(wt, 'Path("node_modules/out").rename("node_modules/moved")',
+                                    "--root", "node_modules", "--previous", first["proof"])
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={second['proof']}",
+                                    "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(wt.exists(), second)
+        self.assertEqual((wt / "node_modules/moved").read_text(), "external")
+        self.assertEqual(second["blocked"], 1)
+        row = result["worktrees"][0]
+        self.assertEqual(row["causes"], {"missing_claim": 1})
+        self.assertNotIn("review_digest", row)
+
+    def test_new_link_cannot_claim_a_replaced_link_or_promote_a_legacy_record(self):
+        branch = "feat/links"
+        wt, head = self.merged_worktree(branch, "wt-link-record")
+        proof = self.record_output(wt, """
+Path("node_modules").mkdir()
+Path("node_modules/link").symlink_to("missing")
+""", "--root", "node_modules")
+        self.assertEqual(proof["files"], 1)
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+        record = json.loads((admin / f"hive-outputs-{proof['proof']}.json").read_bytes())
+        record["version"] = 1
+        raw = json.dumps(record).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        legacy = admin / f"hive-outputs-{digest}.json"
+        legacy.write_bytes(raw)
+        legacy.chmod(0o600)
+        scope = ("--merged-pr", f"{branch}={head}")
+        _, plan = self.cleanup(*scope, "--output-proof", f"{branch}={digest}")
+        self.assertEqual(plan["worktrees"][0]["causes"], {"proof_unverified": 1})
+        link = wt / "node_modules/link"
+        link.unlink()
+        link.symlink_to("other")
+        _, plan = self.cleanup(*scope, "--output-proof", f"{branch}={proof['proof']}")
+        self.assertEqual(plan["worktrees"][0]["causes"], {"changed_content": 1})
+        self.assertNotIn("review_digest", plan["worktrees"][0])
+
     def test_previous_proof_cannot_adopt_a_note_moved_over_an_output(self):
         branch = "feat/note"
         wt, head = self.merged_worktree(branch, "wt-note")

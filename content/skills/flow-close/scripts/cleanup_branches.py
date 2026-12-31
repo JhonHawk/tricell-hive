@@ -56,6 +56,7 @@ import time
 import unicodedata
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
 SECRET_FILE_GLOBS = (".env", ".env.*", "*.env", "local.properties")
@@ -402,9 +403,14 @@ def exclusive_tree(binding):
         os.close(fd)
 
 
+class OutputClaims(NamedTuple):
+    files: dict
+    blocked: dict
+
+
 def proof_claims(binding, digest, *, current_tree=None):
     if digest is None:
-        return {}
+        return OutputClaims({}, {})
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("invalid output proof")
     name = f"hive-outputs-{digest}.json"
@@ -424,11 +430,24 @@ def proof_claims(binding, digest, *, current_tree=None):
         raise ValueError("output proof changed")
     receipt = json.loads(raw)
     if (not isinstance(receipt, dict) or receipt.get("binding") != binding
-            or not isinstance(receipt.get("files"), dict) or receipt.get("version") != 1
+            or not isinstance(receipt.get("files"), dict) or receipt.get("version") not in (1, 2)
             or not isinstance(receipt.get("head"), str) or not OID.fullmatch(receipt["head"])
             or run_git(current_tree or binding["root"], "merge-base", "--is-ancestor", receipt["head"], "HEAD")[0]):
         raise ValueError("output proof does not match this checkout")
-    return receipt["files"]
+    files = receipt["files"]
+    blocked = receipt.get("blocked", {})
+    if (not isinstance(blocked, dict) or (blocked and receipt["version"] != 2)
+            or blocked.keys() & files.keys() or any(
+                reason not in ("changed_content", "changed_identity", "missing_claim", "unsafe_entry")
+                for reason in blocked.values())):
+        raise ValueError("invalid blocked outputs")
+    for rel, state in files.items():
+        if (not isinstance(state, list) or len(state) != 9 or not all(type(v) is int for v in state[:8])
+                or not isinstance(state[-1], str) or not re.fullmatch(r"[0-9a-f]{64}", state[-1])
+                or state[6:8] != [1, os.getuid()] or protected_output(rel)
+                or not (stat.S_ISREG(state[2]) or (receipt["version"] == 2 and stat.S_ISLNK(state[2])))):
+            raise ValueError("invalid output identity")
+    return OutputClaims(files, blocked)
 
 
 def save_proof(folder, receipt):
@@ -466,43 +485,60 @@ def protected_output(rel):
             or path.suffix in {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"})
 
 
+def output_state(parent, name, info):
+    if stat.S_ISLNK(info.st_mode):
+        return link_state(parent, name, info)
+    return file_state(parent, name, info)
+
+
 def before_production(tree, previous):
     names, inodes, verified = set(), set(), {}
+    blocked = previous.blocked.copy()
     ignored = ignored_paths(tree)
     for rel, parent, name, info in worktree_entries(tree):
         names.add(rel)
         inodes.add((info.st_dev, info.st_ino))
-        if rel in previous and rel in ignored and previous[rel] == file_state(parent, name, info):
-            verified[rel] = previous[rel]
+        if rel in previous.files and rel in ignored:
+            state = output_state(parent, name, info)
+            if previous.files[rel] == state:
+                verified[rel] = state
+            else:
+                blocked[rel] = changed_claim(previous.files[rel], state)
     if not ignored <= names:
         raise OSError("incomplete initial inventory")
-    return names, inodes, verified
+    for rel in previous.files.keys() - ignored:
+        blocked[rel] = "missing_claim"
+    return names, inodes, verified, blocked
 
 
 def produced_files(tree, roots, before):
-    names, inodes, verified = before
+    names, inodes, verified, stale = before
     pending = ignored_paths(tree)
     roots = {filesystem_key(tree, root) for root in roots}
-    files = {}
+    files, blocked = {}, stale.copy()
     for rel, parent, name, info in worktree_entries(tree):
         if rel not in pending:
             continue
         pending.remove(rel)
-        if protected_output(rel):
+        if protected_output(rel) or rel in stale:
             continue
         owned = rel in verified
         identity = info.st_dev, info.st_ino
         if (rel in names and not owned) or (identity in inodes and (not owned or list(identity) != verified[rel][:2])):
+            if owned:
+                blocked[rel] = "changed_identity"
             continue
         declared = any(rel == root or rel.startswith(root + "/") for root in roots)
         if not declared and not owned:
             continue
-        state = file_state(parent, name, info)
+        state = output_state(parent, name, info)
         if state and (declared or state == verified[rel]):
             files[rel] = state
+        elif owned:
+            blocked[rel] = changed_claim(verified[rel], state)
     if pending:
         raise OSError("incomplete final inventory")
-    return files
+    return OutputClaims(files, blocked)
 
 
 def record_output(argv):
@@ -531,6 +567,12 @@ def record_output(argv):
 
 
 def supervise_output(repo, roots, previous_digest, command, produce):
+    result = collect_output(repo, roots, previous_digest, command, produce, lambda old, new: old == new)
+    print(json.dumps(result))
+    return result["exit"]
+
+
+def collect_output(repo, roots, previous_digest, command, produce, accept_head):
     result = {"exit": 2, "proof": None, "files": 0, "log": None, "started": False,
               "reused": False, "reason": "invalid_request"}
     try:
@@ -565,22 +607,28 @@ def supervise_output(repo, roots, previous_digest, command, produce):
                 result.update(started=source == "executed", reused=source == "cached", log=log)
                 result["reason"] = "output_unverified"
                 validate_roots(tree, roots)
-                files = None if result["reused"] else produced_files(tree, roots, before)
-                if worktree_has_active_path(tree, *default_process_state())[0] or linked_tree(tree) != (binding, head):
+                claims = None if result["reused"] else produced_files(tree, roots, before)
+                current, latest = linked_tree(tree)
+                if (current != binding or not accept_head(head, latest)
+                        or worktree_has_active_path(tree, *default_process_state())[0]
+                        or linked_tree(tree) != (binding, latest)):
                     raise OSError("producer lost exclusive use")
-                if files is not None:
-                    proof = save_proof(folder, {"version": 1, "binding": binding, "head": head, "files": files,
-                                                "roots": roots, "producer": fingerprint(json.dumps(command)),
-                                                "previous": previous_digest, "attempt": os.urandom(16).hex()})
-                    result.update(files=len(files), proof=proof)
+                if claims is not None:
+                    version = 2 if claims.blocked or any(stat.S_ISLNK(s[2]) for s in claims.files.values()) else 1
+                    receipt = {"version": version, "binding": binding, "head": latest, "files": claims.files,
+                               "roots": roots, "producer": fingerprint(json.dumps(command)),
+                               "previous": previous_digest, "attempt": os.urandom(16).hex()}
+                    if claims.blocked:
+                        receipt["blocked"] = claims.blocked
+                    proof = save_proof(folder, receipt)
+                    result.update(files=len(claims.files), blocked=len(claims.blocked), proof=proof)
                 result.update(exit=0, reason=None)
     except BlockingIOError:
         if result["started"] is False:
             result["reason"] = "worktree_in_use"
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         pass
-    print(json.dumps(result))
-    return result["exit"]
+    return result
 
 
 def link_state(parent, name, info):
@@ -676,7 +724,7 @@ def cleanup_claims(binding, proof, details, *, current_tree=None):
 
 
 def changed_claim(previous, state):
-    if not state or not isinstance(previous, list) or not previous:
+    if not state:
         return "unsafe_entry"
     return "changed_content" if previous[-1] != state[-1] else "changed_identity"
 
@@ -703,18 +751,19 @@ def inspect_worktree_cleanliness(main_path, wt_path, proof=None, details=None, o
                 causes["untracked"] += 1
                 unique.append(rel)
                 continue
-            state = file_state(parent, name, info)
+            state = output_state(parent, name, info)
             if stat.S_ISLNK(info.st_mode):
-                state = link_state(parent, name, info)
                 links[rel] = state
             inspected[rel] = state
             if state is None or main_links(main_path, rel, paired_link=rel in links and not protected_output(rel)):
                 causes["unsafe_entry"] += 1
                 unique.append(rel)
-            elif rel in claimed:
-                if rel in links or claimed[rel] != state or protected_output(rel):
-                    unsafe = rel in links or protected_output(rel)
-                    causes["unsafe_entry" if unsafe else changed_claim(claimed[rel], state)] += 1
+            elif rel in claimed.blocked:
+                causes[claimed.blocked[rel]] += 1
+                unique.append(rel)
+            elif rel in claimed.files:
+                if claimed.files[rel] != state:
+                    causes[changed_claim(claimed.files[rel], state)] += 1
                     unique.append(rel)
             elif rel not in links and matches_main_checkout(main_path, rel, state):
                 if observed is not None:
@@ -730,10 +779,10 @@ def inspect_worktree_cleanliness(main_path, wt_path, proof=None, details=None, o
         if linked:
             causes["incoming_reference"] += 1
             unique.append(f"{linked} (main checkout link into the worktree)")
-        missing = claimed.keys() - ignored
+        missing = (claimed.files.keys() | claimed.blocked.keys()) - ignored
         if missing:
             causes["missing_claim"] += len(missing)
-        if not out and (claimed or unique) and not causes.keys() - {"unattributed"}:
+        if not out and (proof or unique) and not causes.keys() - {"unattributed"}:
             blocker = reference_blocker(binding, wt_path)
             if blocker:
                 causes[blocker] += 1
@@ -1126,7 +1175,7 @@ def final_worktree_blocker(main, path, binding, oid, observed, details):
     if directory_id(os.lstat(path)) != binding["tree"]:
         return "worktree_ownership_changed"
     changed, causes = [], Counter()
-    claims = {}
+    claims = OutputClaims({}, {})
     if details.get("output_proof"):
         claims = cleanup_claims(details["binding"], details["output_proof"], details, current_tree=path)
         if claims is None:
@@ -1152,9 +1201,9 @@ def final_worktree_blocker(main, path, binding, oid, observed, details):
             causes["unsafe_entry"] += 1
             changed.append(rel)
         elif not same or (rel in observed.links and link_state(parent, name, info) != observed.links[rel]):
-            if rel in claims:
-                state = file_state(parent, name, info)
-                causes[changed_claim(claims[rel], state)] += 1
+            if rel in claims.files:
+                state = output_state(parent, name, info)
+                causes[changed_claim(claims.files[rel], state)] += 1
             else:
                 causes["inventory_changed"] += 1
             changed.append(rel)
