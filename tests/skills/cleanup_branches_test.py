@@ -1537,6 +1537,7 @@ Path(".DS_Store").write_text("generated")
         self.assertEqual(code, 0, result)
         resources = self.resources(result)
         self.assertEqual(resources["worktree"]["reason"], "worktree_unverified")
+        self.assertEqual(resources["worktree"]["causes"], {"proof_unverified": 1})
         code, result = self.resume(scope, resources["remote_branch"])
         self.assertEqual(code, 1, result)
         self.assertEqual(self.resources(result)["remote_branch"]["reason"], "worktree_unverified")
@@ -1546,6 +1547,11 @@ Path(".DS_Store").write_text("generated")
         self.assertFalse((wt / "unexpected").exists())
         refusal = json.loads(bad.stdout)
         self.assertEqual((refusal["reason"], refusal["started"]), ("proof_unverified", False))
+        manifest.unlink()
+        code, plan = self.cleanup(*scope)
+        self.assertEqual(code, 0, plan)
+        self.assertEqual(plan["worktrees"][0]["causes"], {"proof_unverified": 1})
+        self.assertIn("check producer", self.run_summary(*scope, "--verify").stdout)
         code, _ = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"other={proof}")
         self.assertEqual(code, 2)
         self.assertTrue((wt / "made.pyc").exists())
@@ -1699,6 +1705,83 @@ raise SystemExit(7)
         self.assertRegex(item.get("review_digest", ""), r"^[0-9a-f]{64}$")
         return item, (*scope, "--destination", self.destination(), "--apply",
                       "--approve-ignored", f"{branch}={item['review_digest']}")
+
+    def test_same_path_links_need_review_but_only_real_incoming_links_block_it(self):
+        branch = "feat/independent"
+        wt, head = self.merged_worktree(branch, "wt-independent")
+        for root in (self.main_repo, wt):
+            folder = root / "node_modules"
+            folder.mkdir()
+            (folder / "package").write_text("original")
+            (folder / "alias").symlink_to("package")
+        item, apply = self.inventory_preview(branch, head)
+        self.assertEqual(item["exceptions"], ["node_modules/alias"])
+        self.assertEqual(item["causes"], {"unattributed": 1})
+        shared = self.main_repo / "node_modules/alias"
+        intermediate = self.tmp / "redirect"
+        intermediate.symlink_to(wt / "node_modules")
+        for target in (wt / "node_modules/package", intermediate / "package", "alias"):
+            with self.subTest(target=target):
+                shared.unlink()
+                shared.symlink_to(target)
+                code, blocked = self.cleanup(*apply[:2])
+                self.assertEqual(code, 0, blocked)
+                self.assertNotIn("review_digest", blocked["worktrees"][0])
+                self.assertNotEqual(self.cleanup(*apply)[0], 0)
+                self.assertTrue(wt.is_dir())
+        shared.unlink()
+        shared.symlink_to("package")
+        _, fresh = self.inventory_preview(branch, head)
+        code, result = self.cleanup(*fresh)
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists())
+        self.assertEqual(shared.read_text(), "original")
+
+    def test_proven_outputs_do_not_break_another_checkouts_links(self):
+        branch = "feat/consumer"
+        wt, head = self.merged_worktree(branch, "wt-consumer")
+        proof = self.record_output(wt, 'Path("out.pyc").touch()', "--root", "out.pyc")["proof"]
+        args = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof}")
+        shared = self.main_repo / "consumer"
+        via = self.tmp / "redirect"
+        via.symlink_to(wt)
+        for target, cause in ((wt / "out.pyc", "incoming_reference"), (via / "out.pyc", "incoming_reference"),
+                              ("consumer", "reference_unverified")):
+            with self.subTest(target=target):
+                shared.symlink_to(target)
+                code, result = self.cleanup(*args, "--destination", self.destination(), "--apply")
+                self.assertEqual(code, 0, result)
+                self.assertTrue((wt / "out.pyc").is_file())
+                self.assertEqual(result["worktrees"][0]["causes"], {cause: 1})
+                self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
+                shared.unlink()
+
+    def test_changed_outputs_explain_the_blocker_without_listing_private_names(self):
+        branch = "feat/diagnostics"
+        wt, head = self.merged_worktree(branch, "wt-diagnostics")
+        proof = self.record_output(wt, """
+Path("node_modules").mkdir()
+for name in ("cache", "private-output"):
+    Path("node_modules", name).write_text("first")
+""", "--root", "node_modules")["proof"]
+        (wt / "node_modules/private-output").write_text("second")
+        (wt / "node_modules/cache").chmod(0o600)
+        (wt / "other.pyc").touch()
+        args = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof}")
+        for flag in ((), ("--verify",)):
+            with self.subTest(flag=flag):
+                report = self.tmp / ("verified.json" if flag else "planned.json")
+                result = self.run_summary(*args, *flag, "--out", str(report))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertLessEqual(len((result.stdout + result.stderr).encode()), 8000)
+                self.assertNotIn("private-output", result.stdout + result.stderr)
+                self.assertIn("changed content: 1", result.stdout)
+                self.assertIn("changed identity: 1", result.stdout)
+                self.assertIn("check producer", result.stdout)
+                data = json.loads(report.read_text())
+                item = self.resources(data)["worktree"] if flag else data["worktrees"][0]
+                self.assertEqual(item["causes"], {"changed_content": 1, "changed_identity": 1, "unattributed": 1})
+                self.assertNotIn("review_digest", item)
 
     def test_only_the_reviewed_ignored_inventory_can_be_removed(self):
         branch = "feat/outputs"
@@ -1963,7 +2046,12 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertIn("shared.pyc", names)
 
     def test_replacing_a_link_at_isolation_cancels_the_exact_removal(self):
-        for change in ("link", "proof", "protection", "origin", "head", "hook", "index"):
+        for change in ("link", "proof", "protection", "origin", "head", "hook", "index", "proven"):
+            with self.subTest(change=change):
+                self.check_change_at_isolation(change)
+
+    def test_isolated_outputs_recheck_main_components_and_report_new_blockers(self):
+        for change in ("parent-review", "parent-proof", "replaced", "missing-proof"):
             with self.subTest(change=change):
                 self.check_change_at_isolation(change)
 
@@ -1972,9 +2060,21 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         wt, head = self.merged_worktree(branch, "wt-" + change)
         target = self.tmp / ("shared-" + change)
         target.write_text("protected")
-        (wt / "link.pyc").symlink_to(target)
-        proof = self.record_output(wt, 'Path("out.pyc").touch()', "--root", "out.pyc")["proof"]
-        _, apply = self.inventory_preview(branch, head, "--output-proof", f"{branch}={proof}")
+        automatic = change in ("proven", "parent-proof", "replaced", "missing-proof")
+        if not automatic:
+            link = wt / ("node_modules/link" if change == "parent-review" else "link.pyc")
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(target)
+        proof = self.record_output(wt, """
+Path("out.pyc").touch()
+Path("node_modules").mkdir(exist_ok=True)
+Path("node_modules/out").touch()
+""", "--root", "out.pyc", "--root", "node_modules")["proof"]
+        if automatic:
+            apply = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof}",
+                     "--destination", self.destination(), "--apply")
+        else:
+            _, apply = self.inventory_preview(branch, head, "--output-proof", f"{branch}={proof}")
         admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
         marker = self.tmp / ("moved-" + change)
         alternate = self.tmp / "alternate.git"
@@ -1993,11 +2093,13 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             '  isolated="$7/$(basename "$6")"\n'
             '  case "$FIXTURE_CHANGE" in\n'
             '    link) ln -sf changed "$isolated/link.pyc" ;;\n'
-            '    proof) mv "$FIXTURE_PROOF" "$FIXTURE_PROOF.kept" ;;\n'
+            '    proof|missing-proof) mv "$FIXTURE_PROOF" "$FIXTURE_PROOF.kept" ;;\n'
+            '    parent-*) ln -s "$FIXTURE_MAIN" "$FIXTURE_MAIN/node_modules" ;;\n'
+            '    replaced) echo changed > "$isolated/out.pyc" ;;\n'
             '    protection) echo "- Environments: $FIXTURE_BRANCH" > "$FIXTURE_MAIN/AGENTS.md" ;;\n'
             '    origin) "$FIXTURE_GIT" -C "$FIXTURE_MAIN" remote set-url origin "$FIXTURE_ALT" ;;\n'
             '    head) "$FIXTURE_GIT" -C "$FIXTURE_ORIGIN" update-ref "refs/heads/$FIXTURE_BRANCH" "$FIXTURE_PREVIOUS" ;;\n'
-            '    hook) ln -s "$FIXTURE_TREE/out.pyc" "$FIXTURE_MAIN/.git/hooks/example" ;;\n'
+            '    hook|proven) ln -s "$FIXTURE_TREE/out.pyc" "$FIXTURE_MAIN/.git/hooks/$FIXTURE_CHANGE" ;;\n'
             '    index) "$FIXTURE_GIT" -C "$isolated" update-index --assume-unchanged app.txt ;;\n'
             '  esac\n'
             '  touch "$FIXTURE_MARKER"\n'
@@ -2010,12 +2112,19 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             code, result = self.cleanup(*apply)
         finally:
             wrapper.unlink()
+            if change.startswith("parent-"):
+                (self.main_repo / "node_modules").unlink(missing_ok=True)
             if change == "origin":
                 self.git(self.main_repo, "remote", "set-url", "origin", str(self.origin))
         self.assertTrue(marker.exists())
         self.assertEqual(code, 1, result)
-        self.assertTrue((wt / "link.pyc").is_symlink(), result)
-        self.assertEqual(os.readlink(wt / "link.pyc"), "changed" if change == "link" else str(target))
+        if not automatic:
+            self.assertTrue(link.is_symlink(), result)
+            self.assertEqual(os.readlink(link), "changed" if change == "link" else str(target))
+        if change in ("replaced", "missing-proof"):
+            expected = "changed_content" if change == "replaced" else "proof_unverified"
+            self.assertEqual(self.resources(result)["worktree"]["causes"], {expected: 1})
+            self.assertIn("check producer", "\n".join(load_module().summarize(result)))
         self.assertEqual(target.read_text(), "protected")
         self.assertTrue((wt / "out.pyc").exists())
         self.assertEqual(self.git(self.main_repo, "rev-parse", f"refs/heads/{branch}"), head)
