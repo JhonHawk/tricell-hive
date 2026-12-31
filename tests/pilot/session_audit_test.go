@@ -437,6 +437,58 @@ type sessionCase struct {
 	transcript string
 }
 
+func TestWorktreeCleanupPending(t *testing.T) {
+	const pending = "worktree_cleanup_pending"
+	const report = "**Cierre · EX-1 · Entrega completa**\n### Limpieza Git pendiente\nConservé el worktree por archivos sin atribuir."
+	message := func(role, phase, body string) string {
+		return fmt.Sprintf(`{"type":"response_item","payload":{"type":"message","role":%q,"phase":%q,"content":[{"type":"output_text","text":%q}]}}`+"\n", role, phase, body)
+	}
+	const prefix = `{"type":"user","message":{"role":"user","content":"Close."}}` + "\n"
+	const close = `{"type":"assistant","message":{"id":"close","role":"assistant","content":[{"type":"text","text":"**Close · EX-1**\n**Pending Git cleanup**\nWorktree retained because it is in use."}]}}` + "\n"
+	receipt := func(id, path, status string, absent bool) string {
+		body := fmt.Sprintf(`{"ok":true,"hygiene":{"resources":[{"kind":"worktree","repository":"%s","branch":"topic","path":%q,"status":%q,"absence_seen":%t}]}}`, strings.Repeat("a", 64), path, status, absent)
+		return fmt.Sprintf(`{"type":"assistant","message":{"id":%[1]q,"role":"assistant","content":[{"type":"tool_use","id":%[1]q,"name":"Bash","input":{"command":"python3 -I cleanup_branches.py --verify --candidate topic --json"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%[1]q,"content":%[2]q,"is_error":false}]}}
+`, id, body)
+	}
+	identified := strings.Replace(close, "Worktree retained", "Worktree /work/private retained", 1)
+	prior := prefix + receipt("before", "/work/private", "present", false) + identified
+	multiple := prefix + receipt("first", "/work/private", "present", false) + receipt("second", "/work/other", "present", false) + close
+	for _, tc := range []struct {
+		name, host, transcript, want string
+		absence                      bool
+	}{
+		{"no merge verb", "codex", message("assistant", "final_answer", report), "review", false},
+		{"partial heading", "codex", message("assistant", "final_answer", "**Cierre · EX-1 · Limpieza parcial**\nWorktree bloqueado"), "review", false},
+		{"pending in English", "claude", prefix + close, "review", false},
+		{"quoted by user", "codex", message("user", "", report), "not_observed", false},
+		{"progress only", "codex", message("assistant", "commentary", report), "not_observed", false},
+		{"deliberate retention", "claude", prefix + strings.Replace(close, "because it is in use", "at the user's request", 1), "not_observed", false},
+		{"unrelated cleanup", "codex", message("assistant", "final_answer", "**Cierre · EX-1**\nWorktree retirado.\n### Limpieza Git pendiente\nRama remota."), "not_observed", false},
+		{"unproven removal", "codex", message("assistant", "final_answer", report) + message("assistant", "final_answer", "Eliminé el worktree."), "review", false},
+		{"other path", "claude", prior + receipt("after", "/work/other", "absent", true), "review", false},
+		{"ambiguous earlier resources", "claude", multiple + receipt("after", "/work/other", "absent", true), "review", false},
+		{"different worktree in the report", "claude", strings.Replace(prior, "Worktree /work/private ", "Worktree /work/private-old ", 1) + receipt("after", "/work/private", "absent", true), "review", false},
+		{"unrelated keep", "claude", strings.Replace(multiple, close, strings.Replace(identified, "in use.", "in use.\\nWorktree /work/other kept by request.", 1), 1) + receipt("after", "/work/other", "absent", true), "review", false},
+		{"unverified", "claude", prior + receipt("after", "/work/private", "unverified", true), "review", false},
+		{"later absence", "claude", prior + receipt("after", "/work/private", "absent", true), "review", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := auditStatus(t, auditTranscript(t, tc.host, auditOptions{}, tc.transcript), pending)
+			evidence := strings.Join(got.Evidence, " ")
+			if got.Status != tc.want || (tc.want == "review" && len(got.Evidence) == 0) ||
+				strings.Contains(evidence, "later absence") != tc.absence {
+				t.Fatalf("assessment = %+v, want %s with later absence %t", got, tc.want, tc.absence)
+			}
+			for _, leak := range []string{"/work/", "EX-1", "topic", "Cierre", "retained"} {
+				if strings.Contains(evidence, leak) {
+					t.Fatalf("audit disclosed private evidence: %s", evidence)
+				}
+			}
+		})
+	}
+}
+
 // TestAuditCriteria keeps, for each criterion, one case that fails and one for
 // each other status it emits; not_observed has its own shared empty session.
 func TestAuditCriteria(t *testing.T) {

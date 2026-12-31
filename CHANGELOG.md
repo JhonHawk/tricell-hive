@@ -10,6 +10,13 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Close distinguishes independent worktree links from incoming references.
+  It tracks generated files and links across isolated checks and commit hooks,
+  keeps changed or unverified material, and reports why cleanup is pending.
+  If output recording fails, Hive reports whether Git created the commit.
+
 ## [0.12.0] - 2026-12-30
 
 ### Added
