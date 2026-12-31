@@ -8,6 +8,8 @@ Usage:
           [--worktree "<path> · <branch>"] [--unwritten "<text>|none"]
           [--rules "<flow>/<packet>.md[, …][ · extra: <leaf>, …]"|none] [--principles "<name>, …"|none]
   python3 -I tasks.py <plan.md> blocked-by T<n> [T<n> ...] [--full]
+  python3 -I tasks.py <plan.md> review-id
+  python3 -I tasks.py <plan.md> review-record <revision> --result repo=ref --resolution clean
   python3 -I tasks.py <plan.md> status-set Draft|"Ready for flow-build"|"In build"|Completed
   python3 -I tasks.py <plan.md> execution init|check|update|validate-handoff --record FILE ...
 
@@ -58,7 +60,7 @@ lines up to the next `##` or `###` heading.
   its plan_ref is this plan's path, and `init` links it from `## Checkpoint`. The record sits
   outside the plan's work folder, inside the repository's `_support/workspace`.
 
-Only done, checkpoint, status-set and execution init write the plan. Exit status: 0 on success, 2 when the arguments are invalid,
+Only done, checkpoint, review-record, status-set and execution init write the plan. Exit status: 0 on success, 2 when the arguments are invalid,
 the plan cannot be read or written, the task does not exist, or the progress section is
 missing for `done`. Standard library only; self-contained.
 """
@@ -378,11 +380,122 @@ def start_refusals(lines):
     return refusals
 
 
+REVIEW_PROGRESS = re.compile(r"^##\s+Review status and progress\s*$", re.IGNORECASE)
+REVIEW_PREFIX = "- Plan review: "
+REVIEW_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,199}")
+
+
+def review_context(lines, plan):
+    kept, scopes, statuses = [], [], []
+    header, skip, section_progress, task = True, False, False, False
+    for line in lines:
+        if LEVEL2.match(line):
+            header = False
+            skip = CHECKPOINT.match(line) or REVIEW_PROGRESS.match(line)
+            task = False
+            section_progress = ROUTE_HEADING.match(line) or PREREQUISITES_HEADING.match(line) or line.strip() == "## Delivery units"
+        elif HEADING.match(line):
+            task = bool(TASK_HEADING.match(line))
+        if skip:
+            continue
+        if header:
+            scope = re.fullmatch(r"\|\s*Review scope\s*\|\s*(standard|swarm):\s*([^|]+)\|", line)
+            if scope:
+                scopes.append(scope.groups())
+            status = STATUS_ROW.match(line)
+            if status:
+                statuses.append(status.group(2))
+                line = re.sub(r"^(Draft|Ready for flow-build|In build|Completed)\b", "", status.group(2))
+        kept.append(BOX.sub(r"\1 \3", line) if section_progress or task else line)
+    require(len(scopes) == len(statuses) == 1,
+            "return to Plan: need one Status and one | Review scope | standard: repo,... | header row")
+    mode, names = scopes[0]
+    repos = [name.strip() for name in names.split(",")]
+    require(len(set(repos)) == len(repos) and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", r) for r in repos),
+            "review scope needs distinct repository IDs")
+    count = min(len(repos), 3)
+    if mode == "swarm":
+        tasks = parse_tasks(lines)
+        risks = [[s.strip() for s in lines[t["start"]+1:t["end"]] if s.strip().startswith("**Risk:")] for t in tasks]
+        count = 0 if tasks and all(r == ["**Risk:** none"] for r in risks) else 1
+    revision = hashlib.sha256((plan.name + "\0" + "\n".join(kept).rstrip()).encode()).hexdigest()
+    return revision, set(repos), count, statuses[0]
+
+
+def review_ref(value):
+    return (isinstance(value, str) and REVIEW_REF.fullmatch(value)
+            and value.lower() not in {"none", "pending", "tbd", "unknown", "unresolved", "n/a"})
+
+
+def review_history(lines, addition=None):
+    bounds = section_bounds(lines, REVIEW_PROGRESS)
+    require(bounds and sum(bool(REVIEW_PROGRESS.match(s)) for s in lines) == 1,
+            "return to Plan: need one ## Review status and progress section")
+    start, end = bounds
+    entries = [line[len(REVIEW_PREFIX):] for line in lines[start+1:end] if line.startswith(REVIEW_PREFIX)]
+    if addition is not None and (not entries or entries[-1] != addition):
+        lines.insert(end, REVIEW_PREFIX + addition)
+        entries.append(addition)
+    revision, results, used = None, {}, set()
+    for raw in entries:
+        try:
+            item = json.loads(raw, object_pairs_hook=json_object)
+            object_fields(item, {"revision", "resolution", "results", "reuse"}, set(), "plan review")
+        except (ValueError, RecursionError, Failure):
+            raise Failure("invalid plan review record; return to Plan") from None
+        revision = item["revision"]
+        require(isinstance(revision, str) and re.fullmatch("[a-f0-9]{64}", revision), "invalid review revision")
+        resolution = item["resolution"]
+        require(isinstance(resolution, str) and (resolution == "clean" or
+                (resolution.startswith("resolved:") and review_ref(resolution[9:]))),
+                "resolve review findings before recording the review")
+        current = {}
+        for field in ("results", "reuse"):
+            require(isinstance(item[field], list), "expected review assignment list")
+            for assignment in item[field]:
+                require(isinstance(assignment, str) and "=" in assignment, "expected review group=value")
+                group, value = assignment.split("=", 1)
+                require(group not in current, "duplicate review assignment")
+                if field == "reuse":
+                    require(group in results and value in ("unaffected", "as-proposed", "answers"),
+                            "review reuse needs a previous assignment and a reason")
+                    current[group] = results[group]
+                else:
+                    require(review_ref(value) and value not in used, "need distinct completed review result references")
+                    current[group] = value
+                    used.add(value)
+        results = current
+    return revision, results
+
+
+def check_review(lines, plan, units=None, addition=None):
+    revision, repos, count, status = review_context(lines, plan)
+    if units is not None:
+        require(re.match(r"In build\b", status), "enter In build before dispatch")
+        require(count or all(u["role"] == "hive-ticket-owner" for u in units), "review exemption is for swarm owners only")
+    if not count:
+        require(addition is None, "non-risky swarm plan needs no review record")
+        return
+    recorded, results = review_history(lines, addition)
+    require(recorded == revision, "missing or stale plan review; return to Plan and record the current results")
+    covered = [repo for group in results for repo in group.split(",")]
+    require(len(results) == count and sorted(covered) == sorted(repos),
+            f"need {count} review assignment(s) covering each repository exactly once")
+
+
+def cmd_review_record(lines, args):
+    require(args.revision == review_context(lines, args.plan)[0], "plan changed during review; reconcile in Plan")
+    entry = dict(revision=args.revision, results=args.result, reuse=args.reuse, resolution=args.resolution)
+    check_review(lines, args.plan, addition=json.dumps(entry, sort_keys=True))
+    return lines, "plan review recorded"
+
+
 def cmd_status_set(lines, args):
     require(args.value in STATUS_VALUES, f"status must be one of: {', '.join(STATUS_VALUES)}")
     if args.value in START_VALUES:
         refusals = start_refusals(lines)
         require(not refusals, f"the plan stays as it was, since it is not ready for `{args.value}`:\n" + "\n".join(refusals))
+        check_review(lines, args.plan)
     for i, line in enumerate(lines):
         if LEVEL2.match(line):
             break
@@ -1013,6 +1126,7 @@ def cmd_execution(args):
                 require(isinstance(unit, dict) and unit.get("state") == "assigned", "init units must be assigned")
                 require(not unit.get("history") and unit.get("verifier") is None, "init cannot invent assignment history or verdict")
             validate_execution(data, plan, record)
+            check_review(read(plan), plan, data["units"])
             # Link first: a crash can leave a missing pointer target, never an orphaned authoritative record.
             link_execution(plan, record)
         else:
@@ -1028,6 +1142,10 @@ def cmd_execution(args):
             data["generation"] += 1
             data["plan_revision"] = operation_revision
             validate_execution(data, plan, record)
+            previous = {u["id"]: u for u in old["units"]}
+            if any(u["assignment_id"] != previous[u["id"]]["assignment_id"] or
+                   (u["state"] == "running" and previous[u["id"]]["state"] != "running") for u in data["units"]):
+                check_review(read(plan), plan, data["units"])
         require(plan_revision(plan) == operation_revision, "plan revision changed during operation; read and reconcile before retrying")
         atomic_record(record, data)
     print(f"execution {args.operation} · generation {data['generation']}")
@@ -1044,6 +1162,12 @@ def build_parser():
     held = sub.add_parser("blocked-by", help="list affected task IDs without evaluating authorization")
     held.add_argument("tasks", type=task_id, nargs="+")
     held.add_argument("--full", action="store_true")
+    sub.add_parser("review-id", help="print the plan revision before review")
+    review = sub.add_parser("review-record", help="record completed reviews of that revision")
+    review.add_argument("revision")
+    review.add_argument("--result", action="append", default=[], help="repo[,repo]=unique-return-ref")
+    review.add_argument("--reuse", action="append", default=[], help="repo[,repo]=unaffected|as-proposed|answers")
+    review.add_argument("--resolution", required=True, help="clean or resolved:reference")
     status = sub.add_parser("status-set")
     status.add_argument("value", type=single_line)
     cp = sub.add_parser("checkpoint")
@@ -1088,10 +1212,14 @@ def main(argv):
         if args.command == "execution":
             cmd_execution(args)
             return 0
-        handler = {"done": cmd_done, "checkpoint": cmd_checkpoint, "status-set": cmd_status_set}[args.command]
-        result = handler(lines, args)
+        if args.command == "review-id":
+            print(review_context(lines, path)[0])
+            return 0
+        handler = {"review-record": cmd_review_record, "done": cmd_done, "checkpoint": cmd_checkpoint, "status-set": cmd_status_set}[args.command]
+        result = handler(list(lines), args)
         if result is not None:
             new_lines, message = result
+            require(read(path) == lines, "plan changed during update; read it again")
             write(path, new_lines)
             print(message)  # only once the plan holds the change
     except (Failure, OSError, UnicodeError, ValueError, TypeError, KeyError) as error:
