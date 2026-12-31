@@ -538,6 +538,27 @@ class TasksScriptTest(unittest.TestCase):
             plan.write_text(self.text(plan).replace("alpha", "other"))
             self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 2)
 
+    def test_review_excludes_receipts_but_never_new_tasks_or_business_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rule = "rule: CSV · screen none · assumption · found by plan"
+            plan = self.folder(tmp, self.plan() + "\n## Business rules\n\n" + rule + "\n")
+            self.record_review(plan)
+            reviewed = self.text(plan)
+            for heading in ("## Checkpoint", "## Review status and progress"):
+                with self.subTest(heading=heading):
+                    text = reviewed if heading in reviewed else reviewed + "\n" + heading + "\n"
+                    plan.write_text(text.replace(heading, heading + "\n### T5 — new\n- [ ] extra\n**Risk:** contract"))
+                    before = plan.read_bytes()
+                    for status in self.STARTS:
+                        result = self.run_tasks(plan, "status-set", status)
+                        self.assertEqual(result.returncode, 2, result.stdout)
+                        self.assertEqual(before, plan.read_bytes())
+            plan.write_text(reviewed + "ticket section: ABC-123 · Rules\nticket write: 2026-12-31 · Build · ABC-123\n")
+            result = self.run_tasks(plan, "status-set", "In build")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plan.write_text(self.text(plan).replace("rule: CSV", "rule: PDF"))
+            self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 2)
+
     def test_review_keeps_request_selections_and_ignores_progress_ticks(self):
         with tempfile.TemporaryDirectory() as tmp:
             text = self.plan(prerequisites="- [ ] test account\n")

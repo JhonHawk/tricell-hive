@@ -45,9 +45,17 @@ type reviewReturn struct {
 }
 
 func (s *auditSession) noteReviewReturn(line int, text string) {
-	if !strings.HasPrefix(strings.TrimSpace(text), "<task-notification>") {
-		return
+	for strings.HasPrefix(strings.TrimSpace(text), "<task-notification>") {
+		notification, rest, closed := strings.Cut(text, "</task-notification>")
+		s.recordReviewNotification(line, notification, closed && strings.Count(notification, "<task-notification>") == 1)
+		if !closed {
+			return
+		}
+		text = rest
 	}
+}
+
+func (s *auditSession) recordReviewNotification(line int, text string, complete bool) {
 	id := notificationToolUse.FindStringSubmatch(text)
 	if id == nil {
 		return
@@ -62,7 +70,7 @@ func (s *auditSession) noteReviewReturn(line int, text string) {
 	status, _, _ := strings.Cut(rest, "</status>")
 	_, rest, _ = strings.Cut(text, "<result>")
 	result, _, closed := strings.Cut(rest, "</result>")
-	if status == "completed" && (!closed || strings.TrimSpace(result) == "") {
+	if !complete || status == "completed" && (!closed || strings.TrimSpace(result) == "") {
 		status = ""
 	}
 	s.childReturns[id[1]] = reviewReturn{line, status}
@@ -88,6 +96,7 @@ func writesPlan(e traceEvent) bool {
 		paths = shellWrites(e.Command)
 	}
 	for _, path := range paths {
+		path = strings.Trim(path, "'\"")
 		if strings.HasSuffix(path, ".plan.md") && strings.Contains("/"+filepath.Clean(path), "/_support/") {
 			return true
 		}
@@ -188,7 +197,7 @@ func planReferences(text, path string) (named, other bool) {
 	return named, false
 }
 
-func handoffArguments(s auditSession, i int) string {
+func planArguments(s auditSession, i int) string {
 	e := s.Trace.Events[i]
 	if e.Kind != "skill_invocation" {
 		var commands []string
@@ -213,15 +222,22 @@ func planReviewAt(s auditSession, start, save, handoff int, ambiguous bool) (str
 	text := writtenText(file)
 	header, _, _ := strings.Cut(text, "\n## ")
 	required := planReviewCount(text)
-	if required == 0 {
-		return "not_observed", ""
-	}
 	receipt, ok := resultOf2(events, save)
 	if start < 0 || start >= save || ambiguous || s.Host != "claude" || file.Tool != "Write" || !ok || file.Success == nil || !draftPlan.MatchString(header) {
 		return "review", "check the plan's origin and review history"
 	}
-	if _, other := planReferences(handoffArguments(s, handoff), file.Path); other {
+	target := planArguments(s, handoff)
+	if _, other := planReferences(target, file.Path); other {
 		return "review", "handoff names a different or ambiguous plan"
+	}
+	tickets := ticketIDPattern.FindAllString(planArguments(s, start)+" "+file.Path, -1)
+	for _, ticket := range ticketIDPattern.FindAllString(target, -1) {
+		if len(tickets) > 0 && !slices.Contains(tickets, ticket) {
+			return "review", "handoff names another ticket"
+		}
+	}
+	if required == 0 {
+		return "not_observed", ""
 	}
 	duringPlan := func(line int) bool { return line >= events[start].Line && line < s.Trace.Events[handoff].Line }
 	if slices.ContainsFunc(s.compactions, duringPlan) || slices.ContainsFunc(s.Trace.MalformedLines, duringPlan) {

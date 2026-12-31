@@ -45,6 +45,7 @@ lines up to the next `##` or `###` heading.
   `##` heading. The value stays in English whatever the session language. Exit 2 when the row
   or the value is invalid. `Ready for flow-build` and `In build` also exit 2, naming every line
   at fault and what to write, and leave the plan as it was, when:
+  - review evidence is missing or out of date (return to Plan after fixing other refusals);
   - a scope of `## Effects` lacks `answer: approved`, `refused` or `delegated`, or an approved one
     lacks `growth: extend` or `growth: stop`, or `held:` when it has warnings;
   - a scope is approved or delegated, or a task's `**Execution:**` names flow-deploy, and
@@ -387,16 +388,20 @@ REVIEW_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,199}")
 
 def review_context(lines, plan):
     kept, scopes, statuses = [], [], []
-    header, skip, section_progress, task = True, False, False, False
+    header, skip, section_progress, task, business = True, False, False, False, False
     for line in lines:
         if LEVEL2.match(line):
             header = False
             skip = CHECKPOINT.match(line) or REVIEW_PROGRESS.match(line)
+            business = line.strip() == "## Business rules"
             task = False
             section_progress = ROUTE_HEADING.match(line) or PREREQUISITES_HEADING.match(line) or line.strip() == "## Delivery units"
         elif HEADING.match(line):
             task = bool(TASK_HEADING.match(line))
         if skip:
+            require(not task, "move tasks out of checkpoint and review progress before review")
+            continue
+        if business and re.fullmatch(r"ticket (?:section:\s+[^·]+?\s+·\s+\S.*|write:\s+\d{4}-\d{2}-\d{2}\s+·\s+[^·]+?\s+·\s+\S+)", line.strip()):
             continue
         if header:
             scope = re.fullmatch(r"\|\s*Review scope\s*\|\s*(standard|swarm):\s*([^|]+)\|", line)

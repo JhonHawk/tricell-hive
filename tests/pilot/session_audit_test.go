@@ -1837,7 +1837,20 @@ wait`)},
 	const otherPath = "/work/project/_support/workspace/a/other.plan.md"
 	taskLaunch := strings.Replace(started, `"Agent"`, `"Task"`, 1)
 	scopeEdit := idleLines(idleLaunch("Edit", `{"file_path":"/work/project/_support/workspace/a/work.plan.md","old_string":"standard: project","new_string":"standard: project,other"}`, "edit"), idleResult("edit", "ok"))
+	exemptSave := strings.ReplaceAll(strings.Replace(strings.Replace(save, "standard:", "swarm:", 1), "### T1", `### T1 — Change\n**Risk:** none`, 1), savedPath, otherPath)
+	quotedWrite := idleLines(idleLaunch("Bash", `{"command":"printf changed > \"/work/project/_support/workspace/a/work.plan.md\""}`, "sh"), idleResult("sh", "ok"))
+	joined := idleNotificationText("child") + "\n" + idleNotificationText("r")
+	joined = strings.TrimSuffix(joined, "</task-notification>") + "<result>Done</result></task-notification>"
+	secondReturn := strings.Replace(idleAttachment("r"), strconv.Quote(idleNotificationText("r")), strconv.Quote(joined), 1) + "\n"
+	unrelatedReturn := strings.Replace(strings.Replace(secondReturn, ">r<", ">other<", 1), ">child<", ">r<", 1)
 	for _, tc := range []struct{ name, trace, want string }{
+		{"second notification", plan + save + started + secondReturn + handoff, "pass"},
+		{"unterminated first notification", plan + save + started + strings.Replace(unrelatedReturn, "</task-notification>", "", 1) + handoff, "review"},
+		{"unrelated result", plan + save + started + unrelatedReturn + handoff, "review"},
+		{"other exempt plan", plan + save + exemptSave + idleText("next", "/flow-build "+savedPath), "review"},
+		{"handoff another ticket", reviewed + strings.Replace(handoff, "ABC-123", "DEF-456", 1), "review"},
+		{"handoff another ticket without review", plan + save + strings.Replace(handoff, "ABC-123", "DEF-456", 1), "review"},
+		{"quoted shell write", reviewed + quotedWrite + handoff, "review"},
 		{"task receipt only", plan + save + taskLaunch + handoff, "fail"},
 		{"task flag only", plan + save + strings.Replace(taskLaunch, "Async agent launched", "Started", 1) + handoff, "fail"},
 		{"task receipt no flag", plan + save + strings.Replace(taskLaunch, `,"run_in_background":true`, "", 1) + handoff, "fail"},
