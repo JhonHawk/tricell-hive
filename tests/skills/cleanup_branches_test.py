@@ -1458,6 +1458,38 @@ Path(".DS_Store").write_text("generated")
         for repo in (self.main_repo, self.origin):
             self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
 
+    def test_copy_changed_during_final_inventory_keeps_the_original(self):
+        mod = load_module()
+        scan = os.scandir
+        for kind in ("private", "main"):
+            with self.subTest(kind=kind), unittest.mock.patch.dict(os.environ, self.env):
+                branch = f"feat/latest-{kind}"
+                wt, head = self.merged_worktree(branch, f"wt-{kind}")
+                original = wt / ".env"
+                original.write_text("fixture")
+                backup = self.main_repo / "_support/secrets/feat-latest-private-.env"
+                if kind == "main":
+                    backup = self.main_repo / ".env"
+                    backup.write_text("fixture")
+                proof = self.record_output(wt, 'Path("out.pyc").touch()', "--root", "out.pyc")
+                identity = wt.stat()
+
+                def change_copy(folder):
+                    if isinstance(folder, int) and os.path.samestat(identity, os.fstat(folder)) and not wt.exists():
+                        self.assertTrue(backup.is_file())
+                        backup.write_text("changed")
+                    return scan(folder)
+
+                plan = mod.plan_cleanup(str(self.main_repo), merged_prs={branch: head},
+                                        output_proofs={branch: proof["proof"]})
+                with unittest.mock.patch.object(os, "scandir", change_copy):
+                    result = mod.apply_cleanup(str(self.main_repo), plan)
+                self.assertEqual(backup.read_text(), "changed")
+                self.assertFalse(result["ok"], result)
+                self.assertEqual(original.read_text(), "fixture")
+                for repo in (self.main_repo, self.origin):
+                    self.assertEqual(self.git(repo, "rev-parse", f"refs/heads/{branch}"), head)
+
     def test_apply_preserves_a_file_created_during_the_process_recheck(self):
         branch = "feat/late"
         wt, head = self.merged_worktree(branch, "wt-late")

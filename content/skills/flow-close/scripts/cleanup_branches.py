@@ -1227,14 +1227,6 @@ def final_worktree_blocker(main, path, binding, oid, observed, details):
         if reference:
             details["causes"] = {reference: 1}
             return "protected_ignored_material"
-    missing = [rel for rel, state in observed.main_copies.items() if not matches_main_checkout(main, rel, state)]
-    if missing:
-        details["exceptions"] = sorted(missing)
-        details["causes"] = {"inventory_changed": len(missing)}
-        return "protected_ignored_material"
-    blocker = preserve_copies(main, path, targets, verify_only=True)[0]
-    if blocker:
-        return blocker
     for rel, parent, name, info in worktree_entries(path):
         same = observed.entries.pop(rel, None) == file_identity(info)
         if rel in observed.index[1] and main_links(main, rel, paired_link=rel in observed.links):
@@ -1255,7 +1247,12 @@ def final_worktree_blocker(main, path, binding, oid, observed, details):
         if not observed.entries and set(changed) <= ignored_paths(path):
             return "protected_ignored_material"
         return "worktree_ownership_changed"
-    return None
+    missing = [rel for rel, state in observed.main_copies.items() if not matches_main_checkout(main, rel, state)]
+    if missing:
+        details["exceptions"] = sorted(missing)
+        details["causes"] = {"inventory_changed": len(missing)}
+        return "protected_ignored_material"
+    return preserve_copies(main, path, targets, verify_only=True)[0]
 
 
 def removal_blocker(main, wt, oid, observed):
