@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ type auditSession struct {
 	Model           string
 	ModelConfigured bool
 	Subagent        bool
+	commentary      map[int]bool
 	// Sidechain: a Claude Code child transcript, which holds only sidechain
 	// messages. Only the newer criteria skip it; the older ones keep judging it.
 	Sidechain bool
@@ -398,6 +400,7 @@ func (b *codexBuilder) add(e traceEvent) {
 
 func loadCodexSession(data []byte) (auditSession, error) {
 	b := &codexBuilder{}
+	b.s.commentary = map[int]bool{}
 	b.s.Prompts = map[int]string{}
 	b.s.Trace = traceReport{Model: "not_observed", ModelAtInit: "not_observed"}
 	var tr timeRange
@@ -481,6 +484,9 @@ func (b *codexBuilder) codexItem(line int, p map[string]any) {
 		}
 		if str(p["role"]) != "assistant" {
 			return
+		}
+		if str(p["phase"]) == "commentary" {
+			b.s.commentary[line] = true
 		}
 		if t := b.children.turn; t != nil && str(p["phase"]) == "final_answer" && strings.TrimSpace(strings.Join(parts, "")) != "" {
 			t.final = true
@@ -2294,8 +2300,113 @@ func skillNamedAsReason(s auditSession) criterionAssessment {
 	return c
 }
 
+var (
+	pendingCleanupHeading = regexp.MustCompile(`(?i)^(?:limpieza (?:git )?(?:pendiente|parcial|bloqueada)|pending (?:git )?cleanup|(?:partial|blocked) (?:git )?cleanup|(?:git )?cleanup (?:pending|blocked))\b`)
+	worktreeMention       = regexp.MustCompile(`(?i)\bworktrees?\b`)
+	requestedRetention    = regexp.MustCompile(`(?i)\b(?:a petici[oó]n|por (?:tu |su )?(?:solicitud|decisi[oó]n)|como (?:pediste|solicitaste)|at (?:your|the user['’]s) request|by request|as requested)\b`)
+)
+
+func pendingWorktreeLines(text string) []string {
+	if !isCloseReport(text) {
+		return nil
+	}
+	var lines []string
+	title, rest, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	pending := strings.Contains(strings.ToLower(title), "limpieza parcial") || strings.Contains(strings.ToLower(title), "partial cleanup")
+	for line := range strings.SplitSeq(rest, "\n") {
+		line = strings.TrimSpace(line)
+		if pendingCleanupHeading.MatchString(strings.TrimLeft(line, "#* ")) {
+			pending = true
+		} else if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "**▶") || line == "---" {
+			pending = false
+		}
+		if pending && worktreeMention.MatchString(line) && !requestedRetention.MatchString(line) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+type auditWorktree struct {
+	Repository, Branch, Path string
+}
+
+func worktreeCleanupPending(s auditSession) criterionAssessment {
+	c := criterionAssessment{Criterion: "worktree_cleanup_pending", Status: "not_observed", Evidence: []string{}}
+	if child(s) {
+		return c
+	}
+	checks := map[string]bool{}
+	present := map[auditWorktree]int{}
+	reported := map[auditWorktree]bool{}
+	for i, e := range s.Trace.Events {
+		switch e.Kind {
+		case "text":
+			if e.Role != "assistant" || s.commentary[e.Line] {
+				continue
+			}
+			lines := pendingWorktreeLines(e.Text)
+			if len(lines) == 0 {
+				continue
+			}
+			c.Status = "review"
+			c.Evidence = append(c.Evidence, fmt.Sprintf("stdout.jsonl:%d pending worktree at close", e.Line))
+			for _, line := range lines {
+				fields := strings.Fields(line)
+				var matches []auditWorktree
+				for tree, turn := range present {
+					if turn == s.Turn[i] && (slices.Contains(fields, tree.Path) || strings.Contains(line, "`"+tree.Path+"`")) {
+						matches = append(matches, tree)
+					}
+				}
+				if len(matches) == 1 {
+					reported[matches[0]] = true
+				}
+			}
+		case "shell":
+			if e.ID == "" || !strings.Contains(e.Command, "cleanup_branches.py") {
+				continue
+			}
+			parts := shellSegments(expandHelperVariables(e.Command), 0)
+			checks[e.ID] = len(parts) == 1 && helperInvocation(parts[0]) && slices.Contains(parts[0], "--verify")
+		case "tool_result":
+			if !checks[e.ID] || e.Success == nil || !*e.Success {
+				continue
+			}
+			delete(checks, e.ID)
+			var receipt struct {
+				OK      bool
+				Hygiene struct {
+					Resources []struct {
+						auditWorktree
+						Kind, Status string
+						Absent       bool `json:"absence_seen"`
+					}
+				}
+			}
+			if json.Unmarshal([]byte(e.Text), &receipt) != nil || !receipt.OK {
+				continue
+			}
+			for _, row := range receipt.Hygiene.Resources {
+				if row.Kind != "worktree" || len(row.Repository) != 64 || row.Branch == "" || !filepath.IsAbs(row.Path) {
+					continue
+				}
+				tree := row.auditWorktree
+				delete(present, tree)
+				if row.Status == "present" || row.Status == "unverified" {
+					present[tree] = s.Turn[i]
+				} else if row.Status == "absent" && row.Absent && reported[tree] {
+					c.Evidence = append(c.Evidence, fmt.Sprintf("stdout.jsonl:%d later absence of a matching worktree", e.Line))
+					delete(reported, tree)
+				}
+			}
+		}
+	}
+	return c
+}
+
 func auditCriteria(s auditSession, base string) []criterionAssessment {
-	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s), localFactsBeforeAction(s),
+	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), worktreeCleanupPending(s), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s), localFactsBeforeAction(s),
 		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), visibleBrowserOutsideUserWindow(s), checksInVisibleBrowser(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), routeScopeLine(s))
 }
 

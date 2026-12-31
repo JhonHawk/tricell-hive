@@ -664,6 +664,193 @@ class GitStateTest(unittest.TestCase):
         msg = r.git(r.work, "log", "-1", "--format=%B")
         self.assertIn("Unreviewed: minor lint adjustment", msg)
 
+    def test_timeout_after_head_advanced_does_not_reset_another_staged_edit(self):
+        r = self.r
+        old = r.git(r.work, "rev-parse", "HEAD")
+        hook = r.work / ".git/hooks/post-commit"
+        hook.write_text("#!/bin/sh\nset -e\nunset GIT_INDEX_FILE\necho later > fresh.txt\n"
+                        "git add fresh.txt\nsleep 15\n")
+        hook.chmod(0o755)
+        (r.work / "fresh.txt").write_text("initial")
+        code, data, _, _ = run(r.work, "commit", "--timeout", "2", "-m", "new file", "--", "fresh.txt", env=r.env)
+        self.assertEqual(code, 1, data)
+        self.assertEqual(r.git(r.work, "rev-parse", "HEAD^"), old)
+        self.assertEqual(r.git(r.work, "show", "HEAD:fresh.txt"), "initial")
+        self.assertEqual(r.git(r.work, "show", ":fresh.txt"), "later")
+        self.assertEqual(data["sha"], r.git(r.work, "rev-parse", "HEAD"))
+        self.assertEqual(data["commit_state"], "committed")
+        self.assertIn("do not retry", data["error"])
+
+    def linked_commit(self):
+        for tool in ("lsof", "docker"):
+            stub = self.bin / tool
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+        wt = self.bin.parent / "isolated"
+        self.r.git(self.r.work, "worktree", "add", "-qb", "isolated", str(wt))
+        return wt, dict(self.r.env, WORK=str(wt), REAL_GIT=GIT, MARKER=str(self.bin / "changed"),
+                        PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
+
+    def test_supervised_commit_and_scan_select_only_literal_files(self):
+        wt, env = self.linked_commit()
+        candidate, sibling = "demo[1].txt", "demo1.txt"
+        (wt / sibling).write_text("staged")
+        self.r.git(wt, "add", sibling)
+        (wt / sibling).write_text("later")
+        (wt / candidate).write_text("target")
+        code, data, _, err = run(wt, "commit", "--output-root", "build", "-m", "one file",
+                                 "--", candidate, env=env)
+        self.assertEqual(code, 0, (data, err))
+        self.assertEqual(self.r.git(wt, "diff-tree", "-r", "--no-commit-id", "--name-only", "HEAD"), candidate)
+        self.assertEqual(self.r.git(wt, "show", ":" + sibling), "staged")
+        self.assertEqual((wt / sibling).read_text(), "later")
+        self.assertIsNotNone(data["output"]["proof"])
+
+    def test_deleted_directory_cannot_select_its_descendants_for_commit(self):
+        r = self.r
+        directory = r.work / "former"
+        directory.mkdir()
+        (directory / "file").touch()
+        r.git(r.work, "add", "former/file")
+        r.git(r.work, "commit", "-q", "-m", "nested file")
+        r.git(r.work, "rm", "-qr", "former")
+        old = r.git(r.work, "rev-parse", "HEAD")
+        code, _, _, _ = run(r.work, "commit", "-m", "directory", "--", "former", env=r.env)
+        self.assertEqual(code, 2)
+        self.assertEqual(r.git(r.work, "rev-parse", "HEAD"), old)
+        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only"), "former/file")
+
+    def test_missing_directory_does_not_discard_a_staged_new_descendant(self):
+        wt, env = self.linked_commit()
+        directory = wt / "former"
+        directory.mkdir()
+        (directory / "file").write_text("staged")
+        self.r.git(wt, "add", "--", "former/file")
+        (directory / "file").unlink()
+        directory.rmdir()
+        (wt / "base.txt").write_text("authorized")
+        old = self.r.git(wt, "rev-parse", "HEAD")
+        code, _, _, _ = run(wt, "commit", "--output-root", "build", "-m", "files",
+                            "--", "former", "base.txt", env=env)
+        self.assertEqual(self.r.git(wt, "rev-parse", "HEAD"), old)
+        self.assertEqual(self.r.git(wt, "show", ":former/file"), "staged")
+        self.assertEqual(code, 2)
+
+    def test_intent_rollback_cannot_unstage_a_concurrent_add(self):
+        wt, env = self.linked_commit()
+        (wt / "fresh.txt").write_text("new")
+        wrapper = self.bin / "git"
+        wrapper.unlink()
+        wrapper.write_text(
+            '#!/bin/sh\nset -e\n'
+            'case " $* " in *" reset -q "*)\n'
+            '  (unset GIT_INDEX_FILE; "$REAL_GIT" -C "$WORK" add fresh.txt && touch "$MARKER") ;;\n'
+            'esac\nexec "$REAL_GIT" "$@"\n')
+        wrapper.chmod(0o755)
+        code, data, _, _ = run(wt, "commit", "--output-root", "build", "--previous-output", "0" * 64,
+                               "-m", "refused", "--", "fresh.txt", env=env)
+        self.assertEqual(code, 1, data)
+        self.assertIs(data["output"]["started"], False)
+        self.assertTrue(Path(env["MARKER"]).exists())
+        self.assertEqual(self.r.git(wt, "diff", "--cached", "--name-only"), "fresh.txt")
+        self.assertEqual(self.r.git(wt, "show", ":fresh.txt"), "new")
+
+    def test_supervisor_does_not_credit_a_competing_commit_on_the_same_path(self):
+        wt, env = self.linked_commit()
+        (wt / "base.txt").write_text("changed")
+        (self.bin / "lsof").write_text(
+            '#!/bin/sh\nset -e\n'
+            'if [ ! -f "$MARKER" ]; then\n'
+            '  "$REAL_GIT" -C "$WORK" commit -q --only -m competing -- base.txt\n'
+            '  touch "$MARKER"\nfi\n')
+        code, data, _, _ = run(wt, "commit", "--output-root", "build", "-m", "original", "--", "base.txt", env=env)
+        self.assertEqual(code, 1, data)
+        self.assertTrue(Path(env["MARKER"]).exists())
+        self.assertEqual(self.r.git(wt, "log", "-1", "--format=%s"), "competing")
+        self.assertIsNone(data["output"]["proof"])
+        self.assertEqual(data["commit_state"], "unknown")
+        self.assertIn("do not retry", data["error"])
+
+    def test_supervised_commit_requires_every_expected_change(self):
+        wt, env = self.linked_commit()
+        (wt / "added.txt").write_text("new")
+        (wt / "base.txt").write_text("changed")
+        hook = self.r.work / ".git/hooks/pre-commit"
+        hook.write_text('#!/bin/sh\ngit restore --staged -- base.txt\n')
+        hook.chmod(0o755)
+        code, data, _, _ = run(wt, "commit", "--output-root", "build", "-m", "both",
+                               "--", "base.txt", "added.txt", env=env)
+        self.assertEqual(self.r.git(wt, "diff-tree", "-r", "--no-commit-id", "--name-only", "HEAD"), "added.txt")
+        self.assertEqual(code, 1, data)
+        self.assertEqual(data["commit_state"], "unknown")
+        self.assertIsNone(data["output"]["proof"])
+
+    def test_supervisor_does_not_attribute_a_replacement_on_the_same_parent(self):
+        wt, env = self.linked_commit()
+        (wt / "base.txt").write_text("requested")
+        hook = self.r.work / ".git/hooks/post-commit"
+        hook.write_text('#!/bin/sh\nset -e\nif [ -f "$MARKER" ]; then exit 0; fi\ntouch "$MARKER"\n'
+                        "unset GIT_INDEX_FILE\necho later > base.txt\n"
+                        "git commit --amend -q --only -m replacement -- base.txt\n")
+        hook.chmod(0o755)
+        code, data, _, _ = run(wt, "commit", "--output-root", "build", "-m", "mine", "--", "base.txt", env=env)
+        self.assertEqual(self.r.git(wt, "log", "-1", "--format=%s"), "replacement")
+        self.assertEqual(code, 1, data)
+        self.assertEqual(data["commit_state"], "unknown")
+        self.assertIsNone(data["output"]["proof"])
+
+    def test_supervised_refusal_keeps_the_staged_inventory_private_and_bounded(self):
+        wt, env = self.linked_commit()
+        names = [f"other-work-{i:04d}-a-file-with-a-detailed-name.txt" for i in range(200)]
+        for name in names:
+            (wt / name).touch()
+        self.r.git(wt, "add", "--", *names)
+        (wt / "base.txt").write_text("new")
+        args = ("commit", "--output-root", "build", "--previous-output", "0" * 64, "-m", "fixture")
+        code, data, _, err = run(wt, *args, "--", "base.txt", env=env)
+        self.assertEqual(code, 1, err)
+        self.assertLessEqual(len(json.dumps(data).encode()) + len(err.encode()), 8000)
+        self.assertNotIn(names[0], json.dumps(data))
+        self.assertEqual(data["preserved_staged_omitted"], len(names))
+        code, full, _, _ = run(wt, *args, "--full", "--", "base.txt", env=env)
+        self.assertEqual(code, 1)
+        self.assertEqual(full["preserved_staged"], names)
+
+    def test_uncertain_intent_check_preserves_a_later_staged_empty_file(self):
+        r = self.r
+        (r.work / "empty.txt").touch()
+        wrapper = self.bin / "git"
+        wrapper.unlink()
+        wrapper.write_text(
+            "#!/bin/sh\nset -e\n"
+            'case " $* " in\n'
+            '  *" commit --only "*) "$REAL_GIT" -C "$WORK" add empty.txt; touch "$MARKER"; exit 1 ;;\n'
+            '  *" --ita-invisible-in-index "*) if [ -f "$MARKER" ]; then sleep 10; fi ;;\n'
+            'esac\nexec "$REAL_GIT" "$@"\n')
+        wrapper.chmod(0o755)
+        env = dict(r.env, WORK=str(r.work), REAL_GIT=GIT, MARKER=str(self.bin / "failed"))
+        code, data, _, _ = run(r.work, "commit", "--timeout", "1", "-m", "empty", "--", "empty.txt", env=env,
+                               path=str(self.bin) + os.pathsep + os.environ["PATH"])
+        self.assertEqual(code, 1, data)
+        self.assertEqual(data["commit_state"], "unchanged")
+        self.assertEqual(r.git(r.work, "diff", "--cached", "--name-only"), "empty.txt")
+
+    def test_output_supervision_requires_a_linked_tree_and_valid_previous_proof(self):
+        r = self.r
+        wt, env = self.linked_commit()
+        for tree, options, reason in ((r.work, [], "worktree_unverified"),
+                                      (wt, ["--previous-output", "0" * 64], "proof_unverified")):
+            with self.subTest(reason=reason):
+                (tree / "candidate").write_text("file")
+                old = r.git(tree, "rev-parse", "HEAD")
+                code, data, _, _ = run(tree, "commit", "--output-root", "build", *options,
+                                        "-m", "unverified", "--", "candidate", env=env)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(r.git(tree, "rev-parse", "HEAD"), old)
+                self.assertEqual(r.git(tree, "status", "--porcelain"), "?? candidate")
+                self.assertEqual(data["output"]["reason"], reason)
+                self.assertIs(data["output"]["started"], False)
+
     def test_commit_makes_the_first_commit_of_a_new_repository(self):
         r = self.r
         fresh = Path(self.tmpdir.name) / "fresh"
