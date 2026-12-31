@@ -1687,6 +1687,21 @@ Path("node_modules/touched").write_text("first")
         self.assertEqual(row["causes"], {"missing_claim": 1})
         self.assertNotIn("review_digest", row)
 
+    def test_output_missing_during_a_different_production_stays_blocked(self):
+        branch = "feat/missing"
+        wt, head = self.merged_worktree(branch, "wt-missing")
+        first = self.record_output(wt, 'Path("old.pyc").touch()', "--root", "old.pyc")
+        second = self.record_output(wt, 'Path("old.pyc").unlink(); Path("new.pyc").touch()',
+                                    "--root", "new.pyc", "--previous", first["proof"])
+        code, plan = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={second['proof']}")
+        self.assertEqual(code, 0, plan)
+        self.assertEqual(plan["worktrees"][0].get("causes"), {"missing_claim": 1})
+        self.assertEqual(second["blocked"], 1)
+        (wt / "old.pyc").touch()
+        third = self.record_output(wt, 'Path("old.pyc").touch()', "--root", "old.pyc", "--previous", second["proof"])
+        self.assertEqual(third["blocked"], 1)
+        self.assertEqual(third["files"], 1)
+
     def test_new_link_cannot_claim_a_replaced_link_or_promote_a_legacy_record(self):
         branch = "feat/links"
         wt, head = self.merged_worktree(branch, "wt-link-record")
@@ -1925,7 +1940,8 @@ raise SystemExit(7)
         shared = self.main_repo / "node_modules/alias"
         intermediate = self.tmp / "redirect"
         intermediate.symlink_to(wt / "node_modules")
-        for target in (wt / "node_modules/package", intermediate / "package", "alias"):
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
+        for target in (wt / "node_modules/package", intermediate / "package", admin / "HEAD", "alias"):
             with self.subTest(target=target):
                 shared.unlink()
                 shared.symlink_to(target)
@@ -1950,7 +1966,9 @@ raise SystemExit(7)
         shared = self.main_repo / "consumer"
         via = self.tmp / "redirect"
         via.symlink_to(wt)
+        admin = pathlib.Path(self.git(wt, "rev-parse", "--absolute-git-dir"))
         for target, cause in ((wt / "out.pyc", "incoming_reference"), (via / "out.pyc", "incoming_reference"),
+                              (admin / "HEAD", "incoming_reference"),
                               ("consumer", "reference_unverified")):
             with self.subTest(target=target):
                 shared.symlink_to(target)
@@ -1960,6 +1978,38 @@ raise SystemExit(7)
                 self.assertEqual(result["worktrees"][0]["causes"], {cause: 1})
                 self.assertEqual(self.git(self.origin, "rev-parse", f"refs/heads/{branch}"), head)
                 shared.unlink()
+
+    def test_regular_file_in_main_cannot_be_a_parent_link(self):
+        branch = "feat/regular"
+        wt, head = self.merged_worktree(branch, "wt-regular")
+        main = self.main_repo / "node_modules"
+        main.write_text("independent")
+        proof = self.record_output(wt, 'Path("node_modules").mkdir(); Path("node_modules/out").touch()',
+                                   "--root", "node_modules")["proof"]
+        code, result = self.cleanup("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof}",
+                                    "--destination", self.destination(), "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertFalse(wt.exists(), result)
+        self.assertEqual(main.read_text(), "independent")
+
+    def test_incoming_link_after_approval_replaces_the_old_cause(self):
+        branch = "feat/late-consumer"
+        wt, head = self.merged_worktree(branch, "wt-late-consumer")
+        output = wt / "output.pyc"
+        output.touch()
+        _, apply = self.inventory_preview(branch, head)
+        shared = self.main_repo / "consumer"
+        self.env.update(OUTPUT=str(output), CONSUMER=str(shared), MARKER=str(self.tmp / "checked"))
+        (self.fixture_bin / "lsof").write_text(
+            '#!/bin/sh\n'
+            'if [ -f "$MARKER" ]; then ln -sf "$OUTPUT" "$CONSUMER"; else touch "$MARKER"; fi\n'
+            'exit 0\n')
+        code, result = self.cleanup(*apply)
+        self.assertEqual(code, 1, result)
+        self.assertTrue(shared.is_file())
+        self.assertEqual(self.resources(result)["worktree"]["causes"], {"unattributed": 1, "incoming_reference": 1})
+        self.assertNotIn("reviewed", result["worktrees"][0])
+        self.assertIn("check incoming links", "\n".join(load_module().summarize(result)))
 
     def test_changed_outputs_explain_the_blocker_without_listing_private_names(self):
         branch = "feat/diagnostics"
@@ -2256,7 +2306,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.check_change_at_isolation(change)
 
     def test_isolated_outputs_recheck_main_components_and_report_new_blockers(self):
-        for change in ("parent-review", "parent-proof", "replaced", "missing-proof"):
+        for change in ("parent-review", "parent-proof", "replaced", "missing-proof", "late-review", "late-proof",
+                       "scan-review", "scan-proof", "scan-rescue", "rescue-link"):
             with self.subTest(change=change):
                 self.check_change_at_isolation(change)
 
@@ -2265,17 +2316,24 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         wt, head = self.merged_worktree(branch, "wt-" + change)
         target = self.tmp / ("shared-" + change)
         target.write_text("protected")
-        automatic = change in ("proven", "parent-proof", "replaced", "missing-proof")
+        automatic = change in ("proven", "parent-proof", "replaced", "missing-proof", "late-proof", "scan-proof",
+                               "scan-rescue", "rescue-link")
         if not automatic:
             link = wt / ("node_modules/link" if change == "parent-review" else "link.pyc")
             link.parent.mkdir(exist_ok=True)
             link.symlink_to(target)
+        if change.startswith("late-"):
+            (self.main_repo / "node_modules").mkdir(exist_ok=True)
+            (self.main_repo / "node_modules/late").symlink_to("../app.txt")
         proof = self.record_output(wt, """
 Path("out.pyc").touch()
 Path("node_modules").mkdir(exist_ok=True)
 Path("node_modules/out").touch()
-""", "--root", "out.pyc", "--root", "node_modules")["proof"]
+""" + ('Path("node_modules/late").symlink_to("out")' if change.startswith("late-") else ""),
+            "--root", "out.pyc", "--root", "node_modules")["proof"]
         if automatic:
+            if change in ("scan-rescue", "rescue-link"):
+                (wt / "node_modules/.env").write_text("fixture")
             apply = ("--merged-pr", f"{branch}={head}", "--output-proof", f"{branch}={proof}",
                      "--destination", self.destination(), "--apply")
         else:
@@ -2292,6 +2350,21 @@ Path("node_modules/out").touch()
         wrapper = self.fixture_bin / "git"
         wrapper.write_text(
             '#!/bin/sh\n'
+            'case "$2:$4" in */.hive-retire-*/wt-late-*:status)\n'
+            '  ln -sf "$2/node_modules/late" "$FIXTURE_MAIN/node_modules/late"\n'
+            '  test -e "$FIXTURE_MAIN/node_modules/late" && touch "$FIXTURE_MARKER.valid" ;;\n'
+            '*/.hive-retire-*/wt-scan-*:status|*/.hive-retire-*/wt-rescue-link:status) touch "$FIXTURE_MARKER.status" ;;\n'
+            '*/.hive-retire-*/wt-scan-*:list)\n'
+            '  if [ -f "$FIXTURE_MARKER.status" ]; then\n'
+            '    if [ "$FIXTURE_CHANGE" = scan-rescue ]; then\n'
+            '      printf changed > "$FIXTURE_MAIN/_support/secrets/feat-isolated-scan-rescue-node_modules-.env"\n'
+            '    else printf foreign > "$2/out.pyc" && cp "$2/out.pyc" "$FIXTURE_MARKER.written"; fi\n'
+            '  fi ;;\n'
+            'esac\n'
+            'if [ "$FIXTURE_CHANGE" = rescue-link ] && [ "$3" = check-ignore ] && [ -f "$FIXTURE_MARKER.status" ]; then\n'
+            '  ln -sf "$(dirname "$FIXTURE_PROOF")/HEAD" "$FIXTURE_MAIN/consumer"\n'
+            '  test -e "$FIXTURE_MAIN/consumer" && touch "$FIXTURE_MARKER.valid"\n'
+            'fi\n'
             'if [ "$3" = worktree ] && [ "$4" = move ] && [ "$6" = "$FIXTURE_TREE" ]; then\n'
             '  set -e\n'
             '  "$FIXTURE_GIT" "$@"\n'
@@ -2319,9 +2392,27 @@ Path("node_modules/out").touch()
             wrapper.unlink()
             if change.startswith("parent-"):
                 (self.main_repo / "node_modules").unlink(missing_ok=True)
+            if change.startswith("late-"):
+                (self.main_repo / "node_modules/late").unlink(missing_ok=True)
             if change == "origin":
                 self.git(self.main_repo, "remote", "set-url", "origin", str(self.origin))
         self.assertTrue(marker.exists())
+        if change.startswith("late-") or change == "rescue-link":
+            self.assertTrue(marker.with_suffix(".valid").exists())
+            self.assertEqual(self.resources(result)["worktree"].get("causes"), {"incoming_reference": 1})
+            if change == "rescue-link":
+                self.assertTrue((self.main_repo / "consumer").is_file())
+        if change == "scan-rescue":
+            self.assertEqual((self.main_repo / "_support/secrets/feat-isolated-scan-rescue-node_modules-.env").read_text(),
+                             "changed")
+            self.assertTrue(wt.exists())
+            self.assertEqual((wt / "node_modules/.env").read_text(), "fixture")
+            self.assertEqual(self.resources(result)["worktree"].get("causes"), {"rescue_unverified": 1})
+            self.assertIn("check private backup", "\n".join(load_module().summarize(result)))
+        elif change.startswith("scan-"):
+            self.assertEqual(marker.with_suffix(".written").read_text(), "foreign")
+            self.assertTrue(wt.exists())
+            self.assertEqual((wt / "out.pyc").read_text(), "foreign")
         self.assertEqual(code, 1, result)
         if not automatic:
             self.assertTrue(link.is_symlink(), result)
