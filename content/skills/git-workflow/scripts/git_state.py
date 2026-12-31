@@ -6,7 +6,7 @@ Usage:
                           [--pr N | --no-pr] [--since ISO-8601] [--timeout SECONDS] [--full]
   python3 -I git_state.py merge-gate --pr N [--repo DIR] [--remote NAME] [--timeout SECONDS]
   python3 -I git_state.py commit --repo DIR -m MESSAGE [--output-root RELATIVE_PATH]...
-                          [--previous-output SHA256] -- PATH...
+                          [--previous-output SHA256] [--full] -- PATH...
 
 Except for commit, it changes nothing but the remote-tracking refs that --fetch
 updates. It reports facts and decides nothing: which commits belong to the
@@ -51,8 +51,10 @@ import re
 import runpy
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -151,8 +153,10 @@ class State:
 
     # -- git ---------------------------------------------------------------
 
-    def git_run(self, *args, timeout=COMMAND_TIMEOUT):
+    def git_run(self, *args, timeout=COMMAND_TIMEOUT, extra_env=None):
         env = self.runner.environment(self.git)
+        if extra_env:
+            env = {**env, **extra_env}
         argv = [self.git, "-C", self.args.repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                 "-c", "log.showSignature=false", *args]
         return self.runner.run(argv, timeout, env)
@@ -812,21 +816,27 @@ def scan_diff_secrets(path, diff_text):
 WORK_MATERIAL = re.compile(r"(?:^|/)_support/(?:workspace|evidence)/|^evidence/")
 
 
+def literal_paths(paths):
+    return [f":(literal){path}" for path in paths]
+
+
 def work_material_refusals(state, top, paths):
     def git_top(*args):
         env = state.runner.environment(state.git)
         return state.runner.run([state.git, "-C", top, *args], COMMAND_TIMEOUT, env)
 
     on_disk = [p for p in paths if os.path.lexists(os.path.join(top, p))]
-    if not on_disk:
-        return []
     known = set()
     code, _, _ = git_top("rev-parse", "--verify", "--quiet", "HEAD")
     if code == 0:
-        code, out, err = git_top("ls-tree", "-z", "--name-only", "HEAD", "--", *on_disk)
-        if code != 0:
+        code, out, err = git_top("--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *paths)
+        if code != 0 or state.runner.truncated:
             return [f"cannot read HEAD: {err}"]
         known = {p for p in out.split("\0") if p}
+        if known.difference(paths):
+            return ["a directory or ambiguous path selected other files"]
+    elif code != 1:
+        return ["cannot verify HEAD"]
     new = [p for p in on_disk if p not in known]
     if not new:
         return []
@@ -835,8 +845,8 @@ def work_material_refusals(state, top, paths):
         return ["/".join(parts[:i]) for i in range(len(parts), 0, -1)]
 
     candidates = dict.fromkeys(a for path in new for a in ancestors(path))
-    code, out, err = git_top("check-ignore", "-v", "--no-index", "--", *candidates)
-    if code not in (0, 1):
+    code, out, err = git_top("check-ignore", "-v", "--no-index", "--", *("./" + path for path in candidates))
+    if code not in (0, 1) or state.runner.truncated:
         return [f"git check-ignore failed: {err}"]
     rules = {}
     for line in out.splitlines():
@@ -845,7 +855,7 @@ def work_material_refusals(state, top, paths):
             matched = codecs.escape_decode(matched[1:-1].encode())[0].decode("utf-8", "replace")
         found = re.match(r"(.*?):(\d+):(.*)", rule)
         if found:
-            rules[matched] = (found.group(3), rule)
+            rules[matched.removeprefix("./")] = (found.group(3), rule)
     refusals = []
     for path in new:
         pattern, rule = rules.get(path, ("", ""))
@@ -874,19 +884,25 @@ def commit_position(state):
     return None
 
 
-def commit_outcome(state, before, after, paths):
+def commit_outcome(state, before, after, expected, action):
     if not before or not after or before[0] != after[0]:
         return "unknown"
     if before == after:
         return "unchanged"
     if not after[1]:
         return "unknown"
+    if action:
+        entries, _ = state.git_out("reflog", "show", "-2", "--format=%H%x00%gs", "HEAD")
+        entry, _, prior = (entries or "").partition("\n")
+        if (not entry.startswith(f"{after[1]}\0{action}: ")
+                or (prior and not prior.startswith(f"{before[1]}\0"))):
+            return "unknown"
     parents, _ = state.git_out("rev-list", "--parents", "-n", "1", after[1])
     if not parents or parents.split() != [head for head in (after[1], before[1]) if head]:
         return "unknown"
     code, changed, _ = state.git_run("diff-tree", "--root", "-r", "--no-renames", "--no-commit-id",
                                      "--name-only", "-z", after[1])
-    if code != 0 or state.runner.truncated or not changed or not set(changed.rstrip("\0").split("\0")) <= set(paths):
+    if code != 0 or state.runner.truncated or not changed or set(changed.rstrip("\0").split("\0")) != expected:
         return "unknown"
     return "committed"
 
@@ -902,7 +918,7 @@ def staged_snapshot(state):
     return dict(zip(fields[1::2], fields[::2]))
 
 
-def commit_with_output(state, args, before, paths, command, expected_index):
+def commit_with_output(state, args, before, expected, command, expected_index, action):
     source = Path(__file__).resolve().parents[2] / "flow-close/scripts/cleanup_branches.py"
     try:
         supervisor = runpy.run_path(str(source))["collect_output"]
@@ -912,22 +928,65 @@ def commit_with_output(state, args, before, paths, command, expected_index):
     def produce(tree, folder):
         if commit_position(state) != before:
             raise OSError("commit target changed")
-        code, _, _ = state.git_run(*command)
+        code, _, _ = state.git_run(*command, extra_env={"GIT_REFLOG_ACTION": action})
         return (1 if code is None else code), None, "executed"
 
     def accept_head(old, new):
-        return (old == before[1] and commit_outcome(state, before, (before[0], new), paths) == "committed"
+        return (old == before[1] and commit_outcome(state, before, (before[0], new), expected, action) == "committed"
                 and staged_snapshot(state) == expected_index)
 
     return supervisor(args.repo, args.output_root, args.previous_output, command, produce, accept_head)
 
 
 def intent_snapshot(state, paths):
+    paths = literal_paths(paths)
     code, staged, _ = state.git_run("ls-files", "--stage", "-z", "--", *paths)
     if code != 0 or state.runner.truncated or not staged:
         return None
     code, cached, _ = state.git_run("diff", "--cached", "--ita-invisible-in-index", "--name-only", "-z", "--", *paths)
     return staged if code == 0 and not state.runner.truncated and not cached else None
+
+
+def restore_intent(state, before, paths, intent):
+    location, _ = state.git_out("rev-parse", "--path-format=absolute", "--git-path", "index")
+    if not location or not os.path.isabs(location):
+        return
+    index = Path(location)
+    lock = index.with_name(index.name + ".lock")
+    try:
+        initial = index.lstat()
+        if not stat.S_ISREG(initial.st_mode) or initial.st_nlink != 1 or intent_snapshot(state, paths) != intent:
+            return
+        with tempfile.TemporaryDirectory(prefix="hive-index-", dir=index.parent) as folder:
+            private = Path(folder) / "index"
+            shutil.copyfile(index, private)
+            code, _, _ = state.git_run("reset", "-q", "--", *literal_paths(paths),
+                                        extra_env={"GIT_INDEX_FILE": str(private)})
+            if code != 0:
+                return
+            private.chmod(stat.S_IMODE(initial.st_mode))
+            os.link(private, lock)
+            try:
+                current = index.lstat()
+                if (os.path.samestat(initial, current) and current.st_ctime_ns == initial.st_ctime_ns
+                        and commit_position(state) == before):
+                    os.replace(lock, index)
+                    return
+            finally:
+                if lock.exists() and lock.samefile(private):
+                    lock.unlink()
+    except OSError:
+        return
+
+
+def print_commit(result, args):
+    if not args.full:
+        for field in ("preserved_staged", "paths", "secret_findings"):
+            private = field == "preserved_staged" and args.output_root
+            if result[field] and (private or len(json.dumps(result).encode()) > SUMMARY_CAP - SUMMARY_MARGIN):
+                result[field + "_omitted"] = len(result[field])
+                result[field] = []
+    print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))
 
 
 def run_commit(argv):
@@ -944,6 +1003,7 @@ def run_commit(argv):
     parser.add_argument("--unreviewed-fix", default=None, help="reason for an unreviewed post-review fix")
     parser.add_argument("--output-root", action="append", help="isolated generated output in a linked tree")
     parser.add_argument("--previous-output", help="previous verified output digest for this tree")
+    parser.add_argument("--full", action="store_true", help="include complete path lists in the receipt")
     parser.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
     parser.add_argument("paths", nargs="*", help="explicit file paths to commit")
     try:
@@ -986,12 +1046,15 @@ def run_commit(argv):
             if os.path.isdir(candidate):
                 print(f"git_state.py commit: directory path {raw!r} is not allowed; name each file", file=sys.stderr)
                 return 2
-        rel = os.path.relpath(candidate, real_top).replace("\\", "/")
+        rel = os.path.relpath(candidate, real_top).replace(os.sep, "/")
         if rel in (".", "..") or rel.startswith("../"):
             print(f"git_state.py commit: path {raw!r} is outside repository", file=sys.stderr)
             return 2
         norm_paths.append(rel)
 
+    state.args.repo = real_top
+    for key in ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
+        state.runner.environment(state.git).pop(key, None)
     refusals = work_material_refusals(state, real_top, norm_paths)
     if refusals:
         for reason in refusals:
@@ -1010,8 +1073,14 @@ def run_commit(argv):
         return 2
     expected_preserved = {path: staged_before[path] for path in staged_before.keys() - set(norm_paths)}
 
-    untracked_out, _ = state.git_out("ls-files", "-z", "--others", "--exclude-standard", "--", *norm_paths)
-    untracked_targets = [name for name in (untracked_out or "").split("\0") if name]
+    requested = literal_paths(norm_paths)
+    code, files, _ = state.git_run("ls-files", "-tz", "--cached", "--others", "--exclude-standard", "--", *requested)
+    entries = [item for item in files.split("\0") if item]
+    if (code != 0 or state.runner.truncated or "\ufffd" in files
+            or any(item[1:2] != " " for item in entries) or {item[2:] for item in entries}.difference(norm_paths)):
+        print("git_state.py commit: cannot select the exact index and untracked files", file=sys.stderr)
+        return 2
+    untracked_targets = [item[2:] for item in entries if item.startswith("? ")]
     before = commit_position(state)
     if not before:
         print("git_state.py commit: cannot verify the initial branch and revision", file=sys.stderr)
@@ -1019,7 +1088,7 @@ def run_commit(argv):
     intent = None
     try:
         if untracked_targets:
-            code, _, add_err = state.git_run("add", "-N", "--", *untracked_targets)
+            code, _, add_err = state.git_run("add", "-N", "--", *literal_paths(untracked_targets))
             if code != 0:
                 print(f"git_state.py commit: git add -N failed: {add_err}", file=sys.stderr)
                 return 1
@@ -1030,13 +1099,16 @@ def run_commit(argv):
             fmt, _ = state.git_out("rev-parse", "--show-object-format")
             head = EMPTY_TREE.get(fmt or "sha1", EMPTY_TREE["sha1"])
         findings = []
-        for path in norm_paths:
+        expected = set()
+        for path, spec in zip(norm_paths, requested):
             code, numstat, diff_err = state.git_run(
-                "diff", "--numstat", "--no-ext-diff", "--no-textconv", head, "--", path,
+                "diff", "--numstat", "--no-ext-diff", "--no-textconv", head, "--", spec,
             )
             if code != 0:
                 print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
                 return 1
+            if numstat:
+                expected.add(path)
             binary = numstat.startswith("-\t-\t")
             whole = os.path.join(real_top, path)
             fits = not binary or not os.path.isfile(whole) or os.path.getsize(whole) <= MAX_OUTPUT
@@ -1044,7 +1116,7 @@ def run_commit(argv):
                 code, diff_out, diff_err = state.git_run(
                     "-c", "diff.suppressBlankEmpty=false",
                     "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
-                    "--src-prefix=a/", "--dst-prefix=b/", head, "--", path,
+                    "--src-prefix=a/", "--dst-prefix=b/", head, "--", spec,
                 )
                 if code != 0:
                     print(f"git_state.py commit: git diff failed: {diff_err}", file=sys.stderr)
@@ -1062,12 +1134,8 @@ def run_commit(argv):
                 )
                 return 1
         if findings:
-            print(
-                json.dumps(
-                    {"ok": False, "paths": norm_paths, "secret_findings": findings, "preserved_staged": sorted(expected_preserved)},
-                    separators=(",", ":"),
-                )
-            )
+            print_commit({"ok": False, "paths": norm_paths, "secret_findings": findings,
+                          "preserved_staged": sorted(expected_preserved)}, args)
             return 1
 
         message = args.message.strip()
@@ -1076,19 +1144,19 @@ def run_commit(argv):
             if "Unreviewed:" not in message:
                 message = f"{message}\n\n{trailer}"
 
-        command = ("commit", "--only", "-m", message, "--", *norm_paths)
+        command = ("commit", "--only", "-m", message, "--", *requested)
+        action = f"commit (hive-{os.urandom(12).hex()})"
         output = None
         if args.output_root:
-            output = commit_with_output(state, args, before, norm_paths, command, expected_preserved)
+            output = commit_with_output(state, args, before, expected, command, expected_preserved, action)
             code = output["exit"]
         else:
-            code, _, _ = state.git_run(*command)
+            code, _, _ = state.git_run(*command, extra_env={"GIT_REFLOG_ACTION": action})
         after = commit_position(state)
-        outcome = commit_outcome(state, before, after, norm_paths)
+        outcome = commit_outcome(state, before, after, expected, action if output or code != 0 else None)
     finally:
-        if (intent is not None and commit_position(state) == before
-                and intent_snapshot(state, untracked_targets) == intent):
-            state.git_run("reset", "-q", "--", *untracked_targets)
+        if intent is not None and commit_position(state) == before:
+            restore_intent(state, before, untracked_targets, intent)
 
     staged_after = staged_snapshot(state)
     ok = code == 0 and outcome == "committed" and staged_after == expected_preserved
@@ -1110,7 +1178,7 @@ def run_commit(argv):
             result["error"] = "commit outcome unverified, inspect branch and index, do not retry"
         else:
             result["error"] = "commit did not advance HEAD"
-    print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))
+    print_commit(result, args)
     return 0 if ok else 1
 
 
