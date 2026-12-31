@@ -32,7 +32,7 @@ A recorded status alone proves neither entry nor authority. To continue a plan w
 
 When only a new decision intervenes, keep the active status. Record the open decision and each directly affected task. Keep a pending decision in plan progress while an E2E execution record is open, including any unanswered scope line in place of editing `## Effects`. The plan fingerprint excludes progress. Check unit dependencies and hold affected assignments too. Apply [plan reconciliation](../../../flow-plan/references/execution-record.md#replacement-and-plan-reconciliation) for actual plan revisions, including changed grants.
 
-Run [tasks.py](../../../flow-plan/scripts/tasks.py) `<plan-file> blocked-by T2 T3` with all affected IDs to include their dependents. It reports holds only. Cross-check the result against live dependencies, including shared resources. For an incomplete or legacy graph trace them manually. Hold any uncertain task. Continue only unchanged, demonstrably independent work with its own current authority. Recheck new or revised tasks through normal entry before starting them.
+Run [tasks.py](../../../flow-plan/scripts/tasks.py) `<plan-file> blocked-by T2 T3` with all affected IDs to include their dependents. It reports holds only. Cross-check the result against live dependencies, including shared resources. For an incomplete or legacy graph trace them manually. Hold any uncertain task. Continue only unchanged, demonstrably independent work with its own current authority. Recheck new or revised tasks through normal entry before starting them. Recover [review evidence](../../../flow-plan/references/plan-review.md#evidence) in Plan before resuming affected work.
 
 ## Current instructions
 

@@ -64,9 +64,9 @@ For each group that returns its plan:
 2. Check the worktree with `git status`: a write outside the assigned paths blocks the group.
 3. Compare its paths to write with those of every other group not yet integrated: the paths to write of a returned plan, else the allowed paths of its record, else its round-0 estimates; repeat the comparison for every group whose plan arrives later in the round. When they cross outside the common files, stop this group, stop the other at its next return as a blocker, and hold the publication of another group already past its build stop, then ask the user whether to regroup them or set one aside.
 4. Run `python3 -I <flow-plan-dir>/scripts/check_change.py <plan-file>` on its plan file.
-5. When the plan is a risky change, launch its `hive-review-plan` child, briefed as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets.
+5. Follow [review evidence](../flow-plan/references/plan-review.md#evidence) for the group. When the plan is a risky change, launch its `hive-review-plan` child, briefed as [reviewer brief](../hive-core/delegation/reviewer-brief.md) sets.
 6. Ask the decisions of every group that has stopped, together, in rounds as questions sets: number them on through the session, and name the group's tickets in each question's context line. Ask each group's [effects round](../hive-core/plan/external-effects.md) in the same rounds, and show there the end point and steps of a plan with a [route](../flow-plan/references/route.md), whose «Approval» that answer gives.
-7. Once a group's plan is answered and approved, move each of its tickets to in progress as [ticket state](../hive-core/tracker/ticket-state.md) sets, write its business rules to each ticket as [ticket write](../hive-core/business/business-ticket.md) sets, create its execution record, and continue its owner.
+7. Once answered and approved, finish the group's review record when required. Run `tasks.py <plan-file> status-set "In build"` successfully before proceeding. Then move each of its tickets to in progress as [ticket state](../hive-core/tracker/ticket-state.md) sets, write its business rules to each ticket as [ticket write](../hive-core/business/business-ticket.md) sets, create its execution record, and continue its owner.
 
 A blocker an owner returns during its build follows steps 1, 2 and 6 for that decision alone and step 3 for each path the blocker adds, then continues the owner unless step 3 stopped it.
 
@@ -80,4 +80,4 @@ When a group reaches its cap on runs, launch no further owner for it, and report
 
 ## Recovery
 
-After a compaction, read the batch checkpoint and each group's plan-file checkpoint before any launch. Replace an owner that stopped answering as [E2E coordination](../flow-build/references/e2e-coordination.md#replace-and-recover) sets. A plan an owner revised after its record exists reports plan drift; reconcile it as the execution record sets before continuing.
+After a compaction, read the batch checkpoint and each group's plan-file checkpoint before any launch. Replace an owner that stopped answering as [E2E coordination](../flow-build/references/e2e-coordination.md#replace-and-recover) sets. A plan an owner revised after its record exists reports plan drift; reconcile it as the execution record sets and check current review evidence before continuing.

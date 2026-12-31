@@ -8,7 +8,7 @@ You work only in your worktree and at the plan-file path your brief assigns. You
 
 1. Read each ticket of your group with its comments, the code they touch, the project's `AGENTS.md` and `## Hive` settings, and the contract specs the change touches, following [Plan's source checks](../../flow-plan/SKILL.md#sources).
 2. [Weigh approaches](../../flow-plan/SKILL.md#approaches), writing them in your return instead of asking. Measure each fact outside the repository yourself, as a read-only command and the excerpt of its output that shows the fact.
-3. Write one plan file for the group at your assigned path as [plan record](../../hive-core/plan/plan-record.md) sets, named from its first ticket's key, with the acceptance criteria of every ticket, each written `- AC<n> (<key>) — …` with the key of the ticket it belongs to, and the task verification lines [Verification lines](../../flow-plan/SKILL.md#verification-lines) sets. Leave `## Delivery` and `## Effects` for the coordinator.
+3. Write one plan file for the group at your assigned path as [plan record](../../hive-core/plan/plan-record.md) sets, named from its first ticket's key, with the acceptance criteria of every ticket, each written `- AC<n> (<key>) — …` with the key of the ticket it belongs to, and the task verification lines [Verification lines](../../flow-plan/SKILL.md#verification-lines) sets. Use the `swarm:` review scope and state every task’s risk. Leave `## Delivery` and `## Effects` for the coordinator.
 4. Write the checkpoint with `tasks.py <plan-file> checkpoint`, check that `git status` shows your worktree clean, then stop with the plan return.
 
 ## Run 2: build

@@ -422,6 +422,7 @@ class TasksScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             draft = self.running_plan().replace("unanswered", "approved (G3 A)").replace("In build", "Draft (phase 1)")
             plan = self.folder(tmp, draft)
+            self.record_review(plan)
             started = self.run_tasks(plan, "status-set", "In build")
             self.assertEqual(started.returncode, 0, started.stderr)
             self.assertIn("| Status | In build (phase 1) |", self.text(plan))
@@ -490,6 +491,141 @@ class TasksScriptTest(unittest.TestCase):
             self.assertEqual(full.returncode, 0, full.stderr)
             self.assertEqual(len(json.loads(full.stdout)["blocked"]), 1100)
 
+    def record_review(self, plan, ref="agent-1", scope="standard: api"):
+        if "| Review scope |" not in self.text(plan):
+            plan.write_text(f"| Review scope | {scope} |\n" + self.text(plan))
+        version = self.run_tasks(plan, "review-id")
+        self.assertEqual(version.returncode, 0, version.stderr)
+        result = self.run_tasks(plan, "review-record", version.stdout.strip(),
+                                "--result", "api=" + ref, "--resolution", "clean")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_review_covers_distinct_assignments_and_reuses_only_recorded_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.folder(tmp, "| Review scope | standard: api,web,docs,spec |\n" + self.plan())
+            version = self.run_tasks(plan, "review-id").stdout.strip()
+            before = plan.read_bytes()
+            for args in (["--result", "api,web,docs,spec=a1"],
+                         ["--result", "api=a1", "--result", "web=a2", "--result", "docs=a3"],
+                         ["--result", "api=a1", "--result", "web=a1", "--result", "docs,spec=a3"],
+                         ["--result", "api=a1", "--result", "api,web=a2", "--result", "docs,spec=a3"],
+                         ["--result", "api=a1", "--reuse", "web=unaffected", "--result", "docs,spec=a3"]):
+                result = self.run_tasks(plan, "review-record", version, *args, "--resolution", "clean")
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(before, plan.read_bytes())
+            args = ["--result", "api=a1", "--result", "web=a2", "--result", "docs,spec=a3"]
+            for resolution in ("pending", "resolved:pending", "resolved:"):
+                self.assertEqual(self.run_tasks(plan, "review-record", version, *args,
+                                                "--resolution", resolution).returncode, 2)
+            self.assertEqual(self.run_tasks(plan, "review-record", version, *args,
+                                            "--resolution", "resolved:findings-1").returncode, 0)
+            plan.write_text(self.text(plan).replace("Old way", "New decision"))
+            before = plan.read_bytes()
+            self.assertEqual(self.run_tasks(plan, "review-record", version, *args, "--resolution", "clean").returncode, 2)
+            for status in self.STARTS:
+                self.assertEqual(self.run_tasks(plan, "status-set", status).returncode, 2)
+                self.assertEqual(before, plan.read_bytes())
+            current = self.run_tasks(plan, "review-id").stdout.strip()
+            self.assertNotEqual(version, current)
+            reuse = ["--reuse", "web=unaffected", "--reuse", "docs,spec=as-proposed", "--resolution", "clean"]
+            self.assertEqual(self.run_tasks(plan, "review-record", current, "--result", "api=a1", *reuse).returncode, 2)
+            result = self.run_tasks(plan, "review-record", current, "--result", "api=a4", *reuse)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for status in self.STARTS:
+                self.assertEqual(self.run_tasks(plan, "status-set", status).returncode, 0)
+            self.assertEqual(self.run_tasks(plan, "done", "T2", "--commit", "none", "--unverified", "none").returncode, 0)
+            self.assertEqual(self.run_tasks(plan, "review-id").stdout.strip(), current)
+            plan.write_text(self.text(plan).replace("alpha", "other"))
+            self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 2)
+
+    def test_review_excludes_receipts_but_never_new_tasks_or_business_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rule = "rule: CSV · screen none · assumption · found by plan"
+            plan = self.folder(tmp, self.plan() + "\n## Business rules\n\n" + rule + "\n")
+            self.record_review(plan)
+            reviewed = self.text(plan)
+            for heading in ("## Checkpoint", "## Review status and progress"):
+                with self.subTest(heading=heading):
+                    text = reviewed if heading in reviewed else reviewed + "\n" + heading + "\n"
+                    plan.write_text(text.replace(heading, heading + "\n### T5 — new\n- [ ] extra\n**Risk:** contract"))
+                    before = plan.read_bytes()
+                    for status in self.STARTS:
+                        result = self.run_tasks(plan, "status-set", status)
+                        self.assertEqual(result.returncode, 2, result.stdout)
+                        self.assertEqual(before, plan.read_bytes())
+            plan.write_text(reviewed + "ticket section: ABC-123 · Rules\nticket write: 2026-12-31 · Build · ABC-123\n")
+            result = self.run_tasks(plan, "status-set", "In build")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plan.write_text(self.text(plan).replace("rule: CSV", "rule: PDF"))
+            self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 2)
+
+    def test_review_keeps_request_selections_and_ignores_progress_ticks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            text = self.plan(prerequisites="- [ ] test account\n")
+            plan = self.folder(tmp, text + "\n## Request\n\n- [x] CSV\n- [ ] PDF\n\n## Delivery units\n\n### E1 — First delivery\n\n- [ ] unit: check\n")
+            self.record_review(plan)
+            version = self.run_tasks(plan, "review-id").stdout
+            plan.write_text(self.text(plan).replace("[ ] test", "[x] test").replace("[ ] unit", "[x] unit"))
+            self.assertEqual(self.run_tasks(plan, "review-id").stdout, version)
+            plan.write_text(self.text(plan).replace("[x] CSV", "[ ] CSV").replace("[ ] PDF", "[x] PDF"))
+            before = plan.read_bytes()
+            self.assertNotEqual(self.run_tasks(plan, "review-id").stdout, version)
+            for status in self.STARTS:
+                result = self.run_tasks(plan, "status-set", status)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(before, plan.read_bytes())
+
+    def test_delivery_answers_and_review_history(self):
+        for first in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                draft = self.plan() + "\n## Delivery\n\npending\n"
+                answered = draft.replace("pending", "automatic")
+                plan = self.folder(tmp, answered if first else draft)
+                self.record_review(plan)
+                if not first:
+                    plan.write_text(self.text(plan).replace("pending", "automatic"))
+                    version = self.run_tasks(plan, "review-id").stdout.strip()
+                    args = ["review-record", version, "--reuse", "api=answers", "--resolution", "clean"]
+                    for _ in range(2):
+                        result = self.run_tasks(plan, *args)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self.text(plan).count("- Plan review:"), 2)
+                self.assertEqual(self.run_tasks(plan, "status-set", "Ready for flow-build").returncode, 0)
+                bad = '{"' + 'private' * 2000 + '":1,"' + 'private' * 2000 + '":2}'
+                plan.write_text(self.text(plan).replace("- Plan review:", "- Plan review: " + bad + "\n- Plan review:", 1))
+                before = plan.read_bytes()
+                result = self.run_tasks(plan, "status-set", "In build")
+                self.assertEqual(result.returncode, 2)
+                self.assertLess(len(result.stderr), 8000)
+                self.assertNotIn("private", result.stderr)
+                self.assertEqual(before, plan.read_bytes())
+
+    def test_swarm_exemption_needs_explicit_risk_on_every_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            draft = "| Review scope | swarm: api |\n" + self.plan()
+            plan = self.folder(tmp, draft)
+            self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 2)
+            safe = draft
+            for title in ("First", "Second thing", "Third", "Fourth"):
+                safe = safe.replace("— " + title + "\n", "— " + title + "\n\n**Risk:** none\n")
+            plan.write_text(safe)
+            self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 0)
+            plan.write_text(safe.replace("none", "contract", 1))
+            self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 2)
+            self.record_review(plan)
+            self.assertEqual(self.run_tasks(plan, "status-set", "In build").returncode, 0)
+
+    def test_missing_plan_review_keeps_the_file_unchanged(self):
+        for scope in ("", "| Review scope | standard: api |\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                plan = self.folder(tmp, scope + self.plan() + "Review pending.\n")
+                before = plan.read_bytes()
+                for status in self.STARTS:
+                    result = self.run_tasks(plan, "status-set", status)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn("review", result.stderr.lower())
+                    self.assertEqual(plan.read_bytes(), before)
+
     def test_status_set_writes_the_header_status_value(self):
         plan_text = "| Field | Value |\n| --- | --- |\n| Status | In build |\n| Tracker | none |\n\n" + PLAN_MD
         with tempfile.TemporaryDirectory() as tmp:
@@ -524,6 +660,8 @@ class TasksScriptTest(unittest.TestCase):
         for value in self.STARTS:
             with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
                 change = self.folder(tmp, tasks=plan)
+                if not refusals:
+                    self.record_review(change)
                 result = self.run_tasks(change, "status-set", value)
                 self.assertEqual(result.returncode, 2 if refusals else 0, result.stdout + result.stderr)
                 for text in refusals:
@@ -647,6 +785,7 @@ class TasksScriptTest(unittest.TestCase):
 class ExecutionRecordTest(unittest.TestCase):
     """The CLI owns this persisted contract; fixtures use real Git and files."""
 
+    record_review = TasksScriptTest.record_review
     run_tasks = TasksScriptTest.run_tasks
     folder = TasksScriptTest.folder
     text = TasksScriptTest.text
@@ -685,6 +824,8 @@ class ExecutionRecordTest(unittest.TestCase):
         change = self.folder(repo)
         if quoted:
             change.write_text(self.text(change).replace("## Alcance y aceptación", "## Request\n\n- AC9 — quoted from the ticket\n\n## Alcance y aceptación"), encoding="utf-8")
+        change.write_text("| Status | In build |\n" + self.text(change))
+        self.record_review(change)
         base = self.git(repo, "rev-parse", "HEAD")
         worktree = Path(tmp) / "owner"
         self.git(repo, "worktree", "add", "-b", "unit-a", str(worktree), base)
@@ -1080,6 +1221,18 @@ class ExecutionRecordTest(unittest.TestCase):
             self.assertEqual(data["units"][0]["state"], "blocked")
             self.assertEqual(self.operation(change, record, "check").returncode, 0)
 
+            def resume(data):
+                data["units"][0]["state"] = "running"
+
+            before = record.read_bytes()
+            result = self.update_record(change, record, source, resume)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("review", result.stderr)
+            self.assertEqual(before, record.read_bytes())
+            self.record_review(change, "agent-2")
+            result = self.update_record(change, record, source, resume)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_execution_plan_reconciliation_preserves_writer_and_resource_boundaries(self):
         with tempfile.TemporaryDirectory() as tmp:
             change, record, source, repo, worktree = self.setup_execution(tmp)
@@ -1118,6 +1271,12 @@ class ExecutionRecordTest(unittest.TestCase):
                     state="assigned", assignment_id="A2", owner_id="replacement-with-closure",
                     allowed_paths=["b.txt"], resources=["replacement-resource"],
                     closure=dict(assignment_id="A1", owner_id="owner-1", kind="stop_ack", path="check.txt"))
+            before = record.read_bytes()
+            result = self.update_record(change, record, source, confirmed_replacement)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("review", result.stderr)
+            self.assertEqual(record.read_bytes(), before)
+            self.record_review(change, "replacement-review")
             result = self.update_record(change, record, source, confirmed_replacement)
             self.assertEqual(result.returncode, 0, result.stderr)
             unit = json.loads(record.read_text())["units"][0]

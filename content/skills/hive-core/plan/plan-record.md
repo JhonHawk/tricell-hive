@@ -6,7 +6,7 @@ Read when a plan needs a plan file, or a written plan changes.
 
 [flow-plan](../../flow-plan/SKILL.md#where-the-plan-lives) sets which plans get a file. Write it at `<support>/workspace/<YYYY-MM-DD>-<work>/<YYYY-MM-DD>-<work>.plan.md`: use the [support home](../../project-layout/references/layout.md), the work's initial date and an English kebab-case slug after any ticket key. That folder is the work's one home: the plan, its records `<YYYY-MM-DD>-<work>.<type>.<ext>`, `images/` and `evidence/`. Without a support home, keep the work folder in an authorized private location that survives the session. Never commit the plan. The [PR body](../../git-workflow/SKILL.md) is the public record.
 
-Earlier plans in the repository are context, not a model: the template and this leaf set the shape and the ceremony, such as the plan review, even when earlier plans record more. Copy [assets/plan.md](../../flow-plan/assets/plan.md), fill it, and delete its comments and unused sections. Keep the template's order, and write `## Route` as [route](../../flow-plan/references/route.md) sets.
+Earlier plans supply context only. Fill [assets/plan.md](../../flow-plan/assets/plan.md) in order. Delete comments and unused sections. Write `## Route` as [route](../../flow-plan/references/route.md) sets.
 
 A change to an observable contract, permission or stored data that a spec under `<Specs>/specs/` describes edits that spec in the same pull request, as a task of the plan; there is no delta file.
 
@@ -37,6 +37,6 @@ This applies when a written plan changes during planning or the build: a decisio
      They reread it as [reviewer brief](../delegation/reviewer-brief.md) sets, and, with several reviewers, those [plan review](../../flow-plan/references/plan-review.md) names reread it.
    - A reviewer does not reread a revision that applies its own proposal as proposed.
    - While the plan is being planned, it gets at most one reread round: a gap that survives it, or one a later revision brings, goes to the user as a decision before the full plan summary, with the affected criteria and tasks. During the build, each such revision gets one reread round, and a surviving gap goes to the user as a decision, on an approved route only when [when to stop](../build/background-wait.md#when-to-stop) sends it.
-5. Add one line to the progress section with the revision, its reason and what it invalidated, and tell the user in a line.
+5. For a file update [review evidence](../../flow-plan/references/plan-review.md#evidence). Add one line to progress with the revision, its reason and what it invalidated, and tell the user in a line.
 
 A plan kept in the conversation applies steps 1, 2 and 5 to its current checkpoint, including a short record when [resume](checkpoint/resume.md) selects one.

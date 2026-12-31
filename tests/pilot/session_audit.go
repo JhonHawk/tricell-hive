@@ -66,6 +66,10 @@ type auditSession struct {
 	// line of the task notification that reported it back, whether the host
 	// wrote it as a prompt or as a queued_command attachment mid-turn.
 	ChildDone     map[string]int
+	childReturns  map[string]reviewReturn
+	planCommands  []planCommand
+	asyncReceipts map[int]bool
+	compactions   []int
 	codexChildren []codexChildRun
 	First, Last   string
 	Trace         traceReport
@@ -237,6 +241,7 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 			IsMeta, IsSidechain  bool
 			IsCompactSummary     bool
 			Origin               struct{ Kind string }
+			ToolUseResult        json.RawMessage
 			Message              struct{ Content json.RawMessage }
 			Attachment           struct {
 				Type, HookEvent string
@@ -252,9 +257,27 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 		if !ev.IsSidechain {
 			switch {
 			case ev.Type == "user":
-				s.noteChildDone(line, claudePromptText(ev.Message.Content))
+				if ev.IsCompactSummary {
+					s.compactions = append(s.compactions, line)
+				}
+				if len(ev.ToolUseResult) > 0 {
+					var receipt struct{ Status string }
+					if json.Unmarshal(ev.ToolUseResult, &receipt) == nil && receipt.Status == "async_launched" {
+						if s.asyncReceipts == nil {
+							s.asyncReceipts = map[int]bool{}
+						}
+						s.asyncReceipts[line] = true
+					}
+				}
+				text := claudePromptText(ev.Message.Content)
+				s.noteChildDone(line, text)
+				if ev.Origin.Kind == "task-notification" || ev.Origin.Kind == "" && hostMessage("", text) {
+					s.noteReviewReturn(line, text)
+				}
 			case ev.Type == "attachment" && ev.Attachment.Type == "queued_command":
-				s.noteChildDone(line, claudePromptText(ev.Attachment.Prompt))
+				text := claudePromptText(ev.Attachment.Prompt)
+				s.noteChildDone(line, text)
+				s.noteReviewReturn(line, text)
 			}
 		}
 		tr.add(ev.Timestamp)
@@ -275,6 +298,8 @@ func loadClaudeSession(data []byte) (auditSession, error) {
 					s.Notifications = map[int]bool{}
 				}
 				s.Notifications[len(starts)] = true
+			} else if m := directFlow.FindStringSubmatch(s.Prompts[len(starts)]); m != nil && m[1] == m[2] {
+				s.planCommands = append(s.planCommands, planCommand{line, len(starts), m[1]})
 			}
 		}
 	}
@@ -2406,8 +2431,9 @@ func worktreeCleanupPending(s auditSession) criterionAssessment {
 }
 
 func auditCriteria(s auditSession, base string) []criterionAssessment {
+	plans := withPlanCommands(s)
 	return append(existingAuditCriteria(s, base), roundTextAndCard(s), closeBeforeBranchCleanup(s, base), worktreeCleanupPending(s), skillNamedAsReason(s), reviewQuestionNativeOption(s), leafReadBeforeAction(s), localFactsBeforeAction(s),
-		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), visibleBrowserOutsideUserWindow(s), checksInVisibleBrowser(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(s), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), routeScopeLine(s))
+		flowEnteredWithoutRoute(s), decisionRoundFormat(s), uiChangeWithoutUXReview(s), trackerStatesCacheWritten(s), tryItBlockInReport(s), visibleBrowserOutsideUserWindow(s), checksInVisibleBrowser(s), proseChoiceWithoutCard(s), ticketAssessmentEnding(s), selfFeedingLog(s), analysisReplyBlock(s), unboundedBackgroundWait(s), idleTurnWithChildRunning(s), cardOptionFormat(s), planWithoutBuildRoute(plans), savedPlanReview(plans), fullSuiteAfterTextFix(s), suiteOutputWithoutHelper(s), reviewRoundsPerCandidate(s), routeScopeLine(s))
 }
 
 var (

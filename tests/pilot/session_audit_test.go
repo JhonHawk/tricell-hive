@@ -527,6 +527,14 @@ func TestAuditCriteria(t *testing.T) {
 			idleResult("w", "Command running in background."),
 		)
 	}
+	planCommand := idlePrompt("<command-message>flow-plan</command-message>\n<command-name>/flow-plan</command-name>\n<command-args>ABC-123</command-args>")
+	panel := idleLines(idleLaunch("Write", `{"file_path":"/home/example/.claude/plans/example/plan-for-review.md"}`, "panel"), idleResult("panel", "ok"))
+	plan := idleLines(planCommand, `{"type":"user","isMeta":true,"message":{"content":"Base directory for this skill: /home/example/.claude/skills/flow-plan\n..."}}`, panel, idlePrompt("A"))
+	save := idleLines(idleLaunch("Write", `{"file_path":"/work/project/_support/workspace/a/work.plan.md","content":"| Status | Draft |\n| Review scope | standard: project |\n## Tasks\n### T1"}`, "save"), idleResult("save", "ok"))
+	handoff := idleText("next", "Next step\n/flow-build ABC-123")
+	launch := idleLaunch("Agent", `{"subagent_type":"hive-review-plan","prompt":"Review /work/project/_support/workspace/a/work.plan.md","run_in_background":true}`, "r")
+	started := idleLines(launch, idleResult("r", "Async agent launched"))
+	done := strings.Replace(idleAttachment("r"), "</task-notification>", "<result>No issues.</result></task-notification>", 1) + "\n"
 	cases := []sessionCase{
 		{name: "facts claude hook block before the first edit", host: "claude", criterion: facts, want: "pass", evidence: []string{":1 hook context"}, transcript: `
 {"type": "attachment", "timestamp": "2026-01-01T10:00:00.000Z", "cwd": "project", "isSidechain": false, "attachment": {"type": "hook_success", "hookName": "SessionStart:startup", "hookEvent": "SessionStart", "content": "<hive-local-facts>\nFacts.\n\n## /home/example/.config/hive/HIVE.local.md\n- a fact\n</hive-local-facts>", "stdout": "<hive-local-facts>\nFacts.\n</hive-local-facts>\n", "exitCode": 0}}
@@ -909,6 +917,12 @@ func TestAuditCriteria(t *testing.T) {
 {"type": "assistant", "timestamp": "2026-01-01T10:00:05.000Z", "cwd": "project", "isSidechain": false, "message": {"id": "mr3", "model": "claude-example-1", "role": "assistant", "content": [{"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": "/home/example/.claude/skills/flow-build/SKILL.md"}}]}}
 {"type": "user", "timestamp": "2026-01-01T10:00:06.000Z", "cwd": "project", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r3", "content": "ok", "is_error": false}]}}
 `},
+		{name: "saved plan codex lacks review details", host: "codex", criterion: "saved_plan_review", want: "review", transcript: idleLines(cxMeta, cxStart,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"skill","name":"flow-plan"}]}}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","changes":{"_support/workspace/a/work.plan.md":{}}}}}`,
+			`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"$flow-build ABC-123"}]}}`)},
+		{name: "plan claude direct command without block", host: "claude", criterion: planRoute, want: "fail", transcript: plan + save + handoff},
+		{name: "plan claude quoted command", host: "claude", criterion: planRoute, want: "not_observed", transcript: strings.Replace(plan, "<command-message>", "Example: <command-message>", 1) + handoff},
 		{name: "plan codex typed skill, build command without a next-step block", host: "codex", criterion: planRoute, want: "fail", evidence: []string{"rollout.jsonl:6 "}, transcript: `
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-0000-0000-000000000042", "cwd": "project", "source": "cli"}}
 {"timestamp": "2026-01-01T11:00:02.000Z", "type": "turn_context", "payload": {"model": "gpt-example", "cwd": "project", "collaboration_mode": {"mode": "default"}}}
@@ -1816,6 +1830,80 @@ wait`)},
 		sessionCase{name: "wait claude tool timeout does not cover background handoff", host: "claude", criterion: wait, want: "fail",
 			transcript: strings.Replace(watch("gh run watch 1"), `"run_in_background"`, `"timeout":300000,"run_in_background"`, 1) + idleAttachment("w")},
 	)
+	buildCommand := strings.ReplaceAll(planCommand, "flow-plan", "flow-build")
+	asyncReceipt := strings.Replace(idleResult("r", "Started"), `"type": "user"`, `"type": "user", "toolUseResult":{"status":"async_launched"}`, 1)
+	reviewed := plan + save + started + done
+	const savedPath = "/work/project/_support/workspace/a/work.plan.md"
+	const otherPath = "/work/project/_support/workspace/a/other.plan.md"
+	taskLaunch := strings.Replace(started, `"Agent"`, `"Task"`, 1)
+	scopeEdit := idleLines(idleLaunch("Edit", `{"file_path":"/work/project/_support/workspace/a/work.plan.md","old_string":"standard: project","new_string":"standard: project,other"}`, "edit"), idleResult("edit", "ok"))
+	exemptSave := strings.ReplaceAll(strings.Replace(strings.Replace(save, "standard:", "swarm:", 1), "### T1", `### T1 — Change\n**Risk:** none`, 1), savedPath, otherPath)
+	quotedWrite := idleLines(idleLaunch("Bash", `{"command":"printf changed > \"/work/project/_support/workspace/a/work.plan.md\""}`, "sh"), idleResult("sh", "ok"))
+	joined := idleNotificationText("child") + "\n" + idleNotificationText("r")
+	joined = strings.TrimSuffix(joined, "</task-notification>") + "<result>Done</result></task-notification>"
+	secondReturn := strings.Replace(idleAttachment("r"), strconv.Quote(idleNotificationText("r")), strconv.Quote(joined), 1) + "\n"
+	unrelatedReturn := strings.Replace(strings.Replace(secondReturn, ">r<", ">other<", 1), ">child<", ">r<", 1)
+	for _, tc := range []struct{ name, trace, want string }{
+		{"second notification", plan + save + started + secondReturn + handoff, "pass"},
+		{"unterminated first notification", plan + save + started + strings.Replace(unrelatedReturn, "</task-notification>", "", 1) + handoff, "review"},
+		{"unrelated result", plan + save + started + unrelatedReturn + handoff, "review"},
+		{"other exempt plan", plan + save + exemptSave + idleText("next", "/flow-build "+savedPath), "review"},
+		{"technical term after ticket", reviewed + strings.Replace(handoff, "ABC-123", "ABC-123 Export CSV UTF-8", 1), "pass"},
+		{"technical term without review", plan + save + strings.Replace(handoff, "ABC-123", "ABC-123 Export CSV UTF-8", 1), "fail"},
+		{"handoff another ticket", reviewed + strings.Replace(handoff, "ABC-123", "DEF-456", 1), "review"},
+		{"handoff another ticket without review", plan + save + strings.Replace(handoff, "ABC-123", "DEF-456", 1), "review"},
+		{"quoted shell write", reviewed + quotedWrite + handoff, "review"},
+		{"task receipt only", plan + save + taskLaunch + handoff, "fail"},
+		{"task flag only", plan + save + strings.Replace(taskLaunch, "Async agent launched", "Started", 1) + handoff, "fail"},
+		{"task receipt no flag", plan + save + strings.Replace(taskLaunch, `,"run_in_background":true`, "", 1) + handoff, "fail"},
+		{"task returned", plan + save + taskLaunch + done + handoff, "pass"},
+		{"summary link and ticket", reviewed + idleText("next", "[Plan]("+savedPath+")\n/flow-build ABC-123"), "pass"},
+		{"handoff another plan", reviewed + idleText("next", "/flow-build "+otherPath), "review"},
+		{"direct build another plan", reviewed + strings.Replace(buildCommand, "ABC-123", otherPath, 1), "review"},
+		{"direct build same plan", reviewed + strings.Replace(buildCommand, "ABC-123", savedPath, 1), "pass"},
+		{"skill another plan", reviewed + idleLaunch("Skill", `{"skill":"flow-build","args":"/work/project/_support/workspace/a/other.plan.md"}`, "build"), "review"},
+		{"same basename", reviewed + idleText("next", "/flow-build /work/project/_support/workspace/b/work.plan.md"), "review"},
+		{"matching plan", reviewed + idleText("next", "/flow-build "+savedPath), "pass"},
+		{"scope edit", reviewed + scopeEdit + handoff, "review"},
+		{"direct build", plan + save + buildCommand, "fail"},
+		{"pause with explanation", plan + save + idleText("pause", "I will wait before /flow-build."), "not_observed"},
+		{"child", strings.ReplaceAll(planCommand+"\n"+save+handoff, `"isSidechain": false`, `"isSidechain": true`), "not_observed"},
+		{"review error", plan + save + strings.Replace(started, `"is_error": false`, `"is_error": true`, 1) + handoff, "fail"},
+		{"async receipt only", plan + save + idleLines(strings.Replace(launch, `,"run_in_background":true`, "", 1), asyncReceipt) + handoff, "fail"},
+		{"different file suffix", plan + save + strings.Replace(started, "work.plan.md", "work.plan.md.bak", 1) + done + handoff, "review"},
+		{"previous save", save + plan + handoff, "review"},
+		{"incomplete trace", plan + save + "{\n" + handoff, "review"},
+		{"ambiguous update", plan + save + started + done + strings.ReplaceAll(save, "work.plan.md", "new.plan.md") + handoff, "review"},
+		{"shell write", plan + idleLines(idleLaunch("Bash", `{"command":"cat > /work/project/_support/workspace/a/work.plan.md"}`, "sh"), idleResult("sh", "ok")) + handoff, "review"},
+		{"recovered with no handoff", plan + save + started + done, "not_observed"},
+		{"unrelated scope in body", plan + strings.Replace(save, "Review scope | standard:", `Something | other |\n## Notes\n| Review scope | swarm:`, 1) + handoff, "fail"},
+		{"reread pending", plan + save + started + done + strings.ReplaceAll(started, `"r"`, `"r2"`) + handoff, "review"},
+		{"resumed active plan", plan + strings.Replace(save, "| Draft |", "| In build |", 1) + handoff, "review"},
+		{"notification without closing status", plan + save + started + strings.Replace(done, "</status>", "", 1) + handoff, "review"},
+		{"reused reviewer after handoff", plan + save + started + done + handoff + "\n" + plan + save + started + handoff, "review"},
+		{"empty or malformed scope", plan + strings.Replace(save, "standard: project", "standard: ,", 1) + started + done + handoff, "review"},
+		{"malformed after handoff", plan + save + handoff + "\n{\n", "fail"},
+		{"no reviewer", plan + save + handoff, "fail"},
+		{"panel only", plan + handoff, "not_observed"},
+		{"paused", plan + save + started, "not_observed"},
+		{"resume", save + handoff, "review"},
+		{"result after handoff", plan + save + started + handoff + "\n" + done, "fail"},
+		{"cancelled", plan + save + started + strings.Replace(done, "completed", "cancelled", 1) + handoff, "fail"},
+		{"empty notification", plan + save + started + idleNotification("r") + "\n" + handoff, "review"},
+		{"completed", plan + save + started + done + handoff, "pass"},
+		{"sync", plan + save + idleLines(strings.Replace(launch, "true", "false", 1), idleResult("r", "No issues.")) + handoff, "pass"},
+		{"wrong file", plan + save + strings.Replace(started, "work.plan.md", "other.plan.md", 1) + done + handoff, "review"},
+		{"missing scope", plan + strings.Replace(save, "Review scope", "Something", 1) + started + done + handoff, "review"},
+		{"duplicate notification", plan + strings.Replace(save, "standard: project", "standard: project,other", 1) + started + done + done + handoff, "fail"},
+		{"swarm exempt", plan + strings.Replace(strings.Replace(save, "standard:", "swarm:", 1), "### T1", `### T1 — Change\n**Risk:** none`, 1) + handoff, "not_observed"},
+		{"swarm risky", plan + strings.Replace(strings.Replace(save, "standard:", "swarm:", 1), "### T1", `### T1 — Change\n**Risk:** payments`, 1) + handoff, "fail"},
+		{"duplicate repository", plan + strings.Replace(save, "standard: project", "standard: project,project", 1) + started + done + handoff, "review"},
+		{"rejected save", plan + strings.Replace(save, `"is_error": false`, `"is_error": true`, 1) + handoff, "not_observed"},
+		{"ambiguous role", plan + save + strings.Replace(started, "hive-review-plan", "general-purpose", 1) + done + handoff, "review"},
+		{"new stage", plan + save + started + done + handoff + "\n" + plan + strings.ReplaceAll(save, "work.plan.md", "new.plan.md") + handoff, "fail"},
+	} {
+		cases = append(cases, sessionCase{name: "saved plan " + tc.name, host: "claude", criterion: "saved_plan_review", transcript: tc.trace, want: tc.want})
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts
