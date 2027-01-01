@@ -231,7 +231,8 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	route, _, ok := strings.Cut(string(ux), "\n1. ")
-	if !ok || !strings.Contains(route, "#judging-frames)") || !strings.Contains(route, "#coverage)") || !strings.Contains(route, "reference") {
+	visible := markdownLinkDestination.ReplaceAllString(route, "$1")
+	if !ok || !strings.Contains(route, "#judging-frames)") || !strings.Contains(route, "#coverage)") || !strings.Contains(visible, "reference") {
 		t.Error("distinguish an approved reference for a running screen from a design under review before selecting the frame-only checks")
 	}
 	role, err := os.ReadFile("../../content/agents/quality/hive-verify-change.md")
