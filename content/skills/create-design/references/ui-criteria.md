@@ -43,16 +43,14 @@ For contrast apply [its scope](#contrast) first, including before collecting evi
 
 ### Contrast
 
-In a design or a rendered interface, check contrast only for the affected states when any of these applies:
+In design and review, use the first applicable rule for each affected state.
 
-- The change sets or overrides colors, adds or redefines a color token, or changes what appears behind or over the content, including backgrounds, images, overlays and opacity. Check the resulting combination even when the component itself is untouched.
-- The change combines tokens outside their intended roles or pairings. For a new composition, resolve an uncertain pairing from the design record or theme. If still unclear, check that combination.
-- A regression or an observed legibility problem makes text, a control, its state or its focus indicator hard to distinguish.
-- The project or ticket requires an accessibility check that covers contrast, or the user requests one. Apply the requested scope, including defaults when covered.
+1. For explicit requirements covering contrast, check the scope the project or ticket requires or the user requests, including library defaults when covered.
+2. Check a regression or an observed legibility problem affecting text, a control, its state or its focus indicator. An automated flag alone does not establish a regression.
+3. Skip routine contrast checks for stock components and existing tokens in their intended roles and pairings only while their definitions, opacity and effective surfaces stay as designed. This includes first use and explicitly applying both tokens of a standard pair. Skip proof of origin, ratio measurements, manual follow-up and reporting for these pairs, including incidental automated results.
+4. Check custom colors, new or redefined color tokens and changed combinations. Include changes to backgrounds, images, overlays and opacity even when the component itself is untouched. For a new composition, resolve an uncertain pairing from the design record or theme. If still unclear, check that combination.
 
-Otherwise leave stock components and existing styles or tokens used in their intended roles and pairings alone, even on first use. Skip provenance checks, ratio measurements, manual follow-up and reporting for those pairs, including incidental automated results. A tool flag alone does not establish a regression. Keep checking readability, visible focus and cues beyond color.
-
-For an applicable check use rendered colors or the design's actual values. Use 4.5:1 for normal text and 3:1 for large text, essential control boundaries, focus and state indicators unless the applicable requirement says otherwise. Report missing evidence. Attribute changed combinations to the change and inherited failures to the base. Prefer supported variants or correct the surrounding composition. A finding grants no permission to override a component or change a token.
+Keep checking readability, visible focus and cues beyond color. For an applicable check use rendered colors or the design's actual values. Use 4.5:1 for normal text and 3:1 for large text, essential control boundaries, focus and state indicators unless the applicable requirement says otherwise. Report missing evidence. Attribute changed combinations to the change and inherited failures to the base. Prefer supported variants or correct the surrounding composition. A finding grants no permission to override a component or change a token.
 
 ## Output contract
 

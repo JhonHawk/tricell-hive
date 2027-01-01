@@ -10,7 +10,7 @@ Give only the artifact, requirements and evidence:
 
 For UX use the [rendered review brief](../ui/ui-verification.md#review-brief), [frame brief](../../create-design/references/frame-review-brief.md) or [review of another person's design](../../create-design/references/review.md).
 
-For a revised plan, corrected UX or functional recheck follow up once with the same child. If unreachable, brief a replacement of that role with prior findings. For several plan reviewers use [plan review](../../flow-plan/references/plan-review.md). For UX give only corrected regions, states and access steps for the role's step 3. For behavior include only affected or unverified criteria.
+For a revised plan, corrected UX or functional recheck follow up once with the same child. If unreachable, brief a replacement of that role with prior findings. For several plan reviewers use [plan review](../../flow-plan/references/plan-review.md). For UX give the corrected regions, states, access steps and matching references for the role's step 3, including to a replacement. For behavior include only affected or unverified criteria.
 
 For [fix review](../review/review-findings.md#corrections) give the fix range and regression scope. Use the lowest effort on a native mechanism for that range.
 

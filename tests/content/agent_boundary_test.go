@@ -220,8 +220,12 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	}
 	walk, _ := sectionText(string(guide), "## Acceptance walk")
 	reviews, _ := sectionText(string(guide), "## Reviews and validation")
-	if !strings.Contains(walk, "`hive-verify-change`") || !strings.Contains(walk, "behavior") {
-		t.Error("assign the functional verifier at the acceptance walk when behavior changes")
+	owner := regexp.MustCompile("When observable behavior changes, even without a screen change[^.\\n]*, assign the whole real-path walk to one independent `hive-verify-change` child[.]")
+	if !owner.MatchString(walk) {
+		t.Error("assign one independent verifier on behavior changes, including those without a screen change")
+	}
+	if !strings.Contains(walk, "without replaying the journey") {
+		t.Error("the coordinator must check evidence without another functional walk")
 	}
 	if !strings.Contains(reviews, "`hive-review-ux`") {
 		t.Error("keep the independent UX review separate from the functional walk")
@@ -229,6 +233,13 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	ux, err := os.ReadFile("../../content/agents/review/hive-review-ux.md")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(ux), "Do not rerun the acceptance journey or repeat its writes.") {
+		t.Error("UX must use the walk's states without replaying its effects")
+	}
+	_, followUp, _ := strings.Cut(string(ux), "For a follow-up after a fix")
+	if !strings.Contains(followUp, "repeat step 1's comparison for affected variants") {
+		t.Error("a correction can change the approved layout even if it fixes the original finding")
 	}
 	route, _, ok := strings.Cut(string(ux), "\n1. ")
 	visible := markdownLinkDestination.ReplaceAllString(route, "$1")
