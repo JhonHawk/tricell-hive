@@ -60,7 +60,7 @@ Give the command and expected result for each path-specific check. Walks need no
 
 Inspect scripts, runner settings and relevant tests or imports. Correct commands missing prerequisites unless a task supplies them. Cite source and date for failures and [reusable passes](../hive-core/build/checks.md#check-reuse), else `not measured`. Name the first task running each check and any uncertain prerequisite.
 
-In Plan, run a project check only to settle a design choice. State the choice, smallest distinguishing trial and result favoring each option. Get the user's approval first. Keep the base checkout in place. Exclude trials changing tracked files, non-local databases or shared, remote or external resources. Record what the trial proved. Route trials are separate: [unknowns first](references/route.md#unknowns-first) sets when it runs.
+In Plan, run a project check only when its result would change an unresolved design choice. State the choice, smallest distinguishing trial and result favoring each option. Get the user's approval first. Keep the base checkout in place. Exclude trials changing tracked files, non-local databases or shared, remote or external resources. Record what the trial proved. For a route’s separate trials follow [unknowns first](references/route.md#unknowns-first).
 
 When a command, runner, dependency or import changes, reassess evidence before review. Inspect in Plan. In Build rerun the affected check on the working tree once prerequisites exist.
 
