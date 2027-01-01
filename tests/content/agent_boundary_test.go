@@ -226,6 +226,14 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	if !strings.Contains(reviews, "`hive-review-ux`") {
 		t.Error("keep the independent UX review separate from the functional walk")
 	}
+	ux, err := os.ReadFile("../../content/agents/review/hive-review-ux.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, _, ok := strings.Cut(string(ux), "\n1. ")
+	if !ok || !strings.Contains(route, "#judging-frames)") || !strings.Contains(route, "#coverage)") || !strings.Contains(route, "reference") {
+		t.Error("distinguish an approved reference for a running screen from a design under review before selecting the frame-only checks")
+	}
 	role, err := os.ReadFile("../../content/agents/quality/hive-verify-change.md")
 	if err != nil {
 		t.Fatal(err)
