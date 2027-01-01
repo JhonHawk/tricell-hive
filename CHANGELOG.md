@@ -15,6 +15,9 @@ raise the minor or the patch version.
 - Verify gives one independent verifier the functional walk for behavior
   changes, including changes without a visible interface. The coordinator
   checks its evidence and UX reuses its captures for the visual review.
+- Design and UX check contrast for custom colors and combinations,
+  regressions, legibility problems and explicit requirements or requests.
+  Routine reviews leave standard component colors and token pairings alone.
 
 ### Fixed
 

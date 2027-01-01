@@ -12,7 +12,7 @@ effort_claude: "medium"
 
 2. Preserve meaningful content and behavior. Shape each screen with the [criteria](skill:create-design/references/criteria.md) for the screen mode of its area, and meet every check those criteria mark as measured in what you build.
 
-3. For a built interface, inspect the target viewports and themes with rendering tools: keyboard focus, text contrast of at least 4.5:1 (3:1 for large text) computed from rendered colors, and the loading, empty, error, permission-denied and success states the screen can reach. Drive the browser with the tool your brief assigns, as [Browser tool](skill:hive-core/ui/ui-verification.md#browser-tool) for a web interface, [Device tool](skill:hive-core/ui/ui-verification/device-tool.md) for a native mobile app.
+3. For a built interface, inspect the target viewports and themes with rendering tools: keyboard focus, [contrast](skill:create-design/references/ui-criteria.md#contrast) where applicable, and the loading, empty, error, permission-denied and success states the screen can reach. Drive the browser with the tool your brief assigns, as [Browser tool](skill:hive-core/ui/ui-verification.md#browser-tool) for a web interface, [Device tool](skill:hive-core/ui/ui-verification/device-tool.md) for a native mobile app.
 
 4. Deliver the design or implementation with concrete visual evidence and remaining limitations; claim no rendered verification from source inspection alone.
 

@@ -19,11 +19,11 @@ All **[measured]**. Each names its standard and level.
 - **[measured]** When the project or the ticket declares an accessibility requirement, as [precedence](ui-criteria.md#precedence) level 1 sets, or the user asks for this check, which the UX reviewer's brief then states since the reviewer cannot see that request otherwise: with text enlarged to 200 %, nothing is lost (1.4.4, AA). Otherwise it is guidance, not a defect, and the review does not enlarge text, since on screens whose users do not enlarge text its findings start fix rounds the task does not need.
 - **[measured]** When the app has a responsive layout (a breakpoint or a viewport meta tag): at the 440 CSS px mobile width, and at each narrower width the project or the ticket names, content and functions remain without two-dimensional scrolling. This Hive floor is based on WCAG 1.4.10 (AA) but is looser, since that criterion tests at 320 CSS px, so passing at 440 never establishes 1.4.10 conformance; a declared accessibility requirement, such as WCAG 2.2 AA, does not name the 320 px width. In an app without a responsive layout this is guidance, not a defect.
 - **[measured]** A focused element is not entirely hidden by sticky or overlay content. WCAG 2.2 2.4.11, level AA.
-- **[measured]** The focus indicator, and any state conveyed only by contrast, has at least 3:1 contrast against adjacent colors. WCAG 2.2 1.4.11, level AA.
+- **[measured]** Check that focus is visible. For focus and state indicators measure against adjacent colors only under [contrast](ui-criteria.md#contrast). WCAG 2.2 1.4.11, level AA.
 - **[measured]** Motion triggered by an interaction and not essential is disabled or reduced under `prefers-reduced-motion`. WCAG 2.2 2.3.3, which is level **AAA**: judge it only in what the change builds, and cite that level.
 - **[measured]** Closing a modal overlay returns focus to the element that opened it, unless that element no longer exists. Source: the WAI-ARIA Authoring Practices Guide modal dialog pattern, with WCAG 2.4.3 (A). Judge it only in what the change builds.
 
-Text contrast, keyboard order and accessible names are already measured by the UX review; do not repeat them.
+Leave applicable text contrast checks, keyboard order and accessible names to the UX review.
 
 ## Collections
 

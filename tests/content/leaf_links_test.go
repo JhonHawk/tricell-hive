@@ -341,6 +341,28 @@ func entryProblems(root, guide, before string, required ...string) []string {
 	return problems
 }
 
+func TestContrastScopeAtReview(t *testing.T) {
+	const root = "../.."
+	scope := filepath.Join(root, "content/skills/create-design/references/ui-criteria.md#contrast")
+	for _, source := range []string{
+		"agents/design/hive-design-ui.md",
+		"agents/review/hive-review-ux.md",
+		"skills/create-design/references/criteria.md",
+		"skills/hive-core/ui/a11y-audit.md",
+	} {
+		t.Run(source, func(t *testing.T) {
+			path := filepath.Join(root, "content", source)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !linkedDestinations(root, path, string(data))[scope] {
+				t.Error("apply the shared contrast scope before requiring a measurement or reporting an audit result")
+			}
+		})
+	}
+}
+
 func TestValidationGateFollowsReview(t *testing.T) {
 	const root = "../.."
 	guide := filepath.Join(root, "content/skills/flow-verify/SKILL.md")

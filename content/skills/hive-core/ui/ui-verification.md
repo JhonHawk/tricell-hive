@@ -32,7 +32,7 @@ On correction recapture affected states, including neighbors, widths or themes w
 
 ## Review brief
 
-Give UX the changed regions and the layouts and shared components that contain or reuse them. Include the [approved example](ui-example.md#coverage) and its coverage, agreed sketches and the walk's state access steps. Name the fixture, account or way to reach each state, or its blocker. Include loading, empty, error, invalid input and longest real values. For [measured checks](../../create-design/references/criteria.md) include no matches separately from an empty catalog, more than 1000 entries and returning from detail for lists, search or filters, and how to hold a submission pending for forms and other submits.
+Include any accessibility requirements and user-requested checks in the brief. Give UX the changed regions and the layouts and shared components that contain or reuse them. Include the [approved example](ui-example.md#coverage) and its coverage, agreed sketches and the walk's state access steps. Name the fixture, account or way to reach each state, or its blocker. Include loading, empty, error, invalid input and longest real values. For [measured checks](../../create-design/references/criteria.md) include no matches separately from an empty catalog, more than 1000 entries and returning from detail for lists, search or filters, and how to hold a submission pending for forms and other submits.
 
 ## Browser tool
 
