@@ -214,12 +214,38 @@ func TestAgentBoundaryBlock(t *testing.T) {
 }
 
 func TestAcceptanceWalkAssignment(t *testing.T) {
-	guide, err := os.ReadFile("../../content/skills/flow-verify/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("../../content", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mdlinks.OutsideFences(string(data))
 	}
-	walk, _ := sectionText(string(guide), "## Acceptance walk")
-	reviews, _ := sectionText(string(guide), "## Reviews and validation")
+	lines, _ := sectionText(read("skills/flow-plan/SKILL.md"), "## Verification lines")
+	if !strings.Contains(lines, "one owner per observation") || !strings.Contains(lines, "flow-verify/SKILL.md#acceptance-walk") {
+		t.Error("assign each observation once, including walks shared by several tasks")
+	}
+	planReview := read("agents/review/hive-review-plan.md")
+	if !strings.Contains(planReview, "duplicate assignments") || !strings.Contains(planReview, "skill:flow-plan/SKILL.md#verification-lines") {
+		t.Error("review the assignment across tasks, even when each command is valid")
+	}
+	build := read("skills/flow-build/SKILL.md")
+	implementation, _ := sectionText(build, "## Implementation")
+	if !strings.Contains(implementation, "leave the [acceptance walk]") || !strings.Contains(implementation, "flow-verify/SKILL.md#acceptance-walk") {
+		t.Error("direct Build and retained plans must reserve the final walk for Verify")
+	}
+	first := read("skills/flow-build/references/first-view.md")
+	if !strings.Contains(first, "one representative state") || !strings.Contains(first, "same walk") {
+		t.Error("limit an early comparison to a representative render and fold a last-task render into Verify")
+	}
+	frontend := read("agents/development/hive-build-frontend.md")
+	if !strings.Contains(frontend, "representative render") || strings.Contains(frontend, "at each viewport and theme") {
+		t.Error("a frontend task must check a real render without requiring the full review matrix")
+	}
+	guide := read("skills/flow-verify/SKILL.md")
+	walk, _ := sectionText(guide, "## Acceptance walk")
+	reviews, _ := sectionText(guide, "## Reviews and validation")
 	owner := regexp.MustCompile("When observable behavior changes, even without a screen change[^.\\n]*, assign the whole real-path walk to one independent `hive-verify-change` child[.]")
 	if !owner.MatchString(walk) {
 		t.Error("assign one independent verifier on behavior changes, including those without a screen change")
@@ -230,27 +256,20 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	if !strings.Contains(reviews, "`hive-review-ux`") {
 		t.Error("keep the independent UX review separate from the functional walk")
 	}
-	ux, err := os.ReadFile("../../content/agents/review/hive-review-ux.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(ux), "Do not rerun the acceptance journey or repeat its writes.") {
+	ux := read("agents/review/hive-review-ux.md")
+	if !strings.Contains(ux, "Do not rerun the acceptance journey or repeat its writes.") {
 		t.Error("UX must use the walk's states without replaying its effects")
 	}
-	_, followUp, _ := strings.Cut(string(ux), "For a follow-up after a fix")
+	_, followUp, _ := strings.Cut(ux, "For a follow-up after a fix")
 	if !strings.Contains(followUp, "repeat step 1's comparison for affected variants") {
 		t.Error("a correction can change the approved layout even if it fixes the original finding")
 	}
-	route, _, ok := strings.Cut(string(ux), "\n1. ")
+	route, _, ok := strings.Cut(ux, "\n1. ")
 	visible := markdownLinkDestination.ReplaceAllString(route, "$1")
 	if !ok || !strings.Contains(route, "#judging-frames)") || !strings.Contains(route, "#coverage)") || !strings.Contains(visible, "reference") {
 		t.Error("distinguish an approved reference for a running screen from a design under review before selecting the frame-only checks")
 	}
-	role, err := os.ReadFile("../../content/agents/quality/hive-verify-change.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(role)
+	text := read("agents/quality/hive-verify-change.md")
 	if profile, ok, err := frontmatterScalar(text, "access_profile"); err != nil || !ok || profile != "verify" {
 		t.Errorf("the functional verifier needs verify access, got %q (error %v)", profile, err)
 	}

@@ -1,6 +1,6 @@
 # Proportional UI verification
 
-Read before verifying, capturing or reviewing a UI change. Read its [Browser tool](#browser-tool) section also before driving a browser for any other check, such as the functional walk of a deployed environment. It covers a UI change, including its first view, final verification and corrections.
+Read before verifying, capturing or reviewing a UI change. Read its [Browser tool](#browser-tool) section also before driving a browser for any other check, such as the functional walk of a deployed environment. Apply the coverage below at final verification. In Build use the [originals](before-captures.md) and [first view](../../flow-build/references/first-view.md) scopes where applicable. A targeted implementation check covers the affected state. On correction use the scope below.
 
 For a web interface, drive the browser as [Browser tool](#browser-tool) sets. For a native or cross-platform mobile app, drive the device or emulator as [Device tool](ui-verification/device-tool.md) sets and check the device's own screen in place of the widths below.
 
