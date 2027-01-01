@@ -87,7 +87,7 @@ This table is the scope `content/skills/hive-core/build/checks.md` reads: list e
 | `content/skills/**/assets/**` | the text check and `go run ./tooling/checks skills` |
 | `content/skills/**/scripts/**`, `tests/skills/**` | `go run ./tooling/checks skills <path>...` with the edited files, which runs only the tests that cover them, or every skill test when it cannot tell |
 | `content/skills/create-report/scripts/**`, `content/skills/create-report/assets/print/**`, `content/skills/create-report/references/print-documents.md`, `content/skills/create-prd/scripts/**`, `tests/skills/print_*_test.py`, `tests/skills/shared_browser.py`, `tests/skills/net_log.py` | also `go run ./tooling/checks pdf`, once, on the final candidate |
-| `tests/content/**` | `go run ./tooling/checks content` |
+| `tests/content/**` | If another path requires `text` for the same candidate, list and run `text` once. It includes `./tests/content/...`. Otherwise run `go run ./tooling/checks content`. |
 | `tests/pilot/**` | `go run ./tooling/checks pilot` |
 | Any other path | `go vet` and `go test -count=1` of the edited packages, with `-race` only as `CONTRIBUTING.md` sets |
 
