@@ -362,7 +362,7 @@ func TestContrastScopeAtReview(t *testing.T) {
 		t.Error("distinguish applying a standard pair from changing the colors or surface behind it")
 	}
 	scope := criteria + "#contrast"
-	if !strings.Contains(contrast, "reviewer brief") {
+	if !strings.Contains(exceptions, "reviewer brief supplies no such requirement") {
 		t.Error("a generic reviewer brief cannot create an explicit contrast requirement")
 	}
 	for _, source := range []string{

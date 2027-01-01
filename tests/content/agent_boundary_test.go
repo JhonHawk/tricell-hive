@@ -254,7 +254,8 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	if !strings.Contains(walk, "without replaying the journey") {
 		t.Error("the coordinator must check evidence without another functional walk")
 	}
-	if !strings.Contains(walk, "alongside the walk") || !strings.Contains(walk, "security review") || !strings.Contains(walk, "`hive-verify-change`") {
+	parallel := regexp.MustCompile(`Start [^\n.]*code review[^\n.]*security review[^\n]*alongside the walk`)
+	if !parallel.MatchString(walk) {
 		t.Error("start the independent code and applicable security reviews with the walk")
 	}
 	if !strings.Contains(reviews, "Only after the walk returns") || !strings.Contains(reviews, "launch one `hive-review-ux`") ||
@@ -269,9 +270,15 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	if !strings.Contains(coverage, "first capture") || !strings.Contains(coverage, "stop that batch") || !strings.Contains(coverage, "only missing or invalid") {
 		t.Error("a sign-in page in a capture batch must stop it before the remaining states run and preserve good evidence")
 	}
+	if !strings.Contains(coverage, "each affected capture to its original owner") || !strings.Contains(coverage, "UX-only") {
+		t.Error("send UX-only recaptures back to UX without repeating the functional walk")
+	}
 	register, _ := sectionText(read("skills/hive-core/ui/walkthrough.md"), "## Record a revision")
 	if !strings.Contains(register, "coordinator alone") || !strings.Contains(register, "one stable key") {
 		t.Error("the walk and UX must return to the same register without competing to replace a variant")
+	}
+	if !strings.Contains(register, "invalidated but unattempted") || !strings.Contains(register, "record `--role failure` without `--source`") {
+		t.Error("withdraw invalidated display copies even when a batch stops before reaching them")
 	}
 	table, _ := sectionText(read("skills/git-workflow/references/pr-captures.md"), "## The table")
 	if !strings.Contains(table, "one comparison row per PR") || !strings.Contains(table, "pair --key KEY --revision BUILD") {
