@@ -213,6 +213,36 @@ func TestAgentBoundaryBlock(t *testing.T) {
 	}
 }
 
+func TestAcceptanceWalkAssignment(t *testing.T) {
+	guide, err := os.ReadFile("../../content/skills/flow-verify/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	walk, _ := sectionText(string(guide), "## Acceptance walk")
+	reviews, _ := sectionText(string(guide), "## Reviews and validation")
+	if !strings.Contains(walk, "`hive-verify-change`") || !strings.Contains(walk, "behavior") {
+		t.Error("assign the functional verifier at the acceptance walk when behavior changes")
+	}
+	if !strings.Contains(reviews, "`hive-review-ux`") {
+		t.Error("keep the independent UX review separate from the functional walk")
+	}
+	role, err := os.ReadFile("../../content/agents/quality/hive-verify-change.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(role)
+	if profile, ok, err := frontmatterScalar(text, "access_profile"); err != nil || !ok || profile != "verify" {
+		t.Errorf("the functional verifier needs verify access, got %q (error %v)", profile, err)
+	}
+	description, ok, err := frontmatterScalar(text, "description")
+	if err != nil || !ok || !strings.Contains(description, "behavior") || strings.Contains(description, "only when the user") {
+		t.Errorf("the role must allow routine behavior checks without a separate request, got %q (error %v)", description, err)
+	}
+	if !strings.Contains(text, "negative case") || !strings.Contains(text, "Observed in:") {
+		t.Error("the walk must cover negative cases and respect the required observation environment")
+	}
+}
+
 func TestTaskVerifierInputs(t *testing.T) {
 	data, err := os.ReadFile("../../content/agents/quality/hive-verify-task.md")
 	if err != nil {

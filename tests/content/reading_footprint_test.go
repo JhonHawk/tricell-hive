@@ -102,6 +102,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		"content/agents/development/hive-build-code.md", "content/agents/quality/hive-verify-task.md",
 
 		skills + "flow-verify/SKILL.md", skills + "hive-core/review/suppression-review.md",
+		"content/agents/quality/hive-verify-change.md",
 		"content/agents/review/hive-review-code.md", skills + "hive-core/review/review-findings.md",
 		skills + "hive-core/review/review-evidence.md",
 
@@ -132,7 +133,7 @@ func TestRequiredProcedureReadingFootprint(t *testing.T) {
 		name, predicate string
 		paths           []string
 	}{
-		{"plan-build-required", "retained backend plan, delegated implementation and independent reviews; project verification contract maintained; hold and pause; no UI, external system, data migration, defect correction or unattended authority", cycle},
+		{"plan-build-required", "retained backend plan, delegated implementation, independent behavior walk and reviews; project verification contract maintained; hold and pause; no UI, external system, data migration, defect correction or unattended authority", cycle},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Logf("predicate: %s", scenario.predicate)
@@ -290,8 +291,7 @@ type packetRoute struct {
 }
 
 // Count each source when first needed and each packet in full at its trigger.
-// Both Verify packets apply at entry in this scenario. Sizes here exclude
-// link rewriting. Only the route's declared sources enter the historical union.
+// Sizes exclude link rewriting. Only declared sources enter the historical union.
 func routePacketReads(t *testing.T, root string, route, flows []string) packetRoute {
 	t.Helper()
 	const skills = "content/skills/"
