@@ -12,7 +12,7 @@ Check before writing the body: `gh pr create --help` lists `--attach`; the remot
 
 ## The table
 
-For a visual PR with authorized attachments show one comparison after the acceptance criteria. Take the primary key of [this unit](../../hive-core/ui/walkthrough.md#record-a-revision), its [before capture](../../hive-core/ui/before-captures.md) and the final verified render of the same variant. With the register's prefix run `pair --key KEY --revision BUILD` against the exact reviewed build. Use the returned work-relative `before` and `after` paths for the cells and `before_id` and `after_id` for protection. Attach only those files when permitted. Keep the other variants local. Do not compare pictures to pick a row.
+For authorized visual attachments show one comparison row per PR after the acceptance criteria, even across multiple screens, widths and themes. Take the recorded primary key of [this unit](../../hive-core/ui/walkthrough.md#record-a-revision), its [before capture](../../hive-core/ui/before-captures.md) and the final verified render of the same variant. With the register's prefix run `pair --key KEY --revision BUILD` against the exact reviewed build. Use the returned work-relative `before` and `after` paths for the cells and `before_id` and `after_id` for protection. Attach only those files when permitted. Keep the other variants local. Do not compare pictures to pick a row.
 
 ```markdown
 | View · state · platform · width · theme | Before | After |
@@ -22,7 +22,7 @@ For a visual PR with authorized attachments show one comparison after the accept
 
 For a new screen with a missing original, write `New screen` under `Before`. For a removed view use only its verified base receipt and write `Removed view` under `After`. Explain any other missing side. Note different test data under the row. If the base, variant or final revision cannot be confirmed, use text and report the gap. Do not substitute a prior iteration or another PR's image. On correction update the same row, keeping a confirmed URL for an unchanged side. Preserve published history outside this PR.
 
-Before each authorized creation or edit, [protect the inputs](../../hive-core/ui/walkthrough.md#record-a-revision) and record the [attempt](../../hive-core/plan/checkpoint/resume.md#attempts-and-resumption) with the repository, branch pair or PR number and each capture's ID, file and position.
+Before upload check the draft and attachment list against that row. Remove extra comparison rows from your draft and omit their uploads. Preserve unrelated user content. Before each authorized creation or edit, [protect the inputs](../../hive-core/ui/walkthrough.md#record-a-revision) and record the [attempt](../../hive-core/plan/checkpoint/resume.md#attempts-and-resumption) with the repository, branch pair or PR number and each capture's ID, file and position.
 
 ## Upload and edit
 
@@ -32,6 +32,6 @@ Before each authorized creation or edit, [protect the inputs](../../hive-core/ui
 
 ## Read back
 
-After each create or edit, including a partial upload, read the body with `gh pr view <n> --json body`. Match each expected capture to its uploaded URL in the right cell on the repository's GitHub host. Confirm no local path remains. Save each verified URL, capture identity, PR and attempt ID as [evidence](../../hive-core/plan/checkpoint/resume.md#saving-evidence). A missing, wrong or unconfirmed reference stays pending with its original. If the command outcome is unclear, reconcile the existing PR and uploads before retrying.
+After each create or edit, including a partial upload, read the body with `gh pr view <n> --json body`. Check that the comparison has only the intended row. Match each expected capture to its uploaded URL in the right cell on the repository's GitHub host. Confirm no local path remains. Save each verified URL, capture identity, PR and attempt ID as [evidence](../../hive-core/plan/checkpoint/resume.md#saving-evidence). A missing, wrong or unconfirmed reference stays pending with its original. If the command outcome is unclear, reconcile the existing PR and uploads before retrying.
 
 On resume and again at close, check `gh pr view <n> --json state,mergedAt,body`. Compare the exact references in the published body. An open PR, an unmerged close or an uncertain state leaves the originals pending. Only the URL still present in the merged body, or the independently verified ticket attachment, can replace its original under [retention](../../project-layout/references/layout.md#retain-evidence).

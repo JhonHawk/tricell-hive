@@ -11,7 +11,7 @@ Read `stage.md` here. Follow [checkpoint](../hive-core/plan/checkpoint.md) and t
 
 For E2E read [coordination](../flow-build/references/e2e-coordination.md) before accepting owner returns. Before walking E2E or a new or changed verification command read [project verification](../hive-core/build/project-verification.md).
 
-For `ui-change` or a plan's `UI` section check [UI decisions](../hive-core/ui/ui-plan.md). For screen edits read [UI verification](../hive-core/ui/ui-verification.md) and, before taking or showing captures, [walkthrough](../hive-core/ui/walkthrough.md#where-captures-go).
+For `ui-change` or a plan's `UI` section check [UI decisions](../hive-core/ui/ui-plan.md). For screen edits read [UI verification](../hive-core/ui/ui-verification.md) and, before assigning, taking or showing captures, [walkthrough](../hive-core/ui/walkthrough.md#where-captures-go).
 
 ## Acceptance walk
 
@@ -19,16 +19,14 @@ For `ui-change` or a plan's `UI` section check [UI decisions](../hive-core/ui/ui
    1. Apply the [verification floor](../hive-core/build/verification-floor.md).
    2. Before review apply [no comments](../hive-core/review/no-comments.md), [weakened checks](../hive-core/review/suppression-review.md), [blast radius](../hive-core/review/blast-radius.md) for risky changes or externally used symbols and [naming language](../hive-core/principles/naming-language.md) to new names without a `hive-review-code` child. Include fixes.
    3. Where the stack builds, serve its production-style build or preview. Use and update [local facts](../hive-core/local/local-record.md) and serve through the [host pane](../hive-core/ui/walkthrough.md#show-it-in-the-hosts-pane) when available for a validation stop. Start on a stable identified build even during cleanup if inputs are isolated or unchanged.
-   4. When observable behavior changes, even without a screen change (API, job, CLI, navigation), or when asked for independent verification, assign the whole real-path walk to one independent `hive-verify-change` child. Give it the candidate, environment, plan or quoted request and criteria, permitted effects and evidence destination per [reviewer brief](../hive-core/delegation/reviewer-brief.md). Otherwise check applicable criteria yourself, including captures for visual-only changes.
-   5. Check evidence for each [criterion](../flow-plan/SKILL.md#acceptance-criteria) against the revision and `Observed in:`. Deployment criteria await Deploy. Check the child's evidence without replaying the journey. Register returned captures once and carry its coverage into the report. For UI supply the matching [approved example](../hive-core/ui/ui-example.md#coverage) from the plan or record to UX, recovering missing images only from verified revisions.
+   4. When observable behavior changes, even without a screen change (API, job, CLI, navigation), or when asked for independent verification, assign the whole real-path walk to one independent `hive-verify-change` child. Give it the revision, environment, plan or quoted request and criteria, permitted effects and evidence destination per [reviewer brief](../hive-core/delegation/reviewer-brief.md). Otherwise walk applicable criteria yourself, including visual-only captures.
+   5. Start the floor's code review and accepted or requested [security review](../hive-core/build/security-boundaries.md) alongside the walk. Apply [fix review](../hive-core/review/review-findings.md#corrections) and [waits](../hive-core/build/background-wait.md#before-you-wait).
+   6. Match each [criterion](../flow-plan/SKILL.md#acceptance-criteria) to the returned evidence, revision and `Observed in:` without replaying the journey. Deployment criteria await Deploy. For UI check [approved coverage](../hive-core/ui/ui-example.md#coverage). Report coverage and gaps.
 
 ## Reviews and validation
 
-2. On that candidate:
-   - At entry alongside the walk start accepted or requested [security review](../hive-core/build/security-boundaries.md) and the floor's code review, subject to [fix review](../hive-core/review/review-findings.md#corrections).
-   - For UI launch one `hive-review-ux` child with the walk's captures when ready.
-   - Follow [waits](../hive-core/build/background-wait.md#before-you-wait). An early preview grants no validation.
-3. Before approval match verdicts to the candidate. Check reported names and [code evidence](../hive-core/review/review-evidence.md). Resolve [review findings](../hive-core/review/review-findings.md) and verify fixes. Recheck missing, changed or uncertain evidence with its owner per [check reuse](../hive-core/build/checks.md#check-reuse). Missing required verdicts and [blockers](../hive-core/review/review-findings.md#blocking-findings) hold approval and delivery.
+2. For screen changes, UX depends on step 1.6. Only after the walk returns and its evidence is checked, prepare the [review brief](../hive-core/ui/ui-verification.md#review-brief) and launch one `hive-review-ux` child. An early preview grants no validation.
+3. Match verdicts to the candidate before approval. Check names and [code evidence](../hive-core/review/review-evidence.md). Resolve [review findings](../hive-core/review/review-findings.md). Treat missing, stale or uncertain evidence as unverified. For gaps and fixes return only affected or unverified checks to their original owners in the same order. Require their verdicts on the revised scope. Apply [check reuse](../hive-core/build/checks.md#check-reuse). Missing required verdicts and [blockers](../hive-core/review/review-findings.md#blocking-findings) hold approval and delivery.
 
 ## Final validation
 
