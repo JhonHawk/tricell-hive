@@ -4,6 +4,8 @@ Read before verifying, capturing or reviewing a UI change. Read its [Browser too
 
 For a web interface, drive the browser as [Browser tool](#browser-tool) sets. For a native or cross-platform mobile app, drive the device or emulator as [Device tool](ui-verification/device-tool.md) sets and check the device's own screen in place of the widths below.
 
+Open each changed screen as its users do. An unintended sign-in page, error or empty list is a setup failure to fix. Discard as evidence any capture predating the change it should show. Use this walk's captures and coverage for the walkthrough.
+
 Exercise changed screens, each state the change adds or alters and each existing state of a changed screen, such as loading, empty, error, invalid input, permission, success or disabled, and regions displaced, resized or reflowed, with realistic data, and capture what a person needs to review. Check the widths and themes of a web interface as follows:
 
 - A web app that runs only on mobile, as [draw](../../create-design/references/draw.md#width) sets: check the 440 px mobile viewport alone and compare it with the [approved example](ui-example.md#coverage) where it applies.
@@ -27,6 +29,10 @@ Record which widths and themes were checked, and claim no coverage for a width, 
 At the same viewport, theme and state, compare the changed region and an adjacent control against the before capture when available. Check focus, scroll position and Back navigation where the change can affect them, within the walk's authorized effects. Record the revision for each capture. Run comparisons in parallel only on a stable revision with separate sessions, outputs and mutable test resources. Otherwise run them in sequence.
 
 On correction recapture affected states, including neighbors, widths or themes whose layout can change. For an attached PR comparison also capture the primary variant on the final build. Keep other evidence. [Record each changed key](walkthrough.md#record-a-revision). Repeat a complete mobile journey only when navigation or the flow changed or the user asks.
+
+## Review brief
+
+Include any accessibility requirements and user-requested checks in the brief. Give UX the changed regions and the layouts and shared components that contain or reuse them. Include the [approved example](ui-example.md#coverage) and its coverage, agreed sketches and the walk's state access steps. Name the fixture, account or way to reach each state, or its blocker. Include loading, empty, error, invalid input and longest real values. For [measured checks](../../create-design/references/criteria.md) include no matches separately from an empty catalog, more than 1000 entries and returning from detail for lists, search or filters, and how to hold a submission pending for forms and other submits.
 
 ## Browser tool
 

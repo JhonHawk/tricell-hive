@@ -1,9 +1,7 @@
 {
-  "stage-entry": [
+  "stage": [
     "hive-core/review/no-comments.md",
-    "hive-core/review/suppression-review.md"
-  ],
-  "stage-exit": [
+    "hive-core/review/suppression-review.md",
     "hive-core/delegation/reviewer-brief.md",
     "hive-core/review/review-findings.md",
     "hive-core/review/review-evidence.md"

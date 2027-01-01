@@ -10,6 +10,15 @@ raise the minor or the patch version.
 
 ## [Unreleased]
 
+### Changed
+
+- Verify gives one independent verifier the functional walk for behavior
+  changes, including changes without a visible interface. The coordinator
+  checks its evidence and UX reuses its captures for the visual review.
+- Design and UX check contrast for custom colors and combinations,
+  regressions, legibility problems and explicit requirements or requests.
+  Routine reviews leave standard component colors and token pairings alone.
+
 ### Fixed
 
 - Plan checks independent review results before handing a saved plan to Build. The session auditor now detects a missed review after a direct Plan command in Claude Code.

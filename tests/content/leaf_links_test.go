@@ -341,6 +341,49 @@ func entryProblems(root, guide, before string, required ...string) []string {
 	return problems
 }
 
+func TestContrastScopeAtReview(t *testing.T) {
+	const root = "../.."
+	criteria := filepath.Join(root, "content/skills/create-design/references/ui-criteria.md")
+	data, err := os.ReadFile(criteria)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contrast, _ := sectionText(string(data), "### Contrast")
+	if !strings.Contains(contrast, "separately for each foreground and background pair") {
+		t.Error("a stock button must not exempt custom warning text in the same dialog")
+	}
+	exceptions, standard, found := strings.Cut(contrast, "Skip routine contrast checks for stock components")
+	if !found || !strings.Contains(exceptions, "user requests") || !strings.Contains(exceptions, "regression") || !strings.Contains(exceptions, "legibility") {
+		t.Error("keep explicit requests, regressions and legibility checks ahead of the default exemption")
+	}
+	exemption, _, hasCustom := strings.Cut(standard, "Check custom colors")
+	if !hasCustom || !strings.Contains(exemption, "existing tokens in their intended roles and pairings") ||
+		!strings.Contains(exemption, "explicitly applying both tokens") || !strings.Contains(exemption, "opacity and effective surfaces") {
+		t.Error("distinguish applying a standard pair from changing the colors or surface behind it")
+	}
+	scope := criteria + "#contrast"
+	for _, source := range []string{
+		"agents/design/hive-design-ui.md",
+		"agents/review/hive-review-ux.md",
+		"skills/create-design/references/criteria.md",
+		"skills/hive-core/ui/a11y-audit.md",
+	} {
+		t.Run(source, func(t *testing.T) {
+			path := filepath.Join(root, "content", source)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasSuffix(source, "/a11y-audit.md") && !strings.Contains(string(data), "Keep all other rules active.") {
+				t.Error("filter only contrast findings and retain the other accessibility checks")
+			}
+			if !linkedDestinations(root, path, string(data))[scope] {
+				t.Error("apply the shared contrast scope before requiring a measurement or reporting an audit result")
+			}
+		})
+	}
+}
+
 func TestValidationGateFollowsReview(t *testing.T) {
 	const root = "../.."
 	guide := filepath.Join(root, "content/skills/flow-verify/SKILL.md")

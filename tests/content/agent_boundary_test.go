@@ -213,6 +213,56 @@ func TestAgentBoundaryBlock(t *testing.T) {
 	}
 }
 
+func TestAcceptanceWalkAssignment(t *testing.T) {
+	guide, err := os.ReadFile("../../content/skills/flow-verify/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	walk, _ := sectionText(string(guide), "## Acceptance walk")
+	reviews, _ := sectionText(string(guide), "## Reviews and validation")
+	owner := regexp.MustCompile("When observable behavior changes, even without a screen change[^.\\n]*, assign the whole real-path walk to one independent `hive-verify-change` child[.]")
+	if !owner.MatchString(walk) {
+		t.Error("assign one independent verifier on behavior changes, including those without a screen change")
+	}
+	if !strings.Contains(walk, "without replaying the journey") {
+		t.Error("the coordinator must check evidence without another functional walk")
+	}
+	if !strings.Contains(reviews, "`hive-review-ux`") {
+		t.Error("keep the independent UX review separate from the functional walk")
+	}
+	ux, err := os.ReadFile("../../content/agents/review/hive-review-ux.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ux), "Do not rerun the acceptance journey or repeat its writes.") {
+		t.Error("UX must use the walk's states without replaying its effects")
+	}
+	_, followUp, _ := strings.Cut(string(ux), "For a follow-up after a fix")
+	if !strings.Contains(followUp, "repeat step 1's comparison for affected variants") {
+		t.Error("a correction can change the approved layout even if it fixes the original finding")
+	}
+	route, _, ok := strings.Cut(string(ux), "\n1. ")
+	visible := markdownLinkDestination.ReplaceAllString(route, "$1")
+	if !ok || !strings.Contains(route, "#judging-frames)") || !strings.Contains(route, "#coverage)") || !strings.Contains(visible, "reference") {
+		t.Error("distinguish an approved reference for a running screen from a design under review before selecting the frame-only checks")
+	}
+	role, err := os.ReadFile("../../content/agents/quality/hive-verify-change.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(role)
+	if profile, ok, err := frontmatterScalar(text, "access_profile"); err != nil || !ok || profile != "verify" {
+		t.Errorf("the functional verifier needs verify access, got %q (error %v)", profile, err)
+	}
+	description, ok, err := frontmatterScalar(text, "description")
+	if err != nil || !ok || !strings.Contains(description, "behavior") || strings.Contains(description, "only when the user") {
+		t.Errorf("the role must allow routine behavior checks without a separate request, got %q (error %v)", description, err)
+	}
+	if !strings.Contains(text, "negative case") || !strings.Contains(text, "Observed in:") {
+		t.Error("the walk must cover negative cases and respect the required observation environment")
+	}
+}
+
 func TestTaskVerifierInputs(t *testing.T) {
 	data, err := os.ReadFile("../../content/agents/quality/hive-verify-task.md")
 	if err != nil {
