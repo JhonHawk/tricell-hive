@@ -349,11 +349,16 @@ func TestContrastScopeAtReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	contrast, _ := sectionText(string(data), "### Contrast")
+	if !strings.Contains(contrast, "separately for each foreground and background pair") {
+		t.Error("a stock button must not exempt custom warning text in the same dialog")
+	}
 	exceptions, standard, found := strings.Cut(contrast, "Skip routine contrast checks for stock components")
 	if !found || !strings.Contains(exceptions, "user requests") || !strings.Contains(exceptions, "regression") || !strings.Contains(exceptions, "legibility") {
 		t.Error("keep explicit requests, regressions and legibility checks ahead of the default exemption")
 	}
-	if !strings.Contains(standard, "existing tokens in their intended roles and pairings") || !strings.Contains(standard, "Check custom colors") || !strings.Contains(standard, "opacity") {
+	exemption, _, hasCustom := strings.Cut(standard, "Check custom colors")
+	if !hasCustom || !strings.Contains(exemption, "existing tokens in their intended roles and pairings") ||
+		!strings.Contains(exemption, "explicitly applying both tokens") || !strings.Contains(exemption, "opacity and effective surfaces") {
 		t.Error("distinguish applying a standard pair from changing the colors or surface behind it")
 	}
 	scope := criteria + "#contrast"

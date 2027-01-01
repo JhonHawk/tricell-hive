@@ -43,7 +43,7 @@ For contrast apply [its scope](#contrast) first, including before collecting evi
 
 ### Contrast
 
-In design and review, use the first applicable rule for each affected state.
+In design and review, decide separately for each foreground and background pair in every affected state. Apply all matching requirements. Rules 1 and 2 override the exemption in rule 3. In a dialog, skipping a stock button leaves custom warning text in scope.
 
 1. For explicit requirements covering contrast, check the scope the project or ticket requires or the user requests, including library defaults when covered.
 2. Check a regression or an observed legibility problem affecting text, a control, its state or its focus indicator. An automated flag alone does not establish a regression.
