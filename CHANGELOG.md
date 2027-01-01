@@ -12,15 +12,20 @@ raise the minor or the patch version.
 
 ### Changed
 
-- Verify gives one independent verifier the functional walk for behavior
-  changes, including changes without a visible interface. The coordinator
-  checks its evidence and UX reuses its captures for the visual review.
+- Plan assigns shared checks once. Build keeps the original captures and a
+  representative first view. One independent verifier tests changed behavior,
+  including changes without a visible interface. For screen changes, UX
+  starts with the checked walk evidence and adds only missing states or
+  defects. Corrections go back to the reviewers whose checks they affect.
 - Design and UX check contrast for custom colors and combinations,
   regressions, legibility problems and explicit requirements or requests.
   Routine reviews leave standard component colors and token pairings alone.
 
 ### Fixed
 
+- A capture batch stops on an unexpected screen. Valid images stay available
+  while the missing states are retried. The coordinator keeps one collection
+  and checks the primary comparison before and after a pull request upload.
 - Plan checks independent review results before handing a saved plan to Build. The session auditor now detects a missed review after a direct Plan command in Claude Code.
 
 - Close distinguishes independent worktree links from incoming references.

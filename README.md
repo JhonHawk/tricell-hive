@@ -407,7 +407,7 @@ flowchart TD
     HiveMode -->|Authorized change without planning conditions| Build
     HiveMode -->|An analysis| Findings["Findings, no flow recommended"]
     Plan --> Build["flow-build<br/><small>tasks · first rendered view (walkthrough)</small>"]
-    Build --> Verify["flow-verify<br/><small>suite · UX review · code review · validation (walkthrough)</small>"]
+    Build --> Verify["flow-verify<br/><small>functional walk · reviews · suite · validation (walkthrough)</small>"]
     Build -->|Mechanical change| Delivery["Delivery"]
     Verify --> Delivery
     Delivery -.->|User requests close| Close["flow-close"]
@@ -464,10 +464,11 @@ lists where each flow loops.
   place where the result is real, such as QA, and asks in one round for what it needs
   from you to get there.
 - [Build](https://hive.tricell.tech/flows/build/) ([skill](content/skills/flow-build/SKILL.md)) reconciles current state and
-  implements authorized work. It ends at a built candidate and hands it to Verify.
+  implements authorized work. It checks each task and hands the candidate to Verify.
 - [Verify](https://hive.tricell.tech/flows/verify/) ([skill](content/skills/flow-verify/SKILL.md)) checks the candidate at a level
-  your delivery, review and UI answers and your request set: affected tests, runtime and UI
-  checks, the full suite, a code review scaled by the change's risk (two independent
+  your delivery, review and UI answers and your request set. It assigns changed behavior
+  to one independent verifier. For screens, UX starts with the checked walk evidence.
+  Verify also covers affected tests, the full suite, a code review scaled by the change's risk (two independent
   reviews for a risky change, none where you validate it yourself), a security review recommended when the change touches a security
   boundary, and your validation through a walkthrough, and then integrates it.
   The checks that always run for each kind of change hold in every delivery
