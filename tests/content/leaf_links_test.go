@@ -362,11 +362,15 @@ func TestContrastScopeAtReview(t *testing.T) {
 		t.Error("distinguish applying a standard pair from changing the colors or surface behind it")
 	}
 	scope := criteria + "#contrast"
+	if !strings.Contains(exceptions, "reviewer brief supplies no such requirement") {
+		t.Error("a generic reviewer brief cannot create an explicit contrast requirement")
+	}
 	for _, source := range []string{
 		"agents/design/hive-design-ui.md",
 		"agents/review/hive-review-ux.md",
 		"skills/create-design/references/criteria.md",
 		"skills/hive-core/ui/a11y-audit.md",
+		"skills/hive-core/ui/ui-verification.md",
 	} {
 		t.Run(source, func(t *testing.T) {
 			path := filepath.Join(root, "content", source)

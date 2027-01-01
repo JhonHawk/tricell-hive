@@ -11,8 +11,8 @@ Keep explicit assignments and the procedure of each special mode. Otherwise appl
 
 ## When children run at the same time
 
-- Launch together before waiting. If launch blocks, group calls in one response with no other tool between. Apply [waits](../build/background-wait.md) and [shared resources](../build/checks.md#shared-resources).
-- Read-only children run side by side: reviews, research aspects, and the collections or sweeps a flow sends to parallel children. A child whose only write is its own output file in the host's temporary location, which no other child writes, such as an audit lane's ledger, runs side by side as a read-only one does.
+- Launch independent assignments together before waiting. A child needing another's result starts when that input is ready. If launch blocks, group calls in one response with no other tool between. Apply [waits](../build/background-wait.md) and [shared resources](../build/checks.md#shared-resources).
+- Independent read-only children run side by side: reviews, research aspects, and the collections or sweeps a flow sends to parallel children. A child whose only write is its own output file in the host's temporary location, which no other child writes, such as an audit lane's ledger, runs side by side as a read-only one does.
 - Run a writing child alongside another writer only when all of these hold. Otherwise run the tasks in sequence:
   - the contract they share is written as a typed artifact, such as types, a schema or an API definition, and does not change while they run;
   - the writers, including the main thread, touch disjoint files;

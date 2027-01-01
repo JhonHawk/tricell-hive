@@ -54,13 +54,15 @@ End each criterion with `Observed in: <place>` where its effect shows. For a pro
 
 ## Verification lines
 
-Give each task's path-specific check as a command and expected result. Reserve the full suite for the candidate. For one over 10 minutes read [long checks](../hive-core/build/checks.md#long-checks). A walk needs no command.
+Name one owner per observation in `Verification:` and the criteria it covers at their `Observed in:` place. For work going to Verify, group shared criteria under one [acceptance walk](../flow-verify/SKILL.md#acceptance-walk) per candidate. Cite it from each task instead of assigning the journey or captures again. Keep distinct checks, including risk verification and deployment, with their purpose.
 
-Inspect scripts, runner configuration and relevant tests or imports. Correct a command with a missing prerequisite unless a task supplies it. Record the source and date of an observed failure or a pass valid under [Check reuse](../hive-core/build/checks.md#check-reuse). With no applicable observation, write `not measured`. Name the first task that runs the check and any uncertain prerequisite.
+Give the command and expected result for each path-specific check. Walks need no command. Reserve the full suite for the candidate. Over 10 minutes read [long checks](../hive-core/build/checks.md#long-checks).
 
-During planning, run a project check only when its result would change an unresolved design choice. State the choice, the smallest trial that distinguishes the options and which result favors each. Obtain the user's approval for that trial before running it. Keep the base checkout in place and exclude trials that change tracked files, a non-local database or shared, remote or external resources. Record what the trial actually demonstrated. A trial of a route's unknown is not a project check: [unknowns first](references/route.md#unknowns-first) sets when it runs.
+Inspect scripts, runner settings and relevant tests or imports. Correct commands missing prerequisites unless a task supplies them. Cite source and date for failures and [reusable passes](../hive-core/build/checks.md#check-reuse), else `not measured`. Name the first task running each check and any uncertain prerequisite.
 
-When a revision changes a command, runner, dependency or imported module, reassess its evidence before the next review. Use inspection in Plan. In Build, rerun the changed check on the working tree once its prerequisites exist.
+In Plan, run a project check only when its result would change an unresolved design choice. State the choice, smallest distinguishing trial and result favoring each option. Get the user's approval first. Keep the base checkout in place. Exclude trials changing tracked files, non-local databases or shared, remote or external resources. Record what the trial proved. For a route’s separate trials follow [unknowns first](references/route.md#unknowns-first).
+
+When a command, runner, dependency or import changes, reassess evidence before review. Inspect in Plan. In Build rerun the affected check on the working tree once prerequisites exist.
 
 ## Where the plan lives
 

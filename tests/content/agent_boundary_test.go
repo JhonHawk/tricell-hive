@@ -214,12 +214,39 @@ func TestAgentBoundaryBlock(t *testing.T) {
 }
 
 func TestAcceptanceWalkAssignment(t *testing.T) {
-	guide, err := os.ReadFile("../../content/skills/flow-verify/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("../../content", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mdlinks.OutsideFences(string(data))
 	}
-	walk, _ := sectionText(string(guide), "## Acceptance walk")
-	reviews, _ := sectionText(string(guide), "## Reviews and validation")
+	lines, _ := sectionText(read("skills/flow-plan/SKILL.md"), "## Verification lines")
+	if !strings.Contains(lines, "one owner per observation") || !strings.Contains(lines, "flow-verify/SKILL.md#acceptance-walk") {
+		t.Error("assign each observation once, including walks shared by several tasks")
+	}
+	planReview := read("agents/review/hive-review-plan.md")
+	if !strings.Contains(planReview, "duplicate assignments") || !strings.Contains(planReview, "skill:flow-plan/SKILL.md#verification-lines") {
+		t.Error("review the assignment across tasks, even when each command is valid")
+	}
+	build := read("skills/flow-build/SKILL.md")
+	implementation, _ := sectionText(build, "## Implementation")
+	if !strings.Contains(implementation, "leave the [acceptance walk]") || !strings.Contains(implementation, "flow-verify/SKILL.md#acceptance-walk") {
+		t.Error("direct Build and retained plans must reserve the final walk for Verify")
+	}
+	first := read("skills/flow-build/references/first-view.md")
+	if !strings.Contains(first, "one representative state") || !strings.Contains(first, "same walk") ||
+		!strings.Contains(first, "Verify follows immediately") || !strings.Contains(first, "in Build") {
+		t.Error("limit an early comparison to a representative render and fold a last-task render into Verify")
+	}
+	frontend := read("agents/development/hive-build-frontend.md")
+	if !strings.Contains(frontend, "representative render") || strings.Contains(frontend, "at each viewport and theme") {
+		t.Error("a frontend task must check a real render without requiring the full review matrix")
+	}
+	guide := read("skills/flow-verify/SKILL.md")
+	walk, _ := sectionText(guide, "## Acceptance walk")
+	reviews, _ := sectionText(guide, "## Reviews and validation")
 	owner := regexp.MustCompile("When observable behavior changes, even without a screen change[^.\\n]*, assign the whole real-path walk to one independent `hive-verify-change` child[.]")
 	if !owner.MatchString(walk) {
 		t.Error("assign one independent verifier on behavior changes, including those without a screen change")
@@ -227,30 +254,56 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	if !strings.Contains(walk, "without replaying the journey") {
 		t.Error("the coordinator must check evidence without another functional walk")
 	}
-	if !strings.Contains(reviews, "`hive-review-ux`") {
-		t.Error("keep the independent UX review separate from the functional walk")
+	parallel := regexp.MustCompile(`Start [^\n.]*code review[^\n.]*security review[^\n]*alongside the walk`)
+	if !parallel.MatchString(walk) {
+		t.Error("start the independent code and applicable security reviews with the walk")
 	}
-	ux, err := os.ReadFile("../../content/agents/review/hive-review-ux.md")
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(reviews, "Only after the walk returns") || !strings.Contains(reviews, "launch one `hive-review-ux`") ||
+		!strings.Contains(reviews, "ui-verification.md#review-brief") || strings.Contains(walk, "`hive-review-ux`") {
+		t.Error("UX needs the returned candidate evidence before dispatch, even when Build has screenshots")
 	}
-	if !strings.Contains(string(ux), "Do not rerun the acceptance journey or repeat its writes.") {
+	coverage := read("skills/hive-core/ui/ui-verification.md")
+	brief, _ := sectionText(coverage, "## Review brief")
+	if !strings.Contains(brief, "Build previews") || !strings.Contains(brief, "state access steps") || !strings.Contains(brief, "blocker") {
+		t.Error("the handoff needs reachable states and actual walk evidence or explicit gaps")
+	}
+	if !strings.Contains(coverage, "first capture") || !strings.Contains(coverage, "stop that batch") || !strings.Contains(coverage, "only missing or invalid") {
+		t.Error("a sign-in page in a capture batch must stop it before the remaining states run and preserve good evidence")
+	}
+	if !strings.Contains(coverage, "each affected capture to its original owner") || !strings.Contains(coverage, "UX-only") {
+		t.Error("send UX-only recaptures back to UX without repeating the functional walk")
+	}
+	register, _ := sectionText(read("skills/hive-core/ui/walkthrough.md"), "## Record a revision")
+	if !strings.Contains(register, "coordinator alone") || !strings.Contains(register, "one stable key") {
+		t.Error("the walk and UX must return to the same register without competing to replace a variant")
+	}
+	if !strings.Contains(register, "invalidated but unattempted") || !strings.Contains(register, "record `--role failure` without `--source`") {
+		t.Error("withdraw invalidated display copies even when a batch stops before reaching them")
+	}
+	table, _ := sectionText(read("skills/git-workflow/references/pr-captures.md"), "## The table")
+	if !strings.Contains(table, "one comparison row per PR") || !strings.Contains(table, "pair --key KEY --revision BUILD") {
+		t.Error("select one primary comparison on the reviewed build, even for multiple viewport checks")
+	}
+	ux := read("agents/review/hive-review-ux.md")
+	if !strings.Contains(ux, "Do not rerun the acceptance journey or repeat its writes.") {
 		t.Error("UX must use the walk's states without replaying its effects")
 	}
-	_, followUp, _ := strings.Cut(string(ux), "For a follow-up after a fix")
+	if !strings.Contains(ux, "new key only for an additional state or a defect") {
+		t.Error("a UX measurement alone must not create a duplicate set of walk captures")
+	}
+	if !strings.Contains(ux, "recapture your affected keys, including details of resolved defects") {
+		t.Error("a fixed defect must not leave its old detail visible as current evidence")
+	}
+	_, followUp, _ := strings.Cut(ux, "For a follow-up after a fix")
 	if !strings.Contains(followUp, "repeat step 1's comparison for affected variants") {
 		t.Error("a correction can change the approved layout even if it fixes the original finding")
 	}
-	route, _, ok := strings.Cut(string(ux), "\n1. ")
+	route, _, ok := strings.Cut(ux, "\n1. ")
 	visible := markdownLinkDestination.ReplaceAllString(route, "$1")
 	if !ok || !strings.Contains(route, "#judging-frames)") || !strings.Contains(route, "#coverage)") || !strings.Contains(visible, "reference") {
 		t.Error("distinguish an approved reference for a running screen from a design under review before selecting the frame-only checks")
 	}
-	role, err := os.ReadFile("../../content/agents/quality/hive-verify-change.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(role)
+	text := read("agents/quality/hive-verify-change.md")
 	if profile, ok, err := frontmatterScalar(text, "access_profile"); err != nil || !ok || profile != "verify" {
 		t.Errorf("the functional verifier needs verify access, got %q (error %v)", profile, err)
 	}
@@ -260,6 +313,10 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	}
 	if !strings.Contains(text, "negative case") || !strings.Contains(text, "Observed in:") {
 		t.Error("the walk must cover negative cases and respect the required observation environment")
+	}
+	if !strings.Contains(text, "only assigned criteria") || !strings.Contains(reviews, "affected or unverified") ||
+		!strings.Contains(read("skills/hive-core/delegation/reviewer-brief.md"), "same child") {
+		t.Error("return affected scope to the independent owner without restarting unaffected journeys")
 	}
 }
 

@@ -45,7 +45,7 @@ For contrast apply [its scope](#contrast) first, including before collecting evi
 
 In design and review, decide separately for each foreground and background pair in every affected state. Apply all matching requirements. Rules 1 and 2 override the exemption in rule 3. In a dialog, skipping a stock button leaves custom warning text in scope.
 
-1. For explicit requirements covering contrast, check the scope the project or ticket requires or the user requests, including library defaults when covered.
+1. For explicit requirements covering contrast, check the scope the project or ticket requires or the user requests, including library defaults when covered. A generic instruction to check contrast in a reviewer brief supplies no such requirement.
 2. Check a regression or an observed legibility problem affecting text, a control, its state or its focus indicator. An automated flag alone does not establish a regression.
 3. Skip routine contrast checks for stock components and existing tokens in their intended roles and pairings only while their definitions, opacity and effective surfaces stay as designed. This includes first use and explicitly applying both tokens of a standard pair. Skip proof of origin, ratio measurements, manual follow-up and reporting for these pairs, including incidental automated results.
 4. Check custom colors, new or redefined color tokens and changed combinations. Include changes to backgrounds, images, overlays and opacity even when the component itself is untouched. For a new composition, resolve an uncertain pairing from the design record or theme. If still unclear, check that combination.
