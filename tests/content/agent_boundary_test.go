@@ -288,8 +288,11 @@ func TestAcceptanceWalkAssignment(t *testing.T) {
 	if !strings.Contains(ux, "Do not rerun the acceptance journey or repeat its writes.") {
 		t.Error("UX must use the walk's states without replaying its effects")
 	}
-	if !strings.Contains(ux, "additional state or a defect") {
+	if !strings.Contains(ux, "new key only for an additional state or a defect") {
 		t.Error("a UX measurement alone must not create a duplicate set of walk captures")
+	}
+	if !strings.Contains(ux, "recapture your affected keys, including details of resolved defects") {
+		t.Error("a fixed defect must not leave its old detail visible as current evidence")
 	}
 	_, followUp, _ := strings.Cut(ux, "For a follow-up after a fix")
 	if !strings.Contains(followUp, "repeat step 1's comparison for affected variants") {
